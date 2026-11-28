@@ -135,7 +135,9 @@ const SOURCE = /\b(src|href)="(\/[^"]*)"/g;
 export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
   const from = posix.dirname(page.path);
   const anchored = (target: string, anchor: string, link: string): void => {
-    if (anchor !== "" && !pages.get(target)?.has(decodeURIComponent(anchor.slice(1)))) {
+    // `target` is one of `pages`, as `pagePathOf` found it or as the page itself.
+    const anchors = pages.get(target) as ReadonlySet<string>;
+    if (anchor !== "" && !anchors.has(decodeURIComponent(anchor.slice(1)))) {
       throw new Error(`${page.path}: no heading for the link ${link}`);
     }
   };
@@ -165,13 +167,13 @@ export interface HeadingAnchorsFunction {
 const HEADING = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
 
 // What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
-// HTML, and its code as written, `<name>` in it text.
+// HTML, and its code as written, `<name>` in it text; the slug drops the backticks.
 const headingText = (heading: string): string =>
   heading
     .split(/(`[^`]*`)/)
     .map((part) =>
       part.startsWith("`")
-        ? part.slice(1, -1)
+        ? part
         : part
             .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
             .replace(/<[^>]+>/g, "")

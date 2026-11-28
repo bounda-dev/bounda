@@ -230,8 +230,8 @@ const keepTransfers = async (tx: SqlTransaction, tables: StorageTables): Promise
     const next = quoteIdentifier(`${table.slice(1, -1)}_next`);
     await tx.run(statement(next), []);
     await tx.run(
-      `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, ${none === null ? "NULL" : "''"} FROM ${table} WHERE "safeguard" ${none === null ? "IS NULL" : "= ''"}`,
-      [],
+      `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, ? FROM ${table} WHERE "safeguard" IS ?`,
+      [none, none],
     );
     for (const { country, safeguard, text } of transfers) {
       await tx.run(

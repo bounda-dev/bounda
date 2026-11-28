@@ -614,6 +614,33 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await recipientColumnsOf(target, dialect)).toEqual(order);
     });
 
+    it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
+      const target = await create();
+      const disclosures = recipientTableOf(target, "disclosures");
+      const forgotten = recipientTableOf(target, "forgottenRecipients");
+      await opened(target.adapter, async (storage) => {
+        for (const transfer of ["not json", "null", '{"safeguard":"adequacy"}']) {
+          await target.execute(
+            `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${transfer}')`,
+          );
+          await expect(storage.recipients.disclosures("c-1"), transfer).rejects.toThrow(
+            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          );
+          await expect(storage.recipients.disclosuresOfMany(["c-1"]), transfer).rejects.toThrow(
+            "it cannot read",
+          );
+          await target.execute(`DELETE FROM ${disclosures}`);
+          await target.execute(
+            `INSERT INTO ${forgotten} ("port", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${transfer}')`,
+          );
+          await expect(storage.recipients.forgottenCounts(), transfer).rejects.toThrow(
+            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          );
+          await target.execute(`DELETE FROM ${forgotten}`);
+        }
+      });
+    });
+
     it("leaves the tables as they were, at its last version, when a disclosure or count holds a country or safeguard Bounda does not know", async () => {
       const target = await create();
       await opened(target.adapter, async () => {});

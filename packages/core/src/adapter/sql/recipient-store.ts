@@ -46,7 +46,7 @@ const transferOfColumn = (
   try {
     parsed = JSON.parse(String(value));
   } catch {
-    parsed = undefined;
+    // Left undefined, which no transfer is.
   }
   const transfer = storedTransferOf(parsed);
   if (transfer === null || transfer === undefined) {

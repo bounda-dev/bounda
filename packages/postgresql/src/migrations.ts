@@ -242,12 +242,13 @@ const keepTransfers = async (
     // A table created by this version's sixth or thirteenth migration holds the transfer already.
     if (!(await columnsOf(tx, schema, table)).has("safeguard")) continue;
     const transfers = await safeguardTransfers(tx, table, none);
-    const statements = [
+    const statements =
       none === null
-        ? `ALTER TABLE ${table} ADD COLUMN "transfer" text`
-        : `ALTER TABLE ${table} ADD COLUMN "transfer" text NOT NULL DEFAULT ''`,
-      ...(none === null ? [] : [`ALTER TABLE ${table} ALTER COLUMN "transfer" DROP DEFAULT`]),
-    ];
+        ? [`ALTER TABLE ${table} ADD COLUMN "transfer" text`]
+        : [
+            `ALTER TABLE ${table} ADD COLUMN "transfer" text NOT NULL DEFAULT ''`,
+            `ALTER TABLE ${table} ALTER COLUMN "transfer" DROP DEFAULT`,
+          ];
     for (const statement of statements) await tx.run(statement, []);
     for (const { country, safeguard, text } of transfers) {
       await tx.run(

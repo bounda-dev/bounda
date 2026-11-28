@@ -123,10 +123,11 @@ describe("rewriteLinks", () => {
     );
   });
 
-  it("points static files at the site, in Markdown links and in HTML attributes", () => {
-    const body = '![flow](/flow-light.svg)\n<img src="/flow-dark.svg" />\n<a href="/og.jpg">';
+  it("points static files at the site, and pages at their files, in Markdown links and in HTML attributes", () => {
+    const body =
+      '![flow](/flow-light.svg)\n<img src="/flow-dark.svg" />\n<a href="/og.jpg">\n<a href="/guides/testing/">';
     expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
-      `![flow](${SITE}/flow-light.svg)\n<img src="${SITE}/flow-dark.svg" />\n<a href="${SITE}/og.jpg">`,
+      `![flow](${SITE}/flow-light.svg)\n<img src="${SITE}/flow-dark.svg" />\n<a href="${SITE}/og.jpg">\n<a href="./testing.md">`,
     );
   });
 
@@ -249,6 +250,7 @@ describe("headingAnchors", () => {
       "### Recipients, [declared](/guides/x/) late #",
       "#### ¿Qué <code>pasa</code>?",
       "### Processes: `processes/<name>/` and `**`",
+      "#### Odd <i>tag</i> `",
       "##No space, no heading",
       "```md",
       "## Inside code",
@@ -262,6 +264,7 @@ describe("headingAnchors", () => {
       "recipients-declared-late",
       "qué-pasa",
       "processes-processesname-and-",
+      "odd-tag-",
       "six_levels",
     ]);
   });
