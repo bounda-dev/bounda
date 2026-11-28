@@ -125,7 +125,7 @@ export interface TenantExportedPerson {
 
 /**
  * A recipient of the tenant's data, as the `person` parts list it, summed over every person: one
- * per port, identity it had then (its name, kind, country and the safeguard of a transfer) and
+ * per port, identity it had then (its name, kind, country and the transfer it rested on) and
  * status, with every category concerned, the earliest and the latest disclosure, and how many
  * persons it is listed so for. A recipient the app declares that no person is listed for, under
  * its identity now, comes as `declared`, with every category its declaration names, for none.

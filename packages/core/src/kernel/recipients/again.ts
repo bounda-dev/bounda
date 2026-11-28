@@ -1,7 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
 import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -42,7 +41,9 @@ export interface DisclosureHeldFunction {
   (held: readonly Disclosure[], disclosure: LedgerDisclosure): boolean;
 }
 
-// Whether the store holds the disclosure, as it was recorded.
+// Whether the store holds the disclosure, under the identity it was recorded with. The rest of the
+// transfer is left out: recording it again could not change the one the store kept, and a ledger in
+// Workers KV derives that of an entry written before it kept one as the lists read now.
 export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
   held.some(
     (each) =>
@@ -50,7 +51,7 @@ export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&
-      transferText(each.transfer) === transferText(disclosure.transfer) &&
+      (each.transfer?.safeguard ?? null) === (disclosure.transfer?.safeguard ?? null) &&
       each.category === disclosure.category,
   );
 

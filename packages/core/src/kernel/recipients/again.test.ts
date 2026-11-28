@@ -82,24 +82,21 @@ describe("disclosureHeld", () => {
   };
   const held = (transfer: RecipientTransfer | null) => [{ person: "c-1", ...disclosure, transfer }];
 
-  it("holds a disclosure kept with the same transfer, however its fields were ordered", () => {
-    const reordered: RecipientTransfer = {
-      partialAdequacy: { ...PARTIAL_ADEQUACY.US },
-      regime: "US",
-      article: "45",
-      safeguard: "adequacy",
-    };
-    expect(disclosureHeld(held(reordered), { ...disclosure, transfer: adequacy })).toBe(true);
-    expect(disclosureHeld(held(null), { ...disclosure, transfer: null })).toBe(true);
-  });
-
-  it("holds none kept with a transfer that differs in any field, or with none", () => {
+  it("holds a disclosure kept under the same safeguard, whatever else its transfer kept", () => {
     for (const transfer of [
-      { ...adequacy, safeguard: "standard-contractual-clauses" },
+      adequacy,
       { ...adequacy, article: "45(1)" },
       { ...adequacy, regime: "EEA" },
       { ...adequacy, partialAdequacy: null },
-      { ...adequacy, partialAdequacy: { ...PARTIAL_ADEQUACY.US, condition: "other" } },
+    ] as const) {
+      expect(disclosureHeld(held(transfer), { ...disclosure, transfer: adequacy })).toBe(true);
+    }
+    expect(disclosureHeld(held(null), { ...disclosure, transfer: null })).toBe(true);
+  });
+
+  it("holds none kept under another safeguard, or with none", () => {
+    for (const transfer of [
+      { ...adequacy, safeguard: "standard-contractual-clauses" },
       null,
     ] as const) {
       expect(disclosureHeld(held(transfer), { ...disclosure, transfer: adequacy })).toBe(false);
