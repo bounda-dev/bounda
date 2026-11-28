@@ -38,7 +38,7 @@ import {
 import type { SqlExecutor } from "../sql/sql-table.ts";
 import { tenancyTableStatement } from "../sql/tenancy-store.ts";
 import { tenantFenceTableStatement } from "../sql/tenant-fence.ts";
-import { tenantKeysTableStatement } from "../sql/tenant-key-store.ts";
+import { markRetiredKeys, tenantKeysTableStatement } from "../sql/tenant-key-store.ts";
 import {
   checkpointTableStatement,
   deadLetterReadsStatements,
@@ -458,7 +458,10 @@ export interface SqliteTenantKeysScopeFunction {
 export const sqliteTenantKeysScope: SqliteTenantKeysScopeFunction = (table) => ({
   scope: SCHEMA_SCOPES.tenantKeys,
   latest: { tables: [table], statements: [tenantKeysTableStatement(table)] },
-  migrations: [{ version: 1, migrate: (tx) => tx.run(tenantKeysTableStatement(table), []) }],
+  migrations: [
+    { version: 1, migrate: (tx) => tx.run(tenantKeysTableStatement(table), []) },
+    { version: 2, migrate: markRetiredKeys },
+  ],
 });
 
 export interface IsMissingSqliteTableFunction {

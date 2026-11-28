@@ -31,6 +31,27 @@ export interface StoredFileKey {
 }
 
 /**
+ * A version of a tenant's key that `retireTenantKeys` destroyed, by its id and check value, and
+ * when: what tells a copy of the record kept elsewhere, which may still hold it, from another
+ * lineage of keys.
+ */
+export interface RetiredTenantKey {
+  readonly kid: string;
+  readonly fingerprint: string;
+  readonly at: string;
+}
+
+/**
+ * A key of a database file of the tenant that `retireTenantKeys` destroyed once the file opened
+ * under a later one, by its database and id, and when.
+ */
+export interface RetiredFileKey {
+  readonly database: string;
+  readonly id: string;
+  readonly at: string;
+}
+
+/**
  * The forgetting of a tenant: when, and the id of the `TenantForgotten` event that records it, so
  * a database that lacks it, restored from a copy, is given the same one. `files` keeps the keys of
  * its encrypted database files, under the master key, only until its recipients are told.
@@ -68,6 +89,16 @@ export interface TenantKeyRecord {
    * The keys of its encrypted database files, the one in force of each database first.
    */
   readonly files?: readonly StoredFileKey[];
+  /**
+   * The versions of its key retired, oldest first, absent when none was: a copy of the record
+   * that still holds one loses nothing the tenant needs when it is removed. None once forgotten.
+   */
+  readonly retiredKeys?: readonly RetiredTenantKey[];
+  /**
+   * The keys of its database files retired, oldest first, absent when none was. None once
+   * forgotten.
+   */
+  readonly retiredFiles?: readonly RetiredFileKey[];
   /**
    * When `freezeTenant` froze the tenant, as an ISO timestamp, absent while it is not frozen: no
    * version is put in force or retired, and no file is given a key, until `unfreezeTenant`.
@@ -117,6 +148,14 @@ export interface TenantKeyStore {
    * it cannot compare and set: nothing but that writer rewraps a record there.
    */
   readonly oneWriterPerTenant?: boolean;
+  /**
+   * What tells the store the records are kept in, compared with `===`: stores with one `storeId`
+   * are one store, whichever configuration builds them, and every command that goes through the
+   * stores reads it once. An adapter's store gives one. A store of your own that a configuration
+   * defines anew for every tenant gives one too, such as the name of its database, never a secret;
+   * without it, each definition is a store of its own.
+   */
+  readonly storeId?: unknown;
   close?(): Promise<void>;
 }
 

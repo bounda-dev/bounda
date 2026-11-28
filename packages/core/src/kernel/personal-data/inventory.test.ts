@@ -944,6 +944,42 @@ describe("personalDataInventory", () => {
     expect(recordOf(memory({ location: "us" }))?.location).toBe("us");
   });
 
+  it("lists every store a tenant's key was kept in before, where it declares it is, and finds those that declare nothing", () => {
+    const keys = () => createMemoryTenantKeyStore();
+    const inventory = personalDataInventory({
+      registry: { aggregates: {}, readModels: {} },
+      config: {
+        storage: memory({ location: "eu" }),
+        runtime: {
+          personalData: {
+            tenantKeys: defineTenantKeyStore(keys, { location: "eu" }),
+            formerTenantKeys: [
+              defineTenantKeyStore(keys, { location: "eu" }),
+              defineTenantKeyStore(keys),
+            ],
+          },
+        },
+      },
+    });
+    expect(inventory.records.filter(({ name }) => name === "tenant-keys")).toEqual([
+      { name: "tenant-keys", where: "tenant-keys", location: "eu", transfer: null, keptFor: null },
+      {
+        name: "tenant-keys",
+        where: "former-tenant-keys",
+        location: "eu",
+        transfer: null,
+        keptFor: null,
+      },
+      {
+        name: "tenant-keys",
+        where: "former-tenant-keys",
+        location: null,
+        transfer: null,
+        keptFor: null,
+      },
+    ]);
+  });
+
   it("reports each store of personal data that declares no location, by what declares it", () => {
     const members = {
       aggregates: {},
@@ -1002,6 +1038,10 @@ describe("personalDataInventory", () => {
             personalData: {
               keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
               tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore),
+              formerTenantKeys: [
+                defineTenantKeyStore(createMemoryTenantKeyStore, { location: "eu" }),
+                memory(),
+              ],
               forgetLedger: {
                 store: defineForgetLedger(() =>
                   createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
@@ -1016,6 +1056,7 @@ describe("personalDataInventory", () => {
       "readModels.members",
       "runtime.personalData.keyWrapper",
       "runtime.personalData.tenantKeys",
+      "runtime.personalData.formerTenantKeys[1]",
       "runtime.personalData.forgetLedger.store",
     ]);
     expect(

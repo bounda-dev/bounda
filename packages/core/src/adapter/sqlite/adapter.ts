@@ -157,6 +157,8 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
     }
   };
   const ephemeralKeys = ephemeral ? createEphemeralKeys() : undefined;
+  // A database in the process alone is this adapter's, whatever another's options say.
+  const ownStore = {};
   return {
     kind: "bounda-adapter",
     name,
@@ -381,6 +383,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
             scopes: [scopes["tenant-keys"]],
           }),
         close: release,
+        ...(ephemeral ? { storeId: ownStore } : { adapter: { name, options } }),
       });
     },
     createForgetLedger: async ({ tenant }) => {

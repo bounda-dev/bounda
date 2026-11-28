@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { toBase64 } from "../../kernel/personal-data/crypto.ts";
@@ -6,7 +7,11 @@ import { buildKeyWrapper } from "../../kernel/personal-data/key-wrapper.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { rewrapTenantKeys } from "../../kernel/personal-data/master-rotation.ts";
 import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-source.ts";
-import { removeStaleTenantKeys } from "../../kernel/personal-data/tenant-key-stores.ts";
+import {
+  inspectTenantKeys,
+  removeKeyCopiesOf,
+  removeStaleTenantKeys,
+} from "../../kernel/personal-data/tenant-key-stores.ts";
 import { openTenantKeys } from "../../kernel/personal-data/tenant-keys.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenancyStore } from "../../memory/tenancy-store.ts";
@@ -48,7 +53,12 @@ const unclosed = (store: TenantKeyStore): TenantKeyStore => ({
   ...(store.oneWriterPerTenant === undefined
     ? {}
     : { oneWriterPerTenant: store.oneWriterPerTenant }),
+  ...(store.storeId === undefined ? {} : { storeId: store.storeId }),
 });
+
+const NONE = { versions: [], files: [] };
+
+const FORGOTTEN = { at: "2026-03-01T00:00:00.000Z", eventId: "e-1" };
 
 const record = (keys: readonly string[], store = "store-1"): TenantKeyRecord => ({
   store,
@@ -231,8 +241,10 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           {
             tenant: "acme",
             namedBy: "default",
+            former: false,
             named: "holds",
             lost: { versions: [], files: [] },
+            retired: { versions: [], files: [] },
           },
         ]);
         expect(await one.get("acme")).toBeNull();
@@ -262,15 +274,151 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           tenant: "globex",
         });
         expect(removed).toEqual([]);
-        expect(refused.map(({ tenant }) => tenant)).toEqual(["acme"]);
-        expect(String(refused[0]?.error)).toContain(
-          store.oneWriterPerTenant === true
-            ? "which each tenant's own writer alone writes"
-            : "answer as one store",
-        );
+        // A store that gives its storeId is read as one, with no copy in it; any other is proven
+        // one before anything is removed.
+        if (store.storeId === undefined) {
+          expect(refused.map(({ tenant }) => tenant)).toEqual(["acme"]);
+          expect(String(refused[0]?.error)).toContain(
+            store.oneWriterPerTenant === true
+              ? "which each tenant's own writer alone writes"
+              : "answer as one store",
+          );
+        } else {
+          expect(refused).toEqual([]);
+          expect((await inspectTenantKeys({ config, env: {}, tenant: "globex" })).stores).toBe(1);
+        }
         expect((await store.get("acme"))?.keys).toEqual(record(["t-1"]).keys);
       } finally {
         await store.close?.();
+      }
+    });
+
+    it("tells two stores apart by their storeIds, when they give one", async () => {
+      const [one, two] = [await create(), await create()];
+      try {
+        if (one.storeId !== undefined) expect(one.storeId).not.toBe(two.storeId);
+      } finally {
+        await one.close?.();
+        await two.close?.();
+      }
+    });
+
+    it("keeps the versions and file keys retired, and drops them with the record", async () => {
+      const store = await create();
+      try {
+        const retired: TenantKeyRecord = {
+          ...record(["t-2"]),
+          retiredKeys: [{ kid: "t-1", fingerprint: "fp-t-1", at: "2026-02-01T00:00:00.000Z" }],
+          retiredFiles: [{ database: "db-1", id: "f-1", at: "2026-02-01T00:00:00.000Z" }],
+        };
+        expect(await store.put("acme", retired, null)).toBe(true);
+        expect(await store.get("acme")).toEqual({ ...retired, revision: 1 });
+        expect(await store.put("acme", record(["t-2"]), 1)).toBe(true);
+        expect(await store.get("acme")).toEqual({ ...record(["t-2"]), revision: 2 });
+      } finally {
+        await store.close?.();
+      }
+    });
+
+    it("has a copy holding versions its own store retired removed, without despite lost keys", async () => {
+      const [one, two] = [await create(), await create()];
+      try {
+        // acme moved to the second store, which retired t-1 since.
+        await one.put("acme", record(["t-2", "t-1"]), null);
+        await two.put(
+          "acme",
+          {
+            ...record(["t-2"]),
+            retiredKeys: [{ kid: "t-1", fingerprint: "fp-t-1", at: "2026-02-01T00:00:00.000Z" }],
+          },
+          null,
+        );
+        // Another lineage of keys under the same id is no retired version.
+        await one.put("globex", record(["g-2", "g-1"]), null);
+        await two.put(
+          "globex",
+          {
+            ...record(["g-2"]),
+            retiredKeys: [{ kid: "g-1", fingerprint: "another", at: "2026-02-01T00:00:00.000Z" }],
+          },
+          null,
+        );
+        const [oneKeys, twoKeys] = [
+          defineTenantKeyStore(() => unclosed(one)),
+          defineTenantKeyStore(() => unclosed(two)),
+        ];
+        const config: ProjectConfig = ({ tenant }) => ({
+          storage: memory(),
+          runtime: {
+            personalData: {
+              tenantKeys: tenant === "default" ? oneKeys : twoKeys,
+              formerTenantKeys: [oneKeys],
+            },
+          },
+        });
+        const { removed, refused } = await removeStaleTenantKeys({ config, env: {} });
+        if (one.oneWriterPerTenant === true) {
+          expect(removed).toEqual([]);
+          expect(refused.map(({ tenant }) => tenant)).toEqual(["acme", "globex"]);
+          return;
+        }
+        expect(removed).toEqual([
+          {
+            tenant: "acme",
+            namedBy: "default",
+            former: false,
+            named: "holds",
+            lost: NONE,
+            retired: { versions: ["t-1"], files: [] },
+          },
+        ]);
+        expect(refused.map(({ tenant }) => tenant)).toEqual(["globex"]);
+        expect(String(refused[0]?.error)).toContain(
+          "holds versions g-1, which the store globex's own configuration names neither holds nor retired",
+        );
+        expect(await one.get("acme")).toBeNull();
+      } finally {
+        await one.close?.();
+        await two.close?.();
+      }
+    });
+
+    it("has the tenant's own app remove its copy in a former store, whoever else may write there", async () => {
+      const [one, two] = [await create(), await create()];
+      try {
+        await one.put("acme", record(["t-1"]), null);
+        await two.put("acme", { ...record([]), forgotten: FORGOTTEN }, null);
+        await one.put("globex", record(["g-1"]), null);
+        const config = resolveConfig({
+          storage: memory(),
+          runtime: {
+            personalData: {
+              tenantKeys: defineTenantKeyStore(() => unclosed(two)),
+              formerTenantKeys: [defineTenantKeyStore(() => unclosed(one))],
+            },
+          },
+        });
+        expect(
+          await removeKeyCopiesOf({ project: undefined, config, env: {}, tenant: "acme" }),
+        ).toEqual({
+          removed: [
+            {
+              tenant: "acme",
+              namedBy: "acme",
+              former: true,
+              named: "forgotten",
+              lost: { versions: ["t-1"], files: [] },
+              retired: NONE,
+            },
+          ],
+          refused: [],
+          unreached: [],
+        });
+        expect(await one.get("acme")).toBeNull();
+        expect(await one.get("globex")).toEqual({ ...record(["g-1"]), revision: 1 });
+      } finally {
+        await one.close?.();
+        await two.close?.();
       }
     });
 

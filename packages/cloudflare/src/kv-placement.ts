@@ -66,3 +66,12 @@ export const kvPlacementOf: KvPlacementOfFunction = (options, path) => {
   }
   return { location, safeguard };
 };
+
+export interface KvStoreIdFunction {
+  (kind: "tenant-keys" | "forget-ledger", binding: string, prefix: string): string;
+}
+
+// One namespace under one binding and prefix is one store, whichever definition opens it. Two
+// bindings of one namespace still read as two, which removing a copy proves apart before it acts.
+export const kvStoreId: KvStoreIdFunction = (kind, binding, prefix) =>
+  `bounda-kv-${kind}:${binding}:${prefix}`;

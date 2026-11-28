@@ -323,6 +323,13 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   there, and the copies a move left in stores the configuration no longer names (see
   [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)). See
   [the tenant key store](/guides/personal-data/#the-tenant-key-store).
+- **`personalData.formerTenantKeys`**, none by default. The tenant key stores a tenant's key was
+  kept in before `tenantKeys`, which hold a copy of its record until it is removed. The app never
+  opens one when it starts; `forgetTenant`, `removeKeyCopies()`, `bounda tenant-key status`,
+  `remove-stale` and `rewrap-master` read each, and on Cloudflare `createWorker`'s `scheduled`. No
+  location is checked, since a store named to be emptied must open wherever it is; the record of
+  processing lists each. See
+  [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store).
 - **`personalData.forgetLedger`**, none by default. Where every forgetting is recorded outside the
   database, before it commits, by person's id, event id, time, reason and the fingerprints of the
   keys it destroys, and how the app reconciles with it. Without it, a

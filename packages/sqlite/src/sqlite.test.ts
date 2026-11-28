@@ -454,6 +454,33 @@ describe("sqlite adapter on a file", () => {
     await storage.close();
   });
 
+  it("tells a tenant key store by the file it is in, and one in memory by its adapter alone", async () => {
+    const path = freshPath();
+    const opened = await Promise.all([
+      sqlite({ path }).createTenantKeyStore(),
+      sqlite({ path }).createTenantKeyStore(),
+      sqlite({ path: freshPath() }).createTenantKeyStore(),
+    ]);
+    const memoryAdapter = sqlite({ memory: true });
+    const inMemory = await Promise.all([
+      memoryAdapter.createTenantKeyStore(),
+      memoryAdapter.createTenantKeyStore(),
+      sqlite({ memory: true }).createTenantKeyStore(),
+    ]);
+    try {
+      const [same, again, other] = opened.map(({ storeId }) => storeId);
+      expect(same).toBeDefined();
+      expect(again).toBe(same);
+      expect(other).not.toBe(same);
+      const [own, ownAgain, another] = inMemory.map(({ storeId }) => storeId);
+      expect(own).toBeDefined();
+      expect(ownAgain).toBe(own);
+      expect(another).not.toBe(own);
+    } finally {
+      for (const store of [...opened, ...inMemory]) await store.close?.();
+    }
+  });
+
   it("keeps data across adapters pointing at the same file and prefixes tables", async () => {
     const path = freshPath();
     const first = await openStorage(sqlite({ path, tablePrefix: "app_" }));

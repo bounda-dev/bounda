@@ -316,7 +316,40 @@ way:
 A Worker of your own exports `scheduled` the same way, from the handler `createWorker` returns.
 Each run logs how many it woke, and how many failed to wake, each named in its own error line;
 remove `previous` once a run logs `bounda worker found no tenant left under a previous master
-key`.
+key`. The same run sweeps the [former stores](#moving-tenant-keys), each part though the other
+fails.
+
+## Moving tenant keys
+
+A tenant moved to another tenant key store, another KV prefix or binding, or from KV to keepers,
+leaves a [copy of its key](/guides/personal-data/#moving-a-tenants-key-to-another-store) in the
+store it left. The Node CLI cannot reach a KV namespace or a keeper, so on Cloudflare the tenant's
+own object removes it, the one writer of its record, KV included. Name the store it left among
+`formerTenantKeys`:
+
+```ts
+// bounda.config.ts
+runtime: {
+  personalData: {
+    keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+    tenantKeys: durableObjectTenantKeys({ storage }),
+    formerTenantKeys: [kvTenantKeys({ binding: "TENANT_KEYS" })],
+  },
+},
+```
+
+The object never opens a former store when it starts. Its `forgetTenant` removes the copies there
+once the tenant is forgotten, and `keyCopies` names them, as in Node. The `scheduled` of
+`createWorker` lists every tenant each former store holds a record of, skipping one that is the
+store in force, and calls `removeKeyCopies()` on each one's object, which removes its copies once
+the store in force holds every key they hold, or retired it, or holds its forgetting, and leaves
+the others, as `bounda tenant-key remove-stale` does. Each run logs `bounda worker swept the
+former tenant key stores`, with how many tenants it reached, copies removed and left, objects
+that failed and stores it could not list, and an error line for each tenant whose copies stay;
+keep the cron trigger and the former store until a run removes and leaves none. A KV store is
+told apart by its binding and prefix, and a keeper by its binding and jurisdiction, so a former
+store that is the store in force is never swept. A tenant only a former store lists has its object
+reached too, so name only stores of this app's tenants.
 
 ## One object per tenant
 

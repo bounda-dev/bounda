@@ -272,6 +272,51 @@ export const KeptStore = createBoundaObject({ registry: quietRegistry, config: k
  */
 export const keptWorker = createWorker({ config: keptConfig, tenantOf: () => "default" });
 
+const moved = cloudflare({ binding: "MOVED_STORE" });
+
+/**
+ * The prefix the moved app's tenants' keys are kept under now, in `TENANT_KEYS`.
+ */
+export const MOVED_KEYS_PREFIX = "bounda/moved-tenant-keys/";
+
+/**
+ * The prefix they were kept under before, in `TENANT_KEYS`.
+ */
+export const FORMER_KEYS_PREFIX = "bounda/former-tenant-keys/";
+
+export const FormerKeeper = createBoundaKeeper({ config: { storage: moved } });
+
+/**
+ * An app whose tenants' keys moved to another prefix of `TENANT_KEYS`, from the one before and
+ * from the keepers of `FORMER_KEEPER`.
+ */
+export const movedConfig = {
+  storage: moved,
+  runtime: {
+    personalData: {
+      keyWrapper: keys.keyWrapper,
+      tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS", prefix: MOVED_KEYS_PREFIX }),
+      formerTenantKeys: [
+        kvTenantKeys({ binding: "TENANT_KEYS", prefix: FORMER_KEYS_PREFIX }),
+        durableObjectTenantKeys({ storage: moved, binding: "FORMER_KEEPER" }),
+        // The store in force again: never a former one.
+        kvTenantKeys({ binding: "TENANT_KEYS", prefix: MOVED_KEYS_PREFIX }),
+      ],
+    },
+  },
+};
+
+export const MovedStore = createBoundaObject({
+  registry: quietRegistry,
+  config: movedConfig,
+  clock,
+});
+
+/**
+ * The Worker of the objects whose keys moved.
+ */
+export const movedWorker = createWorker({ config: movedConfig, tenantOf: () => "default" });
+
 /**
  * An object with no app in it: an empty SQLite for the storage contracts.
  */

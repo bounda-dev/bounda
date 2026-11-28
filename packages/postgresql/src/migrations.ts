@@ -17,6 +17,7 @@ import {
   forgottenRecipientsTableStatement,
   indexKeysTableStatement,
   type MigrateSchemasArgs,
+  markRetiredKeys,
   migrateForgetLedgerTransfers,
   migrateSchemas,
   postgresqlDialect,
@@ -353,7 +354,10 @@ export interface PostgresqlTenantKeysScopeFunction {
 export const postgresqlTenantKeysScope: PostgresqlTenantKeysScopeFunction = (table) => ({
   scope: SCHEMA_SCOPES.tenantKeys,
   latest: { tables: [table], statements: [tenantKeysTableStatement(table)] },
-  migrations: [{ version: 1, migrate: (tx) => tx.run(tenantKeysTableStatement(table), []) }],
+  migrations: [
+    { version: 1, migrate: (tx) => tx.run(tenantKeysTableStatement(table), []) },
+    { version: 2, migrate: markRetiredKeys },
+  ],
 });
 
 export interface PostgresqlCheckpointsScopeFunction {

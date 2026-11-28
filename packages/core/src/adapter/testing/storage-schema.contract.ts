@@ -221,20 +221,20 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 0, latest: 5 },
         { scope: "forget-ledger", version: 0, latest: 13 },
-        { scope: "tenant-keys", version: 0, latest: 1 },
+        { scope: "tenant-keys", version: 0, latest: 2 },
       ]);
       expect(await shapeOf(target, dialect)).toEqual([]);
       expect(await target.adapter.migrate(["checkpoints"])).toEqual([
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 5, latest: 5 },
         { scope: "forget-ledger", version: 0, latest: 13 },
-        { scope: "tenant-keys", version: 0, latest: 1 },
+        { scope: "tenant-keys", version: 0, latest: 2 },
       ]);
       expect(await target.adapter.migrate(["storage", "forget-ledger", "tenant-keys"])).toEqual([
         { scope: "storage", version: STORAGE_LATEST[dialect], latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 5, latest: 5 },
         { scope: "forget-ledger", version: 13, latest: 13 },
-        { scope: "tenant-keys", version: 1, latest: 1 },
+        { scope: "tenant-keys", version: 2, latest: 2 },
       ]);
       const shape = await shapeOf(target, dialect);
       await opened(target.adapter, async () => undefined);
@@ -1091,7 +1091,51 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
       expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual([
         { scope: "tenant-keys", version: 1 },
+        { scope: "tenant-keys", version: 2 },
       ]);
+    });
+
+    it("takes a tenant key store's table from its first version, its records as they were, to the second, which a Bounda that keeps no retired keys refuses", async () => {
+      const target = await create();
+      const record = {
+        store: "s-1",
+        keys: [
+          {
+            kid: "t-1",
+            fingerprint: "fp",
+            key: "wrapped",
+            wrappedBy: "m-1",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        forgotten: null,
+      };
+      const first = await target.adapter.createTenantKeyStore();
+      try {
+        expect(await first.put("acme", record, null)).toBe(true);
+      } finally {
+        await first.close?.();
+      }
+      // As the first version left it.
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'tenant-keys' AND "version" = 2`,
+      );
+      const migrated = await target.adapter.createTenantKeyStore();
+      try {
+        expect(await migrated.get("acme")).toEqual({ ...record, revision: 1 });
+      } finally {
+        await migrated.close?.();
+      }
+      expect(
+        (await versionsOf(target))
+          .filter(({ scope }) => scope === "tenant-keys")
+          .map(({ version }) => version),
+      ).toEqual([1, 2]);
+      expect(await target.adapter.schemaVersions()).toContainEqual({
+        scope: "tenant-keys",
+        version: 2,
+        latest: 2,
+      });
     });
 
     it("versions the checkpoints of read models in a database of their own", async () => {

@@ -1,0 +1,14 @@
+---
+"@bounda-dev/core": minor
+"@bounda-dev/cli": minor
+"@bounda-dev/cloudflare": minor
+"@bounda-dev/postgresql": minor
+---
+
+Read every tenant key store once by what it is, reach the stores a tenant's key was kept in before, have the tenant's own app remove the copies there, on Cloudflare too, and remove a copy holding versions retired since without `--despite-lost-keys`.
+
+- `TenantKeyStore` gains `storeId`, as `ForgetLedger` has it: stores with one `storeId` are one store, whichever configuration builds them. The SQL stores give one from their adapter's kind and options, an in-memory libSQL database one of its own, memory its store, a KV store its binding and prefix, a keeper its binding and jurisdiction, and the KV and keeper forget ledgers one for every tenant's. `rewrapTenantKeys`, `inspectTenantKeys`, `removeStaleTenantKeys` and the commands over them read each store once by it, so a store a configuration defines anew for every tenant is listed once and counted once in `bounda tenant-key status`, and a copy in it is no copy. A store of your own defined anew for every tenant should give one.
+- `runtime.personalData.formerTenantKeys` names the tenant key stores a tenant's key was kept in before `tenantKeys`. Nothing else names them, since a record holds the key, not where it was kept: the app never opens one when it starts, every walk across the stores reads each, and the record of processing lists each, as `former-tenant-keys`, with its location.
+- `BoundaApp.removeKeyCopies()` removes the copies of the app's own tenant's key, on the terms `removeStaleTenantKeys` sets. The tenant's app is the one writer of its record, so it removes a copy from a store each tenant's own writer alone writes, as KV is, too. Given the project it reaches every store the project's configurations name; without it, its own configuration's, `formerTenantKeys` included. `forgetTenant` runs it in every app, so `TenantForgottenResult.keyCopies` is never `null` any more.
+- On Cloudflare, `createWorker`'s `scheduled` lists every tenant a store of `formerTenantKeys` holds a record of, with `listTenantsWithKeyCopies` from `@bounda-dev/core`, and calls the new `removeKeyCopies()` on each one's object, logging what it removed and left; its rewrap and its sweep run though the other fails. A Durable Object's `forgetTenant` removes the copies in its former stores.
+- `retireTenantKeys()` records each version it retires, by id and check value, in `retiredKeys`, and each file key it drops in `retiredFiles`; forgetting the tenant drops both. A copy holding only keys the store in force holds or retired is removed without `--despite-lost-keys`, and `StaleTenantKey` names them in `retired`. A copy's judgement and refusal also say `former`. The tenant key store's table takes a second migration on SQLite, libSQL, the keeper Durable Object and PostgreSQL, which changes no table and makes a Bounda that keeps no retired keys refuse it.

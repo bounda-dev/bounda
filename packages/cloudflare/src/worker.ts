@@ -8,7 +8,9 @@ import {
   hostLogOf,
   type Logger,
   listTenantsUnderPreviousMaster,
+  listTenantsWithKeyCopies,
   type Registry,
+  type RemovedStaleTenantKeys,
   resolveErrorText,
 } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
@@ -210,7 +212,9 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * an actor `actorOf` does not, is recorded first in the host log, the `onHostRejection` of
  * `registry`'s `app/audit.ts`. Its `scheduled`, run by a cron trigger, wakes every
  * object whose tenant's key is still under a previous master key, so a rotation of the master key
- * reaches the tenants whose objects sleep. There is no authentication and no operator
+ * reaches the tenants whose objects sleep, and has every tenant a store of `formerTenantKeys`
+ * holds a record of remove the copies of its key there, through its own object, the one writer of
+ * its record, as `removeKeyCopies` does. There is no authentication and no operator
  * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `app/audit.ts` does not export `onHostRejection`, when
  * `storage` is not `cloudflare()` or for a `consistency` it does not know.
  */
@@ -236,47 +240,100 @@ export const createWorker: CreateWorkerFunction = ({
   // Through the witness `witnessObjects` gives the Worker in a test.
   const log = (): Logger => hostLogger(worker, logger);
   const worker: ExportedHandler<Cloudflare.Env> = {
-    // A rotation of the master key rewraps a tenant's key in the tenant's own object, the one
-    // writer of its record: each one still under a previous master key is woken to do it.
+    // A tenant's own object is the one writer of its record: it rewraps its key after a rotation
+    // of the master key, and removes the copies of it left in a former store.
     scheduled: async (_controller, env) => {
       const namespace = namespaceOf(env);
       if (namespace === undefined) {
         log().error("bounda worker has no such binding", { binding });
         return;
       }
-      if (config.runtime?.personalData?.tenantKeys === undefined) return;
-      const tenants = await listTenantsUnderPreviousMaster({ config, env });
       const errorText = resolveErrorText({ env, config, ignoreInvalidEnv: true });
-      let failed = 0;
-      for (let start = 0; start < tenants.length; start += WAKE_BATCH) {
-        const batch = tenants.slice(start, start + WAKE_BATCH);
-        const woken = await Promise.allSettled(
-          batch.map((tenant) =>
-            unwrap(
-              (
-                namespace.get(objectIdOf(namespace, tenant)) as unknown as Pick<
-                  BoundaObjectMethods,
-                  "wake"
-                >
-              ).wake(),
-            ),
-          ),
+      const objectOf = (tenant: string) =>
+        namespace.get(objectIdOf(namespace, tenant)) as unknown as Pick<
+          BoundaObjectMethods,
+          "wake" | "removeKeyCopies"
+        >;
+      // Calls every tenant's object, a batch at a time; resolves to how many calls failed.
+      const reach = async <T>(
+        tenants: readonly string[],
+        call: (tenant: string) => Promise<T>,
+        failure: string,
+        done: (tenant: string, value: T) => void = () => undefined,
+      ): Promise<number> => {
+        let failed = 0;
+        for (let start = 0; start < tenants.length; start += WAKE_BATCH) {
+          const batch = tenants.slice(start, start + WAKE_BATCH);
+          const reached = await Promise.allSettled(batch.map(call));
+          for (const [index, outcome] of reached.entries()) {
+            const tenant = batch[index] as string;
+            if (outcome.status === "fulfilled") {
+              done(tenant, outcome.value);
+              continue;
+            }
+            failed += 1;
+            log().error(failure, {
+              tenant,
+              ...errorFields({ error: outcome.reason, errorText }),
+            });
+          }
+        }
+        return failed;
+      };
+      // Each part runs though the other fails; the first failure rejects the run once both ran.
+      const failures: unknown[] = [];
+      const rewrap = async (): Promise<void> => {
+        if (config.runtime?.personalData?.tenantKeys === undefined) return;
+        const tenants = await listTenantsUnderPreviousMaster({ config, env });
+        const failed = await reach(
+          tenants,
+          (tenant) => unwrap(objectOf(tenant).wake()),
+          "bounda worker could not wake a tenant's object",
         );
-        for (const [index, outcome] of woken.entries()) {
-          if (outcome.status === "fulfilled") continue;
-          failed += 1;
-          log().error("bounda worker could not wake a tenant's object", {
-            tenant: batch[index],
-            ...errorFields({ error: outcome.reason, errorText }),
+        log().info(
+          tenants.length === 0
+            ? "bounda worker found no tenant left under a previous master key"
+            : "bounda worker woke the tenants still under a previous master key",
+          { tenants: tenants.length, failed },
+        );
+      };
+      const sweep = async (): Promise<void> => {
+        if ((config.runtime?.personalData?.formerTenantKeys ?? []).length === 0) return;
+        const { tenants, failed: unread } = await listTenantsWithKeyCopies({ config, env });
+        for (const error of unread) {
+          log().error("bounda worker could not list a former tenant key store", {
+            ...errorFields({ error, errorText }),
           });
         }
-      }
-      log().info(
-        tenants.length === 0
-          ? "bounda worker found no tenant left under a previous master key"
-          : "bounda worker woke the tenants still under a previous master key",
-        { tenants: tenants.length, failed },
-      );
+        let removed = 0;
+        let left = 0;
+        const failed = await reach<RemovedStaleTenantKeys>(
+          tenants,
+          (tenant) => unwrap(objectOf(tenant).removeKeyCopies()),
+          "bounda worker could not remove the copies of a tenant's key",
+          (tenant, copies) => {
+            removed += copies.removed.length;
+            const kept = copies.refused.length + copies.unreached.length;
+            left += kept;
+            if (kept > 0) {
+              log().error("bounda worker left copies of a tenant's key", {
+                tenant,
+                refused: copies.refused.length,
+                unreached: copies.unreached.length,
+              });
+            }
+          },
+        );
+        log().info("bounda worker swept the former tenant key stores", {
+          tenants: tenants.length,
+          removed,
+          left,
+          failed,
+          unread: unread.length,
+        });
+      };
+      for (const part of [rewrap, sweep]) await part().catch((error) => failures.push(error));
+      if (failures.length > 0) throw failures[0];
     },
     fetch: async (request, env) => {
       const url = new URL(request.url);

@@ -28,6 +28,7 @@ const postgres: AdapterDefinition<"postgresql", { url: string }> = {
 
 const keyWrapper = masterKey({ from: "BOUNDA_MASTER_KEY" });
 const tenantKeys = defineTenantKeyStore(() => createMemoryTenantKeyStore());
+const formerKeys = defineTenantKeyStore(() => createMemoryTenantKeyStore());
 const forgetLedger = defineForgetLedger(() => ({
   append: async () => {},
   read: async () => [],
@@ -91,7 +92,13 @@ describe("resolveConfig", () => {
         backoff: { baseDelayMs: 1_000, maxDelayMs: 30_000 },
         catchUp: { timeoutMs: 2_000, pollIntervalMs: 15 },
       },
-      personalData: { retention: null, keyWrapper: null, tenantKeys: null, forgetLedger: null },
+      personalData: {
+        retention: null,
+        keyWrapper: null,
+        tenantKeys: null,
+        formerTenantKeys: [],
+        forgetLedger: null,
+      },
       deadLetters: { retentionMs: DEFAULT_DEAD_LETTER_RETENTION_MS },
       subscriberFailures: { retentionMs: DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS },
       telemetry: { errorText: "omit" },
@@ -120,6 +127,7 @@ describe("resolveConfig", () => {
           retention: "30d",
           keyWrapper,
           tenantKeys,
+          formerTenantKeys: [formerKeys],
           forgetLedger: {
             store: forgetLedger,
             reconcileEvery: "1m",
@@ -160,6 +168,7 @@ describe("resolveConfig", () => {
       retention: { months: 0, ms: 2_592_000_000 },
       keyWrapper,
       tenantKeys,
+      formerTenantKeys: [formerKeys],
       forgetLedger: {
         store: forgetLedger,
         reconcileEveryMs: 60_000,
@@ -329,6 +338,19 @@ describe("resolveConfig", () => {
         'runtime.personalData.tenantKeys: Expected a tenant key store such as sqlite({ path: "./keys/tenant-keys.db" }) or one from defineTenantKeyStore',
       );
     }
+    for (const former of [sqlite, "./keys.db", null]) {
+      expect(
+        message({
+          storage: sqlite,
+          runtime: { personalData: { formerTenantKeys: [tenantKeys, former] } },
+        }),
+      ).toContain(
+        'runtime.personalData.formerTenantKeys.1: Expected a tenant key store such as sqlite({ path: "./keys/tenant-keys.db" }) or one from defineTenantKeyStore',
+      );
+    }
+    expect(
+      message({ storage: sqlite, runtime: { personalData: { formerTenantKeys: tenantKeys } } }),
+    ).toContain("runtime.personalData.formerTenantKeys");
     for (const store of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
       expect(
         message({ storage: sqlite, runtime: { personalData: { forgetLedger: { store } } } }),

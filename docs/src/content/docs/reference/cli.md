@@ -857,7 +857,8 @@ of an instance that runs it.
 
 It also removes every copy of the tenant's key left in a tenant key store its configuration no
 longer names, as a [move](/guides/personal-data/#moving-a-tenants-key-to-another-store) leaves one,
-reaching the stores as `tenant-key rewrap-master` does, and names each:
+reaching the stores as `tenant-key rewrap-master` does, `formerTenantKeys` included, and names
+each:
 
 ```
 removed acme's copy in the tenant key store default's configuration names
@@ -917,7 +918,10 @@ configuration that is a function of the tenant may give tenants stores of their 
 them as `forget-ledger prune --all-tenants` does: from `--tenant`, or `default`, the tenants each
 reached tenant's tenant key store and forget ledger list, and those the `tenants` export of
 `bounda.config.ts` names, until none is new, reading each store once; each key is rewrapped under
-the key wrapper of its tenant's own configuration. There is no flag for one store alone: the
+the key wrapper of its tenant's own configuration, the copies in the stores a configuration names
+among `formerTenantKeys` too. Each store is read once, told apart by the `storeId` it gives, so a
+store each tenant's configuration defines anew is read once when it gives one. There is no flag
+for one store alone: the
 previous master keys can go only once no store holds a key under them. It refuses a `tenants`
 export that is not a list of tenant names. It exits with `2` while any
 tenant's key could not be rewrapped, or any tenant's configuration or stores could not be listed,
@@ -956,11 +960,18 @@ acme: a copy of its key in the tenant key store default's configuration names; t
 
 `remove-stale` removes [those copies](/guides/personal-data/#moving-a-tenants-key-to-another-store),
 every tenant's or those it names, once the store each tenant's configuration names holds every
-version and file key the copy holds, or the tenant's forgetting. The only copy of a key is never
-removed; one holding keys the named store lacks, as versions retired there, is removed only with
-`--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is named and
-left; and one in what turns out to be the named store itself, told apart only as two definitions,
-is left too. It exits with `2` while a copy is left or a store could not be listed, naming each:
+version and file key the copy holds, or retired it, or holds the tenant's forgetting. The only copy
+of a key is never removed; one holding keys the named store neither holds nor retired is removed
+only with `--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is
+named and left for the tenant's own app to remove; and one in what turns out to be the named store
+itself, told apart only as two definitions, is left too. A copy in a store named among
+`formerTenantKeys` says so:
+
+```
+acme: a copy of its key in the tenant key store default's configuration names among its former ones; the store its own configuration names holds the same key, and retired versions Wn3eT1aaK8sL0dXy, which the copy holds too: remove it with bounda tenant-key remove-stale acme
+```
+
+It exits with `2` while a copy is left or a store could not be listed, naming each:
 
 ```bash
 bounda tenant-key remove-stale acme
@@ -974,7 +985,7 @@ removed acme's copy in the tenant key store default's configuration names
 | Option | Meaning |
 | --- | --- |
 | `[tenants...]` | The tenants whose copies `remove-stale` removes; every tenant's without any |
-| `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store lacks: what was encrypted under them opens no more |
+| `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more |
 
 Every one takes `--root`, `--config`, `--registry`, `--error-text` and `--tenant`, which for
 `rewrap-master`, `status` and `remove-stale` names the tenant to start from; `rotate` and `retire`

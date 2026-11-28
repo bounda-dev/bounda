@@ -20,10 +20,12 @@ import {
   inspectTenantKeys,
   type ListForgetLedgerTenantsArgs,
   type ListTenantsUnderPreviousMasterArgs,
+  type ListTenantsWithKeyCopiesArgs,
   type Logger,
   listForgetLedgerTenants,
   listStrandedForgetLedgerEntries,
   listTenantsUnderPreviousMaster,
+  listTenantsWithKeyCopies,
   migrateTables,
   type NamedTenantKeys,
   type NotifiedRecipient,
@@ -53,6 +55,7 @@ import {
   type TenantKeyStoresArgs,
   type TenantKeysInspection,
   type TenantKeyVersions,
+  type TenantsWithKeyCopies,
   type UnreachedTenant,
   type UnreadableStatus,
   withEncryptedFiles,
@@ -69,6 +72,8 @@ import type {
   ListTenantKeysArgs,
   OpenEncryptedFileArgs,
   PendingRecipientDeclaration,
+  RetiredFileKey,
+  RetiredTenantKey,
   StoredFileKey,
   StoredTenantKey,
   Tenancy,
@@ -103,6 +108,7 @@ import {
   masterKey,
   type ProjectConfig,
   type ProjectTenants,
+  type ResolvedConfig,
   type StoreDefinitionOptions,
   type TenantConfigArgs,
   type TenantKeySource,
@@ -135,7 +141,7 @@ describe("the tenant's client calls", () => {
       readonly tenant: string;
       readonly forgottenAt: string;
       readonly eventId: string;
-      readonly keyCopies: RemovedStaleTenantKeys | null;
+      readonly keyCopies: RemovedStaleTenantKeys;
     }>();
     expectTypeOf<BoundaClient["rotateTenantKey"]>().toEqualTypeOf<
       (options?: RotateTenantKeyOptions) => Promise<TenantKeyVersions>
@@ -340,9 +346,22 @@ describe("the tenant key store", () => {
       readonly keys: readonly StoredTenantKey[];
       readonly forgotten: TenantForgetting | null;
       readonly files?: readonly StoredFileKey[];
+      readonly retiredKeys?: readonly RetiredTenantKey[];
+      readonly retiredFiles?: readonly RetiredFileKey[];
       readonly frozenAt?: string;
       readonly pendingRecipients?: readonly PendingRecipientDeclaration[];
     }>();
+    expectTypeOf<RetiredTenantKey>().toEqualTypeOf<{
+      readonly kid: string;
+      readonly fingerprint: string;
+      readonly at: string;
+    }>();
+    expectTypeOf<RetiredFileKey>().toEqualTypeOf<{
+      readonly database: string;
+      readonly id: string;
+      readonly at: string;
+    }>();
+    expectTypeOf<TenantKeyStore["storeId"]>().toEqualTypeOf<unknown>();
     expectTypeOf<PendingRecipientDeclaration>().toEqualTypeOf<{
       readonly id: string;
       readonly renames: readonly { readonly from: string; readonly to: string }[];
@@ -579,8 +598,13 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf<StaleTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly namedBy: string;
+      readonly former: boolean;
       readonly named: NamedTenantKeys;
       readonly lost: { readonly versions: readonly string[]; readonly files: readonly string[] };
+      readonly retired: {
+        readonly versions: readonly string[];
+        readonly files: readonly string[];
+      };
     }>();
     expectTypeOf<NamedTenantKeys>().toEqualTypeOf<"forgotten" | "holds" | "differs" | "lacks">();
     expectTypeOf<FailedTenantKey>().toEqualTypeOf<{
@@ -604,7 +628,40 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf<RefusedStaleTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly namedBy: string;
+      readonly former: boolean;
       readonly error: unknown;
+    }>();
+  });
+
+  it("names the stores a tenant's key was kept in before, which every walk reads and the app sweeps", () => {
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { tenantKeys: keys, formerTenantKeys: [keys] } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      // @ts-expect-error a path is not a store
+      runtime: { personalData: { formerTenantKeys: ["./keys/old.db"] } },
+    });
+    expectTypeOf<ResolvedConfig["runtime"]["personalData"]["formerTenantKeys"]>().toEqualTypeOf<
+      readonly TenantKeySource[]
+    >();
+    expectTypeOf<BoundaApp["removeKeyCopies"]>().toEqualTypeOf<
+      () => Promise<RemovedStaleTenantKeys>
+    >();
+    expectTypeOf(listTenantsWithKeyCopies)
+      .parameter(0)
+      .toEqualTypeOf<ListTenantsWithKeyCopiesArgs>();
+    expectTypeOf<ListTenantsWithKeyCopiesArgs>().toEqualTypeOf<{
+      readonly config: Config;
+      readonly env: Readonly<Record<string, string | undefined>>;
+    }>();
+    expectTypeOf(listTenantsWithKeyCopies).returns.toEqualTypeOf<Promise<TenantsWithKeyCopies>>();
+    expectTypeOf<TenantsWithKeyCopies>().toEqualTypeOf<{
+      readonly tenants: readonly string[];
+      readonly failed: readonly unknown[];
     }>();
   });
 

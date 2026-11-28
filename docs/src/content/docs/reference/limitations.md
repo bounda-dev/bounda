@@ -49,18 +49,25 @@ get today. Each item says why, so nobody discovers it the hard way:
   any more is not reached at all: clear it once no backup older than the move is restorable. Move
   a ledger with its entries. See
   [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
-- **Copies of a tenant's key no configuration reaches.** `bounda tenant-key status` and
-  `remove-stale`, and a forgetting in an app that knows the whole project, reach the tenant key
-  stores the configuration names for the tenants they reach: a store no configuration names any
-  more is not read at all, nor is a KV store or keeper outside a Worker, and a forgetting in a
-  Durable Object, or in an app from `createApp` without `project`, reaches only the store its
-  configuration names. A copy left there holds the tenant's key under the master key until the
-  store is cleared by hand. Copy the record and then remove the old one when moving a tenant; see
+- **Copies of a tenant's key no configuration reaches.** A tenant key store is reached only through
+  a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the
+  key, not where it was kept before. A store no configuration names any more is not read at all,
+  so a copy of a tenant's key there stays, under the master key, until the store is cleared by
+  hand. Name the store a tenant moved from among `formerTenantKeys` until `bounda tenant-key
+  status` finds no copy in it; see
   [Moving a tenant's key to another store](/guides/personal-data/#moving-a-tenants-key-to-another-store).
-- **A ledger of your own defined anew for each tenant.** Without `storeId`, each definition is a
-  store of its own, so `bounda forget-ledger prune --all-tenants` prunes it once per tenant it
-  holds and per tenant whose configuration defines it. Give it a `storeId`, or define it outside
-  the function.
+  KV stores and keepers are read from a Worker alone, through
+  [`createWorker`'s `scheduled`](/adapters/cloudflare/#moving-tenant-keys), never from the Node CLI.
+- **A copy holding another lineage of keys.** A copy is removed without `--despite-lost-keys` only
+  when the store in force holds or retired every version and file key it holds; it records those
+  `retireTenantKeys` retires from this release on. A version retired before, or written to the
+  store left after the move, reads as another lineage of keys, and its copy stays until
+  `--despite-lost-keys` removes it.
+- **A store of your own defined anew for each tenant.** Without `storeId`, each definition of a
+  forget ledger or a tenant key store is a store of its own, so `bounda forget-ledger prune
+  --all-tenants` prunes it once per tenant it holds and per tenant whose configuration defines it,
+  and `bounda tenant-key status` counts it once per definition. Give it a `storeId`, or define it
+  outside the function.
 - **Several tenants in one database.** A tenant is a database with its own key: tenants that share
   tables, told apart by a column, cannot be forgotten one at a time by destroying a key. Give each
   its own database, schema or Durable Object. See [Tenants](/guides/personal-data/#tenants).

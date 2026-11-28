@@ -141,9 +141,11 @@ export { createSqlTenantFence, tenantFenceTableStatement } from "./tenant-fence.
 export type {
   CreateSqlTenantKeyStoreArgs,
   CreateSqlTenantKeyStoreFunction,
+  MarkRetiredKeysFunction,
 } from "./tenant-key-store.ts";
 export {
   createSqlTenantKeyStore,
+  markRetiredKeys,
   parseTenantKeyRecord,
   tenantKeyRecordText,
   tenantKeysTableStatement,

@@ -322,6 +322,7 @@ export const postgresql: PostgresqlFunction = (options) => {
             scopes: [scopes["tenant-keys"]],
           }),
         close: release,
+        adapter,
       });
     },
     createForgetLedger: async ({ tenant }) => {

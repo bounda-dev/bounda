@@ -178,7 +178,14 @@ describe("the SQLite stores on node:sqlite", () => {
   personStoreContract({ create: async () => (await storage()).persons });
   recipientStoreContract({ create: storage });
   tenancyContract({ create: storage });
-  tenantKeyStoreContract({ create: () => nodeSqlite().adapter.createTenantKeyStore() });
+  let keyStores = 0;
+  // Options that tell each database apart, as a path does.
+  tenantKeyStoreContract({
+    create: () => {
+      keyStores += 1;
+      return nodeSqlite(undefined, `keys${keyStores}_`).adapter.createTenantKeyStore();
+    },
+  });
   inspectionContract({ create: async () => nodeSqlite().adapter });
   subscriberFailureStoreContract({ create: storage });
   forgetLedgerContract({

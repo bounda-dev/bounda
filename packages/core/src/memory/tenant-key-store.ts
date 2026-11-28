@@ -17,6 +17,8 @@ export interface CreateMemoryTenantKeyStoreFunction {
 export const createMemoryTenantKeyStore: CreateMemoryTenantKeyStoreFunction = () => {
   const records = new Map<string, VersionedTenantKeyRecord>();
   return {
+    // One store whichever definition opens it.
+    storeId: records,
     get: async (tenant) => records.get(tenant) ?? null,
     put: async (tenant, record, expected) => {
       if ((records.get(tenant)?.revision ?? null) !== expected) return false;
