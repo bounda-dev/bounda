@@ -3373,8 +3373,9 @@ the tenant's entries, through another tenant's ledger where its own definition d
 store for it, and prints, one line of JSON each with the tenant whose entry it is, those its
 database lacks, that something
 would still apply, and that no reconciliation reads: in a store its configuration no longer names,
-unless the ledger it names holds them where its reconciliation reads; or in that ledger, from
-before there. A forgetting for inactivity is left to the retention, which decides it again on its
+unless the ledger it names holds them, or the record of their application by hand, where its
+reconciliation reads; or in that ledger, from before there, unless such a record sits where it
+reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, and only once the ledger the

@@ -1495,7 +1495,7 @@ const runStranded = async (
       const { errorName, errorMessage } = errorFields({ error, errorText });
       line(
         stderr,
-        `error: the stores ${each}'s configuration names could not be listed, and may hold more: ${errorMessage ?? errorName}`,
+        `error: the stores ${each}'s configuration names could not be read for the tenant, and may hold more: ${errorMessage ?? errorName}`,
       );
     }
     return unreached.length === 0 ? EXIT_OK : EXIT_FAILURE;

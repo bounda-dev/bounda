@@ -961,6 +961,28 @@ describe("entries no app of the tenant applies", () => {
     );
   });
 
+  it("lists no entry a record of its application names where the reconciliation reads, whatever the entry's time", async () => {
+    const record: ForgetLedgerEntry = {
+      ...applies,
+      eventId: "r-1",
+      forgottenAt: at(2),
+      appliedAgain: { eventId: applies.eventId, forgottenAt: applies.forgottenAt },
+    };
+    // In the ledger the configuration names, its record read from readFrom on.
+    const own = await ledgerWith([applies, record]);
+    expect(await stranded({ ledger: own, named: null, readFrom: at(3) })).toEqual([]);
+    // Read past the record too, both are stranded.
+    expect(await stranded({ ledger: own, named: null, readFrom: at(1) })).toEqual(["e-1", "r-1"]);
+    // In another store, the ledger the configuration names holding the record.
+    const left = await ledgerWith([applies]);
+    expect(
+      await stranded({ ledger: left, named: await ledgerWith([record]), readFrom: at(3) }),
+    ).toEqual([]);
+    expect(
+      await stranded({ ledger: left, named: await ledgerWith([record]), readFrom: at(1) }),
+    ).toEqual(["e-1"]);
+  });
+
   it("lists no disclosure the database holds", async () => {
     const disclosed = entry("1", 5, { disclosure: DISCLOSURE, committed: false });
     const ledger = await ledgerWith([disclosed]);

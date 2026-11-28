@@ -237,6 +237,12 @@ export const strandedEntries: StrandedEntriesFunction = async ({
   pageSize = FORGET_LEDGER_PAGE,
 }) => {
   const until = named === null && (asked === undefined || readFrom < asked) ? readFrom : asked;
+  let recorded: Promise<ReadonlySet<string>> | undefined;
+  // What the reconciliation applies from a record of a hand application it reads.
+  const applying = (entry: ForgetLedgerEntry): Promise<boolean> => {
+    recorded ??= recordedFrom(named ?? ledger, readFrom, pageSize);
+    return recorded.then((ids) => ids.has(appliedEntryOf(entry).eventId));
+  };
   const found: ForgetLedgerEntry[] = [];
   let after = from;
   for (;;) {
@@ -253,6 +259,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (named !== null && entry.forgottenAt >= readFrom) {
         if (await holds(named, entry, pageSize)) continue;
       }
+      if (await applying(entry)) continue;
       found.push(entry);
       if (found.length >= limit) return found;
     }
@@ -394,6 +401,32 @@ const removeApplied = async (
 // Removes the entries older than `keepFor` the database can no longer need.
 export const pruneAsApplied: PruneAsAppliedFunction = async (args) =>
   removeApplied(args.ledger, await appliedBefore(args));
+
+export interface RecordedFromFunction {
+  (
+    ledger: Pick<ForgetLedger, "read">,
+    readFrom: string,
+    pageSize?: number,
+  ): Promise<ReadonlySet<string>>;
+}
+
+// The ids of the entries the records of hand applications at or after `readFrom` name: what the
+// reconciliation applies from them, whatever the entries' own times.
+export const recordedFrom: RecordedFromFunction = async (
+  ledger,
+  readFrom,
+  pageSize = FORGET_LEDGER_PAGE,
+) => {
+  const ids = new Set<string>();
+  let after: ForgetLedgerPosition = { forgottenAt: readFrom, eventId: "" };
+  for (;;) {
+    const page = await ledger.read({ after, limit: pageSize });
+    for (const { appliedAgain } of page)
+      if (appliedAgain !== undefined) ids.add(appliedAgain.eventId);
+    if (page.length < pageSize) return ids;
+    after = page.at(-1) ?? after;
+  }
+};
 
 export interface HoldsFunction {
   (

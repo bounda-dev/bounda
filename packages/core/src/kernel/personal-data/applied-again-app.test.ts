@@ -371,6 +371,25 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(await eventOf("e-forget")).toMatchObject({ timestamp: LOST.toISOString() });
   });
 
+  it("leaves to the reconciliation an entry a record of its application names where it reads", async () => {
+    const storage = memory();
+    const ledger = memory();
+    const { app, register } = await start(storage, ledger);
+    await register("c-1");
+    const lost = forgetting("c-1", "e-forget");
+    await (await ledgerOf(ledger)).append([
+      {
+        ...lost,
+        eventId: "r-forget",
+        forgottenAt: START.toISOString(),
+        appliedAgain: { eventId: lost.eventId, forgottenAt: lost.forgottenAt },
+      },
+    ]);
+    expect(await app.applyAgain([lost])).toEqual([
+      { personId: "c-1", eventId: "e-forget", kind: "forgetting", outcome: "reconciled" },
+    ]);
+  });
+
   it("leaves to the reconciliation an entry the ledger holds where it reads it, and applies one it holds from before", async () => {
     const storage = memory();
     const ledgerAdapter = memory();

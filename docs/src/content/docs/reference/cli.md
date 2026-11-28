@@ -1095,8 +1095,9 @@ it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,�
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its
-configuration no longer names, unless the ledger it names holds it where its reconciliation reads;
-or in that ledger, from before there. A store a definition opens only for another tenant is read
+configuration no longer names, unless the ledger it names holds it, or the record of its
+application by hand, where its reconciliation reads; or in that ledger, from before there, unless a
+record of its application sits where the reconciliation reads. A store a definition opens only for another tenant is read
 through that tenant's ledger, as `--all-tenants` prunes it. A forgetting for inactivity is left to
 the retention. The count goes to standard error, so standard output is the list alone:
 

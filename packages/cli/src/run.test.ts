@@ -1418,7 +1418,7 @@ describe("bounda forget-ledger prune", () => {
       const listed = await cli(["forget-ledger", "stranded", ...tenantArgs], fixture);
       expect(listed.code).toBe(EXIT_FAILURE);
       expect(besidesLogs(listed.stderr)).toContain(
-        `error: the stores ${unloadable}'s configuration names could not be listed, and may hold more: Error\n`,
+        `error: the stores ${unloadable}'s configuration names could not be read for the tenant, and may hold more: Error\n`,
       );
       const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
       expect(

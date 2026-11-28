@@ -218,54 +218,63 @@ export const openForgetLedgerThrough: OpenForgetLedgerThroughFunction = async ({
   store: known,
   ...args
 }) => {
-  const own = await openForgetLedger(args);
   const alone = (ledger: ForgetLedger, given: boolean): LedgerThrough => ({
     ledger,
     given,
     close: () => closing([ledger]),
   });
-  if (through === args.tenant) return alone(own, false);
+  if (through === args.tenant) return alone(await openForgetLedger(args), false);
+  // What `source` opens for the tenant, or why it could not, which only matters when the other
+  // tenant's ledger cannot reach the store either.
+  let own: ForgetLedger | null = null;
+  let refused: { readonly error: unknown } | null = null;
+  try {
+    own = await openForgetLedger(args);
+  } catch (error) {
+    refused = { error };
+  }
   // What is open, closed when this fails.
-  const open: ForgetLedger[] = [own];
+  const open: ForgetLedger[] = own === null ? [] : [own];
   try {
     let opener: ForgetLedger | null = null;
-    if (known === undefined) {
-      opener = await openForgetLedger({ ...args, tenant: through });
-      open.push(opener);
-    }
-    const store = opener === null ? known : physicalStoreOf(opener, args.source);
-    if (physicalStoreOf(own, args.source) === store) {
+    const openOpener = async (): Promise<ForgetLedger> => {
+      opener ??= await openForgetLedger({ ...args, tenant: through });
+      if (!open.includes(opener)) open.push(opener);
+      return opener;
+    };
+    const store = known ?? physicalStoreOf(await openOpener(), args.source);
+    if (own !== null && physicalStoreOf(own, args.source) === store) {
+      const kept = own;
       open.length = 0;
       if (opener !== null) {
         try {
           await closing([opener]);
         } catch (error) {
-          await closing([own]).catch(() => undefined);
+          await closing([kept]).catch(() => undefined);
           throw error;
         }
       }
-      return alone(own, false);
+      return alone(kept, false);
     }
-    open.splice(open.indexOf(own), 1);
-    await closing([own]);
-    if (opener === null) {
-      opener = await openForgetLedger({ ...args, tenant: through });
-      open.push(opener);
+    if (own !== null) {
+      open.splice(open.indexOf(own), 1);
+      await closing([own]);
     }
-    if (opener.forTenant === undefined) {
+    const reaching = await openOpener();
+    if (reaching.forTenant === undefined) {
+      if (refused !== null) throw refused.error;
       throw unreachable(
         `A forget ledger's store holds entries of ${args.tenant} that its configuration does not open for it: give that store's ledger forTenant()`,
       );
     }
-    const ledger = await opener.forTenant(args.tenant);
+    const ledger = await reaching.forTenant(args.tenant);
     open.unshift(ledger);
     if (physicalStoreOf(ledger, args.source) !== store) {
       throw unreachable(
         "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
       );
     }
-    const owner = opener;
-    return { ledger, given: true, close: () => closing([ledger, owner]) };
+    return { ledger, given: true, close: () => closing([ledger, reaching]) };
   } catch (error) {
     await closing(open).catch(() => undefined);
     throw error;

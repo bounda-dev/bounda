@@ -1,7 +1,7 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
-import { heldEntry, holds, readFromOf } from "./ledger-prune.ts";
+import { heldEntry, holds, readFromOf, recordedFrom } from "./ledger-prune.ts";
 import {
   type AppliedEntryKind,
   type ApplyEntryAgainArgs,
@@ -82,6 +82,17 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   const { storage, intentions, redactions, ids, clock, logger } = applying;
   const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
   const done: AppliedAgain[] = [];
+  // Whether the reconciliation reads it, or a record of its application, in the ledger.
+  let recorded: { readonly readFrom: string; readonly ids: ReadonlySet<string> } | undefined;
+  const reconciled = async (listed: ForgetLedgerEntry, eventId: string): Promise<boolean> => {
+    if (ledger === null) return false;
+    const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
+    if (listed.forgottenAt >= readFrom && (await holds(ledger, listed))) return true;
+    if (recorded?.readFrom !== readFrom) {
+      recorded = { readFrom, ids: await recordedFrom(ledger, readFrom) };
+    }
+    return recorded.ids.has(eventId);
+  };
   for (const listed of entries) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
@@ -89,12 +100,9 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       done.push({ ...of, outcome: "held" });
       continue;
     }
-    if (ledger !== null) {
-      const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
-      if (listed.forgottenAt >= readFrom && (await holds(ledger, listed))) {
-        done.push({ ...of, outcome: "reconciled" });
-        continue;
-      }
+    if (await reconciled(listed, entry.eventId)) {
+      done.push({ ...of, outcome: "reconciled" });
+      continue;
     }
     const applied = await applyEntryAgain({
       ...applying,

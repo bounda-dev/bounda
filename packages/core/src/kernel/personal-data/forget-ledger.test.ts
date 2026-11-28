@@ -58,9 +58,12 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
   const setUp = ({
     forTenant = "same",
     failClose,
+    refuses,
   }: {
     readonly forTenant?: "same" | "none" | "other" | "throws";
     readonly failClose?: string;
+    // A tenant the definition opens no store for.
+    readonly refuses?: string;
   } = {}) => {
     const log: string[] = [];
     const ledgerIn = (store: string, tenant: string): ForgetLedger => ({
@@ -86,6 +89,7 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
           }),
     });
     const source = defineForgetLedger(({ tenant }) => {
+      if (tenant === refuses) throw new Error(`no store for ${tenant}`);
       const store = tenant === "alpha" ? "alpha-store" : "default";
       log.push(`open ${store}/${tenant}`);
       return ledgerIn(store, tenant);
@@ -172,6 +176,26 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
     }
     const { through } = setUp({ forTenant: "none" });
     await expect(through("beta", "alpha")).rejects.toBeInstanceOf(ConfigurationError);
+  });
+
+  it("asks the other tenant's ledger though the definition opens nothing for the tenant, and rejects with why it did not when nothing reaches it", async () => {
+    const { log, through } = setUp({ refuses: "beta" });
+    const opened = await through("beta", "alpha");
+    expect(opened.ledger.storeId).toBe("alpha-store");
+    await opened.close();
+    expect(log).toEqual([
+      "open alpha-store/alpha",
+      "give alpha-store/beta",
+      "close alpha-store/beta",
+      "close alpha-store/alpha",
+    ]);
+    const unreached = setUp({ refuses: "beta", forTenant: "none" });
+    await expect(unreached.through("beta", "alpha")).rejects.toThrow("no store for beta");
+    expect(unreached.log).toEqual(["open alpha-store/alpha", "close alpha-store/alpha"]);
+    // Through itself, what the definition refuses rejects.
+    await expect(setUp({ refuses: "beta" }).through("beta", "beta")).rejects.toThrow(
+      "no store for beta",
+    );
   });
 
   it("closes the tenant's own, and rejects, when the other tenant's does not close", async () => {
