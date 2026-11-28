@@ -1,5 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { heldEntry, holds, readFromOf } from "./ledger-prune.ts";
 import {
   type AppliedEntryKind,
@@ -14,13 +15,18 @@ import { checkPersonId } from "./transact.ts";
  */
 export interface AppliedAgain {
   readonly personId: string;
+  /**
+   * The id the database holds what the entry records under: for an entry that records another
+   * applied again by hand, that entry's.
+   */
   readonly eventId: string;
   /**
    * What the entry records: a forgetting, a change of restrictions, a redaction or a disclosure.
    */
   readonly kind: AppliedEntryKind;
   /**
-   * `applied` when it was applied again now. `held` when the database holds it already.
+   * `applied` when it was applied again now, which the forget ledger the configuration names then
+   * holds a record of, made now. `held` when the database holds it already.
    * `reconciled` when the forget ledger the configuration names holds it where the reconciliation
    * reads it, which applies it, and counts the restore its loss tells. `inapplicable` when nothing
    * of it applies to the database as it stands, as the reconciliation decides it: the person holds
@@ -44,7 +50,7 @@ export interface ApplyEntriesAgainArgs
   extends Omit<ApplyEntryAgainArgs, "entry" | "record" | "actor" | "storage"> {
   readonly storage: ApplyEntryAgainArgs["storage"] & Pick<Storage, "checkpointStore">;
   // The ledger the configuration names, `null` without one.
-  readonly ledger: Pick<ForgetLedger, "read"> | null;
+  readonly ledger: Pick<ForgetLedger, "read" | "append"> | null;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -62,9 +68,9 @@ const kindOf = (entry: ForgetLedgerEntry): AppliedEntryKind => {
   return "forgetting";
 };
 
-// Each entry in turn, as the reconciliation applies it, recorded in the ledger first once found
-// due. One the ledger holds where the reconciliation reads it is left to the reconciliation: what
-// it applies of an entry the database lost tells it a restore.
+// Each entry in turn, as the reconciliation applies it, its application recorded in the ledger
+// first once found due. One the ledger holds where the reconciliation reads it is left to the
+// reconciliation: what it applies of an entry the database lost tells it a restore.
 export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   ledger,
   entries,
@@ -73,9 +79,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   ...applying
 }) => {
   for (const { personId } of entries) checkPersonId(personId, "applyAgain");
-  const { storage } = applying;
+  const { storage, intentions, redactions, ids, clock, logger } = applying;
+  const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
   const done: AppliedAgain[] = [];
-  for (const entry of entries) {
+  for (const listed of entries) {
+    const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
     if (await heldEntry(storage, entry)) {
       done.push({ ...of, outcome: "held" });
@@ -83,12 +91,21 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     }
     if (ledger !== null) {
       const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
-      if (entry.forgottenAt >= readFrom && (await holds(ledger, entry))) {
+      if (listed.forgottenAt >= readFrom && (await holds(ledger, listed))) {
         done.push({ ...of, outcome: "reconciled" });
         continue;
       }
     }
-    const applied = await applyEntryAgain({ ...applying, entry, record: true, actor });
+    const applied = await applyEntryAgain({
+      ...applying,
+      intentions: records.intentions,
+      redactions:
+        redactions === undefined ? undefined : { ...redactions, intentions: records.intentions },
+      entry,
+      record: true,
+      actor,
+    });
+    await records.settle(applied !== null);
     if (applied === "forgetting") forgotten(entry.personId);
     done.push(
       applied === null

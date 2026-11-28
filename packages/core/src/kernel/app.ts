@@ -75,6 +75,7 @@ import {
   type ApplyAgainOptions,
   applyEntriesAgain,
 } from "./personal-data/applied-again.ts";
+import { createApplicationRecords } from "./personal-data/applied-record.ts";
 import { createPersonalDataBackfill } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import { buildPersonalCategories, checkMarkedCategories } from "./personal-data/categories.ts";
@@ -989,17 +990,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         store: boundForgetLedger({ ledger, timeoutMs: ledgerConfig.timeoutMs, clock }),
       };
     }
-    const intentions = createForgetIntentions({
-      ledger:
-        forgetLedger === null
-          ? null
-          : { store: forgetLedger.store, strict: forgetLedger.config.strict },
-      ids,
-      clock,
-      logger,
-      // Read when an intention is written, by then the watch below exists.
-      reached: () => restores.reached(),
-    });
+    const intentionsOf = (strict: boolean) =>
+      createForgetIntentions({
+        ledger:
+          forgetLedger === null
+            ? null
+            : { store: forgetLedger.store, strict: strict || forgetLedger.config.strict },
+        ids,
+        clock,
+        logger,
+        // Read when an intention is written, by then the watch below exists.
+        reached: () => restores.reached(),
+      });
+    const intentions = intentionsOf(false);
+    // What is applied again by hand is applied only once the ledger holds its record.
+    const handIntentions = intentionsOf(true);
     // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
     let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
     const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
@@ -2845,10 +2850,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         if (actor !== undefined) checkActor(actor);
         for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
         const forgotten: string[] = [];
+        const records = createApplicationRecords({
+          intentions: handIntentions,
+          ledger: forgetLedger?.store ?? null,
+          ids,
+          clock,
+          logger,
+        });
         for (const entry of entries) {
           const again = await forgetAgain({
             storage: written,
-            intentions,
+            intentions: records.intentions,
             ids,
             clock,
             concurrencyRetries,
@@ -2860,6 +2872,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             record: true,
             actor,
           });
+          await records.settle(again !== null);
           if (again === null) continue;
           logForgotten(logger, again);
           wrapping.drop(entry.personId);
@@ -2875,7 +2888,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         return applyEntriesAgain({
           storage: written,
           ledger: forgetLedger?.store ?? null,
-          intentions,
+          intentions: handIntentions,
           ids,
           clock,
           logger,

@@ -6,6 +6,7 @@ import { ConfigurationError, ForgetLedgerTimeoutError } from "../../contracts/er
 import type { DataLocation } from "../../modules/data-location.ts";
 import type { AdequacyScope, StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 import type { StoreDefinitionOptions, TenantKeySource } from "./tenant-key-source.ts";
 
 export interface CreateForgetLedgerFromEnvArgs {
@@ -172,6 +173,103 @@ export const openForgetLedger: OpenForgetLedgerFunction = async ({
   return source.kind === "bounda-forget-ledger"
     ? source.create({ env, tenant, keepForMs })
     : source.createForgetLedger({ tenant, keepForMs });
+};
+
+export interface OpenForgetLedgerThroughArgs extends OpenForgetLedgerArgs {
+  // The tenant whose ledger opened the store from `source`, as the walk reached it.
+  readonly through: string;
+  // That store, as `physicalStoreOf` told it then, when known.
+  readonly store?: unknown;
+}
+
+export interface LedgerThrough {
+  readonly ledger: ForgetLedger;
+  // Whether `through`'s ledger gave it by `forTenant`, rather than `source` opening it for the
+  // tenant.
+  readonly given: boolean;
+  readonly close: () => Promise<void>;
+}
+
+export interface OpenForgetLedgerThroughFunction {
+  (args: OpenForgetLedgerThroughArgs): Promise<LedgerThrough>;
+}
+
+// Closes each in turn, every one tried whatever the others do; rejects with the first failure.
+const closing = async (ledgers: readonly ForgetLedger[]): Promise<void> => {
+  const [first, ...rest] = ledgers;
+  if (first === undefined) return;
+  try {
+    await first.close?.();
+  } finally {
+    await closing(rest);
+  }
+};
+
+const unreachable = (message: string): ConfigurationError =>
+  runtimeText(new ConfigurationError(message));
+
+// The tenant's ledger in the store `source` opens for `through`, as its ledger tells the store: the
+// one `source` opens for the tenant, when it keeps its entries there, else the one `through`'s
+// ledger gives by `forTenant`, which must tell the same store. A definition may open another store
+// for every tenant, which only its ledger can reach. Rejects with `ConfigurationError` when
+// neither reaches it, rather than read another store as that one.
+export const openForgetLedgerThrough: OpenForgetLedgerThroughFunction = async ({
+  through,
+  store: known,
+  ...args
+}) => {
+  const own = await openForgetLedger(args);
+  const alone = (ledger: ForgetLedger, given: boolean): LedgerThrough => ({
+    ledger,
+    given,
+    close: () => closing([ledger]),
+  });
+  if (through === args.tenant) return alone(own, false);
+  // What is open, closed when this fails.
+  const open: ForgetLedger[] = [own];
+  try {
+    let opener: ForgetLedger | null = null;
+    if (known === undefined) {
+      opener = await openForgetLedger({ ...args, tenant: through });
+      open.push(opener);
+    }
+    const store = opener === null ? known : physicalStoreOf(opener, args.source);
+    if (physicalStoreOf(own, args.source) === store) {
+      open.length = 0;
+      if (opener !== null) {
+        try {
+          await closing([opener]);
+        } catch (error) {
+          await closing([own]).catch(() => undefined);
+          throw error;
+        }
+      }
+      return alone(own, false);
+    }
+    open.splice(open.indexOf(own), 1);
+    await closing([own]);
+    if (opener === null) {
+      opener = await openForgetLedger({ ...args, tenant: through });
+      open.push(opener);
+    }
+    if (opener.forTenant === undefined) {
+      throw unreachable(
+        `A forget ledger's store holds entries of ${args.tenant} that its configuration does not open for it: give that store's ledger forTenant()`,
+      );
+    }
+    const ledger = await opener.forTenant(args.tenant);
+    open.unshift(ledger);
+    if (physicalStoreOf(ledger, args.source) !== store) {
+      throw unreachable(
+        "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
+      );
+    }
+    const owner = opener;
+    return { ledger, given: true, close: () => closing([ledger, owner]) };
+  } catch (error) {
+    await closing(open).catch(() => undefined);
+    throw error;
+  }
 };
 
 export interface BoundedForgetLedger extends ForgetLedger {

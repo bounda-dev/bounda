@@ -17,11 +17,13 @@ import { buildProcesses, type ProcessesRuntime } from "../process/build-processe
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { withEncryptedFiles } from "./encrypted-files.ts";
 import {
   type ForgetLedgerSource,
   openForgetLedger,
+  openForgetLedgerThrough,
   physicalStoreOf,
   storeOf,
 } from "./forget-ledger.ts";
@@ -175,9 +177,9 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
   return (await due(storage)) !== null;
 };
 
-// Whether the next reconciliation of the database leaves the entry as it is, and no restore count
-// reads it: the database holds what it records, or, for a disclosure, the forgetting since that
-// removed it. An intention whose commit the database lacks may never have happened: it is left as
+// Whether the next reconciliation of the database leaves the entry as it is, as `appliedEntryOf`
+// gives it, and no restore count reads it: the database holds what it records, or, for a
+// disclosure, the forgetting since that removed it. An intention whose commit the database lacks may never have happened: it is left as
 // is when the reconciliation would apply nothing of it, and the database stands where it was
 // written or further.
 const leftAsIs = async (
@@ -244,8 +246,9 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       // Only a forgetting is for inactivity.
       if (entry.reason === "retention") continue;
       if (storage !== null) {
-        if (await heldEntry(storage, entry)) continue;
-        if (!(await appliesNow(storage, entry, rules(), now))) continue;
+        const applied = appliedEntryOf(entry);
+        if (await heldEntry(storage, applied)) continue;
+        if (!(await appliesNow(storage, applied, rules(), now))) continue;
       }
       if (named !== null && entry.forgottenAt >= readFrom) {
         if (await holds(named, entry, pageSize)) continue;
@@ -370,7 +373,7 @@ const oldestUnapplied = async (
     };
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
-      if (!(await leftAsIs(storage, entry, stand, applied, now))) {
+      if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, applied, now))) {
         return { before: entry.forgottenAt, readFrom };
       }
     }
@@ -445,6 +448,13 @@ export interface PruneTenantForgetLedgerArgs {
    */
   readonly store?: ForgetLedgerSource;
   /**
+   * The tenant whose configuration opened `store`, as `listForgetLedgerTenants` gives it in
+   * `stores`: the tenant's entries are pruned in the store `store` opens for it, reached through
+   * that tenant's ledger's `forTenant` when `store` opens another for the tenant. Defaults to the
+   * tenant.
+   */
+  readonly through?: string;
+  /**
    * Defaults to the current time.
    */
   readonly now?: Date;
@@ -493,12 +503,16 @@ export interface PrunableArgs {
   readonly config: Config;
   readonly env: AppEnv;
   readonly tenant: string;
-  // Opened in place of the store the configuration names.
+  // Opened in place of the store the configuration names, as it opens for `through`.
   readonly store?: ForgetLedgerSource | undefined;
+  readonly through?: string | undefined;
 }
 
 export interface Prunable {
   readonly ledger: ForgetLedger;
+  readonly close: () => Promise<void>;
+  // Whether another tenant's ledger gave it by `forTenant`.
+  readonly given: boolean;
   readonly prune: NonNullable<ForgetLedger["prune"]>;
   readonly keepForMs: number;
   readonly resolved: ResolvedConfig;
@@ -513,7 +527,7 @@ export interface PrunableFunction {
 
 // The ledger the configuration names for the tenant, or the store given, with its `keepFor`,
 // refused when there is nothing for an operator to prune.
-export const prunable: PrunableFunction = async ({ config, env, tenant, store }) => {
+export const prunable: PrunableFunction = async ({ config, env, tenant, store, through }) => {
   const resolved = resolveConfig(config);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
   if (ledgerConfig === null) {
@@ -526,21 +540,22 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store })
     );
   }
   const source = store ?? ledgerConfig.store;
-  const ledger = await openForgetLedger({
+  const { ledger, close, given } = await openForgetLedgerThrough({
     source,
     storage: resolved.storage,
     env,
     tenant,
     keepForMs,
+    through: (store === undefined ? undefined : through) ?? tenant,
   });
   const { prune } = ledger;
   if (prune === undefined) {
-    await ledger.close?.();
+    await close();
     throw refused(
       "The forget ledger expires its entries on its own, as Workers KV and a Durable Object's do: there is nothing to prune; for KV keys written before keepFor was set, run bounda forget-ledger expire",
     );
   }
-  return { ledger, prune, keepForMs, resolved, source, named: ledgerConfig.store };
+  return { ledger, close, given, prune, keepForMs, resolved, source, named: ledgerConfig.store };
 };
 
 /**
@@ -568,10 +583,17 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
   env = {},
   tenant: asked,
   store,
+  through,
   now = new Date(),
 }) => {
   const tenant = tenantIdOf(asked);
-  const opened = await prunable({ config, env, tenant, store });
+  const opened = await prunable({
+    config,
+    env,
+    tenant,
+    store,
+    through: through === undefined ? undefined : tenantIdOf(through),
+  });
   const { ledger, prune, keepForMs, resolved } = opened;
   const { storage } = resolved;
   // The ledger the configuration names, when another is pruned: opened once, when first needed.
@@ -586,9 +608,10 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
         "The storage is opened only by its host, as a Durable Object's is: its app prunes the forget ledger",
       );
     }
-    // The same store, though given by another definition, as their ledgers tell.
+    // The same store, though given by another definition, as their ledgers tell; opened for the
+    // tenant from what the configuration names, the one it opens.
     const followed =
-      storeOf(opened.source) === storeOf(opened.named) ||
+      (!opened.given && storeOf(opened.source) === storeOf(opened.named)) ||
       physicalStoreOf(ledger, opened.source) === physicalStoreOf(await namedLedger(), opened.named);
     let rules: ReconciliationRules | undefined;
     const pruning = {
@@ -631,7 +654,7 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
     };
   } finally {
     try {
-      await ledger.close?.();
+      await opened.close();
     } finally {
       const own = await named?.catch(() => undefined);
       await own?.close?.();

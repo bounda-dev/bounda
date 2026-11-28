@@ -9,6 +9,7 @@ import {
   type LedgerReached,
   type LedgerRedaction,
   type LedgerRestriction,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
 } from "../storage/forget-ledger.ts";
 import type { SqlDatabase, SqlTransaction } from "./database.ts";
@@ -30,6 +31,7 @@ const COLUMNS = [
   "disclosure",
   "committed",
   "reached",
+  "applied_again",
 ] as const;
 // Within the hundred parameters a Durable Object's SQLite binds to one statement.
 const ENTRIES_PER_INSERT = Math.floor(100 / COLUMNS.length);
@@ -84,6 +86,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "disclosure" TEXT,
     "committed" INTEGER NOT NULL DEFAULT 1,
     "reached" TEXT,
+    "applied_again" TEXT,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -325,6 +328,21 @@ export const forgetLedgerReachedStatement: ForgetLedgerReachedStatementFunction 
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"reached" TEXT`;
 
+export interface ForgetLedgerAppliedAgainStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The fourteenth version: the entry a record of a hand application applied, as JSON, `NULL` for
+ * any other entry, which every entry written before was. SQLite has no `IF NOT EXISTS` there, so
+ * its caller runs it only on a table without the column.
+ */
+export const forgetLedgerAppliedAgainStatement: ForgetLedgerAppliedAgainStatementFunction = (
+  table,
+  { name },
+) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"applied_again" TEXT`;
+
 const readableDisclosure = (text: string): LedgerDisclosure | null => {
   try {
     return ledgerDisclosureOf(JSON.parse(text));
@@ -404,6 +422,13 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     );
   }
   const reached = JSON.parse(String(row.reached ?? null)) as LedgerReached | null;
+  const kept: unknown = JSON.parse(String(row.applied_again ?? null));
+  const appliedAgain = ledgerAppliedAgainOf(kept);
+  if (kept !== null && appliedAgain === null) {
+    throw new Error(
+      `The forget ledger's entry ${String(row.event_id)} records an application it cannot read`,
+    );
+  }
   return {
     ...entry,
     ...(Array.isArray(fingerprints) ? { fingerprints: fingerprints.map(String) } : {}),
@@ -412,10 +437,11 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(disclosure === null ? {} : { disclosure }),
     ...(Number(row.committed) === 0 ? { committed: false as const } : {}),
     ...(reached === null ? {} : { reached }),
+    ...(appliedAgain === null ? {} : { appliedAgain }),
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached", "applied_again"`;
 
 /**
  * The forget ledger of SQLite and PostgreSQL alike, in a table of its own that holds every
@@ -477,6 +503,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                 disclosure,
                 committed,
                 reached,
+                appliedAgain,
               }) => [
                 tenant,
                 eventId,
@@ -490,6 +517,12 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                 disclosure === undefined ? null : JSON.stringify(disclosure),
                 committed === false ? 0 : 1,
                 reached === undefined ? null : JSON.stringify(reached),
+                appliedAgain === undefined
+                  ? null
+                  : JSON.stringify({
+                      eventId: appliedAgain.eventId,
+                      forgottenAt: appliedAgain.forgottenAt,
+                    }),
               ],
             ),
           );

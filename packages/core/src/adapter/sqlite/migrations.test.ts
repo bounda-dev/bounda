@@ -254,7 +254,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 13 });
+    ).toEqual({ version: 14 });
   });
 
   it("takes the forget ledger's committed column as there already, from a migration that stopped before recording its version", async () => {
@@ -276,7 +276,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 13 });
+    ).toEqual({ version: 14 });
   });
 
   it("takes the forget ledger's reached column as there already, from a migration that stopped before recording its version", async () => {
@@ -298,7 +298,29 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 13 });
+    ).toEqual({ version: 14 });
+  });
+
+  it("takes the forget ledger's applied_again column as there already, from a migration that stopped before recording its version", async () => {
+    const { database, db } = onNodeSqlite();
+    const migrate = () =>
+      migrateSqlite({
+        db: database,
+        prefix: "app_",
+        scopes: [sqliteForgetLedgerScope(`"app_forget_ledger"`)],
+      });
+    await migrate();
+    db.prepare(
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' AND "version" = 14`,
+    ).run();
+    await migrate();
+    expect(
+      db
+        .prepare(
+          `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
+        )
+        .get(),
+    ).toEqual({ version: 14 });
   });
 
   it("takes the forget ledger marks' time column as there already, from a migration that stopped before recording its version", async () => {
@@ -320,6 +342,6 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 13 });
+    ).toEqual({ version: 14 });
   });
 });

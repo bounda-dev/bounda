@@ -6,7 +6,12 @@ import type { ProjectConfig } from "../../config/types.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { tenantIdOf } from "../tenant.ts";
-import { type ForgetLedgerSource, openForgetLedger, physicalStoreOf } from "./forget-ledger.ts";
+import {
+  type ForgetLedgerSource,
+  type LedgerThrough,
+  openForgetLedger,
+  openForgetLedgerThrough,
+} from "./forget-ledger.ts";
 import {
   type ReconciliationRules,
   readFromOf,
@@ -56,8 +61,8 @@ export interface StrandedForgetLedgerEntries {
    */
   readonly entries: readonly ForgetLedgerEntry[];
   /**
-   * The tenants reached whose stores could not be listed: a store only they name may hold entries
-   * `entries` lacks.
+   * The tenants reached whose stores could not be listed, or whose store could not be opened for
+   * the tenant: a store only they name may hold entries `entries` lacks.
    */
   readonly unreached: readonly UnreachedTenant[];
 }
@@ -69,6 +74,7 @@ export interface ListStrandedForgetLedgerEntriesFunction {
 interface ReachedStore {
   readonly source: ForgetLedgerSource;
   readonly store: unknown;
+  readonly through: string;
 }
 
 /**
@@ -79,8 +85,10 @@ interface ReachedStore {
  * one it named before its ledger moved, and the ledger it names lacks it, or holds it only from
  * before where the database's reconciliation reads; or it is in that ledger, before there. A
  * forgetting for inactivity is left to the retention, which decides it again on its own. Every
- * store reached as `listForgetLedgerTenants` reaches them is read for the tenant's entries, and
- * the tenant's database is opened as `migrateTables` opens it. Rejects with `ConfigurationError`
+ * store reached as `listForgetLedgerTenants` reaches them is read for the tenant's entries, through
+ * the ledger of the tenant whose configuration opened it when that opens another store for this
+ * tenant, as `ForgetLedger.forTenant` does, and the tenant's database is opened as `migrateTables`
+ * opens it. Rejects with `ConfigurationError`
  * without a forget ledger, for a storage only its host opens, and for a registry the app refuses
  * at its start.
  */
@@ -112,18 +120,25 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
     first: tenant,
     firstConfig: tenantConfig,
     tenants,
-    listLedger: async (ledger, source, store) => {
-      reached.push({ source, store });
+    listLedger: async (ledger, source, store, through) => {
+      reached.push({ source, store, through });
       // A store that cannot list its tenants is read for this tenant's entries all the same.
       return (await ledger.tenants?.()) ?? [];
     },
   });
   const own = ledgers.get(tenant);
   const keepForMs = ledgerConfig.keepForMs ?? undefined;
-  const open = (source: ForgetLedgerSource): Promise<ForgetLedger> =>
-    openForgetLedger({ source, storage, env, tenant, keepForMs });
   let rules: ReconciliationRules | undefined;
-  const named = await open(ledgerConfig.store);
+  const named = await openForgetLedger({
+    source: ledgerConfig.store,
+    storage,
+    env,
+    tenant,
+    keepForMs,
+  });
+  // What a store reached could not be opened for the tenant with: it may hold entries `entries`
+  // lacks, as one only its tenant's ledger reaches.
+  const unopened: UnreachedTenant[] = [];
   try {
     const entries = await withTenantStorage({
       config: tenantConfig,
@@ -148,25 +163,37 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
           });
         const found = [...(await listed(named, true))];
         const seen = new Set(found.map(({ eventId }) => eventId));
-        for (const { source, store } of reached) {
+        for (const { source, store, through } of reached) {
           if (store === own) continue;
-          const ledger = await open(source);
+          let opened: LedgerThrough;
           try {
-            // A definition read as another store may open the named one for this tenant.
-            if (physicalStoreOf(ledger, source) === own) continue;
-            for (const entry of await listed(ledger, false)) {
+            opened = await openForgetLedgerThrough({
+              source,
+              storage,
+              env,
+              tenant,
+              keepForMs,
+              through,
+              store,
+            });
+          } catch (error) {
+            unopened.push({ tenant: through, error });
+            continue;
+          }
+          try {
+            for (const entry of await listed(opened.ledger, false)) {
               if (seen.has(entry.eventId)) continue;
               seen.add(entry.eventId);
               found.push(entry);
             }
           } finally {
-            await ledger.close?.();
+            await opened.close();
           }
         }
         return found;
       },
     });
-    return { tenant, entries, unreached };
+    return { tenant, entries, unreached: [...unreached, ...unopened] };
   } finally {
     await named.close?.();
   }

@@ -1,6 +1,7 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
+  forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
   forgetLedgerDefaultTenantStatements,
@@ -472,6 +473,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 13,
       migrate: (tx) => migrateForgetLedgerTransfers(tx, table, postgresqlDialect),
+    },
+    {
+      version: 14,
+      migrate: (tx) => tx.run(forgetLedgerAppliedAgainStatement(table, postgresqlDialect), []),
     },
   ],
 });

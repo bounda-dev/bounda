@@ -741,7 +741,7 @@ describe("the forget ledger", () => {
     });
   });
 
-  it("appends the forgettings of forgetAgain as they commit", async () => {
+  it("appends the forgettings of forgetAgain as they commit, and the record of applying one from elsewhere, made now", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app, register, forgotten } = await start({ storage, forgetLedger: ledgerAdapter });
@@ -754,9 +754,16 @@ describe("the forget ledger", () => {
     ).toEqual(["c-1"]);
     const elsewhere = entry("c-2", "from-elsewhere", LOST);
     await app.forgetAgain([elsewhere]);
-    expect(await (await opened(ledgerAdapter)).read({ limit: 10 })).toContainEqual({
+    const held = await (await opened(ledgerAdapter)).read({ limit: 10 });
+    // The stream's copy, under its own id and time.
+    expect(held).toContainEqual({ ...elsewhere, fingerprints: expect.any(Array) });
+    // The record of its application, now, where the database stood then.
+    expect(held).toContainEqual({
       ...elsewhere,
+      eventId: expect.any(String),
+      forgottenAt: START.toISOString(),
       reached: { position: 3, generation: 1 },
+      appliedAgain: { eventId: elsewhere.eventId, forgottenAt: elsewhere.forgottenAt },
     });
     expect(await forgotten()).toEqual([
       ["c-1", "requested"],

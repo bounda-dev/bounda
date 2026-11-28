@@ -220,20 +220,20 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(versions).toEqual([
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 0, latest: 5 },
-        { scope: "forget-ledger", version: 0, latest: 13 },
+        { scope: "forget-ledger", version: 0, latest: 14 },
         { scope: "tenant-keys", version: 0, latest: 1 },
       ]);
       expect(await shapeOf(target, dialect)).toEqual([]);
       expect(await target.adapter.migrate(["checkpoints"])).toEqual([
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 5, latest: 5 },
-        { scope: "forget-ledger", version: 0, latest: 13 },
+        { scope: "forget-ledger", version: 0, latest: 14 },
         { scope: "tenant-keys", version: 0, latest: 1 },
       ]);
       expect(await target.adapter.migrate(["storage", "forget-ledger", "tenant-keys"])).toEqual([
         { scope: "storage", version: STORAGE_LATEST[dialect], latest: STORAGE_LATEST[dialect] },
         { scope: "checkpoints", version: 5, latest: 5 },
-        { scope: "forget-ledger", version: 13, latest: 13 },
+        { scope: "forget-ledger", version: 14, latest: 14 },
         { scope: "tenant-keys", version: 1, latest: 1 },
       ]);
       const shape = await shapeOf(target, dialect);
@@ -613,6 +613,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 11 },
         { scope: "forget-ledger", version: 12 },
         { scope: "forget-ledger", version: 13 },
+        { scope: "forget-ledger", version: 14 },
       ]);
     });
 
@@ -781,6 +782,61 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
+    it("keeps the entry a record of a hand application applied from the fourteenth version, nothing for an entry before, and refuses one it cannot read", async () => {
+      const target = await create();
+      const table = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
+      );
+      const migrated = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        await migrated.read({ limit: 1 });
+      } finally {
+        await migrated.close?.();
+      }
+      await target.execute(`ALTER TABLE ${table} DROP COLUMN "applied_again"`);
+      await target.execute(
+        `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at") VALUES ('t-1', 'e-1', 'p-1', '2026-01-01T00:00:01.000Z')`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" = 14`,
+      );
+      const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        const record = {
+          personId: "p-2",
+          eventId: "e-2",
+          forgottenAt: "2026-01-01T00:00:02.000Z",
+          categories: null,
+          reason: "requested" as const,
+          appliedAgain: { eventId: "e-0", forgottenAt: "2025-12-01T00:00:00.000Z" },
+        };
+        await ledger.append([record]);
+        expect(await ledger.read({ limit: 10 })).toEqual([
+          {
+            personId: "p-1",
+            eventId: "e-1",
+            forgottenAt: "2026-01-01T00:00:01.000Z",
+            categories: null,
+            reason: "requested",
+          },
+          record,
+        ]);
+      } finally {
+        await ledger.close?.();
+      }
+      await target.execute(
+        `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at", "applied_again") VALUES ('t-2', 'e-1', 'p-1', '2026-01-01T00:00:01.000Z', '{"eventId":7}')`,
+      );
+      const other = await target.adapter.createForgetLedger({ tenant: "t-2" });
+      try {
+        await expect(other.read({ limit: 10 })).rejects.toThrow(
+          "The forget ledger's entry e-1 records an application it cannot read",
+        );
+      } finally {
+        await other.close?.();
+      }
+    });
+
     it("reads a mark raised before the twelfth version as raised at the epoch, and keeps when each value was first raised after", async () => {
       const target = await create();
       const table = quoteIdentifier(
@@ -879,7 +935,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         );
       }
       await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" = 13`,
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 13`,
       );
       const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
       try {

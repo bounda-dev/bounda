@@ -140,6 +140,15 @@ export interface ForgetLedgerEntry {
    * stream wrote, and from one written before Bounda recorded it.
    */
   readonly reached?: LedgerReached;
+  /**
+   * Present on an entry that records another applied again by hand, as `bounda forget-ledger apply`
+   * and `bounda forget --from` apply them: that entry's `eventId` and `forgottenAt`, under which
+   * the database holds what it records, while this entry's own are the application's, a new id and
+   * when it was made. Every other field is that entry's. Kept from when it was applied, it is read
+   * by the reconciliation of a copy taken before then, which applies that entry again, and pruned
+   * `keepFor` after it.
+   */
+  readonly appliedAgain?: ForgetLedgerPosition;
 }
 
 /**
@@ -218,10 +227,20 @@ export interface ForgetLedger {
    * `storeId` share a store, whichever tenant each was opened for, and
    * `bounda forget-ledger prune --all-tenants` visits each store once by it. An adapter's ledger
    * gives one. A ledger of your own that a configuration defines anew for every tenant gives one too,
-   * such as the name of its database, never a secret; without it, each definition is a store of its
-   * own.
+   * such as the name of its database, never a secret, and so does one whose definition opens
+   * another store depending on the tenant; without it, each definition is a store of its own,
+   * whichever tenant it is opened for.
    */
   readonly storeId?: unknown;
+  /**
+   * A ledger over this one's store for another tenant, whose entries it keeps apart as this one
+   * keeps its own: what reaches a tenant's entries in a store its configuration does not open for
+   * it, as one a definition opens per tenant holds after the tenant moved. A ledger that a
+   * definition opens in another store depending on the tenant gives it, beside `storeId`; one
+   * whose definition opens the same store whichever tenant it is called for, as an adapter's, has
+   * no need of it.
+   */
+  forTenant?(tenant: string): ForgetLedger | Promise<ForgetLedger>;
   /**
    * The values raised under `name` for this ledger's store, highest first, each with when it was
    * raised; none for a mark never raised. What the runtime keeps of the database outside it: a
@@ -310,6 +329,24 @@ export interface ByForgetLedgerOrderFunction {
  */
 export const byForgetLedgerOrder: ByForgetLedgerOrderFunction = (a, b) =>
   byCodeUnit(a.forgottenAt, b.forgottenAt) || byCodeUnit(a.eventId, b.eventId);
+
+export interface LedgerAppliedAgainOfFunction {
+  (stored: unknown): ForgetLedgerPosition | null;
+}
+
+/**
+ * The entry a record of a hand application applied, as a ledger stored it in `appliedAgain`, read
+ * back: its id and time, `null` for anything else, which a ledger must not read as an entry that
+ * records no application.
+ */
+export const ledgerAppliedAgainOf: LedgerAppliedAgainOfFunction = (stored) => {
+  if (typeof stored !== "object" || stored === null) return null;
+  const eventId: unknown = Reflect.get(stored, "eventId");
+  const forgottenAt: unknown = Reflect.get(stored, "forgottenAt");
+  return typeof eventId === "string" && typeof forgottenAt === "string"
+    ? { eventId, forgottenAt }
+    : null;
+};
 
 export interface LedgerDisclosureOfFunction {
   (stored: unknown): LedgerDisclosure | null;

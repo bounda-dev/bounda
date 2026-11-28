@@ -83,6 +83,7 @@ export type {
   ForgetLedgerMark,
   ForgetLedgerPosition,
   ForgottenReasonOfFunction,
+  LedgerAppliedAgainOfFunction,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerReached,
@@ -94,6 +95,7 @@ export type {
 export {
   byForgetLedgerOrder,
   forgottenReasonOf,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
 } from "./storage/forget-ledger.ts";
 export type { Hold } from "./storage/hold.ts";

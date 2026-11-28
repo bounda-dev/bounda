@@ -4,12 +4,14 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  type ForgetLedgerPosition,
   fenceError,
   forgottenReasonOf,
   type LedgerDisclosure,
   type LedgerReached,
   type LedgerRedaction,
   type LedgerRestriction,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
   nextFence,
   runtimeText,
@@ -65,6 +67,7 @@ interface EntryMetadata {
   // of their own.
   readonly committed?: false;
   readonly reached?: LedgerReached;
+  readonly appliedAgain?: ForgetLedgerPosition;
 }
 
 // What the value of an entry `inValue` holds: always where the entry records a change of
@@ -99,8 +102,16 @@ const storedOf = ({
   redaction,
   disclosure,
   reached,
+  appliedAgain,
 }: ForgetLedgerEntry): StoredEntry => {
-  const stood = reached === undefined ? {} : { reached };
+  const stood = {
+    ...(reached === undefined ? {} : { reached }),
+    ...(appliedAgain === undefined
+      ? {}
+      : {
+          appliedAgain: { eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt },
+        }),
+  };
   const full: EntryMetadata = {
     personId,
     forgottenAt,
@@ -194,7 +205,11 @@ const entryOf = (
     redaction,
     disclosure,
   }: Partial<SpilledEntry> = metadata,
-): ForgetLedgerEntry => {
+): ForgetLedgerEntry | null => {
+  // One whose application cannot be read is left out, rather than read as the entry it applied.
+  const appliedAgain =
+    metadata.appliedAgain === undefined ? undefined : ledgerAppliedAgainOf(metadata.appliedAgain);
+  if (appliedAgain === null) return null;
   const entry: ForgetLedgerEntry = {
     personId: metadata.personId,
     categories: isTextList(categories) ? [...categories] : null,
@@ -210,6 +225,7 @@ const entryOf = (
     ...(disclosure === undefined ? {} : { disclosure }),
     ...(metadata.committed === false ? { committed: false as const } : {}),
     ...(isReached(metadata.reached) ? { reached: metadata.reached } : {}),
+    ...(appliedAgain === undefined ? {} : { appliedAgain }),
   };
 };
 

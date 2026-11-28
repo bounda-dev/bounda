@@ -24,6 +24,7 @@ import { projectionSubscriberName } from "../projection/runner.ts";
 import { discloseAgain } from "../recipients/again.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
 import { appendSystemEvent } from "../system-events.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import {
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_PAGE,
@@ -142,7 +143,8 @@ const discloseLostAgain = async ({
     } catch (failed) {
       return { failed };
     }
-    for (const entry of page) {
+    for (const listed of page) {
+      const entry = appliedEntryOf(listed);
       const { disclosure } = entry;
       if (disclosure !== undefined) {
         await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } });

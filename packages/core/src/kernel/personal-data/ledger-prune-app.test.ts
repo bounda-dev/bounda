@@ -360,6 +360,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       stores: [
         {
           store: config.runtime?.personalData?.forgetLedger?.store,
+          through: DEFAULT_TENANT,
           tenants: [DEFAULT_TENANT],
           named: [DEFAULT_TENANT],
         },

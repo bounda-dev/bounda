@@ -4,6 +4,7 @@ import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
 import {
+  forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
   forgetLedgerDefaultTenantStatements,
@@ -447,6 +448,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
     {
       version: 13,
       migrate: (tx) => migrateForgetLedgerTransfers(tx, table, sqliteDialect),
+    },
+    {
+      version: 14,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("applied_again")) return;
+        await tx.run(forgetLedgerAppliedAgainStatement(table, sqliteDialect), []);
+      },
     },
   ],
 });

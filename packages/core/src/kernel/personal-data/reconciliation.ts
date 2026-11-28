@@ -15,6 +15,7 @@ import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/aga
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
   endsKeptOf,
@@ -654,8 +655,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
   };
 
-  // Commits the entry again when the database lacks it and it is due, as each kind says, and
-  // resolves whether it did; a disclosure recorded again counts no forgetting.
+  // Commits again what the entry records when the database lacks it and it is due, as each kind
+  // says, and resolves whether it did; a disclosure recorded again counts no forgetting.
   const appliedAgain = async (entry: ForgetLedgerEntry): Promise<boolean> => {
     const kind = await applyEntryAgain({
       storage,
@@ -669,7 +670,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       batchSize,
       retentionDue,
       redactions,
-      entry,
+      entry: appliedEntryOf(entry),
       record: false,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
@@ -683,13 +684,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // A committed entry whose event the database lacks, though nothing is left to commit again,
   // written since the latest restore counted: an earlier forgetting of the person, applied again,
-  // may have left nothing for it.
+  // may have left nothing for it. A record of a hand application is written when it was applied,
+  // and its event is that of the entry it applied.
   const lost = async (entry: ForgetLedgerEntry, covered: number): Promise<boolean> => {
     if (entry.committed === false || !since(entry, covered)) return false;
     const held = await storage.eventStore.readOne({
       aggregateType: BOUNDA_AGGREGATE,
       aggregateId: entry.personId,
-      eventId: entry.eventId,
+      eventId: appliedEntryOf(entry).eventId,
     });
     return held === null;
   };
