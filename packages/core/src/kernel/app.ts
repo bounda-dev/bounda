@@ -1395,6 +1395,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         }
         return keyCopies;
       });
+      // Never rejects: what fails is in the result, and the logger swallows its own failures.
       removing = removal;
       return removal;
     };

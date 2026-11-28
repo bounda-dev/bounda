@@ -657,11 +657,19 @@ export interface ListTenantsWithKeyCopiesArgs {
  */
 export interface TenantsWithKeyCopies {
   /**
-   * The tenants a store holds a record of, in code-unit order.
+   * The tenants a former store holds a record of and the store in force holds one of too, in
+   * code-unit order: those whose own app may remove the copies.
    */
   readonly tenants: readonly string[];
   /**
-   * Why each store that could not be opened or listed could not.
+   * The tenants a former store holds a record of and the store in force holds none of, in
+   * code-unit order: the copy is the only one, which nothing removes, and no app of the tenant
+   * runs to need it.
+   */
+  readonly only: readonly string[];
+  /**
+   * Why each store that could not be opened, listed or read could not. While the store in force
+   * cannot be, no former store is read.
    */
   readonly failed: readonly unknown[];
 }
@@ -673,8 +681,9 @@ export interface ListTenantsWithKeyCopiesFunction {
 /**
  * The tenants a tenant key store the configuration names among `formerTenantKeys` holds a record
  * of: those whose own app, `removeKeyCopies`, has a copy of their key to remove, as
- * `createWorker`'s `scheduled` wakes every such tenant's object to. A store that is the one
- * `tenantKeys` names is not read.
+ * `createWorker`'s `scheduled` reaches every such tenant's object to, and those whose copy is the
+ * only one, whose object it never reaches, since its start would make the tenant anew. A store
+ * that is the one `tenantKeys` names is not read.
  */
 export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async ({
   config,
@@ -683,17 +692,21 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
   const resolved = resolveConfig(config);
   const { storage } = resolved;
   const opener = openerIn(env);
-  const tenants = new Set<string>();
+  const listed = new Set<string>();
   const failed: unknown[] = [];
+  const tenants: string[] = [];
+  const only: string[] = [];
   try {
     const named = tenantKeySourceOf(resolved);
+    let current: TenantKeyStore | null = null;
     const read = new Set<unknown>();
     if (named !== null) {
       try {
-        read.add(physicalStoreOf(await opener.open(named, storage), named));
+        current = await opener.open(named, storage);
       } catch (error) {
-        failed.push(error);
+        return { tenants: [], only: [], failed: [error] };
       }
+      read.add(physicalStoreOf(current, named));
     }
     for (const source of resolved.runtime.personalData.formerTenantKeys) {
       try {
@@ -704,9 +717,17 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
         let cursor: string | null = null;
         do {
           const page = await store.list({ cursor, limit: PAGE });
-          for (const tenant of page.tenants) tenants.add(tenant);
+          for (const tenant of page.tenants) listed.add(tenant);
           cursor = page.cursor;
         } while (cursor !== null);
+      } catch (error) {
+        failed.push(error);
+      }
+    }
+    for (const tenant of [...listed].sort(byCodeUnit)) {
+      try {
+        if (current !== null && (await current.get(tenant)) !== null) tenants.push(tenant);
+        else only.push(tenant);
       } catch (error) {
         failed.push(error);
       }
@@ -714,5 +735,5 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
   } finally {
     await opener.close();
   }
-  return { tenants: [...tenants].sort(byCodeUnit), failed };
+  return { tenants, only, failed };
 };

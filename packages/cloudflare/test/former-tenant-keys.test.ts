@@ -253,9 +253,49 @@ describe("the Worker's schedule over former stores", () => {
       },
     });
     expect(outcome).toEqual(new Error("store unavailable"));
+    // Nothing tells the copies from the only ones while the store in force cannot be read.
     expect(entries).toContainEqual(
-      expect.objectContaining({ message: "bounda worker swept the former tenant key stores" }),
+      expect.objectContaining({
+        message: "bounda worker swept the former tenant key stores",
+        tenants: 0,
+        unread: 1,
+      }),
     );
+    expect(await (await formerKv()).get(tenant)).not.toBeNull();
+    for (const store of [await formerKv(), await formerKeeper()]) {
+      await store.remove(tenant, (await store.get(tenant))?.revision ?? 0);
+    }
+  });
+
+  it("leaves alone the object of a tenant whose only copy a former store holds, and names it", async () => {
+    const tenant = "former-only";
+    const kv = await formerKv();
+    expect(await kv.put(tenant, { store: "s-1", keys: [], forgotten: null }, null)).toBe(true);
+    const { entries } = await scheduled({
+      ...movedConfig,
+      runtime: {
+        personalData: {
+          ...movedConfig.runtime.personalData,
+          formerTenantKeys: [kvTenantKeys({ binding: "TENANT_KEYS", prefix: FORMER_KEYS_PREFIX })],
+        },
+      },
+    });
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        message: "bounda worker found the only copy of a tenant's key in a former store",
+        tenant,
+      }),
+    );
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        message: "bounda worker swept the former tenant key stores",
+        left: 1,
+      }),
+    );
+    // Its object never started: the store in force holds no record of it.
+    expect(await (await named()).get(tenant)).toBeNull();
+    expect(await kv.get(tenant)).not.toBeNull();
+    await kv.remove(tenant, 1);
   });
 
   it("names a tenant whose object could not remove its copies, and goes on", async () => {

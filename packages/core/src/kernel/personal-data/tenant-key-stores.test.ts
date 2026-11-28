@@ -908,7 +908,7 @@ describe("the stores a configuration names among formerTenantKeys", () => {
 });
 
 describe("listTenantsWithKeyCopies", () => {
-  it("lists every tenant a former store holds a record of, each once, passing over the store named", async () => {
+  it("lists every tenant a former store holds a record of, each once, apart by whether the store in force holds one too", async () => {
     const [one, two, current] = [
       createMemoryTenantKeyStore(),
       createMemoryTenantKeyStore(),
@@ -917,6 +917,7 @@ describe("listTenantsWithKeyCopies", () => {
     await put(one, "globex", record([version("g-1")]));
     await put(one, "acme", record([version("t-1")]));
     await put(two, "acme", record([version("t-1")]));
+    await put(current, "acme", record([version("t-1")]));
     await put(current, "initech", record([version("i-1")]));
     const closed: string[] = [];
     const failing = defineTenantKeyStore(() => {
@@ -937,30 +938,64 @@ describe("listTenantsWithKeyCopies", () => {
       },
     };
     expect(await listTenantsWithKeyCopies({ config, env })).toEqual({
-      tenants: ["acme", "globex"],
+      tenants: ["acme"],
+      only: ["globex"],
       failed: [new Error("store unavailable")],
     });
     // The named store's second definition is closed for its first, then the first once read.
     expect(closed.sort()).toEqual(["again", "current", "one", "two"]);
   });
 
-  it("names a named store that fails, and still lists the former ones", async () => {
+  it("reads no former store while the store in force cannot be opened, and names a record it cannot read", async () => {
     const old = createMemoryTenantKeyStore();
     await put(old, "acme", record([version("t-1")]));
-    const config = {
+    await put(old, "globex", record([version("g-1")]));
+    let listed = 0;
+    const former = defineTenantKeyStore(() => ({
+      ...old,
+      list: (args) => {
+        listed += 1;
+        return old.list(args);
+      },
+    }));
+    const down = {
       storage: memory(),
       runtime: {
         personalData: {
           tenantKeys: defineTenantKeyStore(() => {
             throw new Error("store unavailable");
           }),
-          formerTenantKeys: [sourceOf(old)],
+          formerTenantKeys: [former],
         },
       },
     };
-    expect(await listTenantsWithKeyCopies({ config, env })).toEqual({
-      tenants: ["acme"],
+    expect(await listTenantsWithKeyCopies({ config: down, env })).toEqual({
+      tenants: [],
+      only: [],
       failed: [new Error("store unavailable")],
+    });
+    expect(listed).toBe(0);
+    const current = createMemoryTenantKeyStore();
+    await put(current, "globex", record([version("g-1")]));
+    const flaky = {
+      storage: memory(),
+      runtime: {
+        personalData: {
+          tenantKeys: defineTenantKeyStore(() => ({
+            ...current,
+            get: async (tenant: string) => {
+              if (tenant === "acme") throw new Error("record unreadable");
+              return current.get(tenant);
+            },
+          })),
+          formerTenantKeys: [former],
+        },
+      },
+    };
+    expect(await listTenantsWithKeyCopies({ config: flaky, env })).toEqual({
+      tenants: ["globex"],
+      only: [],
+      failed: [new Error("record unreadable")],
     });
   });
 
@@ -981,12 +1016,27 @@ describe("listTenantsWithKeyCopies", () => {
       storage: memory(),
       runtime: { personalData: { formerTenantKeys: [paged] } },
     };
-    const { tenants } = await listTenantsWithKeyCopies({ config, env });
-    expect(tenants).toHaveLength(501);
+    const { tenants, only } = await listTenantsWithKeyCopies({ config, env });
+    expect(tenants).toEqual([]);
+    expect(only).toHaveLength(501);
+    expect(only[0]).toBe("t-000");
     expect(pages).toEqual([null, "t-499"]);
     expect(await listTenantsWithKeyCopies({ config: { storage: memory() }, env })).toEqual({
       tenants: [],
+      only: [],
       failed: [],
     });
+  });
+
+  it("names every copy the only one for a configuration that names no store in force", async () => {
+    const old = createMemoryTenantKeyStore();
+    await put(old, "acme", record([version("t-1")]));
+    const { ephemeralKeys: _, ...storage } = memory();
+    expect(
+      await listTenantsWithKeyCopies({
+        config: { storage, runtime: { personalData: { formerTenantKeys: [sourceOf(old)] } } },
+        env,
+      }),
+    ).toEqual({ tenants: [], only: ["acme"], failed: [] });
   });
 });

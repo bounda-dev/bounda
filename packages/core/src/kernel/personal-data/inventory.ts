@@ -36,6 +36,7 @@ import {
 import { EXEMPTION_ARTICLES, type ExportedErasureExemption } from "./export.ts";
 import { looksPersonal, looksSpecial } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
+import type { TenantKeySource } from "./tenant-key-source.ts";
 import { storeTransfer } from "./transfers.ts";
 
 /**
@@ -518,6 +519,16 @@ const recipientsOf = (registry: Registry): InventoryRecipient[] =>
       }),
   );
 
+// Each former store once, and none that is the store in force: the same definition or adapter
+// named again is the same store.
+const formersOf = (
+  tenantKeys: TenantKeySource | null,
+  formerTenantKeys: readonly TenantKeySource[],
+): readonly TenantKeySource[] =>
+  formerTenantKeys.filter(
+    (former, index) => former !== tenantKeys && formerTenantKeys.indexOf(former) === index,
+  );
+
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
@@ -576,7 +587,7 @@ const recordsOf = (
           },
         ]),
     // A copy of a tenant's key stays in a former store until it is removed.
-    ...formerTenantKeys.map((former) => ({
+    ...formersOf(tenantKeys, formerTenantKeys).map((former) => ({
       name: "tenant-keys" as const,
       where: "former-tenant-keys",
       location: former.location ?? null,
@@ -669,8 +680,8 @@ const unlocated = (
             through: declaredThrough(tenantKeys, "defineTenantKeyStore"),
           },
         ]),
-    ...formerTenantKeys.map((former, index) => ({
-      path: `runtime.personalData.formerTenantKeys[${index}]`,
+    ...formersOf(tenantKeys, formerTenantKeys).map((former) => ({
+      path: `runtime.personalData.formerTenantKeys[${formerTenantKeys.indexOf(former)}]`,
       declared: former,
       through: declaredThrough(former, "defineTenantKeyStore"),
     })),

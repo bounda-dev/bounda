@@ -661,6 +661,7 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf(listTenantsWithKeyCopies).returns.toEqualTypeOf<Promise<TenantsWithKeyCopies>>();
     expectTypeOf<TenantsWithKeyCopies>().toEqualTypeOf<{
       readonly tenants: readonly string[];
+      readonly only: readonly string[];
       readonly failed: readonly unknown[];
     }>();
   });

@@ -299,14 +299,20 @@ export const createWorker: CreateWorkerFunction = ({
       };
       const sweep = async (): Promise<void> => {
         if ((config.runtime?.personalData?.formerTenantKeys ?? []).length === 0) return;
-        const { tenants, failed: unread } = await listTenantsWithKeyCopies({ config, env });
+        const { tenants, only, failed: unread } = await listTenantsWithKeyCopies({ config, env });
         for (const error of unread) {
           log().error("bounda worker could not list a former tenant key store", {
             ...errorFields({ error, errorText }),
           });
         }
+        // Its object would make the tenant anew: the copy stays, for an operator to judge.
+        for (const tenant of only) {
+          log().error("bounda worker found the only copy of a tenant's key in a former store", {
+            tenant,
+          });
+        }
         let removed = 0;
-        let left = 0;
+        let left = only.length;
         const failed = await reach<RemovedStaleTenantKeys>(
           tenants,
           (tenant) => unwrap(objectOf(tenant).removeKeyCopies()),

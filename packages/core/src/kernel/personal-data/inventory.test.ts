@@ -980,6 +980,24 @@ describe("personalDataInventory", () => {
     ]);
   });
 
+  it("lists a former store once, and none that is the store in force named again", () => {
+    const keys = () => createMemoryTenantKeyStore();
+    const inForce = defineTenantKeyStore(keys);
+    const former = defineTenantKeyStore(keys);
+    const inventory = personalDataInventory({
+      registry: { aggregates: {}, readModels: {} },
+      config: {
+        storage: memory(),
+        runtime: {
+          personalData: { tenantKeys: inForce, formerTenantKeys: [inForce, former, former] },
+        },
+      },
+    });
+    expect(
+      inventory.records.filter(({ name }) => name === "tenant-keys").map(({ where }) => where),
+    ).toEqual(["tenant-keys", "former-tenant-keys"]);
+  });
+
   it("reports each store of personal data that declares no location, by what declares it", () => {
     const members = {
       aggregates: {},
