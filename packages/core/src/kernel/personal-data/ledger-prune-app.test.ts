@@ -805,3 +805,179 @@ describe("the entries of a tenant no app applies", () => {
     ).rejects.toThrow(/opened only by its host/);
   });
 });
+
+describe("a tenant's entries in a store its definition opens only for another tenant", () => {
+  // Two stores a definition picks between by tenant: beta's entries were in the first before it
+  // moved to the second, where alpha's still are.
+  const setUp = async ({
+    forTenant = "same",
+  }: {
+    readonly forTenant?: "same" | "none" | "other";
+  } = {}) => {
+    const first = memory();
+    const second = memory();
+    const route = new Map<string, Adapter>([
+      ["alpha", first],
+      ["beta", second],
+    ]);
+    const sharded = defineForgetLedger(async ({ tenant }) => {
+      const shard = route.get(tenant) ?? first;
+      const ledger = await shard.createForgetLedger({ tenant });
+      if (forTenant === "none") return ledger;
+      const given = forTenant === "same" ? shard : second;
+      return {
+        ...ledger,
+        forTenant: (other: string) => given.createForgetLedger({ tenant: other }),
+      };
+    });
+    const storages = new Map<string, Adapter>([
+      ["alpha", memory()],
+      ["beta", memory()],
+    ]);
+    const project: ProjectConfig = ({ tenant }) =>
+      configOf(storages.get(tenant) ?? memory(), sharded, "30d");
+    const configFor = (tenant: string): Config =>
+      configOf(storages.get(tenant) ?? memory(), sharded, "30d");
+    for (const [tenant, person] of [
+      ["alpha", "ana"],
+      ["beta", "bob"],
+    ] as const) {
+      const app = await createApp({
+        registry,
+        config: configFor(tenant),
+        tenant,
+        ids: createSequentialIdGenerator({ prefix: `${tenant}-` }),
+        clock: createFixedClock(START),
+      });
+      const commands = app.commands as unknown as Record<
+        string,
+        (payload: { customerId: string; name: string }) => Promise<unknown>
+      >;
+      await commands.registerCustomer?.({ customerId: person, name: person });
+      await app.stop();
+    }
+    const lost = (person: string) =>
+      entry(person, `lost-${person}`, new Date(START.getTime() - DAY));
+    const betaInFirst = await first.createForgetLedger({ tenant: "beta" });
+    await betaInFirst.append([lost("bob")]);
+    const alphaInFirst = await first.createForgetLedger({ tenant: "alpha" });
+    await alphaInFirst.append([lost("ana")]);
+    return { sharded, project, configFor, betaInFirst, alphaInFirst, lost };
+  };
+
+  const listed = (project: ProjectConfig) =>
+    listStrandedForgetLedgerEntries({
+      config: project,
+      registry,
+      tenant: "beta",
+      tenants: ["alpha"],
+      now: LATER,
+    });
+
+  it("lists them through that tenant's ledger, applies them, and prunes them there, never another tenant's", async () => {
+    const { sharded, project, configFor, betaInFirst, alphaInFirst, lost } = await setUp();
+    expect(await listed(project)).toEqual({
+      tenant: "beta",
+      entries: [lost("bob")],
+      unreached: [],
+    });
+    const { stores } = await listForgetLedgerTenants({
+      config: project,
+      tenant: "alpha",
+      tenants: ["beta"],
+    });
+    expect(stores).toContainEqual({
+      store: sharded,
+      through: "alpha",
+      tenants: ["alpha", "beta"],
+      named: ["alpha"],
+    });
+    const prune = () =>
+      pruneTenantForgetLedger({
+        config: configFor("beta"),
+        registry,
+        tenant: "beta",
+        store: sharded,
+        through: "alpha",
+        now: LATER,
+      });
+    expect(await prune()).toEqual({
+      tenant: "beta",
+      before: lost("bob").forgottenAt,
+      unapplied: true,
+      named: false,
+      stranded: true,
+    });
+
+    const app = await createApp({
+      registry,
+      config: configFor("beta"),
+      tenant: "beta",
+      ids: createSequentialIdGenerator({ prefix: "beta-again-" }),
+      clock: createFixedClock(START),
+    });
+    stops.push(() => app.stop());
+    expect(
+      (await app.applyAgain((await listed(project)).entries)).map(({ outcome }) => outcome),
+    ).toEqual(["applied"]);
+    await app.stop();
+    expect((await listed(project)).entries).toEqual([]);
+    expect(await prune()).toEqual({
+      tenant: "beta",
+      before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      unapplied: false,
+      named: false,
+      stranded: false,
+    });
+    expect(await entriesOf(betaInFirst)).toEqual([]);
+    // Alpha's entries there, left as they were.
+    expect(await entriesOf(alphaInFirst)).toEqual(["ana"]);
+  });
+
+  it("names, without listing it, a store whose ledger cannot open it for the tenant, or opens another", async () => {
+    for (const [forTenant, message] of [
+      [
+        "none",
+        "A forget ledger's store holds entries of beta that its configuration does not open for it: give that store's ledger forTenant()",
+      ],
+      [
+        "other",
+        "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
+      ],
+    ] as const) {
+      const { project, configFor, sharded } = await setUp({ forTenant });
+      const { entries, unreached } = await listed(project);
+      expect(entries).toEqual([]);
+      expect(unreached).toEqual([
+        {
+          tenant: "alpha",
+          error: expect.objectContaining({ name: "ConfigurationError", message }),
+        },
+      ]);
+      await expect(
+        pruneTenantForgetLedger({
+          config: configFor("beta"),
+          registry,
+          tenant: "beta",
+          store: sharded,
+          through: "alpha",
+          now: LATER,
+        }),
+      ).rejects.toThrow(message);
+    }
+  });
+
+  it("prunes the store the tenant's own definition opens for it as the one its configuration names", async () => {
+    const { sharded, configFor } = await setUp();
+    expect(
+      await pruneTenantForgetLedger({
+        config: configFor("beta"),
+        registry,
+        tenant: "beta",
+        store: sharded,
+        through: "beta",
+        now: LATER,
+      }),
+    ).toMatchObject({ named: true, stranded: false });
+  });
+});

@@ -29,6 +29,7 @@ import {
   type NotifiedRecipient,
   type PersonalCategoryName,
   type PrunedTenantForgetLedger,
+  type PruneTenantForgetLedgerArgs,
   pruneTenantForgetLedger,
   type RefusedStaleTenantKey,
   type Registry,
@@ -432,6 +433,7 @@ describe("pruning a forget ledger with no app running", () => {
       readonly env?: AppEnv;
       readonly tenant?: string;
       readonly store?: ForgetLedgerSource;
+      readonly through?: string;
       readonly now?: Date;
     }>();
     expectTypeOf(pruneTenantForgetLedger).returns.toEqualTypeOf<
@@ -458,6 +460,7 @@ describe("pruning a forget ledger with no app running", () => {
     }>();
     expectTypeOf<ForgetLedgerStore>().toEqualTypeOf<{
       readonly store: ForgetLedgerSource;
+      readonly through: string;
       readonly tenants: readonly string[];
       readonly named: readonly string[];
     }>();
@@ -482,6 +485,14 @@ describe("pruning a forget ledger with no app running", () => {
     >();
     // Any value a ledger tells its store by, compared with ===.
     expectTypeOf<ForgetLedger["storeId"]>().toEqualTypeOf<unknown>();
+    // A ledger over the same store for another tenant, opened at once or later.
+    expectTypeOf<ForgetLedger["forTenant"]>().toEqualTypeOf<
+      ((tenant: string) => ForgetLedger | Promise<ForgetLedger>) | undefined
+    >();
+    // What `listForgetLedgerTenants` gives of a store is what the prune takes to reach it.
+    expectTypeOf<Pick<ForgetLedgerStore, "store" | "through">>().toExtend<
+      Pick<PruneTenantForgetLedgerArgs, "store" | "through">
+    >();
   });
 
   it("lists a tenant's entries no app applies, and the app applies them again", () => {

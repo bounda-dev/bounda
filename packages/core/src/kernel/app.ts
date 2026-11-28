@@ -591,9 +591,13 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `eventId`, and only while the person holds a key in force it covers and names, any such key
    * when it names none; a whole entry under its own id, time and reason, a bare
    * person's id as a request. What `bounda forget --from` runs, for a backup restored without
-   * `runtime.personalData.forgetLedger`; with one, each is recorded in it first, as `forget` does.
-   * Resolves to the ids of the persons it forgot, in order. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before forgetting anyone.
+   * `runtime.personalData.forgetLedger`; with one, each is recorded in it first: a bare id as
+   * `forget` records it, a whole entry as the record of its application, made now and naming it,
+   * which the reconciliation of a copy taken before then reads and commits again. Resolves to the
+   * ids of the persons it forgot, in order. Rejects with `ValidationError` an entry without a
+   * person's id, or an `actor` that `as` would refuse, before forgetting anyone; with
+   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take one, having
+   * forgotten those before it.
    */
   forgetAgain(
     entries: readonly ForgetAgainEntry[],
@@ -604,11 +608,15 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * reconciliation applies it, decided by the same checks in the transaction that applies it: a
    * forgetting, a change of restrictions, a redaction, or a disclosure, each under its own id and
    * time. What `bounda forget-ledger apply` runs, for entries no app of the tenant reads, as those
-   * `bounda forget-ledger stranded` lists. Each is recorded in
-   * `runtime.personalData.forgetLedger` first, once found due. One that ledger holds where the
+   * `bounda forget-ledger stranded` lists. Each found due is applied only once
+   * `runtime.personalData.forgetLedger` holds the record of its application, made now and naming
+   * it, whose `appliedAgain` the reconciliation of a copy of the database taken before then reads
+   * and applies again, and which is pruned `keepFor` after it. One that ledger holds where the
    * reconciliation reads it is left to the reconciliation. Safe to run again: what the database
    * holds is `held`. Resolves to what each one did. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before applying any.
+   * without a person's id, or an `actor` that `as` would refuse, before applying any; with
+   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take a record, having
+   * applied those before it.
    */
   applyAgain(
     entries: readonly ForgetLedgerEntry[],

@@ -974,6 +974,67 @@ describe("what the reconciliation commits again", () => {
     }
   });
 
+  it("commits again what a record of a hand application names, under that entry's id and time, read where the record sits", async () => {
+    // Applied by hand long after its own time, which the cursor is past.
+    const applied = { ...named(["f-c-1"]), forgottenAt: "2025-01-01T00:00:00.000Z" };
+    const record: ForgetLedgerEntry = {
+      ...applied,
+      eventId: "r-1",
+      forgottenAt: at(30),
+      appliedAgain: { eventId: applied.eventId, forgottenAt: applied.forgottenAt },
+    };
+    const { reconciliation, storage } = await setUp({ entries: [record], persons: ["c-1"] });
+    await storage.checkpointStore.set(FORGET_LEDGER_CURSOR, Date.parse(at(20)));
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).toMatchObject([
+      { id: applied.eventId, timestamp: applied.forgottenAt, aggregateId: "c-1" },
+    ]);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(30)));
+    // Held since, it commits nothing more.
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+  });
+
+  it("tells a committed record whose applied entry the database lacks as undone when the record was written after the latest restore counted, whatever that entry's time", async () => {
+    const lost = "2025-01-01T00:00:00.000Z";
+    for (const [covered, holds, undone] of [
+      [Date.parse(at(1)) - 1, false, 1],
+      [Date.parse(at(1)), false, 0],
+      [Date.parse(lost), false, 1],
+      [Date.parse(at(1)) - 1, true, 0],
+    ] as const) {
+      const record: ForgetLedgerEntry = {
+        ...entry("c-1", "r-1", at(1)),
+        appliedAgain: { eventId: "e-1", forgottenAt: lost },
+      };
+      // Holding it, the person held a key it destroyed.
+      const { reconciliation, storage } = await setUp({
+        entries: [record],
+        persons: holds ? ["c-1"] : [],
+      });
+      if (holds) {
+        await forgetAgain({
+          storage,
+          intentions: withoutLedger({
+            ids: createSequentialIdGenerator(),
+            clock: createFixedClock(NOW),
+          }),
+          ids: createSequentialIdGenerator(),
+          clock: createFixedClock(NOW),
+          concurrencyRetries: 3,
+          categories: NO_CATEGORIES,
+          recipients: NO_RECIPIENTS,
+          batchSize: 10,
+          entry: { personId: "c-1", eventId: "e-1", forgottenAt: lost, reason: "requested" },
+          retentionDue: NEVER_DUE,
+          record: false,
+        });
+      }
+      await storage.checkpointStore.set(RESTORE_COVERED, covered);
+      expect(await reconciliation.reconcile(NOW)).toBe(0);
+      expect(reconciliation.undone()).toBe(undone);
+    }
+  });
+
   it("records a disclosure again without counting anyone forgotten or undone", async () => {
     const disclosure = {
       port: "customer.mailer",

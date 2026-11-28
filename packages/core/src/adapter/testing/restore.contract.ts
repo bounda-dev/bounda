@@ -1358,6 +1358,190 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    // The ledger the source opens for a tenant, as an app of that tenant does.
+    const ledgerFor = async (source: ForgetLedgerSource, tenant: string): Promise<ForgetLedger> =>
+      source.kind === "bounda-forget-ledger"
+        ? source.create({ env, tenant })
+        : source.createForgetLedger({ tenant });
+
+    it(
+      "applies again what was applied again by hand to a copy taken before it, whose start reads the record of the application, kept keepFor from then",
+      async () => {
+        const target = await create();
+        // The ledger the configuration names now; bob's forgetting is stranded in the store it
+        // named before, which the database never applied.
+        const ledgers = createMemoryForgetLedgers();
+        const moved = defineForgetLedger(({ tenant }) => ledgers.ledgerOf(tenant));
+        const clock = createFixedClock(START);
+        const restored = await start(target.storage, moved, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(restored, person);
+        const bob: ForgetLedgerEntry = {
+          personId: "bob",
+          categories: null,
+          eventId: "019a6b1e-0000-7000-8000-000000000073",
+          forgottenAt: new Date(START.getTime() + 1_000).toISOString(),
+          reason: "requested",
+        };
+        const ledger = await ledgerOf(target.forgetLedger);
+        stops.push(async () => ledger.close?.());
+        await ledger.append([bob]);
+        clock.advance(60_000);
+        await restored.app.runUntilIdle();
+        expect(await forgettings(restored.app, "bob")).toEqual([]);
+        // A copy taken after bob's forgetting was made, before it is applied again by hand.
+        await target.backUp();
+
+        clock.advance(60 * 60_000);
+        const appliedAt = clock.now().toISOString();
+        expect(await restored.app.applyAgain([bob], { actor: "ops" })).toEqual([
+          { personId: "bob", eventId: bob.eventId, kind: "forgetting", outcome: "applied" },
+        ]);
+        await restored.app.runUntilIdle();
+        expect(
+          (await ledgers.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).filter(
+            ({ appliedAgain }) => appliedAgain !== undefined,
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            personId: "bob",
+            forgottenAt: appliedAt,
+            appliedAgain: { eventId: bob.eventId, forgottenAt: bob.forgottenAt },
+          }),
+        ]);
+        await restored.app.stop();
+
+        // The copy lacks bob's forgetting, and its cursor is before the record: a prune keeps it,
+        // though older than keepFor, and the next start applies it again, under its own id.
+        const copy = await target.restore();
+        const config: Config = {
+          storage: copy,
+          runtime: {
+            personalData: {
+              keyWrapper: BEFORE_ROTATION,
+              tenantKeys,
+              forgetLedger: { store: moved, keepFor: "1d" },
+            },
+          },
+        };
+        const later = new Date(Date.parse(appliedAt) + 2 * 24 * 60 * 60_000);
+        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toMatchObject({
+          unapplied: true,
+          named: true,
+        });
+        clock.advance(60_000);
+        const again = await start(copy, moved, BEFORE_ROTATION, clock);
+        await again.app.runUntilIdle();
+        await expectForgottenIn(again, "bob");
+        expect(await forgettings(again.app, "bob")).toEqual([bob.eventId]);
+        await again.app.stop();
+        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toMatchObject({
+          unapplied: false,
+        });
+        expect(await ledgers.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toEqual([]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "lists, applies and prunes a tenant's entries in a store a definition opens only for another tenant, through that tenant's ledger, and leaves that tenant's alone",
+      async (context) => {
+        const target = await create();
+        // The default tenant's ledger is a store of its own now; the target's store is what the
+        // definition opens for `holder`, and holds what the default tenant's ledger held before.
+        const own = createMemoryForgetLedgers();
+        const inTarget = async (tenant: string): Promise<ForgetLedger> => {
+          const ledger = await ledgerFor(target.forgetLedger, tenant);
+          return {
+            ...ledger,
+            storeId: ledger.storeId ?? target.forgetLedger,
+            forTenant: (other) => inTarget(other),
+          };
+        };
+        const routed = defineForgetLedger(({ tenant }) =>
+          tenant === "holder" ? inTarget(tenant) : { ...own.ledgerOf(tenant), storeId: own },
+        );
+        const stranded = await ledgerFor(target.forgetLedger, DEFAULT_TENANT);
+        stops.push(async () => stranded.close?.());
+        if (stranded.prune === undefined || stranded.tenants === undefined) {
+          return context.skip("the ledger's store neither lists its tenants nor is pruned");
+        }
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, routed, BEFORE_ROTATION, clock);
+        await write(first, "bob");
+        await first.app.stop();
+        const lost: ForgetLedgerEntry = {
+          personId: "bob",
+          categories: null,
+          eventId: "019a6b1e-0000-7000-8000-000000000071",
+          forgottenAt: new Date(START.getTime() - 60_000).toISOString(),
+          reason: "requested",
+        };
+        const theirs = {
+          ...lost,
+          personId: "hal",
+          eventId: "019a6b1e-0000-7000-8000-000000000072",
+        };
+        await stranded.append([lost]);
+        const holders = await ledgerFor(target.forgetLedger, "holder");
+        stops.push(async () => holders.close?.());
+        await holders.append([theirs]);
+
+        const config = (keepFor?: "1d"): Config => ({
+          storage: target.storage,
+          runtime: {
+            personalData: {
+              keyWrapper: BEFORE_ROTATION,
+              tenantKeys,
+              forgetLedger: keepFor === undefined ? { store: routed } : { store: routed, keepFor },
+            },
+          },
+        });
+        // The walk opens no database but the tenant's own.
+        const project: ProjectConfig = () => config();
+        const list = () =>
+          listStrandedForgetLedgerEntries({
+            config: project,
+            registry,
+            env,
+            tenants: ["holder"],
+            now: START,
+          });
+        expect(await list()).toEqual({ tenant: DEFAULT_TENANT, entries: [lost], unreached: [] });
+
+        clock.advance(60_000);
+        const restarted = await start(target.storage, routed, BEFORE_ROTATION, clock);
+        expect(await restarted.app.applyAgain((await list()).entries)).toEqual([
+          { personId: "bob", eventId: lost.eventId, kind: "forgetting", outcome: "applied" },
+        ]);
+        await restarted.app.runUntilIdle();
+        await expectForgottenIn(restarted, "bob");
+        await restarted.app.stop();
+        expect((await list()).entries).toEqual([]);
+        expect(await holders.read({ limit: 10 })).toEqual([theirs]);
+
+        const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
+        expect(
+          await pruneTenantForgetLedger({
+            registry,
+            config: config("1d"),
+            env,
+            store: routed,
+            through: "holder",
+            now: later,
+          }),
+        ).toEqual({
+          tenant: DEFAULT_TENANT,
+          before: new Date(later.getTime() - 24 * 60 * 60_000).toISOString(),
+          unapplied: false,
+          named: false,
+          stranded: false,
+        });
+        expect(await stranded.read({ limit: 10 })).toEqual([]);
+        expect(await holders.read({ limit: 10 })).toEqual([theirs]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     // Every fingerprint of a key `store` keeps.
     const fingerprintsOf = async (storage: Adapter, store: InspectedStore) =>
       new Set(

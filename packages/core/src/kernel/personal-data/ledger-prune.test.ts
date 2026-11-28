@@ -230,6 +230,36 @@ describe("pruning a forget ledger with no app running", () => {
     expect(await kept(ledger)).toEqual(["e-3"]);
   });
 
+  it("keeps a record of a hand application keepFor from when it was made, then removes it once the database holds what it applied", async () => {
+    // Each applies an entry long older than keepFor, `e-` of the same suffix.
+    const record = (id: string, days: number, appliedDays: number): ForgetLedgerEntry => ({
+      ...entry(id, days),
+      eventId: `r-${id}`,
+      appliedAgain: { eventId: `e-${id}`, forgottenAt: at(appliedDays) },
+    });
+    const pruned = async (held: readonly string[]) => {
+      const ledger = await ledgerWith([record("1", 2, 50), record("2", -1, 60)]);
+      const { withStorage } = opening(database({ held }));
+      const result = await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+      });
+      return { result, kept: await kept(ledger) };
+    };
+    // The database lacks what the older applied: kept, as a copy taken before it lacks it.
+    expect(await pruned(["e-2"])).toEqual({
+      result: { before: at(2), unapplied: true },
+      kept: ["r-1", "r-2"],
+    });
+    expect(await pruned(["e-1"])).toEqual({
+      result: { before: CUTOFF, unapplied: false },
+      kept: ["r-2"],
+    });
+  });
+
   it("keeps, from the oldest entry the database lacks on, what its reconciliation has yet to read", async () => {
     const ledger = await ledgerWith([entry("1", 5), entry("2", 3), entry("3", 2), entry("4", -1)]);
     const { withStorage } = opening(database({ held: ["e-1", "e-3", "e-4"] }));
@@ -895,6 +925,40 @@ describe("entries no app of the tenant applies", () => {
         storage: database({ keys: [key("f-1")], held: ["e-1"] }),
       }),
     ).toEqual(["e-1b"]);
+  });
+
+  it("lists a record of a hand application by what it applied, as it sits in the ledger", async () => {
+    const record: ForgetLedgerEntry = {
+      ...applies,
+      eventId: "r-1",
+      forgottenAt: at(2),
+      appliedAgain: { eventId: applies.eventId, forgottenAt: at(40) },
+    };
+    const ledger = await ledgerWith([record]);
+    expect(await stranded({ ledger, named: await ledgerWith([]), readFrom: at(6) })).toEqual([
+      "r-1",
+    ]);
+    expect(
+      await stranded({
+        ledger,
+        named: await ledgerWith([]),
+        readFrom: at(6),
+        storage: database({ keys: [key("f-1")], held: ["e-1"] }),
+      }),
+    ).toEqual([]);
+    // Nothing applies it: the person holds no key it names.
+    expect(
+      await stranded({
+        ledger,
+        named: await ledgerWith([]),
+        readFrom: at(6),
+        storage: database(),
+      }),
+    ).toEqual([]);
+    // Where the reconciliation reads the ledger the configuration names, by where the record sits.
+    expect(await stranded({ ledger, named: await ledgerWith([record]), readFrom: at(3) })).toEqual(
+      [],
+    );
   });
 
   it("lists no disclosure the database holds", async () => {

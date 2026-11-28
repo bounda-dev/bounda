@@ -61,6 +61,7 @@ import type {
   ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerMark,
+  ForgetLedgerPosition,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerReached,
@@ -74,6 +75,7 @@ import type {
 } from "@bounda-dev/core/adapter";
 import {
   checkPlacement,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
   placementOf,
   runtimeText,
@@ -565,7 +567,16 @@ describe("defineConfig", () => {
       readonly disclosure?: LedgerDisclosure;
       readonly committed?: false;
       readonly reached?: LedgerReached;
+      readonly appliedAgain?: ForgetLedgerPosition;
     }>();
+    // A record of a hand application names the entry it applied by where it sits in a ledger.
+    expectTypeOf<ForgetLedgerPosition>().toEqualTypeOf<{
+      readonly forgottenAt: string;
+      readonly eventId: string;
+    }>();
+    expectTypeOf(ledgerAppliedAgainOf).toEqualTypeOf<
+      (stored: unknown) => ForgetLedgerPosition | null
+    >();
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
       readonly generation: number;
