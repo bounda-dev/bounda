@@ -29,10 +29,10 @@ import { type IdGenerator, uuidV7IdGenerator } from "../contracts/ids.ts";
 import { type Logger, silentLogger } from "../contracts/logger.ts";
 import { checkActor } from "../contracts/metadata.ts";
 import type {
+  CallOutcome,
   ExportOutcome,
   OnHostRejection,
   OnPersonalDataAccess,
-  ReadOutcome,
 } from "../modules/audit.ts";
 import type {
   ForgetOptions,
@@ -69,12 +69,19 @@ import { appStorage } from "./events/app-event-store.ts";
 import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts";
 import { createForgottenRunner, type ForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { createHostLog, recordedRejections } from "./host-log.ts";
-import { checked, createAccessLog, recorded } from "./personal-data/access.ts";
+import {
+  checked,
+  createAccessLog,
+  type RecordAccessArgs,
+  recorded,
+  recordedChange,
+} from "./personal-data/access.ts";
 import {
   type AppliedAgain,
   type ApplyAgainOptions,
   applyEntriesAgain,
 } from "./personal-data/applied-again.ts";
+import { appliedTally } from "./personal-data/applied-tally.ts";
 import { createPersonalDataBackfill } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import { buildPersonalCategories, checkMarkedCategories } from "./personal-data/categories.ts";
@@ -299,7 +306,9 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * With `runtime.personalData.forgetLedger`, the forgetting is in the ledger before it commits:
    * one that rejects after that still forgets what it asked for at the next reconciliation, and
    * calling again is safe; a strict ledger that does not take it rejects with
-   * `ForgetLedgerUnavailableError`, forgetting nothing.
+   * `ForgetLedgerUnavailableError`, forgetting nothing. Recorded in the access log however it
+   * ends, naming no one, with the forgetting's event; a hook that throws once it forgot leaves the
+   * record at the logger at `error` and rejects with what it threw.
    */
   forget(personId: string, options?: ForgetOptions): Promise<StoredDispatch>;
   /**
@@ -364,7 +373,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * categories that are empty or that the app does not have, or `objection-pending` of a category
    * no objection under article 21(1) is weighed for, one not on `public-task` or
    * `legitimate-interests` or for `direct-marketing`, or of the person as a whole while the app has
-   * such a category.
+   * such a category. Recorded in the access log as `forget` is.
    */
   restrict(personId: string, options: RestrictOptions): Promise<StoredDispatch>;
   /**
@@ -376,7 +385,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * background, every dead letter the restriction caused, in order. Nothing to lift appends
    * nothing and resolves without events. Rejects with `ValidationError` an empty id, a missing or
    * non-positive notice, an unknown ground or category, or categories of a restriction of the
-   * person as a whole.
+   * person as a whole. Recorded in the access log as `forget` is, and so is the lift once its
+   * notice runs out.
    */
   unrestrict(personId: string, options: UnrestrictOptions): Promise<StoredDispatch>;
   /**
@@ -398,6 +408,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * before it commits, and a restore applies it again. Allowed while the person's processing is
    * restricted. Rejects with `ValidationError` an empty id, no events, a field the event type does
    * not mark `personal`, and an event the store does not hold or that does not name the person.
+   * Recorded in the access log as `forget` is.
    */
   redact(personId: string, options: RedactOptions<R>): Promise<StoredDispatch>;
   /**
@@ -415,7 +426,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * and tries the copies left again. Rejects with `ValidationError`, forgetting
    * nothing, when `tenant` is not the app's, or while a person holds a key of a category whose
    * basis is `legal-obligation`, unless `despiteLegalObligations`; with `ConfigurationError` in an
-   * app without keys.
+   * app without keys. Recorded in the access log as `forget` is, with how many copies it removed.
    */
   forgetTenant(tenant: string, options?: ForgetTenantOptions): Promise<TenantForgottenResult>;
   /**
@@ -592,7 +603,8 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * person's id as a request. What `bounda forget --from` runs, for a backup restored without
    * `runtime.personalData.forgetLedger`; with one, each is recorded in it first, as `forget` does.
    * Resolves to the ids of the persons it forgot, in order. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before forgetting anyone.
+   * without a person's id, or an `actor` that `as` would refuse, before forgetting anyone. Recorded
+   * in the access log as `forget` is, with how many it forgot.
    */
   forgetAgain(
     entries: readonly ForgetAgainEntry[],
@@ -607,7 +619,8 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `runtime.personalData.forgetLedger` first, once found due. One that ledger holds where the
    * reconciliation reads it is left to the reconciliation. Safe to run again: what the database
    * holds is `held`. Resolves to what each one did. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before applying any.
+   * without a person's id, or an `actor` that `as` would refuse, before applying any. Recorded in
+   * the access log as `forget` is, with what it did of each kind.
    */
   applyAgain(
     entries: readonly ForgetLedgerEntry[],
@@ -839,6 +852,9 @@ export interface AssembleAppArgs<R extends Registry> {
    */
   readonly searchErrorText?: boolean;
 }
+
+// The calls that change one person's data, each recorded with the event it appended.
+type ChangeOperation = "forget" | "restrict" | "unrestrict" | "redact";
 
 const watchedClient = <R extends Registry>(
   client: BoundaClient<R>,
@@ -1585,6 +1601,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             concurrencyRetries: config.runtime.commands.concurrencyRetries,
             batchSize: config.runtime.dispatcher.batchSize,
             forgotten: wrapping.drop,
+            recordAccess,
           })
         : undefined;
     const handlersOf: Readonly<Record<DeadLetterKind, Readonly<Record<string, unknown>>>> = {
@@ -1642,6 +1659,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               keepForMs,
               forgotten: wrapping.drop,
               redactions,
+              recordAccess,
             }),
           };
     const reconciliation = reconciling?.reconciliation;
@@ -1891,6 +1909,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       intentions,
+      recordAccess,
       backfill,
       recipientCatchUp: createRecipientCatchUp({
         recipients,
@@ -2241,8 +2260,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         : guardClient({ ensureLive, onForgotten: onTenantForgotten });
     const forgetThisTenant = async (
       name: string,
-      { despiteLegalObligations = false }: ForgetTenantOptions = {},
-      actor?: string,
+      { despiteLegalObligations = false }: ForgetTenantOptions,
+      actor: string | undefined,
+      changing: () => void,
     ): Promise<TenantForgottenResult> => {
       const keys = keysFor("forgetTenant");
       if (name !== tenantId) {
@@ -2267,6 +2287,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         }
       }
       if (earlier === null) await fileEncryptions.refuseClear();
+      changing();
       const forgetting =
         earlier ??
         (await keys.tenantKeys.forget({ at: clock.now().toISOString(), eventId: ids.next() }));
@@ -2409,6 +2430,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const clientAs = (
       actor: string | undefined,
     ): BoundaClient<R> & { readonly deadLetters: DeadLetters } => {
+      // The record of a call that changes one person's data, naming no one.
+      const recordChange =
+        <Op extends ChangeOperation>(operation: Op) =>
+        (outcome: CallOutcome, error: unknown, detail: RecordAccessArgs<Op>["detail"] | null) =>
+          recordAccess<Op>({
+            operation,
+            detail: detail as RecordAccessArgs<Op>["detail"],
+            actor,
+            persons: [],
+            personCount:
+              ((detail as { readonly eventId: string | null } | null)?.eventId ?? null) === null
+                ? 0
+                : 1,
+            outcome,
+            error,
+          });
       const streamAs = async (
         personId: string,
         options: PersonalDataExportOptions = {},
@@ -2610,20 +2647,23 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             operation: "forget",
             actor,
             run: () =>
-              forgetPersonalData({
-                storage,
-                intentions,
-                ids,
-                clock,
-                logger,
-                concurrencyRetries,
-                categories: personalCategories,
-                recipients,
-                batchSize: config.runtime.dispatcher.batchSize,
-                personId,
-                options,
-                actor,
-              }),
+              recordedChange(recordChange("forget"), (report) =>
+                forgetPersonalData({
+                  storage,
+                  intentions,
+                  ids,
+                  clock,
+                  logger,
+                  concurrencyRetries,
+                  categories: personalCategories,
+                  recipients,
+                  batchSize: config.runtime.dispatcher.batchSize,
+                  personId,
+                  options,
+                  actor,
+                  report,
+                }),
+              ),
           }),
         recipientsOf: (personId) =>
           tracedOperation({
@@ -2633,7 +2673,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             actor,
             run: async () => {
               let listed: readonly PersonRecipient[] | undefined;
-              const record = (outcome: ReadOutcome, error: unknown) =>
+              const record = (outcome: CallOutcome, error: unknown) =>
                 recordAccess({
                   operation: "recipientsOf",
                   detail: listed === undefined ? null : { recipients: listed.length },
@@ -2691,18 +2731,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             operation: "restrict",
             actor,
             run: () =>
-              restrictProcessing({
-                storage,
-                ids,
-                clock,
-                logger,
-                concurrencyRetries,
-                personId,
-                actor,
-                categories: personalCategories,
-                intentions,
-                options,
-              }),
+              recordedChange(recordChange("restrict"), (report) =>
+                restrictProcessing({
+                  storage,
+                  ids,
+                  clock,
+                  logger,
+                  concurrencyRetries,
+                  personId,
+                  actor,
+                  categories: personalCategories,
+                  intentions,
+                  options,
+                  report,
+                }),
+              ),
           }),
         unrestrict: (personId, options) =>
           tracedOperation({
@@ -2711,18 +2754,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             operation: "unrestrict",
             actor,
             run: () =>
-              unrestrictProcessing({
-                storage,
-                ids,
-                clock,
-                logger,
-                concurrencyRetries,
-                personId,
-                actor,
-                categories: personalCategories,
-                intentions,
-                options,
-              }),
+              recordedChange(recordChange("unrestrict"), (report) =>
+                unrestrictProcessing({
+                  storage,
+                  ids,
+                  clock,
+                  logger,
+                  concurrencyRetries,
+                  personId,
+                  actor,
+                  categories: personalCategories,
+                  intentions,
+                  options,
+                  report,
+                }),
+              ),
           }),
         redact: (personId, options) =>
           tracedOperation({
@@ -2731,12 +2777,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             operation: "redact",
             actor,
             run: () =>
-              redactPersonalData({
-                redactions,
-                personId,
-                options,
-                actor,
-              }),
+              recordedChange(recordChange("redact"), (report) =>
+                redactPersonalData({ redactions, personId, options, actor, report }),
+              ),
           }),
         forgetTenant: (name, options) =>
           tracedOperation({
@@ -2744,7 +2787,40 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             errorText,
             operation: "forgetTenant",
             actor,
-            run: () => forgetThisTenant(name, options, actor),
+            run: () =>
+              recordedChange(
+                (outcome, error, detail: RecordAccessArgs<"forgetTenant">["detail"]) =>
+                  recordAccess({
+                    operation: "forgetTenant",
+                    detail,
+                    actor,
+                    persons: [],
+                    personCount: 0,
+                    outcome,
+                    error,
+                  }),
+                async (report) => {
+                  const forgotten = await forgetThisTenant(
+                    name,
+                    options ?? {},
+                    actor,
+                    report.changing,
+                  );
+                  const copies = forgotten.keyCopies;
+                  report.changed({
+                    eventId: forgotten.eventId,
+                    keyCopies:
+                      copies === null
+                        ? null
+                        : {
+                            removed: copies.removed.length,
+                            refused: copies.refused.length,
+                            unreached: copies.unreached.length,
+                          },
+                  });
+                  return forgotten;
+                },
+              ),
           }),
         exportTenant: (name) =>
           tracedOperation({
@@ -2842,53 +2918,93 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         entries: readonly ForgetAgainEntry[],
         { actor }: ForgetAgainOptions = {},
       ): Promise<readonly string[]> => {
-        if (actor !== undefined) checkActor(actor);
-        for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
         const forgotten: string[] = [];
-        for (const entry of entries) {
-          const again = await forgetAgain({
-            storage: written,
-            intentions,
-            ids,
-            clock,
-            concurrencyRetries,
-            categories: personalCategories,
-            recipients,
-            batchSize: config.runtime.dispatcher.batchSize,
-            entry,
-            retentionDue,
-            record: true,
-            actor,
+        // An actor `as` would refuse is named nowhere, as what it refuses may be an email.
+        let by: string | undefined;
+        const record = (outcome: CallOutcome, error: unknown) =>
+          recordAccess({
+            operation: "forgetAgain",
+            detail: { entries: entries.length, forgotten: forgotten.length },
+            actor: by,
+            persons: [],
+            personCount: forgotten.length,
+            outcome,
+            error,
           });
-          if (again === null) continue;
-          logForgotten(logger, again);
-          wrapping.drop(entry.personId);
-          forgotten.push(entry.personId);
-        }
-        return forgotten;
+        await checked(record, () => {
+          if (actor !== undefined) checkActor(actor);
+          by = actor;
+          for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
+        });
+        return recorded(record, async () => {
+          for (const entry of entries) {
+            const again = await forgetAgain({
+              storage: written,
+              intentions,
+              ids,
+              clock,
+              concurrencyRetries,
+              categories: personalCategories,
+              recipients,
+              batchSize: config.runtime.dispatcher.batchSize,
+              entry,
+              retentionDue,
+              record: true,
+              actor,
+            });
+            if (again === null) continue;
+            logForgotten(logger, again);
+            wrapping.drop(entry.personId);
+            forgotten.push(entry.personId);
+          }
+          return forgotten;
+        });
       },
       applyAgain: async (
         entries: readonly ForgetLedgerEntry[],
         { actor }: ApplyAgainOptions = {},
       ): Promise<readonly AppliedAgain[]> => {
-        if (actor !== undefined) checkActor(actor);
-        return applyEntriesAgain({
-          storage: written,
-          ledger: forgetLedger?.store ?? null,
-          intentions,
-          ids,
-          clock,
-          logger,
-          concurrencyRetries,
-          categories: personalCategories,
-          recipients,
-          batchSize: config.runtime.dispatcher.batchSize,
-          retentionDue,
-          redactions,
-          entries,
-          actor,
-          forgotten: wrapping.drop,
+        const tally = appliedTally();
+        const left = { held: 0, reconciled: 0, inapplicable: 0 };
+        let by: string | undefined;
+        const record = (outcome: CallOutcome, error: unknown) =>
+          recordAccess({
+            operation: "applyAgain",
+            detail: { entries: entries.length, ...tally.counts, ...left },
+            actor: by,
+            persons: [],
+            personCount: tally.persons.size,
+            outcome,
+            error,
+          });
+        await checked(record, () => {
+          if (actor !== undefined) checkActor(actor);
+          by = actor;
+          for (const { personId } of entries) checkPersonId(personId, "applyAgain");
         });
+        return recorded(record, () =>
+          applyEntriesAgain({
+            storage: written,
+            ledger: forgetLedger?.store ?? null,
+            intentions,
+            ids,
+            clock,
+            logger,
+            concurrencyRetries,
+            categories: personalCategories,
+            recipients,
+            batchSize: config.runtime.dispatcher.batchSize,
+            retentionDue,
+            redactions,
+            entries,
+            actor,
+            forgotten: wrapping.drop,
+            each: (entry, applied) => {
+              if (applied.outcome === "applied") tally.add(entry, applied.kind);
+              else left[applied.outcome] += 1;
+            },
+          }),
+        );
       },
       restored: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
         const declared = await restores.declare({ again });

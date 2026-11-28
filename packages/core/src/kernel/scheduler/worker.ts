@@ -9,6 +9,7 @@ import { ScheduledClaimLostError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { UnrestrictAccess } from "../../modules/audit.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   type CommandPipeline,
@@ -19,6 +20,7 @@ import type { RestrictedRetries } from "../dead-letters/restricted.ts";
 import type { DeadLetterRetention } from "../dead-letters/retention.ts";
 import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { sealError } from "../personal-data/errors.ts";
@@ -124,6 +126,11 @@ export interface CreateScheduledCommandWorkerArgs {
    * Where the lift of an announced restriction is recorded before it commits.
    */
   readonly intentions: Pick<ForgetIntentions, "record">;
+  /**
+   * Where the lift of an announced restriction is recorded once it committed; nowhere without it,
+   * as in a test of the worker alone.
+   */
+  readonly recordAccess?: RecordAccess | undefined;
   /**
    * Swept on every pass; absent when no schema marks personal data.
    */
@@ -255,6 +262,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   ids,
   clock,
   logger,
+  recordAccess,
 }) => {
   const mutex = createMutex();
   let cancelWait: (() => void) | undefined;
@@ -550,6 +558,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             within: unit,
           });
         } else if (isRestrictionLift(entry)) {
+          const lift: { detail: UnrestrictAccess["detail"] } = { detail: null };
           await liftAnnounced({
             storage,
             ids,
@@ -560,7 +569,25 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             personId: entry.command.aggregateId,
             payload: entry.command.payload as LiftRestrictionPayload,
             context: entry.context,
+            report: {
+              changing: () => undefined,
+              changed: (detail) => {
+                lift.detail = detail;
+              },
+            },
           });
+          // Work of the runtime: a record the hook fails to take is logged, and the lift stands.
+          if (lift.detail?.eventId != null) {
+            await recordAccess?.({
+              operation: "unrestrict",
+              detail: lift.detail,
+              actor: entry.context.actor,
+              persons: [],
+              personCount: 1,
+              outcome: "ok",
+              error: undefined,
+            }).catch(() => undefined);
+          }
         } else if (isRestrictedRetry(entry)) {
           await restrictedRetries.retryAll({
             personId: entry.command.aggregateId,

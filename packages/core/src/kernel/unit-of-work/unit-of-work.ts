@@ -48,10 +48,11 @@ export interface UnitOfWork
    */
   atCommit(write: (transaction: StorageTransaction) => Promise<void>): void;
   /**
-   * Runs `callback` once the unit has committed, once however often it commits; never for a unit
-   * that does not. `callback` must not throw: the commit would look failed when it is done.
+   * Runs `callback` once the unit has committed, once however often it commits, and waits for it;
+   * never for a unit that does not. `callback` must neither throw nor reject: the commit would look
+   * failed when it is done.
    */
-  afterCommit(callback: () => void): void;
+  afterCommit(callback: () => unknown): void;
   /**
    * Records whose personal data the work read, and under which key, so a failure of it is sealed
    * under no other.
@@ -76,7 +77,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
   const { stores, flush, pending } = deferWrites(storage);
   const beforeCommit: ((storage: Pick<Storage, "personalKeys">) => Promise<void>)[] = [];
   const atCommit: ((transaction: StorageTransaction) => Promise<void>)[] = [];
-  const committed: (() => void)[] = [];
+  const committed: (() => unknown)[] = [];
   const read: KeyedPerson[] = [];
   return {
     eventStore: staged,
@@ -96,7 +97,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
           for (const write of atCommit) await write(transaction);
         });
       }
-      for (const callback of committed.splice(0)) callback();
+      for (const callback of committed.splice(0)) await callback();
     },
     beforeCommit: (step) => {
       beforeCommit.push(step);

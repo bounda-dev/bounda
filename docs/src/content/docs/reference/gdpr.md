@@ -64,7 +64,10 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   [article 32](#security-article-32)).
 - **Accountability, 5(2).** Bounda: the [access log](/guides/personal-data/#who-opened-what)
   records every call that hands a person's data out in the clear, and every call that asks for it
-  and is refused before it reads, the [host log](/guides/personal-data/#refused-requests) every
+  and is refused before it reads; every call that [erases, restricts or
+  redacts](/guides/personal-data/#erasures-restrictions-and-redactions) it, however it ends, and
+  every such change the runtime makes on its own, each by the id of the event the store keeps of
+  it and never by the person's; the [host log](/guides/personal-data/#refused-requests) every
   request refused before it reaches the app, the event store records
   [who acted](/concepts/ids-causation-and-correlation/#who-acts) on every command, forgetting,
   restriction and redaction, and the [test helpers](/guides/personal-data/#in-tests),
@@ -229,6 +232,8 @@ seals for good the error text that quotes them, and appends `PersonalDataRedacte
 write over their copies, those that projected the events reached are rebuilt, and every recipient
 that received data of a category redacted is told. `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
+Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
+log with how many events and fields it sealed, naming no one.
 
 Left to the app: the command that records the corrected value, and completing incomplete data,
 which is a command like any other.
@@ -337,6 +342,24 @@ that knows the whole project, and `bounda tenant-key status` names one left
 ([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)).
 What a copy kept in the clear is in the [limitations](/reference/limitations/).
 
+**The record of an erasure.** The access log records every forgetting, whoever makes it, as the
+controller must be able to show that each request was honoured, and without undue delay, 5(2)
+and 17(1), and that the time limits its record of processing envisages for erasure, 30(1)(f), are
+kept: a call of `forget`, from a client, the CLI or a policy or process; each forgetting the
+retention commits; `forgetTenant`; a hand application of the forget ledger, `forgetAgain` and
+`applyAgain`, and each reconciliation that commits forgettings again after a restore; and each
+stale copy of a tenant's key `removeStaleTenantKeys` removes. A call refused before it erased
+anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
+left to the store and the forget ledger to finish. The log is kept apart from the database for this
+reason too: a restore takes the database back to before an erasure, and the record stays. Each
+record [names no one](/guides/personal-data/#erasures-restrictions-and-redactions): a forgetting
+that left its person's id in a log the forgetting cannot reach would be a copy of it kept for no
+purpose 5(1)(c) allows. It carries counts, categories and the id of the `PersonalDataForgotten`
+the store holds, which names the person for as long as the store keeps that event, as it does to
+prove the erasure and whom it told, article 19, and which no one holding the log alone can turn
+back into a person. An erasure is done when it commits: a sink that is down does not undo it, nor
+holds back the retention, so a record it failed to take goes to the app's logger at `error` instead.
+
 **Left to the app.** Deciding that a ground of 17(1) applies; what the app writes outside the
 store, its logs among them; data in fields it did not mark; the [actor
 ids](/concepts/ids-causation-and-correlation/#who-acts) in events' metadata, which stay; and,
@@ -369,7 +392,9 @@ reaches. [`unrestrict`](/guides/personal-data/#lifting-a-restriction) takes a `n
 announces the lift first with `ProcessingRestrictionLiftAnnounced`, so a policy tells the person
 before it happens, as 18(3) asks; the reactions that waited run once it does. `bounda restrict`
 and `bounda unrestrict` do the same from a terminal, and `expectRestricted` checks in a test that
-what the app hands out holds nothing restricted.
+what the app hands out holds nothing restricted. Every call of either, and the lift the runtime
+makes once a notice runs out, is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions)
+in the access log with the ground, the categories and the event it appended, naming no one.
 
 Left to the app: deciding a ground applies, and the message that tells the person of the lift.
 
@@ -388,7 +413,8 @@ tenant's data. A port a start declared on a tenant frozen for its hand-back is t
 instance forgets it: the declaration waits in the tenant key store's record, which every instance
 reads, until the thaw writes it.
 [`recipientsOf(person)`](/guides/personal-data/#telling-the-person) and `bounda recipients <person>`
-list a person's recipients, as 19 lets them ask.
+list a person's recipients, as 19 lets them ask. Each recipient told is recorded in the access log
+by the id of the event it was told of, which ties it to the record of the change, naming no one.
 
 Left to the app: what each handler does at the recipient, and whatever a port sends out without
 declaring a recipient, which Bounda takes to be no personal data. Whether telling a recipient is
@@ -522,6 +548,10 @@ and the fields marked `notPersonal`. `--markdown` writes it as a document and
 `--json` as data, which names the version of its format first (`PERSONAL_DATA_INVENTORY_VERSION`); it exits `1` while anything keeps it from being complete, a store of personal data that
 declares no location among it, so a CI step fails on it. See [The record of processing
 activities](/guides/personal-data/#the-record-of-processing-activities).
+
+The record says when each category is to be erased, 30(1)(f); the [access
+log](/guides/personal-data/#erasures-restrictions-and-redactions) shows it was, a record for each
+forgetting the retention commits.
 
 Left to the controller: its name and contact details, those of its representative and its data
 protection officer, the categories of persons each id stands for, and the security measures

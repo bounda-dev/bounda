@@ -960,7 +960,10 @@ version and file key the copy holds, or the tenant's forgetting. The only copy o
 removed; one holding keys the named store lacks, as versions retired there, is removed only with
 `--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is named and
 left; and one in what turns out to be the named store itself, told apart only as two definitions,
-is left too. It exits with `2` while a copy is left or a store could not be listed, naming each:
+is left too. Each copy it judges is [recorded in the access
+log](/guides/personal-data/#erasures-restrictions-and-redactions) of the project's `app/audit.ts`,
+which it loads from the registry, as `--actor` names who removed it. It exits with `2` while a copy
+is left or a store could not be listed, naming each:
 
 ```bash
 bounda tenant-key remove-stale acme
@@ -977,8 +980,8 @@ removed acme's copy in the tenant key store default's configuration names
 | `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store lacks: what was encrypted under them opens no more |
 
 Every one takes `--root`, `--config`, `--registry`, `--error-text` and `--tenant`, which for
-`rewrap-master`, `status` and `remove-stale` names the tenant to start from; `rotate` and `retire`
-take `--actor` too. Exit codes: `0` done, `1` bad arguments, `2` the project could not be loaded,
+`rewrap-master`, `status` and `remove-stale` names the tenant to start from; `rotate`, `retire` and
+`remove-stale` take `--actor` too. Exit codes: `0` done, `1` bad arguments, `2` the project could not be loaded,
 the call was refused, or something was left as said above.
 
 ## `bounda forget-ledger expire`

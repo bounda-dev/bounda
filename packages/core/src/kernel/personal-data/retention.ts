@@ -25,9 +25,16 @@ import {
 import type { Subscriber } from "../dispatch/delivery.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createLease } from "../shared/lease.ts";
+import type { RecordAccess } from "./access.ts";
 import { isActivity } from "./activity.ts";
 import { formatRetention, type PersonalCategories, type PersonalCategory } from "./categories.ts";
-import { type ForgetScope, forgetWithin, logForgotten, STALE_INTENTION } from "./forget.ts";
+import {
+  type ForgetScope,
+  forgettingDetail,
+  forgetWithin,
+  logForgotten,
+  STALE_INTENTION,
+} from "./forget.ts";
 import { createPause, holdAfter } from "./hold.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { NEVER_DUE, type RetentionDueFunction } from "./reconciliation.ts";
@@ -246,6 +253,10 @@ export interface CreateRetentionSweepArgs {
    * Called with each person a forgetting covered, once it is committed.
    */
   readonly forgotten?: (personId: string) => void;
+  /**
+   * Where each forgetting is recorded; nowhere without it, as in a test of the sweep alone.
+   */
+  readonly recordAccess?: RecordAccess;
 }
 
 export interface CreateRetentionSweepFunction {
@@ -315,6 +326,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   concurrencyRetries,
   batchSize,
   forgotten: onForgotten,
+  recordAccess,
 }) => {
   // Resolves `undone` for one whose record is behind, or who was given a key since the intention,
   // left for a later pass, and `skipped` for one restricted, or forgotten by another instance,
@@ -368,6 +380,16 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     if (typeof outcome === "string") return outcome;
     logForgotten(logger, outcome);
     onForgotten?.(personId);
+    // Work of the runtime: a record the hook fails to take is logged, and the sweep goes on.
+    await recordAccess?.({
+      operation: "forget",
+      detail: forgettingDetail(outcome.event, null),
+      actor: undefined,
+      persons: [],
+      personCount: 1,
+      outcome: "ok",
+      error: undefined,
+    }).catch(() => undefined);
     return "forgotten";
   };
 

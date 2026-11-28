@@ -10,11 +10,14 @@ import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.t
 import type { Clock } from "../../contracts/clock.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AccessOutcome } from "../../modules/audit.ts";
 import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import type { RecordAccess } from "./access.ts";
+import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
   endsKeptOf,
@@ -589,6 +592,11 @@ export interface CreateForgetLedgerReconciliationArgs {
    */
   readonly forgotten?: (personId: string) => void;
   /**
+   * Where each reconciliation that applied entries is recorded; nowhere without it, as in a test of
+   * the reconciliation alone.
+   */
+  readonly recordAccess?: RecordAccess;
+  /**
    * What a redaction the ledger holds is committed again with; its entries are skipped without.
    */
   readonly redactions?: Redactions | undefined;
@@ -625,6 +633,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   pageSize = FORGET_LEDGER_PAGE,
   forgotten: onForgotten,
   redactions,
+  recordAccess,
 }) => {
   const { checkpointStore } = storage;
   let done = false;
@@ -655,8 +664,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   };
 
   // Commits the entry again when the database lacks it and it is due, as each kind says, and
-  // resolves whether it did; a disclosure recorded again counts no forgetting.
-  const appliedAgain = async (entry: ForgetLedgerEntry): Promise<boolean> => {
+  // resolves what it committed, `null` for nothing.
+  const appliedAgain = async (entry: ForgetLedgerEntry): Promise<AppliedEntryKind | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -673,7 +682,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       record: false,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
-    return kind !== null && kind !== "disclosure";
+    return kind;
   };
 
   // An entry written by the time the latest restore was counted, `covered`, is what that restore
@@ -700,6 +709,41 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const run = async (
     at: number,
     graced = !restoredSince,
+  ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
+    const tally = appliedTally();
+    let result: Awaited<ReturnType<typeof pass>>;
+    try {
+      result = await pass(at, graced, tally);
+    } catch (error) {
+      await recordPass(tally, "failed", error);
+      throw error;
+    }
+    await recordPass(tally, "ok", undefined);
+    return result;
+  };
+
+  // Work of the runtime: a record the hook fails to take is logged, and the reconciliation goes on.
+  const recordPass = async (
+    tally: AppliedTally,
+    outcome: AccessOutcome,
+    error: unknown,
+  ): Promise<void> => {
+    if (recordAccess === undefined || tally.persons.size === 0) return;
+    await recordAccess({
+      operation: "reconciliation",
+      detail: { ...tally.counts, intended: tally.intended },
+      actor: undefined,
+      persons: [],
+      personCount: tally.persons.size,
+      outcome,
+      error,
+    }).catch(() => undefined);
+  };
+
+  const pass = async (
+    at: number,
+    graced: boolean,
+    tally: AppliedTally,
   ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
     const [cursor, covered] = await Promise.all([
       checkpointStore.get(FORGET_LEDGER_CURSOR),
@@ -754,7 +798,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           youngest = time;
           continue;
         }
-        if (await appliedAgain(entry)) applied(entry);
+        const kind = await appliedAgain(entry);
+        if (kind !== null) tally.add(entry, kind);
+        if (kind !== null && kind !== "disclosure") applied(entry);
         else if (await lost(entry, covered)) {
           wentBack = true;
           reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);

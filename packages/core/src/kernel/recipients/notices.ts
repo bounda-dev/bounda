@@ -212,7 +212,9 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
           superseded: skipped,
         },
         actor: context.actor,
-        persons: tenantWide ? [] : [event.aggregateId],
+        // A notice of a change names no one, as the record of the change does.
+        persons: [],
+        personCount: tenantWide ? 0 : 1,
         outcome,
         error,
       });

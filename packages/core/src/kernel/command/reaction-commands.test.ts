@@ -32,6 +32,7 @@ const context = { correlationId: "req-1", causationId: "evt-1", depth: 4 };
 const personalCategories = buildPersonalCategories({ module: undefined, retention: null });
 
 const setUp = async (registry: Registry = orderRegistry) => {
+  const accesses: unknown[] = [];
   const harness = await createKernelHarness({ registry });
   const unit = createUnitOfWork({ storage: harness.storage });
   const { logger, entries } = createRecordingLogger();
@@ -50,8 +51,12 @@ const setUp = async (registry: Registry = orderRegistry) => {
     maxChainDepth: 5,
     personalCategories,
     batchSize: 10,
+    handler: "notifyCustomer",
+    recordAccess: async (access) => {
+      accesses.push(access);
+    },
   });
-  return { ...harness, reaction, unit, entries };
+  return { ...harness, reaction, unit, entries, accesses };
 };
 
 const forgottenEvents = async (storage: Storage) =>
@@ -60,6 +65,7 @@ const forgottenEvents = async (storage: Storage) =>
   );
 
 const withLedger = async (categories = personalCategories) => {
+  const accesses: unknown[] = [];
   const harness = await createKernelHarness({ registry: orderRegistry });
   const unit = createUnitOfWork({ storage: harness.storage });
   const recorded: ForgetLedgerEntry[] = [];
@@ -102,8 +108,12 @@ const withLedger = async (categories = personalCategories) => {
       logger,
     }),
     maxChainDepth: 5,
+    handler: "notifyCustomer",
+    recordAccess: async (access) => {
+      accesses.push(access);
+    },
   });
-  return { harness, unit, reaction, recorded, keysAtRecord, entries };
+  return { harness, unit, reaction, recorded, keysAtRecord, entries, accesses };
 };
 
 describe("createReactionCommands", () => {
@@ -386,7 +396,7 @@ describe("createReactionCommands", () => {
   });
 
   it("forgets a person when the unit commits, once however often the run names them", async () => {
-    const { reaction, storage, unit, entries } = await setUp();
+    const { reaction, storage, unit, entries, accesses } = await setUp();
     await storage.personalKeys.add("c-1", "default", {
       key: "k",
       fingerprint: "f",
@@ -396,7 +406,32 @@ describe("createReactionCommands", () => {
     await reaction.forget("c-1");
     expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
     expect(await forgottenEvents(storage)).toEqual([]);
+    expect(accesses).toEqual([]);
     await unit.commit();
+
+    // Recorded once the run committed, naming no one, with the handler that asked.
+    expect(accesses).toEqual([
+      {
+        operation: "forget",
+        detail: {
+          eventId: (await forgottenEvents(storage))[0]?.id,
+          reason: "requested",
+          whole: true,
+          categories: ["default"],
+          retained: [],
+          expired: [],
+          cancelledCommands: 0,
+          removedDeadLetters: 0,
+          recipients: 0,
+          handler: "notifyCustomer",
+        },
+        actor: undefined,
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        error: undefined,
+      },
+    ]);
 
     expect(await storage.personalKeys.get("c-1", "default")).toBeNull();
     const [forgotten, ...more] = await forgottenEvents(storage);
@@ -520,7 +555,7 @@ describe("createReactionCommands", () => {
   });
 
   it("answers nothing more for a forgetting a reconciliation committed under the intention's id", async () => {
-    const { harness, unit, reaction, entries } = await withLedger();
+    const { harness, unit, reaction, entries, accesses } = await withLedger();
     await reaction.forget("c-1");
     unit.beforeCommit(async () => {
       await harness.storage.eventStore.append({
@@ -534,6 +569,16 @@ describe("createReactionCommands", () => {
             version: 1,
             type: "PersonalDataForgotten",
             id: "id-1",
+            payload: {
+              personId: "c-1",
+              reason: "requested",
+              whole: true,
+              categories: ["default"],
+              retained: [],
+              expired: [],
+              cancelledCommands: [],
+              removedDeadLetters: [],
+            },
           }),
         ],
       });
@@ -541,10 +586,18 @@ describe("createReactionCommands", () => {
     await unit.commit();
     expect((await forgottenEvents(harness.storage)).map(({ id }) => id)).toEqual(["id-1"]);
     expect(entries.map(({ message }) => message)).not.toContain("personal data forgotten");
+    // The forgetting asked for is done, by the reconciliation: recorded as the one it holds.
+    expect(accesses).toMatchObject([
+      {
+        operation: "forget",
+        detail: { eventId: "id-1", handler: "notifyCustomer" },
+        outcome: "ok",
+      },
+    ]);
   });
 
-  it("forgets nobody for a unit that never commits", async () => {
-    const { reaction, storage } = await setUp();
+  it("forgets nobody for a unit that never commits, and records nothing", async () => {
+    const { reaction, storage, accesses } = await setUp();
     await storage.personalKeys.add("c-1", "default", {
       key: "k",
       fingerprint: "f",
@@ -553,6 +606,7 @@ describe("createReactionCommands", () => {
     await reaction.forget("c-1");
     expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
     expect(await forgottenEvents(storage)).toEqual([]);
+    expect(accesses).toEqual([]);
   });
 
   it("forgets the categories asked for apart from the person as a whole, once each", async () => {
@@ -567,6 +621,35 @@ describe("createReactionCommands", () => {
     ]);
   });
 
+  it("commits a forgetting whose record fails, and rejects a refusal whose record fails with the record's error", async () => {
+    const harness = await createKernelHarness({ registry: orderRegistry });
+    const unit = createUnitOfWork({ storage: harness.storage });
+    const ids = createSequentialIdGenerator();
+    const reaction = createReactionCommands({
+      recipients: NO_RECIPIENTS,
+      aggregates: harness.aggregates,
+      pipeline: harness.pipeline,
+      context,
+      idempotencyKey: "key-1",
+      within: unit,
+      logger: createRecordingLogger().logger,
+      ids,
+      clock: harness.clock,
+      intentions: withoutLedger({ ids, clock: harness.clock }),
+      maxChainDepth: 5,
+      personalCategories,
+      batchSize: 10,
+      handler: "notifyCustomer",
+      recordAccess: async () => {
+        throw new Error("audit sink down");
+      },
+    });
+    await expect(reaction.forget("")).rejects.toThrow("audit sink down");
+    await reaction.forget("c-1");
+    await unit.commit();
+    expect(await forgottenEvents(harness.storage)).toHaveLength(1);
+  });
+
   it("refuses a category the app does not have before the unit commits", async () => {
     const { reaction } = await setUp();
     await expect(
@@ -575,7 +658,7 @@ describe("createReactionCommands", () => {
   });
 
   it("refuses to forget an empty id, and once the run is abandoned or has finished", async () => {
-    const { reaction } = await setUp();
+    const { reaction, accesses } = await setUp();
     await expect(reaction.forget("")).rejects.toThrow(
       new ValidationError("forget needs the id of the person", [
         { path: ["personId"], message: "Expected a non-empty string" },
@@ -587,6 +670,21 @@ describe("createReactionCommands", () => {
       command: "forget",
       message: "forget was called after its run had finished: call it while the handler runs",
     });
+    // Each refusal is recorded, naming no one, with what it was refused with.
+    expect(accesses).toEqual([
+      expect.objectContaining({
+        operation: "forget",
+        detail: null,
+        persons: [],
+        personCount: 0,
+        outcome: "refused",
+        error: expect.objectContaining({ code: "VALIDATION_FAILED" }),
+      }),
+      expect.objectContaining({
+        outcome: "refused",
+        error: expect.objectContaining({ name: "ReactionFinishedError" }),
+      }),
+    ]);
 
     const harness = await setUp();
     const deepIds = createSequentialIdGenerator();
@@ -604,6 +702,8 @@ describe("createReactionCommands", () => {
       maxChainDepth: 5,
       personalCategories,
       batchSize: 10,
+      handler: "notifyCustomer",
+      recordAccess: async () => undefined,
     });
     await expect(deep.forget("c-1")).rejects.toMatchObject({
       code: "CHAIN_DEPTH_EXCEEDED",

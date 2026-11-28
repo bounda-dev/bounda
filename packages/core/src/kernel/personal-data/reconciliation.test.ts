@@ -16,6 +16,7 @@ import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { disclosureOfLedger } from "../recipients/transfer.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { createRecordingLogger, withoutLedger } from "../test-support.ts";
+import type { RecordAccess } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -85,6 +86,8 @@ const setUp = async ({
   visibilityDelayMs,
   logger = silentLogger,
   forgotten,
+  recordAccess,
+  readsBeforeFailing = Number.POSITIVE_INFINITY,
 }: {
   readonly entries: readonly ForgetLedgerEntry[];
   readonly persons?: readonly string[];
@@ -92,10 +95,20 @@ const setUp = async ({
   readonly visibilityDelayMs?: number;
   readonly logger?: Logger;
   readonly forgotten?: (personId: string) => void;
+  readonly recordAccess?: RecordAccess;
+  readonly readsBeforeFailing?: number;
 }) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
-  const { ledger, reads } = recordingLedger(entries, visibilityDelayMs);
+  const recording = recordingLedger(entries, visibilityDelayMs);
+  const { reads } = recording;
+  const ledger: ForgetLedger = {
+    ...recording.ledger,
+    read: async (args) => {
+      if (reads.length >= readsBeforeFailing) throw new Error("ledger is down");
+      return recording.ledger.read(args);
+    },
+  };
   const reconciliation = createForgetLedgerReconciliation({
     recipients: NO_RECIPIENTS,
     intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock: createFixedClock(NOW) }),
@@ -112,6 +125,7 @@ const setUp = async ({
     keepForMs: null,
     pageSize,
     ...(forgotten === undefined ? {} : { forgotten }),
+    ...(recordAccess === undefined ? {} : { recordAccess }),
   });
   return { storage, reconciliation, reads };
 };
@@ -549,6 +563,75 @@ describe("the forget ledger's reconciliation", () => {
     await storage.checkpointStore.set(FORGET_LEDGER_ATTEMPTS, 3);
     expect(await reconciliation.reconcile(NOW)).toBe(0);
     expect(await storage.checkpointStore.get(FORGET_LEDGER_ATTEMPTS)).toBe(0);
+  });
+
+  it("records once a pass that applied entries, by kind, naming no one, and none that applied nothing", async () => {
+    const accesses: unknown[] = [];
+    const recordAccess: RecordAccess = async (access) => {
+      accesses.push(access);
+    };
+    const { reconciliation } = await setUp({
+      entries: [entry("c-1", "e-1", at(0)), { ...entry("c-2", "e-2", at(1)), committed: false }],
+      persons: ["c-1", "c-2"],
+      recordAccess,
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(accesses).toEqual([
+      {
+        operation: "reconciliation",
+        detail: { forgettings: 2, restrictions: 0, redactions: 0, disclosures: 0, intended: 1 },
+        actor: undefined,
+        persons: [],
+        personCount: 2,
+        outcome: "ok",
+        error: undefined,
+      },
+    ]);
+  });
+
+  it("records a pass that failed once it applied some as failed, with what it applied by then", async () => {
+    const accesses: { readonly outcome: string; readonly detail: unknown }[] = [];
+    const { reconciliation } = await setUp({
+      entries: [entry("c-1", "e-1", at(0)), entry("c-2", "e-2", at(1))],
+      persons: ["c-1", "c-2"],
+      pageSize: 1,
+      readsBeforeFailing: 1,
+      recordAccess: async (access) => {
+        accesses.push(access);
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: new Error("ledger is down") });
+    expect(accesses).toMatchObject([
+      {
+        outcome: "failed",
+        error: new Error("ledger is down"),
+        personCount: 1,
+        detail: { forgettings: 1, intended: 0 },
+      },
+    ]);
+  });
+
+  it("records nothing of a pass that failed before it applied any, and goes on when the record fails", async () => {
+    const failed = await setUp({
+      entries: [entry("c-1", "e-1", at(0))],
+      persons: ["c-1"],
+      readsBeforeFailing: 0,
+      recordAccess: async () => {
+        throw new Error("never recorded");
+      },
+    });
+    expect(await failed.reconciliation.reconcile(NOW)).toEqual({
+      failed: new Error("ledger is down"),
+    });
+    const unrecorded = await setUp({
+      entries: [entry("c-1", "e-1", at(0))],
+      persons: ["c-1"],
+      recordAccess: async () => {
+        throw new Error("audit sink down");
+      },
+    });
+    expect(await unrecorded.reconciliation.reconcile(NOW)).toBe(1);
   });
 
   it("warns only when it forgot someone", async () => {

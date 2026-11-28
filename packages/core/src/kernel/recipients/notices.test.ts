@@ -229,7 +229,9 @@ describe("createRecipientNotices", () => {
           superseded: false,
         },
         actor: "ops-1",
-        persons: ["c-1"],
+        // Names no one: the event id ties it to the person, as the store holds it.
+        persons: [],
+        personCount: 1,
         outcome: "ok",
       },
     ]);

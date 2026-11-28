@@ -8,12 +8,18 @@ export type {
 } from "./aggregate.ts";
 export type {
   AccessOutcome,
+  AppliedAgainCounts,
+  ApplyAgainAccess,
   AuditModule,
+  CallOutcome,
   DeadLetterAccess,
   DeadLettersListAccess,
   DisclosureAccess,
   ExportAccess,
   ExportOutcome,
+  ForgetAccess,
+  ForgetAgainAccess,
+  ForgetTenantAccess,
   HostRejection,
   HostRejectionReason,
   OnHostRejection,
@@ -22,14 +28,18 @@ export type {
   OnPersonalDataAccessArgs,
   PersonalDataAccess,
   QueryAccess,
-  ReadOutcome,
   RecipientNoticeAccess,
   RecipientsOfAccess,
+  ReconciliationAccess,
+  RedactAccess,
+  RestrictAccess,
   RestrictedAccess,
   RestrictedProcessingAccess,
   SubscriberFailureAccess,
   SubscriberFailuresListAccess,
   TenantExportAccess,
+  TenantKeyCopyAccess,
+  UnrestrictAccess,
 } from "./audit.ts";
 export { MAX_ACCESS_PERSONS } from "./audit.ts";
 export type {

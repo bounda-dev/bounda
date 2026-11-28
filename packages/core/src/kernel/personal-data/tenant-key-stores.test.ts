@@ -7,8 +7,12 @@ import type {
 } from "../../adapter/storage/tenant-key-store.ts";
 import type { Config, ProjectConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { PersonalDataAccess } from "../../modules/audit.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESS_UNRECORDED, PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { toBase64 } from "./crypto.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { buildKeyWrapper } from "./key-wrapper.ts";
@@ -267,7 +271,9 @@ describe("inspectTenantKeys", () => {
       },
     });
     await expect(inspectTenantKeys({ config, env })).rejects.toThrow("unlisted");
-    await expect(removeStaleTenantKeys({ config, env })).rejects.toThrow("unlisted");
+    await expect(removeStaleTenantKeys({ logger: silentLogger, config, env })).rejects.toThrow(
+      "unlisted",
+    );
   });
 });
 
@@ -297,6 +303,7 @@ describe("removeStaleTenantKeys", () => {
     const { old, current, config, closed } = await moved();
     const currentRows = current.rows();
     const { removed, refused, unreached } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config,
       env,
       tenant: "hooli",
@@ -332,9 +339,214 @@ describe("removeStaleTenantKeys", () => {
     expect(closed.sort()).toEqual(["new", "new", "old", "old"]);
   });
 
+  it("records each copy it judged in the access log, with its tenant, naming no one, and who removed it", async () => {
+    const { config } = await moved();
+    const records: { readonly tenant: string; readonly access: PersonalDataAccess }[] = [];
+    await removeStaleTenantKeys({
+      logger: silentLogger,
+      config,
+      env,
+      tenant: "hooli",
+      actor: "ops-9",
+      registry: {
+        audit: {
+          onPersonalDataAccess: ({ access, tenant }) => {
+            records.push({ tenant, access });
+          },
+          onHostRejection: () => undefined,
+        },
+      },
+    });
+    const judged = (outcome: string, detail: unknown) => ({
+      operation: "removeStaleTenantKeys",
+      actor: "ops-9",
+      persons: [],
+      personCount: 0,
+      outcome,
+      restricted: null,
+      detail,
+    });
+    expect(
+      records
+        .map(({ tenant, access: { at: _at, errorName: _name, errorCode: _code, ...access } }) => [
+          tenant,
+          access,
+        ])
+        .sort(([first], [second]) => String(first).localeCompare(String(second))),
+    ).toEqual([
+      [
+        "acme",
+        judged("ok", {
+          namedBy: "hooli",
+          despiteLostKeys: false,
+          named: "holds",
+          lost: { versions: 0, files: 0 },
+        }),
+      ],
+      [
+        "globex",
+        judged("refused", { namedBy: "hooli", despiteLostKeys: false, named: null, lost: null }),
+      ],
+      [
+        "initech",
+        judged("refused", { namedBy: "hooli", despiteLostKeys: false, named: null, lost: null }),
+      ],
+      [
+        "umbrella",
+        judged("ok", {
+          namedBy: "hooli",
+          despiteLostKeys: false,
+          named: "forgotten",
+          lost: { versions: 1, files: 0 },
+        }),
+      ],
+    ]);
+    expect(records.find(({ tenant }) => tenant === "globex")?.access).toMatchObject({
+      errorName: "ConfigurationError",
+      errorCode: "INVALID_CONFIGURATION",
+    });
+  });
+
+  it("records a removal that failed as failed, and the call refused before it judged a copy for the starting tenant", async () => {
+    const { logger, entries } = createRecordingLogger();
+    const { old, current, config: moving } = await moved();
+    // The copy's store takes the bump that proves the stores apart, then fails the removal.
+    const failing = defineTenantKeyStore(() => ({
+      ...old,
+      remove: async () => {
+        throw new Error("the store is down");
+      },
+    }));
+    const config = placed(failing, { acme: sourceOf(current) });
+    const { refused } = await removeStaleTenantKeys({
+      logger,
+      config,
+      env,
+      tenant: "hooli",
+      only: ["acme"],
+    });
+    expect(refused.map(({ tenant }) => tenant)).toEqual(["acme"]);
+    await expect(
+      removeStaleTenantKeys({ logger, config: moving, env, tenant: "hooli", actor: "" }),
+    ).rejects.toThrow();
+    const unlisted = placed(
+      defineTenantKeyStore(() => {
+        throw new Error("unlisted");
+      }),
+      {},
+    );
+    await expect(
+      removeStaleTenantKeys({ logger, config: unlisted, env, tenant: "hooli", actor: "ops-9" }),
+    ).rejects.toThrow("unlisted");
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => [fields?.actor, fields?.outcome, fields?.errorName, fields?.detail]),
+    ).toEqual([
+      [
+        null,
+        "failed",
+        "Error",
+        { namedBy: "hooli", despiteLostKeys: false, named: null, lost: null },
+      ],
+      [
+        null,
+        "refused",
+        "ValidationError",
+        { namedBy: null, despiteLostKeys: false, named: null, lost: null },
+      ],
+      [
+        "ops-9",
+        "refused",
+        "Error",
+        { namedBy: null, despiteLostKeys: false, named: null, lost: null },
+      ],
+    ]);
+  });
+
+  it("removes every copy it may before it rejects with what the hook threw, each record it failed to take logged", async () => {
+    const { logger, entries } = createRecordingLogger();
+    const { old, config } = await moved();
+    await expect(
+      removeStaleTenantKeys({
+        logger,
+        config,
+        env,
+        tenant: "hooli",
+        registry: {
+          audit: {
+            onPersonalDataAccess: () => {
+              throw new Error("audit sink down");
+            },
+            onHostRejection: () => undefined,
+          },
+        },
+      }),
+    ).rejects.toThrow("audit sink down");
+    expect((await old.list({ cursor: null, limit: 10 })).tenants).toEqual([
+      "globex",
+      "hooli",
+      "initech",
+    ]);
+    // Named, never quoted, without errorText.
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESS_UNRECORDED)
+        .map(({ fields }) => [
+          (fields?.access as { outcome: string } | undefined)?.outcome,
+          fields?.errorName,
+          fields?.errorMessage,
+        ]),
+    ).toEqual([
+      ["ok", "Error", undefined],
+      ["ok", "Error", undefined],
+    ]);
+    // Quoted as BOUNDA_ERROR_TEXT says, once the host resolves it to include.
+    const including = createRecordingLogger("include");
+    await removeStaleTenantKeys({
+      logger: including.logger,
+      errorText: "include",
+      config: (await moved()).config,
+      env,
+      tenant: "hooli",
+      only: ["acme"],
+      registry: {
+        audit: {
+          onPersonalDataAccess: () => {
+            throw new Error("audit sink down");
+          },
+          onHostRejection: () => undefined,
+        },
+      },
+    }).catch(() => undefined);
+    expect(
+      including.entries.find(({ message }) => message === PERSONAL_DATA_ACCESS_UNRECORDED)?.fields
+        ?.errorMessage,
+    ).toBe("audit sink down");
+  });
+
+  it("refuses a registry whose app/audit.ts does not export onPersonalDataAccess, removing nothing", async () => {
+    const { old, config } = await moved();
+    await expect(
+      removeStaleTenantKeys({
+        logger: silentLogger,
+        config,
+        env,
+        tenant: "hooli",
+        registry: { audit: { onHostRejection: () => undefined } as never },
+      }),
+    ).rejects.toThrow(
+      new ConfigurationError(
+        "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+      ),
+    );
+    expect((await old.list({ cursor: null, limit: 10 })).tenants).toHaveLength(5);
+  });
+
   it("removes a copy holding keys the named store lacks only when told, and the only one never", async () => {
     const { old, config } = await moved();
     const { removed, refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config,
       env,
       tenant: "hooli",
@@ -363,6 +575,7 @@ describe("removeStaleTenantKeys", () => {
     await put(old, "acme", record([version("t-1")], { files: [fileKey("f-1")] }));
     await put(current, "acme", record([version("t-2")]));
     const { refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(sourceOf(old), { acme: sourceOf(current) }),
       env,
     });
@@ -372,6 +585,7 @@ describe("removeStaleTenantKeys", () => {
     await put(old, "globex", record([], { files: [fileKey("f-2")] }));
     await put(current, "globex", record([]));
     const { refused: files } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(sourceOf(old), { acme: sourceOf(current), globex: sourceOf(current) }),
       env,
       only: ["globex"],
@@ -385,6 +599,7 @@ describe("removeStaleTenantKeys", () => {
     const store = createMemoryTenantKeyStore();
     await put(store, "acme", record([version("t-1")]));
     const { refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(sourceOf(store), { acme: null }),
       env,
     });
@@ -393,6 +608,7 @@ describe("removeStaleTenantKeys", () => {
     const current = createMemoryTenantKeyStore();
     await put(current, "acme", record([version("t-1")]));
     const { refused: oneWriter } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(
         defineTenantKeyStore(() => kv),
         { acme: sourceOf(current) },
@@ -453,7 +669,7 @@ describe("removeStaleTenantKeys", () => {
       defineTenantKeyStore(() => racing),
       { acme: defineTenantKeyStore(() => moving) },
     );
-    const { removed } = await removeStaleTenantKeys({ config, env });
+    const { removed } = await removeStaleTenantKeys({ logger: silentLogger, config, env });
     expect(removed.map(({ tenant }) => tenant)).toEqual(["acme"]);
     expect(await old.get("acme")).toBeNull();
     expect(puts).toBe(4);
@@ -462,6 +678,7 @@ describe("removeStaleTenantKeys", () => {
     await put(old, "acme", record([version("t-1")]));
     const stuck: TenantKeyStore = { ...old, put: async () => false };
     const { refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(
         defineTenantKeyStore(() => stuck),
         { acme: sourceOf(current) },
@@ -490,6 +707,7 @@ describe("removeStaleTenantKeys", () => {
       return current;
     });
     const { removed, refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(
         defineTenantKeyStore(() => vanishing),
         { acme: sourceOf(createMemoryTenantKeyStore()), globex: once },
@@ -509,6 +727,7 @@ describe("removeStaleTenantKeys", () => {
       return old;
     });
     const { refused: unopened } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(listedOnce, { acme: currentKeys, globex: currentKeys }),
       env,
     });
@@ -525,7 +744,12 @@ describe("removeStaleTenantKeys", () => {
       storage: memory(),
       runtime: { personalData: { tenantKeys: defineTenantKeyStore(() => store) } },
     });
-    const { removed, refused } = await removeStaleTenantKeys({ config, env, tenant: "globex" });
+    const { removed, refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config,
+      env,
+      tenant: "globex",
+    });
     expect(removed).toEqual([]);
     expect(refused.map(({ tenant, error }) => [tenant, String(error)])).toEqual([
       [
@@ -663,7 +887,7 @@ describe("the walk across stores", () => {
     expect(inspection.unreached.map(({ tenant }) => tenant)).toEqual(["lost", "ghost"]);
     expect(opened).toEqual({ one: 2, two: 2 });
 
-    const { removed, refused } = await removeStaleTenantKeys({ config, env });
+    const { removed, refused } = await removeStaleTenantKeys({ logger: silentLogger, config, env });
     expect(removed.map(({ tenant }) => tenant)).toEqual(["zoe"]);
     expect(refused.map(({ tenant }) => tenant)).toEqual(["abe"]);
     expect(await one.get("zoe")).toBeNull();
@@ -678,6 +902,7 @@ describe("the walk across stores", () => {
     );
     await put(current, "acme", record([version("t-2")]));
     const { refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(sourceOf(old), { acme: sourceOf(current) }),
       env,
     });
@@ -696,6 +921,7 @@ describe("the walk across stores", () => {
       },
     };
     await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(
         defineTenantKeyStore(() => stuck),
         { globex: sourceOf(current) },
@@ -722,6 +948,7 @@ describe("the walk across stores", () => {
       },
     };
     const { removed, refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
       config: placed(sourceOf(old), { acme: defineTenantKeyStore(() => leaving) }),
       env,
     });

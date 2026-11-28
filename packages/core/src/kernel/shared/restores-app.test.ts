@@ -376,7 +376,11 @@ describe("a strict app's export", () => {
     const { app, db, copy, logger } = await copiedBefore();
     restore(db, copy);
     await expect(app.streamPersonalData("c-1")).rejects.toBeInstanceOf(RestoreUnreconciledError);
-    expect(accesses(logger)).toEqual([["exportPersonalData", "failed", "RESTORE_UNRECONCILED"]]);
+    // The forgetting the copy lacked, committed again as the restore is found.
+    expect(accesses(logger)).toEqual([
+      ["reconciliation", "ok", null],
+      ["exportPersonalData", "failed", "RESTORE_UNRECONCILED"],
+    ]);
   });
 
   it("settles a copy restored under it before it freezes, so the export holds what the ledger says", async () => {
@@ -417,6 +421,7 @@ describe("a strict app's export", () => {
     await expect(parts.next()).rejects.toBeInstanceOf(RestoreUnreconciledError);
     expect(accesses(logger)).toEqual([
       ["exportTenant", "started", null],
+      ["reconciliation", "ok", null],
       ["exportTenant", "failed", "RESTORE_UNRECONCILED"],
     ]);
   });
@@ -434,6 +439,7 @@ describe("a strict app's export", () => {
     expect(handed).toEqual(["header", "event", "event"]);
     expect(accesses(logger)).toEqual([
       ["exportPersonalData", "started", null],
+      ["reconciliation", "ok", null],
       ["exportPersonalData", "failed", "RESTORE_UNRECONCILED"],
     ]);
   });

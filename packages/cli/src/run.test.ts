@@ -755,6 +755,15 @@ describe("bounda forgotten and bounda forget", () => {
     expect(forget.stdout).toBe(
       `forgot again ${kept}\nforgot again 1 of 2 listed; the rest hold no key the line names, or this store holds their forgetting\n`,
     );
+    expect(logged(forget.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "forgetAgain",
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        detail: { entries: 2, forgotten: 1 },
+      }),
+    ]);
     const after = await open();
     const reasons = (await after.events.read({ after: lastPosition, limit: 100 }))
       .filter(({ type }) => type === "PersonalDataForgotten")
@@ -829,6 +838,19 @@ describe("bounda forgotten and bounda forget", () => {
     });
     const whole = await cli(["forget", memberId, "--actor", "operator-1"], fixture);
     expect(whole).toMatchObject({ code: EXIT_OK, stdout: `forgot ${memberId}\n` });
+    expect(logged(unknown.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({ operation: "forget", outcome: "refused", detail: null }),
+    ]);
+    expect(logged(whole.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "forget",
+        actor: "operator-1",
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        detail: expect.objectContaining({ reason: "requested", whole: true, handler: null }),
+      }),
+    ]);
     const after = await open();
     const forgettings = (await after.events.read({ limit: 1_000 }))
       .filter((event) => event.type === "PersonalDataForgotten" && event.aggregateId === memberId)
@@ -858,6 +880,14 @@ describe("bounda forgotten and bounda forget", () => {
       code: EXIT_OK,
       stdout: `restricted ${memberId} on accuracy-contested\n`,
     });
+    expect(logged(restricted.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "restrict",
+        actor: "operator-1",
+        persons: [],
+        detail: expect.objectContaining({ ground: "accuracy-contested", categories: null }),
+      }),
+    ]);
     const again = await cli(["restrict", memberId, "--ground", "accuracy-contested"], fixture);
     expect(again.stdout).toBe(`${memberId} was restricted on accuracy-contested already\n`);
     const unknown = await cli(["restrict", memberId, "--ground", "annoyed"], fixture);
@@ -1356,6 +1386,16 @@ describe("bounda forget-ledger prune", () => {
       expect(logged(applied.stderr, "info", "personal data forgotten")).toEqual([
         expect.objectContaining({ personId: "m-1", actor: "ops-ana" }),
       ]);
+      expect(logged(applied.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "applyAgain",
+          actor: "ops-ana",
+          persons: [],
+          personCount: 1,
+          outcome: "ok",
+          detail: expect.objectContaining({ entries: 1, forgettings: 1, held: 0 }),
+        }),
+      ]);
       // Recorded in the ledger the configuration names, under its own id and time.
       expect(
         (await (await ledgerOf(tenant)).read({ limit: 10 })).map(({ eventId, forgottenAt }) => ({
@@ -1369,6 +1409,14 @@ describe("bounda forget-ledger prune", () => {
       expect(again.stdout).toBe(
         "held already: the forgetting e-lost of m-1\napplied again 0 of 1 listed; 1 held already, 0 left to the reconciliation, 0 refused as applying nothing\n",
       );
+      expect(logged(again.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "applyAgain",
+          actor: null,
+          personCount: 0,
+          detail: expect.objectContaining({ entries: 1, forgettings: 0, held: 1 }),
+        }),
+      ]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -2571,6 +2619,14 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       expect(forgetting.stdout).toMatch(
         new RegExp(`^forgot tenant ${forgotten} at .*\nremoved ${forgotten}'s copy ${where}\n$`),
       );
+      expect(logged(forgetting.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "forgetTenant",
+          persons: [],
+          outcome: "ok",
+          detail: expect.objectContaining({ keyCopies: { removed: 1, refused: 0, unreached: 0 } }),
+        }),
+      ]);
 
       // A copy of the forgotten tenant's key put back, as a restore of the store it moved from would.
       await (await firstKeysOf(forgotten)).put(forgotten, live, null);
@@ -2584,7 +2640,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       );
 
       const removing = await cli(
-        ["tenant-key", "remove-stale", held, forgotten, ...movedConfig],
+        ["tenant-key", "remove-stale", held, forgotten, ...movedConfig, "--actor", "ops-9"],
         fixture,
       );
       expect(besidesLogs(removing.stderr)).toBe("");
@@ -2592,6 +2648,22 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       expect(removing.stdout).toBe(
         `removed ${forgotten}'s copy ${where}\nremoved ${held}'s copy ${where}\n2 stale copy(ies) removed; none is left\n`,
       );
+      // Each copy recorded in the access log, by whoever removed it, naming no one.
+      expect(logged(removing.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          actor: "ops-9",
+          persons: [],
+          outcome: "ok",
+          detail: expect.objectContaining({ namedBy: "default", named: "forgotten" }),
+        }),
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          actor: "ops-9",
+          outcome: "ok",
+          detail: expect.objectContaining({ namedBy: "default", named: "holds" }),
+        }),
+      ]);
 
       const refusing = await cli(["tenant-key", "remove-stale", ...movedConfig], fixture);
       expect(refusing.code).toBe(EXIT_FAILURE);

@@ -3,6 +3,8 @@ import type {
   AfterOptions,
   Registry as AnyRegistry,
   AppLag,
+  AppliedAgainCounts,
+  ApplyAgainAccess,
   AppRegistry,
   AppStatus,
   AuditModule,
@@ -11,6 +13,7 @@ import type {
   AutomatedDecisions,
   BoundaApp,
   BoundaClient,
+  CallOutcome,
   CancelledCommand,
   CatchUpReadModelsArgs,
   CategoryRetentionStatus,
@@ -67,10 +70,13 @@ import type {
   FieldTypes,
   FieldTypesOf,
   FieldTypesOfRow,
+  ForgetAccess,
+  ForgetAgainAccess,
   ForgetLedgerLag,
   ForgetLedgerReconciliationStatus,
   ForgetOptions,
   ForgetsPersonalData,
+  ForgetTenantAccess,
   ForgottenTenantStatus,
   HasPersonalFields,
   HostLogOfArgs,
@@ -136,11 +142,12 @@ import type {
   ReactionForgetFunction,
   ReadClient,
   ReadEventsArgs,
-  ReadOutcome,
   RecipientKind,
   RecipientStatus,
   RecipientTransfer,
+  ReconciliationAccess,
   RecordHostRejection,
+  RedactAccess,
   RedactedEvent,
   RedactedFields,
   RedactionTarget,
@@ -149,10 +156,12 @@ import type {
   RejectFunction,
   RejectionCodeOf,
   RemovedDeadLetter,
+  RemoveStaleTenantKeysArgs,
   ResealStatus,
   ResealStep,
   RestoreDeclaration,
   RestoredOptions,
+  RestrictAccess,
   RestrictedAccess,
   RestrictedProcessingAccess,
   RestrictionBasis,
@@ -178,12 +187,14 @@ import type {
   SubscriberFailures,
   SubscriberLag,
   Table,
+  TenantKeyCopyAccess,
   TransferSafeguard,
   UnreadablePartsFunction,
   UnreadableRetentionStatus,
   UnreadableSchemaStatus,
   UnreadableStatus,
   UnreadableSubscriberLag,
+  UnrestrictAccess,
   UnrestrictOptions,
   Where,
   WithholdingReason,
@@ -858,6 +869,15 @@ describe("personal data", () => {
       | "disclosure"
       | "recipientNotice"
       | "recipientsOf"
+      | "forget"
+      | "restrict"
+      | "unrestrict"
+      | "redact"
+      | "forgetTenant"
+      | "forgetAgain"
+      | "applyAgain"
+      | "reconciliation"
+      | "removeStaleTenantKeys"
     >();
     expectTypeOf<PersonalDataAccess["actor"]>().toEqualTypeOf<string | null>();
     expectTypeOf<PersonalDataAccess["persons"]>().toEqualTypeOf<readonly string[]>();
@@ -946,7 +966,7 @@ describe("personal data", () => {
             | "subscriberFailures.get";
         }
       >["outcome"]
-    >().toEqualTypeOf<ReadOutcome>();
+    >().toEqualTypeOf<CallOutcome>();
     expectTypeOf<
       Extract<
         PersonalDataAccess,
@@ -961,8 +981,97 @@ describe("personal data", () => {
         }
       >["outcome"]
     >().toEqualTypeOf<AccessOutcome>();
+    expectTypeOf<
+      Extract<
+        PersonalDataAccess,
+        {
+          operation:
+            | "forget"
+            | "restrict"
+            | "unrestrict"
+            | "redact"
+            | "forgetTenant"
+            | "forgetAgain"
+            | "applyAgain"
+            | "removeStaleTenantKeys";
+        }
+      >["outcome"]
+    >().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<ReconciliationAccess["outcome"]>().toEqualTypeOf<AccessOutcome>();
+    expectTypeOf<ForgetAccess["detail"]>().toEqualTypeOf<{
+      readonly eventId: string;
+      readonly reason: PersonalDataForgottenReason;
+      readonly whole: boolean;
+      readonly categories: readonly string[];
+      readonly retained: readonly string[];
+      readonly expired: readonly string[];
+      readonly cancelledCommands: number;
+      readonly removedDeadLetters: number;
+      readonly recipients: number;
+      readonly handler: string | null;
+    } | null>();
+    expectTypeOf<RestrictAccess["detail"]>().toEqualTypeOf<{
+      readonly eventId: string | null;
+      readonly ground: RestrictionGround;
+      readonly categories: readonly string[] | null;
+    } | null>();
+    expectTypeOf<UnrestrictAccess["detail"]>().toEqualTypeOf<{
+      readonly event: "ProcessingRestrictionLifted" | "ProcessingRestrictionLiftAnnounced" | null;
+      readonly eventId: string | null;
+      readonly ground: RestrictionGround | null;
+      readonly categories: readonly string[] | null;
+    } | null>();
+    expectTypeOf<RedactAccess["detail"]>().toEqualTypeOf<{
+      readonly eventId: string | null;
+      readonly events: number;
+      readonly fields: number;
+      readonly categories: readonly string[];
+      readonly cancelledCommands: number;
+      readonly removedDeadLetters: number;
+      readonly recipients: number;
+    } | null>();
+    expectTypeOf<ForgetTenantAccess["detail"]>().toEqualTypeOf<{
+      readonly eventId: string;
+      readonly keyCopies: {
+        readonly removed: number;
+        readonly refused: number;
+        readonly unreached: number;
+      } | null;
+    } | null>();
+    expectTypeOf<ForgetAgainAccess["detail"]>().toEqualTypeOf<{
+      readonly entries: number;
+      readonly forgotten: number;
+    }>();
+    expectTypeOf<AppliedAgainCounts>().toEqualTypeOf<{
+      readonly forgettings: number;
+      readonly restrictions: number;
+      readonly redactions: number;
+      readonly disclosures: number;
+    }>();
+    expectTypeOf<ApplyAgainAccess["detail"]>().toEqualTypeOf<
+      AppliedAgainCounts & {
+        readonly entries: number;
+        readonly held: number;
+        readonly reconciled: number;
+        readonly inapplicable: number;
+      }
+    >();
+    expectTypeOf<ReconciliationAccess["detail"]>().toEqualTypeOf<
+      AppliedAgainCounts & { readonly intended: number }
+    >();
+    expectTypeOf<TenantKeyCopyAccess["detail"]>().toEqualTypeOf<{
+      readonly namedBy: string | null;
+      readonly despiteLostKeys: boolean;
+      readonly named: "forgotten" | "holds" | "differs" | null;
+      readonly lost: { readonly versions: number; readonly files: number } | null;
+    }>();
+    expectTypeOf<RemoveStaleTenantKeysArgs["registry"]>().toEqualTypeOf<
+      Pick<AnyRegistry, "audit"> | undefined
+    >();
+    expectTypeOf<RemoveStaleTenantKeysArgs["logger"]>().toEqualTypeOf<Logger>();
+    expectTypeOf<RemoveStaleTenantKeysArgs["actor"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<AccessOutcome>().toEqualTypeOf<"ok" | "failed">();
-    expectTypeOf<ReadOutcome>().toEqualTypeOf<"ok" | "failed" | "refused">();
+    expectTypeOf<CallOutcome>().toEqualTypeOf<"ok" | "failed" | "refused">();
     expectTypeOf<ExportOutcome>().toEqualTypeOf<
       "started" | "ok" | "failed" | "refused" | "cancelled"
     >();

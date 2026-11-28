@@ -13,7 +13,11 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
-import type { HostRejection, OnHostRejectionArgs } from "../../modules/audit.ts";
+import type {
+  HostRejection,
+  OnHostRejectionArgs,
+  PersonalDataAccess,
+} from "../../modules/audit.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -23,6 +27,7 @@ import { type BoundaApp, createApp } from "../app.ts";
 import { HOST_REJECTED } from "../host-log.ts";
 import { GENERATION_INTERVAL_MS, RESTORE_MARK } from "../shared/restores.ts";
 import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "./forgotten-tenant.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -431,6 +436,96 @@ describe("forgetTenant", () => {
     await expectTenantForgotten(app);
   });
 
+  it("records each call in the access log, naming no one: refused, then the forgetting, then the same forgetting again", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const { app } = await createTestApp({
+      registry,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(app.forgetTenant("acme")).rejects.toThrow();
+    await expect(app.forgetTenant("default")).rejects.toThrow("a legal obligation keeps");
+    const forgotten = await app
+      .as("ops-1")
+      .forgetTenant("default", { despiteLegalObligations: true });
+    await app.forgetTenant("default");
+    const records = accesses
+      .filter(({ operation }) => operation === "forgetTenant")
+      .map(({ at: _at, ...access }) => access);
+    const refused = {
+      operation: "forgetTenant",
+      actor: null,
+      persons: [],
+      personCount: 0,
+      outcome: "refused",
+      errorName: "ValidationError",
+      errorCode: "VALIDATION_FAILED",
+      restricted: null,
+      detail: null,
+    };
+    const done = {
+      ...refused,
+      outcome: "ok",
+      errorName: null,
+      errorCode: null,
+      detail: { eventId: forgotten.eventId, keyCopies: null },
+    };
+    expect(records).toEqual([refused, refused, { ...done, actor: "ops-1" }, done]);
+  });
+
+  it("records a forgetting that failed once it destroyed the key as failed, and the call that settles it as ok", async () => {
+    const adapter = memory();
+    let failing = true;
+    const flaky: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        const forgotten = storage.forgotten();
+        return {
+          ...storage,
+          forgotten: () => ({
+            ...forgotten,
+            snapshotStore: {
+              ...forgotten.snapshotStore,
+              clear: async () => {
+                if (failing) {
+                  failing = false;
+                  throw new Error("the database is busy");
+                }
+                await forgotten.snapshotStore.clear();
+              },
+            },
+          }),
+        };
+      },
+    };
+    const accesses: PersonalDataAccess[] = [];
+    const { app } = await createTestApp({
+      registry,
+      adapter: flaky,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(app.forgetTenant("default", { despiteLegalObligations: true })).rejects.toThrow(
+      "the database is busy",
+    );
+    const settled = await app.forgetTenant("default");
+    expect(
+      accesses
+        .filter(({ operation }) => operation === "forgetTenant")
+        .map(({ outcome, errorName, detail }) => ({ outcome, errorName, detail })),
+    ).toEqual([
+      { outcome: "failed", errorName: "Error", detail: null },
+      { outcome: "ok", errorName: null, detail: { eventId: settled.eventId, keyCopies: null } },
+    ]);
+  });
+
   it("is seen by another instance within TENANT_CHECK_INTERVAL_MS, which opens nothing meanwhile", async () => {
     const adapter = memory();
     const one = await createTestApp({ registry, adapter });
@@ -819,6 +914,21 @@ describe("forgetTenant in an app given the project", () => {
     expect(
       entries.filter(({ message }) => message === "copies of the forgotten tenant's key left"),
     ).toHaveLength(1);
+    // Each call recorded with what it did of the copies, never one record a copy.
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => [fields?.operation, fields?.detail]),
+    ).toEqual([
+      [
+        "forgetTenant",
+        { eventId: first.eventId, keyCopies: { removed: 0, refused: 1, unreached: 0 } },
+      ],
+      [
+        "forgetTenant",
+        { eventId: first.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
+      ],
+    ]);
     await app.stop();
 
     // A copy put back by hand meets an app started on the forgotten tenant.

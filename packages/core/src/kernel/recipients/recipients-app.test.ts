@@ -500,7 +500,8 @@ describe("recipients of personal data", () => {
     ]);
     expect(accesses.filter((access) => access.operation === "recipientNotice")).toEqual([
       expect.objectContaining({
-        persons: ["c-1"],
+        persons: [],
+        personCount: 1,
         outcome: "ok",
         detail: expect.objectContaining({
           recipient: "customer.mailer",

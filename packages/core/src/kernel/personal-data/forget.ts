@@ -7,6 +7,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
+import type { ForgetAccess } from "../../modules/audit.ts";
 import {
   BOUNDA_AGGREGATE,
   PERSONAL_DATA_FORGOTTEN_EVENT,
@@ -25,6 +26,7 @@ import { forgottenFrom } from "../recipients/forgotten.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
+import type { ChangeReport } from "./access.ts";
 import { lastActivity } from "./activity.ts";
 import {
   checkCategoryNames,
@@ -387,6 +389,30 @@ export const logForgotten: LogForgottenFunction = (logger, { destroyed, payload,
   });
 };
 
+export interface ForgettingDetailFunction {
+  (event: StoredEvent, handler: string | null): NonNullable<ForgetAccess["detail"]>;
+}
+
+/**
+ * What the access log records of a `PersonalDataForgotten`: ids, categories and counts, never
+ * the person's id.
+ */
+export const forgettingDetail: ForgettingDetailFunction = (event, handler) => {
+  const payload = event.payload as PersonalDataForgottenPayload;
+  return {
+    eventId: event.id,
+    reason: payload.reason,
+    whole: payload.whole,
+    categories: payload.categories,
+    retained: payload.retained,
+    expired: payload.expired,
+    cancelledCommands: payload.cancelledCommands.length,
+    removedDeadLetters: payload.removedDeadLetters.length,
+    recipients: payload.recipients?.length ?? 0,
+    handler,
+  };
+};
+
 export interface ForgottenDispatchFunction {
   (event: StoredEvent): StoredDispatch;
 }
@@ -414,6 +440,7 @@ export interface ForgetPersonalDataArgs {
   readonly personId: string;
   readonly options?: ForgetOptions | undefined;
   readonly actor?: string | undefined;
+  readonly report?: ChangeReport<NonNullable<ForgetAccess["detail"]>>;
 }
 
 export interface ForgetPersonalDataFunction {
@@ -479,11 +506,13 @@ export const forgetPersonalData: ForgetPersonalDataFunction = async ({
   personId,
   options,
   actor,
+  report,
 }) => {
   checkPersonId(personId, "forget");
   const scope = forgetScopeOf({ categories, options });
   const reason = forgetReasonOf(options);
   const correlationId = ids.next();
+  report?.changing();
   const forgotten = await forgetIntended({
     storage,
     intentions,
@@ -498,7 +527,8 @@ export const forgetPersonalData: ForgetPersonalDataFunction = async ({
     reason,
     context: startedBy(correlationId, actor),
   });
-  if ("held" in forgotten) return forgottenDispatch(forgotten.held);
-  logForgotten(logger, forgotten);
-  return forgottenDispatch(forgotten.event);
+  const event = "held" in forgotten ? forgotten.held : forgotten.event;
+  report?.changed(forgettingDetail(event, null));
+  if (!("held" in forgotten)) logForgotten(logger, forgotten);
+  return forgottenDispatch(event);
 };

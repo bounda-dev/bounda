@@ -1386,7 +1386,9 @@ those columns.
 ## Who opened what
 
 Accountability asks to know who opened whose personal data. Every operation that hands out a
-person's data in the clear records it, once per call, and an export once more as it starts:
+person's data in the clear records it, once per call, and an export once more as it starts; every
+operation that [erases, restricts or redacts](#erasures-restrictions-and-redactions) it records
+itself too:
 
 | Operation | `persons` | `detail` |
 | --- | --- | --- |
@@ -1394,7 +1396,7 @@ person's data in the clear records it, once per call, and an export once more as
 | `exportTenant`, as it starts and as it ends | the first persons it handed out, `MAX_ACCESS_PERSONS` at most, none at its start, and `personCount` all of them so far | `{ exportId, persons, recipients, forgottenRecipients, events, scheduledCommands, deadLetters, subscriberFailures, answers, readModelRows, forgetLedgerEntries }`: the export's id, the same in both records and in its header, and how many parts of each kind it handed out by then |
 | `recipientsOf` | the person | `{ recipients }`, how many; `null` when it failed |
 | `disclosure`, a call to a [recipient's](#recipients) port | those whose data of the recipient's categories the work read | `{ recipient, handler, categories }`: the port, the command, policy, process or query, and the categories recorded as disclosed |
-| `recipientNotice` | the person the event is about | `{ recipient, event, eventId, categories, superseded }`: whom it told of what, ids and categories alone |
+| `recipientNotice` | no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten tenant | `{ recipient, event, eventId, categories, superseded }`: whom it told of what, ids and categories alone |
 | `deadLetters.list` | those the letters name | `{ letters }`, how many |
 | `deadLetters.get`, `retry`, `discard` | those the letter names | `{ letter }`, its id |
 | `subscriberFailures.list` | those the failures' events name | `{ failures }`, how many |
@@ -1477,6 +1479,55 @@ reads through catches its own failure and keeps the record somewhere else.
 The records are never sampled, unlike a trace, and nothing is written to the store by default:
 it would be a write on every read, and a record that names a person is personal data that
 `forget` would then have to reach. A logger that drops `info` drops them too.
+
+### Erasures, restrictions and redactions
+
+A right honoured is accountable too: the controller must be able to show that a person was
+forgotten, restricted or corrected when they asked, and that the retention forgot whom it was due
+to. Each operation that does it is recorded, once per call however it ends, and once per change
+the runtime makes on its own:
+
+| Operation | `personCount` | `detail` |
+| --- | --- | --- |
+| `forget`, a call on a client or by a policy's or process's run, and each forgetting the [retention](#retention) commits, `actor` `null` | 1 once it forgot | `{ eventId, reason, whole, categories, retained, expired, cancelledCommands, removedDeadLetters, recipients, handler }`: the `PersonalDataForgotten` it appended, or the one a reconciliation committed for it meanwhile, what it forgot and kept, how many scheduled commands it cancelled, dead letters it removed and recipients it is to tell, and the policy's or process's key, `null` for a client and the retention |
+| `restrict` | 1 when it appended | `{ eventId, ground, categories }`: the `ProcessingRestricted` it appended, `null` when it added nothing, `categories` `null` for the person as a whole |
+| `unrestrict`, and the lift the runtime makes once an announced notice runs out, as the actor who announced it | 1 when it appended | `{ event, eventId, ground, categories }`: the `ProcessingRestrictionLifted` or `ProcessingRestrictionLiftAnnounced` it appended, `null` both when there was nothing to lift, `ground` `null` for every ground |
+| `redact` | 1 when it appended | `{ eventId, events, fields, categories, cancelledCommands, removedDeadLetters, recipients }`: the `PersonalDataRedacted` it appended, `null` when nothing was left to redact, and how many events and fields it sealed |
+| `forgetTenant` | 0 | `{ eventId, keyCopies }`: the `TenantForgotten`, the same on every call, and how many copies of the tenant's key it `removed`, left `refused` and tenants it left `unreached` looking for them, `null` in an app without `project` |
+| `forgetAgain`, as [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) runs it | how many it forgot | `{ entries, forgotten }`: how many it was given, and forgot by the time it settled |
+| `applyAgain`, as [`bounda forget-ledger apply`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply) runs it | how many persons it applied an entry of | `{ entries, forgettings, restrictions, redactions, disclosures, held, reconciled, inapplicable }`: how many it was given, and what it did of them by the time it settled, as `AppliedAgain` tells each |
+| `reconciliation`, each one that [applied entries of the forget ledger again](#what-the-runtime-does-with-it), `actor` `null` | how many persons it applied an entry of | `{ forgettings, restrictions, redactions, disclosures, intended }`: what it applied of each kind, `intended` of them intentions whose commit had never happened; one that applied nothing is not recorded |
+| `removeStaleTenantKeys`, one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, despiteLostKeys, named, lost }`: the tenant whose configuration names the store that held the copy, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy, `{ versions, files }` |
+
+The outcome follows the reads': `ok` once it changed what it changed, or found nothing to change;
+`refused` when it rejected before it changed anything, an argument that does not validate, a ground
+article 18(1) does not name, a tenant that is not the app's, an `actor` that `as` would refuse,
+which the record then leaves out; `failed` when it rejected once it may have changed something,
+such as a forgetting whose intention went to the forget ledger first, which the reconciliation then
+commits, recorded again as it does. The record of a single change has `detail` `null` unless `ok`;
+that of a call or a pass that counts says how many by the time it settled. The runtime's own work,
+the retention, a lift, a reconciliation, a policy's `forget`, is recorded once it commits: one that
+fails changed nothing, and is tried again. A policy that calls `forget` twice for the same person
+forgets once, and is recorded once.
+
+None of these records names the person: `persons` is empty, and `personCount` says how many it
+changed. Its `eventId` is the event the store keeps of the change, which names the person for as
+long as the store keeps it, and ties the record to the notices its recipients were told by:
+whoever holds the store can find whose it was, and whoever holds the log alone cannot. A log that
+named whom it forgot would keep, out of `forget`'s reach, the very id the forgetting was asked to
+end; the [GDPR reference](/reference/gdpr/#erasure-article-17) says why the event's id is enough.
+A notice to a recipient names no one either, whatever it told of.
+
+A change is done once it commits, so a hook that throws cannot undo it: the record it failed to
+take goes to the app's logger at `error`, under `personal data access unrecorded`, as `{ access,
+errorName, errorCode }`, with the hook's error named as every log line names one, quoted only
+under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`. A call then
+rejects with the hook's error, the change made, as a dead letter's `retry` does; work of the runtime goes on, since an erasure that waited on an audit sink would keep data
+past its time. A refused call changed nothing: its record failing only rejects it.
+`removeStaleTenantKeys`, which runs outside an app, takes the `registry` whose `app/audit.ts`
+receives its records, `logger` and `actor`, and the `errorText` its host resolves; `bounda
+tenant-key remove-stale` passes them, `--actor` among them. What a process that dies between a
+change and its record leaves is in [Limitations](/reference/limitations/#the-access-log).
 
 ### Refused requests
 
@@ -3183,6 +3234,10 @@ reconciliation leaves an entry younger than a minute, `FORGET_LEDGER_GRACE_MS` f
 `@bounda-dev/core`, to the next one, due once it is old enough: it may be the intention of a
 forgetting still committing, which then commits with its own actor. After a restore the instances find, it
 commits them at once: the copy cannot be committing any of them.
+
+A `forget` that rejected once its intention was written is [recorded](#erasures-restrictions-and-redactions)
+`failed`; the reconciliation that commits it then is recorded as one `reconciliation`, which counts
+it in `intended`, as it counts every entry it applies, by kind.
 
 The event store is also the ledger's outbox: a subscriber of the dispatcher, `forget-ledger`,
 copies every `PersonalDataForgotten` to the ledger again in batches, with a policy's guarantee,

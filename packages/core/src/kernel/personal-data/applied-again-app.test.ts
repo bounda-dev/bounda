@@ -15,6 +15,8 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
 import { disclosureOfLedger } from "../recipients/transfer.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -365,6 +367,156 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(recorded).not.toContain("e-earlier");
     expect(recorded).not.toContain("e-redact");
     expect(recorded.filter((each) => each === "c-3")).toEqual([]);
+  });
+
+  it("records each call in the access log, naming no one: who applied them, and what it did of each kind", async () => {
+    const { logger, entries: logged } = createRecordingLogger();
+    const { app, register } = await start(memory(), memory(), logger);
+    await register("c-1", "c-2");
+    const accesses = () =>
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "applyAgain");
+    const entries: readonly ForgetLedgerEntry[] = [
+      forgetting("c-1", "e-forget"),
+      { ...restricting("c-2", "e-restrict"), committed: false },
+      forgetting("c-9", "e-nobody"),
+      disclosing("c-2"),
+    ];
+    await app.applyAgain(entries, { actor: "ops-ana" });
+    const again = await app.applyAgain(entries);
+    const count = (outcome: string) => again.filter((each) => each.outcome === outcome).length;
+    expect(accesses()).toEqual([
+      expect.objectContaining({
+        actor: "ops-ana",
+        persons: [],
+        personCount: 2,
+        outcome: "ok",
+        errorName: null,
+        restricted: null,
+        detail: {
+          entries: 4,
+          forgettings: 1,
+          restrictions: 1,
+          redactions: 0,
+          disclosures: 1,
+          held: 0,
+          reconciled: 0,
+          inapplicable: 1,
+        },
+      }),
+      expect.objectContaining({
+        actor: null,
+        personCount: 0,
+        outcome: "ok",
+        detail: {
+          entries: 4,
+          forgettings: 0,
+          restrictions: 0,
+          redactions: 0,
+          disclosures: 0,
+          held: count("held"),
+          reconciled: 0,
+          inapplicable: count("inapplicable"),
+        },
+      }),
+    ]);
+    expect(count("held")).toBeGreaterThan(0);
+  });
+
+  it("records a call refused before it applied any, naming an actor as refuses nowhere", async () => {
+    const { logger, entries: logged } = createRecordingLogger();
+    const { app, register } = await start(memory(), memory(), logger);
+    await register("c-1");
+    logged.length = 0;
+    const first = forgetting("c-1", "e-forget");
+    await expect(
+      app.applyAgain([first], { actor: "ana@example.com".repeat(20) }),
+    ).rejects.toThrow();
+    await expect(
+      app.applyAgain([first, forgetting("", "e-none")], { actor: "ops-ana" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    const none = {
+      entries: 0,
+      forgettings: 0,
+      restrictions: 0,
+      redactions: 0,
+      disclosures: 0,
+      held: 0,
+      reconciled: 0,
+      inapplicable: 0,
+    };
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields),
+    ).toEqual([
+      expect.objectContaining({
+        operation: "applyAgain",
+        actor: null,
+        personCount: 0,
+        outcome: "refused",
+        errorCode: "VALIDATION_FAILED",
+        detail: { ...none, entries: 1 },
+      }),
+      expect.objectContaining({
+        operation: "applyAgain",
+        actor: "ops-ana",
+        outcome: "refused",
+        errorCode: "VALIDATION_FAILED",
+        detail: { ...none, entries: 2 },
+      }),
+    ]);
+  });
+
+  it("records a call that failed with what it applied by then", async () => {
+    const { logger, entries: logged } = createRecordingLogger();
+    const kept = memory();
+    let appended = 0;
+    // Takes the first entry, and nothing after it.
+    const failing = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await kept.createForgetLedger({ tenant });
+      return {
+        ...ledger,
+        append: async (entries) => {
+          appended += 1;
+          if (appended > 1) throw new Error("the ledger is down");
+          await ledger.append(entries);
+        },
+      };
+    });
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: { personalData: { forgetLedger: { store: failing, strict: true } } },
+      },
+      clock: createFixedClock(START),
+      logger,
+    });
+    stops.push(() => app.stop());
+    for (const customerId of ["c-1", "c-2"]) {
+      await (
+        app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+      ).registerCustomer?.({ customerId, name: `name of ${customerId}` });
+    }
+    await expect(
+      app.applyAgain([forgetting("c-1", "e-forget"), restricting("c-2", "e-restrict")]),
+    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNAVAILABLE" });
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "applyAgain"),
+    ).toEqual([
+      expect.objectContaining({
+        personCount: 1,
+        outcome: "failed",
+        errorCode: "FORGET_LEDGER_UNAVAILABLE",
+        detail: expect.objectContaining({ entries: 2, forgettings: 1 }),
+      }),
+    ]);
   });
 
   it("rejects an entry without a person's id, or an actor as refuses, before applying any", async () => {

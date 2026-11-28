@@ -1,6 +1,7 @@
 import type { Logger } from "../contracts/logger.ts";
 import type { AppEnv } from "../register/index.ts";
-import type { RestrictionBasis } from "./personal-data.ts";
+import type { PersonalDataForgottenReason } from "./bounda-events.ts";
+import type { RestrictionBasis, RestrictionGround } from "./personal-data.ts";
 
 /**
  * The most persons one access record names; `personCount` says how many there were in all.
@@ -14,11 +15,13 @@ interface AccessRecord<Outcome extends string = AccessOutcome> {
   readonly actor: string | null;
   /**
    * Whose personal data was opened, each once, in the order it was read, at most
-   * `MAX_ACCESS_PERSONS` of them.
+   * `MAX_ACCESS_PERSONS` of them; none in the record of a change, an erasure, a restriction, a
+   * redaction or a notice of one, which never names whom it changed.
    */
   readonly persons: readonly string[];
   /**
-   * How many persons in all, more than `persons` holds when it was cut short.
+   * How many persons in all, more than `persons` holds when it was cut short; in the record of a
+   * change, how many persons it changed.
    */
   readonly personCount: number;
   /**
@@ -51,12 +54,14 @@ interface AccessRecord<Outcome extends string = AccessOutcome> {
 export type AccessOutcome = "ok" | "failed";
 
 /**
- * How a call that reads personal data ended: as `AccessOutcome` says, or `refused` when it
- * rejected before it opened anything, so its error quotes nothing it read: an argument that does
- * not validate, a read model whose database is not served, a dead letter already settled, a read
- * of stored letters or failures, still sealed, that failed.
+ * How a call ended: as `AccessOutcome` says, or `refused` when it rejected before it opened or
+ * changed anything, so its error quotes nothing it read: an argument that does not validate, a
+ * read model whose database is not served, a dead letter already settled, a read of stored letters
+ * or failures, still sealed, that failed. A call that changes personal data, such as `forget`, is
+ * `failed` when it rejected once it may have changed some: what it did is in the store, and in the
+ * forget ledger, which applies the rest.
  */
-export type ReadOutcome = AccessOutcome | "refused";
+export type CallOutcome = AccessOutcome | "refused";
 
 /**
  * Where an export stands: `started` before it hands anything out, so one its reader leaves unread,
@@ -65,7 +70,7 @@ export type ReadOutcome = AccessOutcome | "refused";
  * `started` with no end may have handed out anything up to the whole export. An export refused
  * before it read anything has one record, `refused`.
  */
-export type ExportOutcome = "started" | ReadOutcome | "cancelled";
+export type ExportOutcome = "started" | CallOutcome | "cancelled";
 
 /**
  * The persons whose restricted data an operation opened, and the basis it named, as article 18(2)
@@ -81,7 +86,7 @@ export interface RestrictedAccess {
  * A query of a read model with fields marked `.personal()`. `persons` are those the `person`
  * field names in the rows the query read through its `table` or `client`.
  */
-export interface QueryAccess extends AccessRecord<ReadOutcome> {
+export interface QueryAccess extends AccessRecord<CallOutcome> {
   readonly operation: "query";
   /**
    * `true` when the query took `client.raw`, the driver itself: whose rows it read there is
@@ -154,7 +159,7 @@ export interface TenantExportAccess extends AccessRecord<ExportOutcome> {
  * `deadLetters.list`, with how many letters it read. `persons` are those the letters name, under
  * whose key their error text or payload is sealed.
  */
-export interface DeadLettersListAccess extends AccessRecord<ReadOutcome> {
+export interface DeadLettersListAccess extends AccessRecord<CallOutcome> {
   readonly operation: "deadLetters.list";
   readonly detail: {
     readonly letters: number;
@@ -164,7 +169,7 @@ export interface DeadLettersListAccess extends AccessRecord<ReadOutcome> {
 /**
  * `deadLetters.get`, `retry` or `discard` of one letter.
  */
-export interface DeadLetterAccess extends AccessRecord<ReadOutcome> {
+export interface DeadLetterAccess extends AccessRecord<CallOutcome> {
   readonly operation: "deadLetters.get" | "deadLetters.retry" | "deadLetters.discard";
   readonly detail: {
     readonly letter: string;
@@ -175,7 +180,7 @@ export interface DeadLetterAccess extends AccessRecord<ReadOutcome> {
  * `subscriberFailures.list`, with how many failures it read. `persons` are those the failures'
  * events name, under whose key their error text is sealed.
  */
-export interface SubscriberFailuresListAccess extends AccessRecord<ReadOutcome> {
+export interface SubscriberFailuresListAccess extends AccessRecord<CallOutcome> {
   readonly operation: "subscriberFailures.list";
   readonly detail: {
     readonly failures: number;
@@ -185,17 +190,13 @@ export interface SubscriberFailuresListAccess extends AccessRecord<ReadOutcome> 
 /**
  * `subscriberFailures.get` of one subscriber's last failure.
  */
-export interface SubscriberFailureAccess extends AccessRecord<ReadOutcome> {
+export interface SubscriberFailureAccess extends AccessRecord<CallOutcome> {
   readonly operation: "subscriberFailures.get";
   readonly detail: {
     readonly subscriber: string;
   };
 }
 
-/**
- * One record of the access log: an operation that handed out personal data in the clear, who
- * called it and whose data it was.
- */
 /**
  * Work that processed restricted data on a basis named explicitly: a command dispatched with
  * `processRestricted`, or a run of a policy, a process step or a scheduled command whose module
@@ -233,7 +234,8 @@ export interface DisclosureAccess extends AccessRecord {
 
 /**
  * A recipient told of a forgetting, a restriction, a lift or a redaction (article 19), by its
- * handler. `superseded` is `true` when the handler did not run because a later forgetting of the
+ * handler. Names no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten
+ * tenant. `superseded` is `true` when the handler did not run because a later forgetting of the
  * person as a whole was told to the recipient already.
  */
 export interface RecipientNoticeAccess extends AccessRecord {
@@ -250,11 +252,178 @@ export interface RecipientNoticeAccess extends AccessRecord {
 /**
  * `recipientsOf`, with how many recipients it listed; `null` when it failed.
  */
-export interface RecipientsOfAccess extends AccessRecord<ReadOutcome> {
+export interface RecipientsOfAccess extends AccessRecord<CallOutcome> {
   readonly operation: "recipientsOf";
   readonly detail: { readonly recipients: number } | null;
 }
 
+/**
+ * A forgetting of a person: a call of `forget`, on a client or by a run of a policy or process,
+ * and each forgetting the retention commits, `actor` `null`. Names no one: `personCount` is 1 once
+ * it forgot, and `eventId` is the `PersonalDataForgotten` the store holds, which names the person
+ * for as long as the store keeps it. `detail` is `null` for a call refused or failed.
+ */
+export interface ForgetAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "forget";
+  readonly detail: {
+    readonly eventId: string;
+    readonly reason: PersonalDataForgottenReason;
+    readonly whole: boolean;
+    readonly categories: readonly string[];
+    readonly retained: readonly string[];
+    readonly expired: readonly string[];
+    readonly cancelledCommands: number;
+    readonly removedDeadLetters: number;
+    /**
+     * How many recipients are to be told of it (article 19).
+     */
+    readonly recipients: number;
+    /**
+     * The policy's or process's key when one of its runs called `forget`, `null` otherwise.
+     */
+    readonly handler: string | null;
+  } | null;
+}
+
+/**
+ * A call of `restrict`. `eventId` is the `ProcessingRestricted` it appended, `null` when it added
+ * nothing; `categories` `null` for the person as a whole. `detail` is `null` for a call refused or
+ * failed.
+ */
+export interface RestrictAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "restrict";
+  readonly detail: {
+    readonly eventId: string | null;
+    readonly ground: RestrictionGround;
+    readonly categories: readonly string[] | null;
+  } | null;
+}
+
+/**
+ * A call of `unrestrict`, and the lift the runtime makes once the notice it announced has run
+ * out, as the actor who announced it. `event` is what it appended, the lift or its announcement,
+ * `null` when there was nothing to lift; `ground` `null` for every ground, `categories` for every
+ * category. `detail` is `null` for a call refused or failed.
+ */
+export interface UnrestrictAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "unrestrict";
+  readonly detail: {
+    readonly event: "ProcessingRestrictionLifted" | "ProcessingRestrictionLiftAnnounced" | null;
+    readonly eventId: string | null;
+    readonly ground: RestrictionGround | null;
+    readonly categories: readonly string[] | null;
+  } | null;
+}
+
+/**
+ * A call of `redact`. `eventId` is the `PersonalDataRedacted` it appended, `null` when nothing was
+ * left to redact, with how many events and fields it redacted. `detail` is `null` for a call
+ * refused or failed.
+ */
+export interface RedactAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "redact";
+  readonly detail: {
+    readonly eventId: string | null;
+    readonly events: number;
+    readonly fields: number;
+    readonly categories: readonly string[];
+    readonly cancelledCommands: number;
+    readonly removedDeadLetters: number;
+    readonly recipients: number;
+  } | null;
+}
+
+/**
+ * A call of `forgetTenant`. `eventId` is the `TenantForgotten` it appended, or the one an earlier
+ * call did; `keyCopies` how many copies of the tenant's key it removed, left, and how many
+ * tenants it could not reach looking for them, `null` in an app without `project`. `detail` is
+ * `null` for a call refused or failed.
+ */
+export interface ForgetTenantAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "forgetTenant";
+  readonly detail: {
+    readonly eventId: string;
+    readonly keyCopies: {
+      readonly removed: number;
+      readonly refused: number;
+      readonly unreached: number;
+    } | null;
+  } | null;
+}
+
+/**
+ * A call of `forgetAgain`, with how many entries it was given and how many persons it forgot by
+ * the time it settled, which `personCount` says too.
+ */
+export interface ForgetAgainAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "forgetAgain";
+  readonly detail: {
+    readonly entries: number;
+    readonly forgotten: number;
+  };
+}
+
+/**
+ * What a forget ledger's entries applied again did, by kind, as `AppliedAgain` tells each.
+ */
+export interface AppliedAgainCounts {
+  readonly forgettings: number;
+  readonly restrictions: number;
+  readonly redactions: number;
+  readonly disclosures: number;
+}
+
+/**
+ * A call of `applyAgain`, with how many entries it was given and what it did of them by the time
+ * it settled: applied, by kind, `held`, `reconciled` and `inapplicable`. `personCount` is how many
+ * persons it applied an entry of.
+ */
+export interface ApplyAgainAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "applyAgain";
+  readonly detail: AppliedAgainCounts & {
+    readonly entries: number;
+    readonly held: number;
+    readonly reconciled: number;
+    readonly inapplicable: number;
+  };
+}
+
+/**
+ * A reconciliation of the forget ledger that applied entries again, by kind, `actor` `null`:
+ * `intended` of them were intentions whose commit had never happened. `ok` once it read the ledger
+ * through, `failed` when it stopped after applying some; one that applied nothing is not recorded.
+ * `personCount` is how many persons it applied an entry of.
+ */
+export interface ReconciliationAccess extends AccessRecord {
+  readonly operation: "reconciliation";
+  readonly detail: AppliedAgainCounts & {
+    readonly intended: number;
+  };
+}
+
+/**
+ * A copy of a tenant's record in a tenant key store its configuration does not name, which
+ * `removeStaleTenantKeys` removed, `ok`, or left, `refused` when it removed nothing and `failed`
+ * when its removal itself failed; given to the hook with the copy's tenant. `namedBy` is a tenant
+ * whose configuration names the store that holds the copy, `null` in the record, to the starting
+ * tenant, of a call that rejected before it judged any copy. `named` and `lost` say what the store
+ * the tenant's configuration names held then, and how many versions of its key and keys of its
+ * files went with the copy; `null` unless `ok`.
+ */
+export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "removeStaleTenantKeys";
+  readonly detail: {
+    readonly namedBy: string | null;
+    readonly despiteLostKeys: boolean;
+    readonly named: "forgotten" | "holds" | "differs" | null;
+    readonly lost: { readonly versions: number; readonly files: number } | null;
+  };
+}
+
+/**
+ * One record of the access log: an operation that handed out or changed personal data, who called
+ * it and whose data it read.
+ */
 export type PersonalDataAccess =
   | QueryAccess
   | DisclosureAccess
@@ -266,7 +435,16 @@ export type PersonalDataAccess =
   | DeadLettersListAccess
   | DeadLetterAccess
   | SubscriberFailuresListAccess
-  | SubscriberFailureAccess;
+  | SubscriberFailureAccess
+  | ForgetAccess
+  | RestrictAccess
+  | UnrestrictAccess
+  | RedactAccess
+  | ForgetTenantAccess
+  | ForgetAgainAccess
+  | ApplyAgainAccess
+  | ReconciliationAccess
+  | TenantKeyCopyAccess;
 
 /**
  * What `onPersonalDataAccess` receives: the record, and the host's environment and store name as a
@@ -284,9 +462,13 @@ export interface OnPersonalDataAccessArgs {
  * another database. Called once per call of an operation that reads personal data in the clear,
  * however it ends: after it read and before it settles, whether it hands its result out or
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
- * Never sampled. The operation waits for it and rejects with what
- * it throws, handing nothing out, since data handed out unrecorded defeats the log. Without
- * `app/audit.ts`, each record goes to the app's logger at `info`.
+ * Called too once per call that changes it, `forget`, `restrict`, `unrestrict`, `redact`,
+ * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, after it changed it or as
+ * it is refused, and once per change the runtime makes on its own. Never sampled. The operation
+ * waits for it and rejects with what it throws, handing nothing out, since data handed out
+ * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
+ * app's logger at `error` instead, and work of the runtime goes on. Without `app/audit.ts`, each
+ * record goes to the app's logger at `info`.
  */
 export interface OnPersonalDataAccess {
   (args: OnPersonalDataAccessArgs): void | Promise<void>;
