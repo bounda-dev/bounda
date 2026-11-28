@@ -43,9 +43,14 @@ get today. Each item says why, so nobody discovers it the hard way:
   there and names a tenant whose database has not applied one that something still applies,
   [`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
   lists them and `bounda forget-ledger apply` applies them again, but by hand. A copy taken between
-  an entry's time and when it was applied again lacks it and has read past it: after restoring
-  one, apply the same list again. A committed entry the database lacks that nothing applies any
-  more stays in the store left behind, for the restore it tells. A store no configuration names
+  an entry's time and when it was applied again needs nothing by hand: the ledger keeps the record
+  of the application `keepFor` from when it was made, and the copy's reconciliation applies the
+  entry again from it; a copy older than `keepFor` from then is not covered, as no copy older than
+  `keepFor` is. A committed entry the database lacks that nothing applies any more stays in the
+  store left behind, for the restore it tells. A tenant's entries in a store its definition opens
+  only for another tenant are reached through that tenant's ledger, by `forTenant`: a ledger of
+  your own that picks a store by tenant without it leaves them unreached, named by the commands
+  but neither listed nor pruned. A store no configuration names
   any more is not reached at all: clear it once no backup older than the move is restorable. Move
   a ledger with its entries. See
   [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
@@ -60,7 +65,9 @@ get today. Each item says why, so nobody discovers it the hard way:
 - **A ledger of your own defined anew for each tenant.** Without `storeId`, each definition is a
   store of its own, so `bounda forget-ledger prune --all-tenants` prunes it once per tenant it
   holds and per tenant whose configuration defines it. Give it a `storeId`, or define it outside
-  the function.
+  the function. A definition that opens another store depending on the tenant must give a
+  `storeId`, or every store it opens reads as one, and a tenant's entries left in another
+  tenant's store are read where they are not.
 - **Several tenants in one database.** A tenant is a database with its own key: tenants that share
   tables, told apart by a column, cannot be forgotten one at a time by destroying a key. Give each
   its own database, schema or Durable Object. See [Tenants](/guides/personal-data/#tenants).
