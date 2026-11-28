@@ -332,7 +332,7 @@ export interface ExportedRow {
 /**
  * The version of the format a person's export is written in, as its `version` says.
  */
-export const PERSONAL_DATA_EXPORT_VERSION: 1 = 1;
+export const PERSONAL_DATA_EXPORT_VERSION: 2 = 2;
 
 /**
  * What `exportPersonalData` answers: every record the runtime holds that names the person, with

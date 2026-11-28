@@ -323,7 +323,7 @@ describe("streamTenantExport", () => {
       kind: "header",
       header: {
         format: "bounda.tenant-export",
-        version: 7,
+        version: 8,
         tenant: "acme",
         exportId: "x-1",
         exportedAt: "2026-01-01T00:00:00.000Z",
@@ -902,7 +902,12 @@ describe("streamTenantExport", () => {
       recipient: "Postmark",
       kind: "processor",
       country: "US",
-      safeguard: "standard-contractual-clauses",
+      transfer: {
+        safeguard: "standard-contractual-clauses",
+        article: "46(2)(c)",
+        regime: "US",
+        partialAdequacy: null,
+      } as const,
       category,
     });
     await storage.recipients.disclose(
@@ -972,7 +977,15 @@ describe("streamTenantExport", () => {
       recipient: "Postmark",
       kind: "processor",
       country,
-      safeguard: country === "US" ? "standard-contractual-clauses" : null,
+      transfer:
+        country === "US"
+          ? ({
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            } as const)
+          : null,
       category,
     });
     await storage.recipients.disclose(
@@ -1304,7 +1317,7 @@ describe("recordedTenantExport", () => {
   ): StreamedTenantExport => ({
     header: {
       format: "bounda.tenant-export",
-      version: 7,
+      version: 8,
       tenant: "acme",
       exportId: "x-1",
       exportedAt: "2026-01-01T00:00:00.000Z",

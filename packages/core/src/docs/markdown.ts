@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { slug } from "github-slugger";
 
 export interface Page {
   // Path under the docs root, such as `guides/testing.md`.
@@ -62,7 +63,7 @@ export const parsePage: ParsePageFunction = ({ path, source }) => {
 export interface PagePathOfArgs {
   // A site path such as `/guides/testing/`.
   readonly url: string;
-  readonly pages: ReadonlySet<string>;
+  readonly pages: ReadonlySet<string> | ReadonlyMap<string, unknown>;
 }
 
 export interface PagePathOfFunction {
@@ -80,7 +81,8 @@ export const pagePathOf: PagePathOfFunction = ({ url, pages }) => {
 
 export interface RewriteLinksArgs {
   readonly page: Page;
-  readonly pages: ReadonlySet<string>;
+  // Every page by its path, with the anchors of its headings, as `headingAnchors` reads them.
+  readonly pages: ReadonlyMap<string, ReadonlySet<string>>;
   // The docs site, such as `https://docs.bounda.dev`, for links to its static files.
   readonly site: string;
 }
@@ -91,8 +93,14 @@ export interface RewriteLinksFunction {
 
 const FENCE = /^ *(`{3,}|~{3,})/;
 
-const closes = (fence: string, marker: string | undefined): boolean =>
-  marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length;
+// A fence closes only on a line of its own, as CommonMark has it: text after the marker leaves the
+// block open, as the site renders it.
+const CLOSING = /^ *(`{3,}|~{3,})[ \t]*$/;
+
+const closes = (fence: string, line: string): boolean => {
+  const marker = CLOSING.exec(line)?.[1];
+  return marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length;
+};
 
 // Code samples are left as written: `href="/orders"` in a snippet is the app's route, not a page.
 const outsideCode = (body: string, transform: (text: string) => string): string => {
@@ -108,7 +116,7 @@ const outsideCode = (body: string, transform: (text: string) => string): string 
       parts.push(line);
     } else if (fence !== undefined) {
       parts.push(line);
-      if (closes(fence, marker)) fence = undefined;
+      if (closes(fence, line)) fence = undefined;
     } else {
       text.push(line);
     }
@@ -118,24 +126,77 @@ const outsideCode = (body: string, transform: (text: string) => string): string 
 };
 
 const LINK = /\]\((\/[^)\s#]*)(#[^)\s]*)?\)/g;
+const SAME_PAGE = /\]\((#[^)\s]*)\)/g;
 const SOURCE = /\b(src|href)="(\/[^"]*)"/g;
 
 // Links between pages become relative file links, so they work from `node_modules`. One to a page
-// that does not exist throws: a broken link fails the build instead of shipping.
+// that does not exist, or to an anchor no heading of its page has, throws: a broken link fails the
+// build instead of shipping.
 export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
   const from = posix.dirname(page.path);
-  const toFile = (url: string): string => {
+  const anchored = (target: string, anchor: string, link: string): void => {
+    if (anchor !== "" && !pages.get(target)?.has(decodeURIComponent(anchor.slice(1)))) {
+      throw new Error(`${page.path}: no heading for the link ${link}`);
+    }
+  };
+  const toFile = (url: string, anchor = ""): string => {
     if (/\.[a-z0-9]+$/i.test(url)) return `${site}${url}`;
     const target = pagePathOf({ url, pages });
     if (target === undefined) throw new Error(`${page.path}: no page for the link ${url}`);
+    anchored(target, anchor, `${url}${anchor}`);
     const relative = posix.relative(from, target);
     return relative.startsWith(".") ? relative : `./${relative}`;
   };
   return outsideCode(page.body, (text) =>
     text
-      .replace(LINK, (_, url: string, anchor = "") => `](${toFile(url)}${anchor})`)
+      .replace(LINK, (_, url: string, anchor = "") => `](${toFile(url, anchor)}${anchor})`)
+      .replace(SAME_PAGE, (link, anchor: string) => {
+        anchored(page.path, anchor, anchor);
+        return link;
+      })
       .replace(SOURCE, (_, attribute: string, url: string) => `${attribute}="${toFile(url)}"`),
   );
+};
+
+export interface HeadingAnchorsFunction {
+  (page: Pick<Page, "path" | "body">): ReadonlySet<string>;
+}
+
+const HEADING = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+
+// What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
+// HTML, and its code as written, `<name>` in it text.
+const headingText = (heading: string): string =>
+  heading
+    .split(/(`[^`]*`)/)
+    .map((part) =>
+      part.startsWith("`")
+        ? part.slice(1, -1)
+        : part
+            .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+            .replace(/<[^>]+>/g, "")
+            .replace(/\*/g, ""),
+    )
+    .join("");
+
+// The anchors the site gives a page's headings, as Astro names them: `github-slugger` over each
+// heading's text. Two headings of one anchor throw: Astro numbers the second, and every link written
+// to the anchor lands on the first; with none repeated, no anchor takes a number.
+export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
+  const anchors = new Set<string>();
+  outsideCode(body, (text) => {
+    for (const line of text.split("\n")) {
+      const heading = HEADING.exec(line)?.[1];
+      if (heading === undefined) continue;
+      const anchor = slug(headingText(heading));
+      if (anchors.has(anchor)) {
+        throw new Error(`${path}: two headings make the anchor #${anchor}; name one apart`);
+      }
+      anchors.add(anchor);
+    }
+    return text;
+  });
+  return anchors;
 };
 
 export interface RenderAsidesFunction {
@@ -154,7 +215,7 @@ export const renderAsides: RenderAsidesFunction = (body) => {
     const marker = FENCE.exec(line)?.[1];
     const inCode = fence !== undefined;
     if (fence !== undefined) {
-      if (closes(fence, marker)) fence = undefined;
+      if (closes(fence, line)) fence = undefined;
     } else if (marker !== undefined) {
       fence = marker;
     }
@@ -212,7 +273,7 @@ export const renderComponents: RenderComponentsFunction = ({ path, body }) => {
     const line = !inTab ? raw : blank ? "" : raw.slice(Math.min(indent ?? 0, depth));
     const marker = FENCE.exec(line)?.[1];
     if (fence !== undefined) {
-      if (closes(fence, marker)) fence = undefined;
+      if (closes(fence, line)) fence = undefined;
       lines.push(line);
       continue;
     }

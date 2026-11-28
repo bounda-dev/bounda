@@ -80,6 +80,40 @@ describe("packDocs", () => {
     );
   });
 
+  it("refuses a link to an anchor its page has no heading of, and a page with two headings of one", async () => {
+    await write("guides/testing.md", page("Testing", 0, "## Doubles\n"));
+    await write("guides/sagas.md", page("Sagas", 1, "See [doubles](/guides/testing/#doubles)."));
+    await packDocs({ source, target, version: "0.2.0", site: SITE });
+    await write("guides/sagas.md", page("Sagas", 1, "See [fakes](/guides/testing/#fakes)."));
+    await expect(packDocs({ source, target, version: "0.2.0", site: SITE })).rejects.toThrow(
+      "guides/sagas.md: no heading for the link /guides/testing/#fakes",
+    );
+    await write("guides/sagas.md", page("Sagas", 1, "## Undo\n\n## Undo\n"));
+    await expect(packDocs({ source, target, version: "0.2.0", site: SITE })).rejects.toThrow(
+      "guides/sagas.md: two headings make the anchor #undo",
+    );
+  });
+
+  it("reads an MDX page's anchors from its headings as written", async () => {
+    const tabs = [
+      'import { TabItem, Tabs } from "@astrojs/starlight/components";',
+      "",
+      "## Engines",
+      "",
+      "<Tabs>",
+      '  <TabItem label="SQLite">',
+      "    Fast.",
+      "  </TabItem>",
+      "</Tabs>",
+    ].join("\n");
+    await write("guides/testing.mdx", page("Testing", 0, tabs));
+    await write("guides/sagas.md", page("Sagas", 1, "See [engines](/guides/testing/#engines)."));
+    await packDocs({ source, target, version: "0.2.0", site: SITE });
+    expect(await readFile(join(target, "guides/sagas.md"), "utf8")).toContain(
+      "(./testing.md#engines)",
+    );
+  });
+
   it("writes an MDX page as Markdown, and links to it as one", async () => {
     const tabs = [
       'import { TabItem, Tabs } from "@astrojs/starlight/components";',

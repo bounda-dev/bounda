@@ -830,7 +830,9 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
 `version` comes first, the version of the export's format, `PERSONAL_DATA_EXPORT_VERSION` from
 `@bounda-dev/core`, so a program that reads exports learns which format it holds before anything
 else: a release that changes what a section holds, or adds one, numbers a new version. An export
-without it was written before Bounda numbered the format.
+without it was written before Bounda numbered the format. Version 2 lists each recipient disclosed
+data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), once under each
+transfer, where version 1 derived it as the export was written.
 
 The export says everything article 15(1) of the GDPR asks besides the data, from what the app
 declares, so nothing has to be written by hand next to it:
@@ -1716,12 +1718,31 @@ that the app no longer declares is logged at start; whatever it should be told o
 as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
 recipient by hand and discard the letter.
 
-### Restores
+### What a disclosure keeps
+
+The first disclosure of each category of a person to a recipient is recorded with the recipient's
+identity then, its name, kind and country, and the transfer it rested on then: out of the European
+Economic Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and
+any partial adequacy decision. It is kept as it was: a later disclosure of the same category moves
+only its last time, and a change of the lists, a country that leaves or joins the area, an article
+renumbered, a decision amended or struck down, leaves what each past disclosure rested on. So
+`recipientsOf`, the export and the tenant's export tell each transfer under what allowed it when it
+was made (articles 15(2) and 30(1)(e)).
+
+A database written before disclosures kept their transfer held the safeguard alone, and their
+exports took the rest from the lists of the version that read them. The storage's thirteenth
+version on SQLite, its fourteenth on PostgreSQL, gives each disclosure kept so, and each count of
+[forgotten persons](#handing-a-tenant-back), the transfer its country and safeguard name in the
+lists of the version that migrates it, what its exports showed until then, once, and keeps it from
+then on. A row whose country or safeguard no version of Bounda records fails the migration, which
+leaves the tables as they were, rather than lose it: correct or remove it, then start again.
+
+### Disclosures and restores
 
 With a [forget ledger](#backups), the first disclosure of each category of a person to a recipient
 goes to the ledger before the port is called, with the recipient's identity and the transfer it
-rests on then, its safeguard, article, regime and any partial adequacy decision, so a restore that loses it records it again at the
-next reconciliation, unless a forgetting of that category came after it. Without one, once the
+rests on then, so a restore that loses it records it again at the next reconciliation, with the
+transfer the ledger kept, unless a forgetting of that category came after it. Without one, once the
 database is known to have gone back, by `bounda restored` or the restore watch, every recipient is
 presumed to hold the data of every person whose data existed then.
 
@@ -1733,7 +1754,10 @@ then and when it was first and last recorded; those presumed to hold it; and tho
 category the person has data of that received none yet and may (article 15(1)(c) asks for those
 too). Each one with its `port`, `name`, `kind`, `country`, `transfer`, the `safeguard` of one out of
 the European Economic Area, the `article` it rests on, the `regime` the data goes to and the
-`partialAdequacy` it rests on, if any, or `null`,
+`partialAdequacy` it rests on, if any, or `null`: for one disclosed data, the transfer [kept with
+the disclosure](#what-a-disclosure-keeps), so a recipient comes once under each identity and
+transfer its disclosures of the person were recorded with; for one presumed or declared, the
+transfer its declaration names now. Then
 its `status`, `disclosed`, `presumed` or `declared`, the
 `categories` concerned with their basis, and `declared`, `false` for a port the app no longer
 declares. The [export](#exporting-a-persons-data) lists the same as `recipients`. Each call is
@@ -2809,10 +2833,10 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`7`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `app/personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`8`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `app/personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
-| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then and status, with its `country` and `transfer`, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
-| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, with its `country` and `transfer`, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
+| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
+| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
 | `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each field marked `personal`, `restricted` the fields the controller may only keep, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
 | `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names |
 | `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened |
@@ -2837,9 +2861,11 @@ Where the tenant's data went, and on what each transfer rests, is in two places.
 `location`, `regime`, `safeguard`, `article` and `partialAdequacy` (see [stores in another
 jurisdiction](#stores-in-another-jurisdiction)). The `recipient` parts are every recipient the
 data went to, may hold it or may receive it, each with its `country` and, out of the European
-Economic Area, the `transfer`: its `safeguard`, `article`, `regime` and `partialAdequacy`. A recipient that moved, or changed
-its safeguard, comes once under each identity its disclosures were recorded with, so each transfer
-is told under what allowed it then. Each person's part says which of them hold their data. A
+Economic Area, the `transfer`: its `safeguard`, `article`, `regime` and `partialAdequacy`, for a
+disclosure as [kept with it](#what-a-disclosure-keeps). A recipient that moved, changed its
+safeguard, or whose country's regime or decision changed between disclosures, comes once under each
+identity and transfer its disclosures were recorded with, so each transfer is told under what
+allowed it then; version 7 derived the transfer as the export was written. Each person's part says which of them hold their data. A
 [forgetting](#forgetting-a-person) removes the disclosures it forgot, so they count in no
 `recipient` part: its event, among the `event` parts, names the ports it told, and the
 `forgottenRecipient` parts count, under the same identities, how many forgotten persons' data went

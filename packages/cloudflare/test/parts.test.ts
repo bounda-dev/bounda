@@ -5,7 +5,7 @@ import { partLines, partsOf } from "../src/parts.ts";
 const header: PersonalDataExportPart = {
   kind: "header",
   header: {
-    version: 1,
+    version: 2,
     personId: "ada",
     exportedAt: "2026-01-01T00:00:00.000Z",
     position: 2,

@@ -634,7 +634,7 @@ describe("memory adapter", () => {
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
-        safeguard: null,
+        transfer: null,
         category: "contact",
       };
       await storage.recipients.disclose(
