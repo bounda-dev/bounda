@@ -80,7 +80,20 @@ describe("errors", () => {
     expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
     expect(error.name).toBe("ForgetLedgerUnavailableError");
     expect(error.cause).toBe(cause);
-    expect(error.message).toContain("nothing was forgotten");
+    expect(error.message).toBe(
+      "The forget ledger did not take the forgetting, and runtime.personalData.forgetLedger.strict forgets nobody it has not recorded: nothing was forgotten, try again",
+    );
+    expect(new ForgetLedgerUnavailableError(cause, "forgetting").message).toBe(error.message);
+  });
+
+  it("say the forget ledger refused what is applied again by hand, strict or not, with why", () => {
+    const cause = new Error("down");
+    const error = new ForgetLedgerUnavailableError(cause, "by hand");
+    expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
+    expect(error.cause).toBe(cause);
+    expect(error.message).toBe(
+      "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again",
+    );
   });
 
   it("name the forget ledger call that ran out of time, and the time", () => {

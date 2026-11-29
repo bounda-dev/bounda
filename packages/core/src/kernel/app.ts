@@ -1754,7 +1754,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const found = await restores.check(clock.now());
       if (found !== null) await restartFound(found);
       const result = await reconciliation.reconcile(clock.now());
-      if (typeof result !== "number") throw new ForgetLedgerUnavailableError(result.failed);
+      if (typeof result !== "number") {
+        throw new ForgetLedgerUnavailableError(result.failed, "by hand");
+      }
       await declareUndone();
     };
     // The databases that hold read models and not the stream, each restored apart from it.

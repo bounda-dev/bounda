@@ -39,6 +39,7 @@ import {
   ERROR_TEXT_VARIABLE,
   type ErrorFields,
   errorFields,
+  ForgetLedgerUnavailableError,
   type InventoryFindingKind,
   type InventoryRecordName,
   isAdequate,
@@ -644,6 +645,11 @@ describe("runtimeText", () => {
   it("vouches for an error's message and hands the same error back, typed as it was", () => {
     const refusal = runtimeText(new ConfigurationError("The Worker has no binding KEEPER"));
     expectTypeOf(refusal).toEqualTypeOf<ConfigurationError>();
+    // What a forget ledger refused: a forgetting, by default, or what is applied by hand.
+    expectTypeOf<ConstructorParameters<typeof ForgetLedgerUnavailableError>[1]>().toEqualTypeOf<
+      "forgetting" | "by hand" | undefined
+    >();
+    expectTypeOf(new ForgetLedgerUnavailableError(new Error("down"))).toExtend<Error>();
     expectTypeOf(runtimeText).toEqualTypeOf<RuntimeTextFunction>();
     // @ts-expect-error only an error is vouched for
     runtimeText("The Worker has no binding KEEPER");

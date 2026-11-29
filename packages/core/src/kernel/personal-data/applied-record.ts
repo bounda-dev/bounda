@@ -1,5 +1,6 @@
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
@@ -53,6 +54,17 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
   logger,
 }) => {
   let recorded: ForgetLedgerEntry[] = [];
+  // A ledger that does not take it refuses what is applied by hand, whatever `strict` says.
+  const byHand = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ForgetLedgerUnavailableError) {
+        throw new ForgetLedgerUnavailableError(error.cause, "by hand");
+      }
+      throw error;
+    }
+  };
   const record = async (entry: ForgetLedgerEntry): Promise<void> => {
     const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
     const made: ForgetLedgerEntry = {
@@ -61,12 +73,12 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
       forgottenAt: clock.now().toISOString(),
       appliedAgain: { eventId: applied.eventId, forgottenAt: applied.forgottenAt },
     };
-    await intentions.record(made);
+    await byHand(() => intentions.record(made));
     recorded.push(made);
   };
   return {
     intentions: {
-      intend: (args) => intentions.intend(args),
+      intend: (args) => byHand(() => intentions.intend(args)),
       record,
       disclose: async (disclosures, at) => {
         for (const { person, ...disclosure } of disclosures) {

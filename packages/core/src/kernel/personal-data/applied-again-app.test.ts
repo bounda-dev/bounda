@@ -6,7 +6,7 @@ import type {
   LedgerDisclosure,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
+import { ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -95,6 +95,10 @@ const start = async (
     (await app.events.read({ limit: 1000 })).find((event) => event.id === id);
   return { app, register, eventOf };
 };
+
+// What refuses an application by hand, strict or not.
+const BY_HAND =
+  "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again";
 
 // Old enough for a reconciliation to commit it again, and far before what it reads again.
 const LOST = new Date(START.getTime() - DAY);
@@ -315,12 +319,16 @@ describe("applying a forget ledger's entries again by hand", () => {
     refusing = true;
     await expect(
       app.applyAgain([forgetting("c-1", "e-forget"), forgetting("c-2", "e-other")]),
-    ).rejects.toThrow(ForgetLedgerUnavailableError);
+    ).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
     expect(await eventOf("e-forget")).toBeUndefined();
     expect(await eventOf("e-other")).toBeUndefined();
-    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toThrow(
-      ForgetLedgerUnavailableError,
-    );
+    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
     expect(await eventOf("e-forget")).toBeUndefined();
     refusing = false;
     expect(await app.forgetAgain([forgetting("c-1", "e-forget")])).toEqual(["c-1"]);
@@ -477,12 +485,14 @@ describe("applying a forget ledger's entries again by hand", () => {
     const { app, register, eventOf } = await start(storage, flaky);
     await register("c-1");
     reading = false;
-    await expect(app.applyAgain([forgetting("c-1", "e-forget")])).rejects.toThrow(
-      ForgetLedgerUnavailableError,
-    );
-    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toThrow(
-      ForgetLedgerUnavailableError,
-    );
+    await expect(app.applyAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
+    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
     expect(await eventOf("e-forget")).toBeUndefined();
   });
 

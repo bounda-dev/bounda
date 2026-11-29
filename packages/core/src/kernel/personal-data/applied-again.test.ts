@@ -181,7 +181,7 @@ describe("applying entries again", () => {
         logger: silentLogger,
         entries: [entry("f-nothing", lost), entry("f-forgot", lost)],
         actor: undefined,
-        forgotten: (personId) => forgotten.push(personId),
+        forgotten: (personId: string) => forgotten.push(personId),
       } as unknown as ForgetEntriesAgainArgs),
     ).toEqual(["p-f-forgot"]);
     expect(forgotten).toEqual(["p-f-forgot"]);

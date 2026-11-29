@@ -151,9 +151,21 @@ describe("the records of hand applications", () => {
 
   it("refuse what the ledger does not record, before anything is applied", async () => {
     const { appended, records } = setUp(() => true);
-    await expect(records.intentions.record(forgetting)).rejects.toThrow(
-      ForgetLedgerUnavailableError,
-    );
+    const refused = records.intentions.record(forgetting);
+    await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+    await expect(refused).rejects.toMatchObject({
+      message: expect.stringContaining("applied again by hand"),
+      cause: expect.objectContaining({ message: "the ledger is down" }),
+    });
+    // What it intends of its own, as a bare id is forgotten again by hand, alike.
+    await expect(
+      records.intentions.intend({
+        personId: "c-1",
+        reason: "requested",
+        scope: { kind: "whole" },
+        keys: { list: async () => [], predecessors: async () => [] },
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("applied again by hand") });
     await records.settle(true);
     expect(appended).toEqual([]);
   });
