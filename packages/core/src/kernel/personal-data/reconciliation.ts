@@ -731,8 +731,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       forgotten += 1;
       if (entry.committed === false) intended += 1;
       else if (tells(entry)) undone += 1;
-      const { eventId } = appliedEntryOf(entry);
-      told.set(eventId, told.get(eventId) === true || tells(entry));
+      // Committed again once in a run: the database holds it for every later entry naming it.
+      told.set(appliedEntryOf(entry).eventId, tells(entry));
     };
     const toldLate = (entry: ForgetLedgerEntry): boolean => {
       const { eventId } = appliedEntryOf(entry);
