@@ -2,8 +2,17 @@ import { PARTIAL_ADEQUACY, type PersonalDataInventory } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
 
+const TEXT_HELD = [
+  { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
+  { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+] as const;
+const ANSWER_HELD = [
+  { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
+  { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+] as const;
+
 const inventory: PersonalDataInventory = {
-  version: 1,
+  version: 2,
   categories: [
     {
       name: "default",
@@ -160,29 +169,53 @@ const inventory: PersonalDataInventory = {
     },
   ],
   records: [
-    { name: "personal-keys", where: "cloudflare", location: "eu", transfer: null, keptFor: null },
+    {
+      name: "personal-keys",
+      where: "cloudflare",
+      location: "eu",
+      transfer: null,
+      keptFor: null,
+      withheld: [],
+    },
     {
       name: "remembered-answers",
       where: "cloudflare",
       location: "eu",
       transfer: null,
       keptFor: "1d",
+      withheld: ANSWER_HELD,
     },
-    { name: "dead-letters", where: "cloudflare", location: "eu", transfer: null, keptFor: "30d" },
+    {
+      name: "dead-letters",
+      where: "cloudflare",
+      location: "eu",
+      transfer: null,
+      keptFor: "30d",
+      withheld: TEXT_HELD,
+    },
     {
       name: "subscriber-failures",
       where: "cloudflare",
       location: "eu",
       transfer: null,
       keptFor: "30d",
+      withheld: TEXT_HELD,
     },
-    { name: "master-key", where: "key-wrapper", location: "eu", transfer: null, keptFor: null },
+    {
+      name: "master-key",
+      where: "key-wrapper",
+      location: "eu",
+      transfer: null,
+      keptFor: null,
+      withheld: [],
+    },
     {
       name: "tenant-keys",
       where: "tenant-keys",
       location: "ch",
       transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
       keptFor: null,
+      withheld: [],
     },
     {
       name: "tenant-keys",
@@ -190,6 +223,7 @@ const inventory: PersonalDataInventory = {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     },
     {
       name: "forget-ledger",
@@ -197,17 +231,36 @@ const inventory: PersonalDataInventory = {
       location: null,
       transfer: null,
       keptFor: "400d",
+      withheld: [],
     },
-    { name: "access-log", where: "app/audit.ts", location: null, transfer: null, keptFor: null },
-    { name: "host-log", where: "app/audit.ts", location: null, transfer: null, keptFor: null },
+    {
+      name: "access-log",
+      where: "app/audit.ts",
+      location: null,
+      transfer: null,
+      keptFor: null,
+      withheld: [],
+    },
+    {
+      name: "host-log",
+      where: "app/audit.ts",
+      location: null,
+      transfer: null,
+      keptFor: null,
+      withheld: [],
+    },
   ],
   notPersonal: [{ kind: "event", name: "order.OrderPlaced", field: "sku" }],
+  unmarked: [
+    { kind: "event", name: "order.OrderPlaced", field: "quantity" },
+    { kind: "read-model", name: "customers", field: "total" },
+  ],
   security: { masterKey: true, tenantKeys: true, forgetLedger: true },
   findings: [{ kind: "no-basis", holder: null, field: null, message: "2 fields have no basis" }],
 };
 
 const empty: PersonalDataInventory = {
-  version: 1,
+  version: 2,
   categories: [
     {
       name: "default",
@@ -227,9 +280,17 @@ const empty: PersonalDataInventory = {
   holders: [],
   recipients: [],
   records: [
-    { name: "dead-letters", where: "memory", location: null, transfer: null, keptFor: null },
+    {
+      name: "dead-letters",
+      where: "memory",
+      location: null,
+      transfer: null,
+      keptFor: null,
+      withheld: [],
+    },
   ],
   notPersonal: [],
+  unmarked: [],
   security: { masterKey: false, tenantKeys: false, forgetLedger: false },
   findings: [],
 };
@@ -294,9 +355,9 @@ describe("formatInventory", () => {
         "",
         "Kept by the runtime",
         "  personal-keys  a key per person and category, wrapped under the tenant's key; until the category is forgotten (cloudflare, in eu)",
-        "  remembered-answers  the answer of each command dispatched with an idempotency key, sealed under its persons; an export holds one back from each when it names several (article 15(4)); 1d, or until erased by a forgetting (cloudflare, in eu)",
-        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds the text back from each when it is sealed under several (article 15(4)); retried or discarded letters for 30d, longer while a person they hold data of is restricted and that data still opens, failed ones until resolved; unreadable once their person is forgotten (cloudflare, in eu)",
-        "  subscriber-failures  the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read; an export holds it back from each when it is sealed under several (article 15(4)); until the subscriber's next failure replaces it, or for 30d once the subscriber got past it or the app stopped running it, longer while a person its text is sealed under is restricted and it still opens; unreadable once their person is forgotten (cloudflare, in eu)",
+        "  remembered-answers  the answer of each command dispatched with an idempotency key, sealed under its persons; an export holds its idempotency key and answer back from each person when it is sealed under someone else too (article 15(4)); 1d, or until erased by a forgetting (cloudflare, in eu)",
+        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)); retried or discarded letters for 30d, longer while a person they hold data of is restricted and that data still opens, failed ones until resolved; unreadable once their person is forgotten (cloudflare, in eu)",
+        "  subscriber-failures  the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)); until the subscriber's next failure replaces it, or for 30d once the subscriber got past it or the app stopped running it, longer while a person its text is sealed under is restricted and it still opens; unreadable once their person is forgotten (cloudflare, in eu)",
         "  master-key  the master key, which every tenant's key is wrapped under, outside the database; until rotated out, and for as long as a backup of the tenant keys needs it (key-wrapper, in eu)",
         "  tenant-keys  the tenant's key, wrapped under the master key, which every personal key is wrapped under, outside the database; until the tenant is forgotten (tenant-keys, in ch, transferred to CH under adequacy (article 45))",
         "  tenant-keys  the tenant's key, wrapped under the master key, which every personal key is wrapped under, outside the database; a copy, until removed with bounda tenant-key remove-stale or by the tenant's forgetting (former-tenant-keys, in eu)",
@@ -311,6 +372,10 @@ describe("formatInventory", () => {
         "",
         "Declared not personal",
         "  event order.OrderPlaced: sku",
+        "",
+        "Not marked",
+        "  event order.OrderPlaced: quantity",
+        "  read model customers: total",
         "",
         "Findings",
         "  2 fields have no basis",
@@ -339,7 +404,7 @@ describe("formatInventory", () => {
         "  none declared",
         "",
         "Kept by the runtime",
-        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds the text back from each when it is sealed under several (article 15(4)); for good once retried or discarded, unreadable once their person is forgotten (memory)",
+        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; for good once retried or discarded, unreadable once their person is forgotten (memory)",
         "",
         "Keys",
         "  master key: none named",
@@ -360,6 +425,7 @@ describe("formatInventory", () => {
             location: null,
             transfer: null,
             keptFor: null,
+            withheld: TEXT_HELD,
           },
         ],
       }),
@@ -371,7 +437,14 @@ describe("formatInventory", () => {
       formatInventory({
         ...empty,
         records: [
-          { name: "personal-keys", where: "memory", location: null, transfer: null, keptFor: "1d" },
+          {
+            name: "personal-keys",
+            where: "memory",
+            location: null,
+            transfer: null,
+            keptFor: "1d",
+            withheld: [],
+          },
         ],
       }),
     ).toContain("; 1d (memory)");
@@ -386,6 +459,7 @@ describe("formatInventory", () => {
             location: null,
             transfer: null,
             keptFor: null,
+            withheld: [],
           },
         ],
       }),
@@ -441,9 +515,9 @@ describe("formatInventoryMarkdown", () => {
         "| Record | Holds | Kept | Where |",
         "| --- | --- | --- | --- |",
         "| personal-keys | a key per person and category, wrapped under the tenant's key | until the category is forgotten | cloudflare, in eu |",
-        "| remembered-answers | the answer of each command dispatched with an idempotency key, sealed under its persons; an export holds one back from each when it names several (article 15(4)) | 1d, or until erased by a forgetting | cloudflare, in eu |",
-        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds the text back from each when it is sealed under several (article 15(4)) | retried or discarded letters for 30d, longer while a person they hold data of is restricted and that data still opens, failed ones until resolved; unreadable once their person is forgotten | cloudflare, in eu |",
-        "| subscriber-failures | the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read; an export holds it back from each when it is sealed under several (article 15(4)) | until the subscriber's next failure replaces it, or for 30d once the subscriber got past it or the app stopped running it, longer while a person its text is sealed under is restricted and it still opens; unreadable once their person is forgotten | cloudflare, in eu |",
+        "| remembered-answers | the answer of each command dispatched with an idempotency key, sealed under its persons; an export holds its idempotency key and answer back from each person when it is sealed under someone else too (article 15(4)) | 1d, or until erased by a forgetting | cloudflare, in eu |",
+        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)) | retried or discarded letters for 30d, longer while a person they hold data of is restricted and that data still opens, failed ones until resolved; unreadable once their person is forgotten | cloudflare, in eu |",
+        "| subscriber-failures | the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)) | until the subscriber's next failure replaces it, or for 30d once the subscriber got past it or the app stopped running it, longer while a person its text is sealed under is restricted and it still opens; unreadable once their person is forgotten | cloudflare, in eu |",
         "| master-key | the master key, which every tenant's key is wrapped under, outside the database | until rotated out, and for as long as a backup of the tenant keys needs it | key-wrapper, in eu |",
         "| tenant-keys | the tenant's key, wrapped under the master key, which every personal key is wrapped under, outside the database | until the tenant is forgotten | tenant-keys, in ch, transferred to CH under adequacy (article 45) |",
         "| tenant-keys | the tenant's key, wrapped under the master key, which every personal key is wrapped under, outside the database | a copy, until removed with bounda tenant-key remove-stale or by the tenant's forgetting | former-tenant-keys, in eu |",
@@ -462,6 +536,15 @@ describe("formatInventoryMarkdown", () => {
         "| Holder | Field |",
         "| --- | --- |",
         "| event `order.OrderPlaced` | `sku` |",
+        "",
+        "## Not marked",
+        "",
+        "Fields that cannot hold text, moments of a process state, and those the findings name.",
+        "",
+        "| Holder | Field |",
+        "| --- | --- |",
+        "| event `order.OrderPlaced` | `quantity` |",
+        "| read model `customers` | `total` |",
         "",
         "## Findings",
         "",
@@ -499,7 +582,7 @@ describe("formatInventoryMarkdown", () => {
         "",
         "| Record | Holds | Kept | Where |",
         "| --- | --- | --- | --- |",
-        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds the text back from each when it is sealed under several (article 15(4)) | for good once retried or discarded, unreadable once their person is forgotten | memory |",
+        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read | for good once retried or discarded, unreadable once their person is forgotten | memory |",
         "",
         "## Keys",
         "",

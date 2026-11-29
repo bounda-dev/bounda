@@ -775,6 +775,73 @@ describe("bounda forgotten and bounda forget", () => {
     ]);
   });
 
+  it("prints the recipients a person's data went to, recording it in the access log, and how many persons each recipient was disclosed", async () => {
+    const withRecipients = ["--registry", ".bounda/recipients-registry.ts"];
+    const project = await loadProject({
+      root: fixture,
+      registryPath: ".bounda/recipients-registry.ts",
+      logger: silentLogger,
+    });
+    const app = await createApp({ ...project, logger: silentLogger });
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: { subscriberId: string; email: string }) => Promise<unknown>
+    >;
+    const subscriberId = `s-${Date.now()}-recipients`;
+    await commands.subscribe?.({ subscriberId, email: "ivo@example.com" });
+    await app.runUntilIdle();
+    await app.stop();
+
+    const listed = await cli(
+      ["recipients", subscriberId, ...withRecipients, "--actor", "operator-1"],
+      fixture,
+    );
+    expect(listed.code).toBe(EXIT_OK);
+    expect(JSON.parse(listed.stdout)).toEqual([
+      {
+        port: "subscriber.mailer",
+        name: "Mailchimp",
+        kind: "processor",
+        country: "US",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+        status: "disclosed",
+        categories: [{ name: "contact", basis: "consent" }],
+        firstDisclosedAt: expect.any(String),
+        lastDisclosedAt: expect.any(String),
+        declared: true,
+      },
+    ]);
+    expect(
+      logged(listed.stderr, "info", "personal data accessed").map((fields) => {
+        const { operation, actor, persons, outcome } = fields as Record<string, unknown>;
+        return { operation, actor, persons, outcome };
+      }),
+    ).toEqual([
+      { operation: "recipientsOf", actor: "operator-1", persons: [subscriberId], outcome: "ok" },
+    ]);
+    const all = await cli(["recipients", ...withRecipients], fixture);
+    expect(all.code).toBe(EXIT_OK);
+    expect(all.stdout).toMatch(
+      /^recipients\n {2}subscriber\.mailer {2}Mailchimp, processor, US, transferred to US under standard-contractual-clauses \(article 46\(2\)\(c\)\): contact; [1-9]\d* persons? disclosed to it\n$/,
+    );
+    const json = JSON.parse(
+      (await cli(["recipients", ...withRecipients, "--json"], fixture)).stdout,
+    );
+    expect(json).toEqual([
+      expect.objectContaining({
+        port: "subscriber.mailer",
+        declared: expect.objectContaining({ name: "Mailchimp", categories: ["contact"] }),
+        failedNotices: 0,
+      }),
+    ]);
+    expect(json[0].persons).toBeGreaterThanOrEqual(1);
+  });
+
   it("forgets a person, or some categories of theirs, and exports what the store holds of them", async () => {
     const memberId = `m-${Date.now()}-direct`;
     const app = await open();

@@ -27,6 +27,7 @@ describe("bounda personal-data inventory", () => {
     expect(stdout).toContain("    email  contact  sealed under the person's key");
     expect(stdout).toContain("  read model customers, of the person in customerId");
     expect(stdout).toContain("  event customer.CustomerRegistered: plan");
+    expect(stdout).toContain("Not marked\n  event customer.CustomerRegistered: seats\n");
     expect(stdout).toContain("Complete: every field is classified");
   });
 
@@ -34,11 +35,27 @@ describe("bounda personal-data inventory", () => {
     const { code, stdout } = await cli(["personal-data", "inventory", "--json"]);
     expect(code).toBe(EXIT_OK);
     const inventory = JSON.parse(stdout) as PersonalDataInventory;
-    expect(inventory.version).toBe(1);
+    expect(inventory.version).toBe(2);
     expect(inventory.holders.map(({ name }) => name)).toEqual([
       "customer.CustomerRegistered",
       "customers",
     ]);
+    expect(inventory.unmarked).toEqual([
+      { kind: "event", name: "customer.CustomerRegistered", field: "seats" },
+    ]);
+    const held = (name: string) =>
+      inventory.records.find((record) => record.name === name)?.withheld;
+    const text = [
+      { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
+      { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+    ];
+    expect(held("dead-letters")).toEqual(text);
+    expect(held("subscriber-failures")).toEqual(text);
+    expect(held("remembered-answers")).toEqual([
+      { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
+      { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+    ]);
+    expect(held("persons")).toEqual([]);
     expect(inventory.findings).toEqual([]);
   });
 

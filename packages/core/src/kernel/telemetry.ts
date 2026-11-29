@@ -226,12 +226,30 @@ export const METRICS: {
   readonly deadLetters: "bounda.dead_letters";
   readonly snapshots: "bounda.snapshots";
   readonly foldEvents: "bounda.fold.events";
+  readonly accessUnrecorded: "bounda.access_log.unrecorded";
 } = {
   lag: "bounda.dispatcher.lag",
   commands: "bounda.commands",
   deadLetters: "bounda.dead_letters",
   snapshots: "bounda.snapshots",
   foldEvents: "bounda.fold.events",
+  accessUnrecorded: "bounda.access_log.unrecorded",
+};
+
+export interface AccessUnrecordedFunction {
+  (operation: string): void;
+}
+
+/**
+ * Resolved on each call, as the dead letters' counter is: a record the hook fails to take is rare.
+ */
+export const accessUnrecorded: AccessUnrecordedFunction = (operation) => {
+  meter()
+    .createCounter(METRICS.accessUnrecorded, {
+      description: "Records of a change to personal data the access log's hook failed to take",
+      unit: "{record}",
+    })
+    .add(1, { [ATTRIBUTES.operation]: operation });
 };
 
 export interface DeadLetteredArgs {

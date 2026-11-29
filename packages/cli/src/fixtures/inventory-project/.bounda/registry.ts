@@ -10,6 +10,7 @@ export const registry = {
             z.object({
               email: personal(z.email(), { category: "contact" }),
               plan: notPersonal(z.string()),
+              seats: z.int(),
             }),
           begin: () => ({}),
         },

@@ -1,5 +1,8 @@
+import type { Registry } from "@bounda-dev/core";
 import { restoreContract } from "@bounda-dev/core/adapter/testing";
-import { afterAll, describe } from "vitest";
+import { createTestApp } from "@bounda-dev/core/testing";
+import postgres from "postgres";
+import { afterAll, describe, expect, it } from "vitest";
 import { postgresql } from "./index.ts";
 import { startTestDatabase } from "./test-support.ts";
 
@@ -55,5 +58,56 @@ describe.skipIf(testDatabase === null)("restoring a PostgreSQL schema", () => {
         },
       };
     },
+  });
+});
+
+describe.skipIf(testDatabase === null)("pg_restore in one transaction", () => {
+  it("leaves the schema as it was when it fails after the copy's rows are in", async () => {
+    const schema = "restored_failing";
+    const file = `/tmp/${testDatabase?.database}_${schema}.dump`;
+    const { app } = await createTestApp({
+      registry: { aggregates: {}, readModels: {} } as unknown as Registry,
+      adapter: postgresql({ url, schema, maxConnections: 2 }),
+    });
+    await app.stop();
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    const tables = async (): Promise<Record<string, string[]>> => {
+      const names = await sql<{ name: string }[]>`
+        SELECT table_name AS name FROM information_schema.tables
+        WHERE table_schema = ${schema} ORDER BY table_name`;
+      const rows: Record<string, string[]> = {};
+      for (const { name } of names) {
+        const held = await sql.unsafe(`SELECT * FROM "${schema}"."${name}"`);
+        rows[name] = held.map((row) => JSON.stringify(row)).sort();
+      }
+      return rows;
+    };
+    try {
+      await sql.unsafe(
+        `CREATE TABLE "${schema}"."notes" ("id" int PRIMARY KEY); INSERT INTO "${schema}"."notes" VALUES (1)`,
+      );
+      await tool(["pg_dump", "--schema", schema, "--format", "custom", "--file", file]);
+      // A relation named as the copy's index of notes: the restore drops the schema's tables,
+      // creates them again and copies their rows in, and fails only once it builds that index.
+      await sql.unsafe(
+        `INSERT INTO "${schema}"."notes" VALUES (2); CREATE TABLE "${schema}"."notes_pkey" ("x" int)`,
+      );
+      const before = await tables();
+      expect(Object.keys(before)).toEqual(expect.arrayContaining(["bounda_events", "notes"]));
+      await expect(
+        tool([
+          "pg_restore",
+          "--clean",
+          "--if-exists",
+          "--single-transaction",
+          "--schema",
+          schema,
+          file,
+        ]),
+      ).rejects.toThrow(/relation "notes_pkey" already exists/);
+      expect(await tables()).toEqual(before);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
   });
 });

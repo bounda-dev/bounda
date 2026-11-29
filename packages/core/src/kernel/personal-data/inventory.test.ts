@@ -175,11 +175,21 @@ const config: Config = {
   },
 };
 
+// What a person's export holds back of an entry sealed under someone else too.
+const TEXT_HELD = [
+  { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
+  { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+];
+const ANSWER_HELD = [
+  { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
+  { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+];
+
 // Built in each test, which a mutation tool's run of that test sees.
 describe("personalDataInventory", () => {
   it("names the version of its format first, so a reader learns it before anything else", () => {
     const inventory = personalDataInventory({ registry, config });
-    expect(inventory.version).toBe(1);
+    expect(inventory.version).toBe(2);
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
@@ -315,27 +325,78 @@ describe("personalDataInventory", () => {
       },
     ]);
     expect(inventory.records).toEqual([
-      { name: "personal-keys", where: "memory", location: null, transfer: null, keptFor: null },
-      { name: "persons", where: "memory", location: null, transfer: null, keptFor: null },
-      { name: "forgettings", where: "memory", location: null, transfer: null, keptFor: null },
+      {
+        name: "personal-keys",
+        where: "memory",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
+      {
+        name: "persons",
+        where: "memory",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
+      {
+        name: "forgettings",
+        where: "memory",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
       {
         name: "remembered-answers",
         where: "memory",
         location: null,
         transfer: null,
         keptFor: "1d",
+        withheld: ANSWER_HELD,
       },
-      { name: "dead-letters", where: "memory", location: null, transfer: null, keptFor: "30d" },
+      {
+        name: "dead-letters",
+        where: "memory",
+        location: null,
+        transfer: null,
+        keptFor: "30d",
+        withheld: TEXT_HELD,
+      },
       {
         name: "subscriber-failures",
         where: "memory",
         location: null,
         transfer: null,
         keptFor: "30d",
+        withheld: TEXT_HELD,
       },
-      { name: "disclosures", where: "memory", location: null, transfer: null, keptFor: null },
-      { name: "access-log", where: "app/audit.ts", location: null, transfer: null, keptFor: null },
-      { name: "host-log", where: "app/audit.ts", location: null, transfer: null, keptFor: null },
+      {
+        name: "disclosures",
+        where: "memory",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
+      {
+        name: "access-log",
+        where: "app/audit.ts",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
+      {
+        name: "host-log",
+        where: "app/audit.ts",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
     ]);
     expect(inventory.security).toEqual({
       masterKey: false,
@@ -544,6 +605,51 @@ describe("personalDataInventory", () => {
     ]);
   });
 
+  it("lists every field without a mark: those that hold no text, a process's moments and those the findings name", () => {
+    const inventory = personalDataInventory({ registry, config });
+    expect(inventory.unmarked).toEqual([
+      { kind: "event", name: "customer.CustomerRegistered", field: "plan" },
+      { kind: "event", name: "customer.CustomerNoted", field: "summary" },
+      { kind: "event", name: "customer.CustomerNoted", field: "age" },
+      { kind: "process-state", name: "customer.onboarding", field: "reminder" },
+      { kind: "read-model", name: "customers", field: "description" },
+      { kind: "read-model", name: "customers", field: "total" },
+    ]);
+  });
+
+  it("lists each field of every holder once, as personal, the person, not personal or not marked", () => {
+    const inventory = personalDataInventory({ registry, config });
+    const listed = [
+      ...inventory.holders.flatMap(({ name, person, fields }) => [
+        ...(person === null ? [] : [`${name}.${person}`]),
+        ...fields.map((field) => `${name}.${field.name}`),
+      ]),
+      ...inventory.notPersonal.map(({ name, field }) => `${name}.${field}`),
+      ...inventory.unmarked.map(({ name, field }) => `${name}.${field}`),
+    ].sort();
+    expect(listed).toEqual(
+      [
+        "customer.CustomerRegistered.email",
+        "customer.CustomerRegistered.plan",
+        "customer.CustomerNoted.summary",
+        "customer.CustomerNoted.age",
+        "customer.remindCustomer.customerId",
+        "customer.remindCustomer.email",
+        "customer.remindCustomer.template",
+        "customer.onboarding.customerId",
+        "customer.onboarding.billingAddress",
+        "customer.onboarding.reminder",
+        "customers.id",
+        "customers.customerId",
+        "customers.email",
+        "customers.name",
+        "customers.description",
+        "customers.total",
+        "totals.day",
+      ].sort(),
+    );
+  });
+
   it("reports what keeps the record from being complete", () => {
     const inventory = personalDataInventory({ registry, config });
     expect(inventory.findings.map(({ kind, holder, field }) => ({ kind, holder, field }))).toEqual([
@@ -551,10 +657,14 @@ describe("personalDataInventory", () => {
       { kind: "looks-personal", holder: "customer.CustomerNoted", field: "age" },
       { kind: "unmarkable", holder: "customer.CustomerTagged", field: null },
       { kind: "unclassified", holder: "customers", field: "description" },
-      { kind: "no-basis", holder: null, field: null },
+      { kind: "no-basis", holder: "customer.remindCustomer", field: "email" },
+      { kind: "no-basis", holder: "customers", field: "name" },
       { kind: "no-location", holder: null, field: null },
     ]);
-    expect(inventory.findings[5]?.message).toBe(
+    expect(inventory.findings[4]?.message).toBe(
+      'customer.remindCustomer: field "email" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+    );
+    expect(inventory.findings[6]?.message).toBe(
       "storage declares no location, so the record cannot say where it is kept, nor whether keeping it there is a transfer out of the European Economic Area (article 30(1)(e)); declare one through the options of its memory()",
     );
     expect(inventory.findings[0]?.message).toBe(
@@ -869,6 +979,7 @@ describe("personalDataInventory", () => {
       location: null,
       transfer: null,
       keptFor: "400d",
+      withheld: [],
     });
     // Bounded by default, as data protection by default asks (article 25(2)).
     expect(records).toContainEqual({
@@ -877,6 +988,7 @@ describe("personalDataInventory", () => {
       location: null,
       transfer: null,
       keptFor: "30d",
+      withheld: TEXT_HELD,
     });
     expect(records).toContainEqual({
       name: "master-key",
@@ -884,6 +996,7 @@ describe("personalDataInventory", () => {
       location: null,
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
     expect(records).toContainEqual({
       name: "tenant-keys",
@@ -891,12 +1004,20 @@ describe("personalDataInventory", () => {
       location: null,
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
     expect(security).toEqual({ masterKey: true, tenantKeys: true, forgetLedger: true });
     const unplaced = (path: string) =>
       `${path} declares no location, so the record cannot say where it is kept, nor whether keeping it there is a transfer out of the European Economic Area (article 30(1)(e)); declare one through the options of its memory()`;
     expect(findings.map(({ message }) => message)).toEqual([
-      "3 personal fields are in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give each field one",
+      ...[
+        ["member.Joined", "name"],
+        ["members", "name"],
+        ["notes", "text"],
+      ].map(
+        ([holder, field]) =>
+          `${holder}: field "${field}" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one`,
+      ),
       unplaced("storage"),
       `${unplaced("runtime.personalData.keyWrapper").slice(0, -"the options of its memory()".length)}masterKey({ from, location }) or defineKeyWrapper(create, { location })`,
       unplaced("runtime.personalData.tenantKeys"),
@@ -916,6 +1037,7 @@ describe("personalDataInventory", () => {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
     expect(recordOf(masterKey({ from: "BOUNDA_MASTER_KEY" }))?.location).toBeNull();
     expect(
@@ -939,6 +1061,7 @@ describe("personalDataInventory", () => {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
     expect(recordOf(defineTenantKeyStore(keys))?.location).toBeNull();
     expect(recordOf(memory({ location: "us" }))?.location).toBe("us");
@@ -962,13 +1085,21 @@ describe("personalDataInventory", () => {
       },
     });
     expect(inventory.records.filter(({ name }) => name === "tenant-keys")).toEqual([
-      { name: "tenant-keys", where: "tenant-keys", location: "eu", transfer: null, keptFor: null },
+      {
+        name: "tenant-keys",
+        where: "tenant-keys",
+        location: "eu",
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
       {
         name: "tenant-keys",
         where: "former-tenant-keys",
         location: "eu",
         transfer: null,
         keptFor: null,
+        withheld: [],
       },
       {
         name: "tenant-keys",
@@ -976,6 +1107,7 @@ describe("personalDataInventory", () => {
         location: null,
         transfer: null,
         keptFor: null,
+        withheld: [],
       },
     ]);
   });
@@ -1160,12 +1292,13 @@ describe("personalDataInventory", () => {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
     expect(recordOf(defineForgetLedger(ledger))?.location).toBeNull();
     expect(recordOf(memory({ location: "us" }))?.location).toBe("us");
   });
 
-  it("counts one personal field without a basis as one", () => {
+  it("reports each personal field without a basis on its own, naming its holder and field", () => {
     const { findings } = personalDataInventory({
       registry: {
         aggregates: {},
@@ -1175,6 +1308,7 @@ describe("personalDataInventory", () => {
               fields: ({ f }: FieldsArgs) => ({
                 memberId: f.string().primaryKey().person(),
                 name: f.string().personal(),
+                nickname: f.string().personal({ clear: true }),
               }),
             },
             projections: {},
@@ -1184,8 +1318,21 @@ describe("personalDataInventory", () => {
       } as unknown as Registry,
       config: { storage: memory({ location: "eu" }) },
     });
-    expect(findings.map(({ message }) => message)).toEqual([
-      "1 personal field is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give each field one",
+    expect(findings).toEqual([
+      {
+        kind: "no-basis",
+        holder: "members",
+        field: "name",
+        message:
+          'members: field "name" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+      },
+      {
+        kind: "no-basis",
+        holder: "members",
+        field: "nickname",
+        message:
+          'members: field "nickname" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+      },
     ]);
   });
 
