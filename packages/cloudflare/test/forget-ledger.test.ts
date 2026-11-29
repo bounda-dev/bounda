@@ -10,7 +10,7 @@ import {
 import { type Adapter, LANDED_PER_MS } from "@bounda-dev/core/adapter";
 import { forgetLedgerContract } from "@bounda-dev/core/adapter/testing";
 import { masterKey } from "@bounda-dev/core/config";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { durableObjectAdapter } from "../src/adapter.ts";
 import { configForObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
@@ -91,13 +91,14 @@ const countingNamespace = () => {
   const keys = new Map<string, unknown>();
   const landed = new Map<string, unknown>();
   const expirations = new Map<string, number | undefined>();
+  const landedExpirations = new Map<string, number | undefined>();
   const deleted: string[] = [];
   let pages = 0;
   const indexes = (name: string): boolean => name.startsWith(`${KV_FORGET_LEDGER_ROOT}%landed/`);
   const namespace = {
     put: async (name: string, _value: string, options?: KVNamespacePutOptions) => {
       (indexes(name) ? landed : keys).set(name, options?.metadata ?? null);
-      if (!indexes(name)) expirations.set(name, options?.expiration);
+      (indexes(name) ? landedExpirations : expirations).set(name, options?.expiration);
     },
     get: async () => null,
     delete: async (name: string) => {
@@ -122,7 +123,15 @@ const countingNamespace = () => {
       };
     },
   } as unknown as KVNamespace;
-  return { namespace, keys, landed, expirations, deleted, pages: () => pages };
+  return {
+    namespace,
+    keys,
+    landed,
+    expirations,
+    landedExpirations,
+    deleted,
+    pages: () => pages,
+  };
 };
 
 // A time some seconds into the year, as a mark keeps it.
@@ -331,7 +340,7 @@ describe("the KV forget ledger's listing", () => {
   });
 
   it("expires each entry keepFor after its forgetting, and writes none already past it", async () => {
-    const { namespace, keys, expirations } = countingNamespace();
+    const { namespace, keys, expirations, landedExpirations } = countingNamespace();
     const keepForMs = 3_600_000;
     const ledger = await kvForgetLedger({ binding: "LEDGER" }).create({
       env: { ...env, LEDGER: namespace } as typeof env,
@@ -371,6 +380,8 @@ describe("the KV forget ledger's listing", () => {
     expect(soon).toBeGreaterThanOrEqual(Math.floor(now / 1000) + 60);
     expect(soon).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 60);
     expect(later).toBe(Math.ceil((Date.parse(at(0)) + keepForMs) / 1000));
+    // Each entry's landing expires with it.
+    expect([...landedExpirations.values()]).toEqual([soon, later]);
     const forever = countingNamespace();
     await createKvForgetLedger({ namespace: forever.namespace, prefix: "p/" }).append([
       {
@@ -1261,5 +1272,161 @@ describe("the KV forget ledger's writes of one entry", () => {
     await ledger.append([intention]);
     expect(await ledger.read({ limit: 1 })).toEqual([{ ...intention }]);
     expect(await ledger.read({ limit: 10 })).toEqual([intention, later]);
+  });
+});
+
+describe("the KV forget ledger read by landing", () => {
+  const entryOf = (index: number, committed = true) => ({
+    personId: `c-${index}`,
+    eventId: `e-${String(index).padStart(4, "0")}`,
+    forgottenAt: minute(index % 600),
+    categories: null,
+    reason: "requested" as const,
+    ...(committed ? {} : { committed: false as const }),
+  });
+
+  it("lists every page from the latest landing, stopping at the one it reads after, and hands its entries out in the order they landed", async () => {
+    const { namespace, pages } = countingNamespace();
+    const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    const now = vi.spyOn(Date, "now");
+    try {
+      for (let batch = 0; batch < 3; batch += 1) {
+        now.mockReturnValue(Date.parse(minute(batch)));
+        await ledger.append(
+          Array.from({ length: 500 }, (_, index) => entryOf(batch * 500 + index)),
+        );
+      }
+    } finally {
+      now.mockRestore();
+    }
+    const listed = pages();
+    const all = (await ledger.readLanded?.({ limit: 2_000 })) ?? [];
+    expect(pages() - listed).toBe(2);
+    expect(all.map(({ eventId }) => eventId)).toEqual(
+      Array.from({ length: 1_500 }, (_, index) => entryOf(index).eventId),
+    );
+    expect(all[0]?.landed).toBe(Date.parse(minute(0)) * LANDED_PER_MS);
+    expect(all[1_499]?.landed).toBe(Date.parse(minute(2)) * LANDED_PER_MS);
+    // Past an entry of the latest landing, one page, and the rest of that landing.
+    const before = pages();
+    const latest = (await ledger.readLanded?.({ after: all[1_200] as never, limit: 2_000 })) ?? [];
+    expect(pages() - before).toBe(1);
+    expect(latest.map(({ eventId }) => eventId)).toEqual(
+      all.slice(1_201).map(({ eventId }) => eventId),
+    );
+    // A short page past an entry, its own left out.
+    const page = (await ledger.readLanded?.({ after: all[10] as never, limit: 3 })) ?? [];
+    expect(page.map(({ eventId }) => eventId)).toEqual(
+      all.slice(11, 14).map(({ eventId }) => eventId),
+    );
+  });
+
+  it("skips a key under its landings that is no landing, or holds no landing in its metadata", async () => {
+    const { namespace } = countingNamespace();
+    const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    await ledger.append([entryOf(1)]);
+    const landings = `${KV_FORGET_LEDGER_ROOT}%landed/p/`;
+    await namespace.put(`${landings}not-a-landing`, "", { metadata: { forgottenAt: minute(1) } });
+    await namespace.put(`${landings}0000000000000001:e-bare`, "");
+    await namespace.put(`${landings}0000000000000002:e-old`, "", {
+      metadata: { personId: "c-9", forgottenAt: minute(1), reason: "requested" },
+    });
+    expect((await ledger.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
+      "e-0001",
+    ]);
+  });
+
+  it("leaves out, and removes behind the fence, an intention whose committed copy landed after it, and keeps one alone", async () => {
+    const { namespace, deleted } = countingNamespace();
+    const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(Date.parse(minute(1)));
+      await ledger.append([entryOf(1, false), entryOf(2, false)]);
+      now.mockReturnValue(Date.parse(minute(2)));
+      await ledger.append([entryOf(1)]);
+    } finally {
+      now.mockRestore();
+    }
+    deleted.length = 0;
+    // Behind a fence, read as before, and removed by none.
+    await ledger.fence.set({ state: "frozen", tenant: "acme", since: minute(3) });
+    const fenced = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    expect(fenced.map(({ eventId, committed }) => [eventId, committed])).toEqual([
+      ["e-0002", false],
+      ["e-0001", undefined],
+    ]);
+    expect(deleted).toEqual([]);
+    await ledger.fence.set({ state: "open" });
+    // Opened, the fence's own key goes.
+    deleted.length = 0;
+    expect((await ledger.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
+      "e-0002",
+      "e-0001",
+    ]);
+    expect(deleted).toEqual([expect.stringMatching(/~e-0001$/)]);
+    // Nothing left behind, nothing removed.
+    deleted.length = 0;
+    await ledger.readLanded?.({ limit: 10 });
+    expect(deleted).toEqual([]);
+  });
+
+  it("hands out no entry that landed when or after an append still under way, as one given up for the ledger's timeout", async () => {
+    const { namespace } = countingNamespace();
+    const releases: (() => void)[] = [];
+    const slow = {
+      ...namespace,
+      put: async (...args: Parameters<KVNamespace["put"]>) => {
+        if (String(args[0]).includes("e-0003")) {
+          await new Promise<void>((resolve) => releases.push(resolve));
+        }
+        return namespace.put(...args);
+      },
+    } as KVNamespace;
+    const ledger = createKvForgetLedger({ namespace: slow, prefix: "p/" });
+    const now = vi.spyOn(Date, "now");
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    try {
+      now.mockReturnValue(Date.parse(minute(1)));
+      await ledger.append([entryOf(1)]);
+      now.mockReturnValue(Date.parse(minute(2)));
+      // Two appends at once, at one time: the one of e-3 hangs, e-2's lands.
+      const hanging = ledger.append([entryOf(3)]);
+      await ledger.append([entryOf(2)]);
+      now.mockReturnValue(Date.parse(minute(3)));
+      await ledger.append([entryOf(4)]);
+      await settle();
+      expect((await ledger.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
+        "e-0001",
+      ]);
+      for (const release of releases) release();
+      await hanging;
+    } finally {
+      now.mockRestore();
+    }
+    expect((await ledger.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
+      "e-0001",
+      "e-0002",
+      "e-0003",
+      "e-0004",
+    ]);
+  });
+
+  it("fills a page past an entry whose value is gone, so a short page means the ledger ends", async () => {
+    const namespace = env.FORGET_LEDGER;
+    const ledger = createKvForgetLedger({ namespace, prefix: "landed-gone/" });
+    const many = Array.from({ length: 100 }, (_, index) => `category-${index}`);
+    const spilled = (index: number) => ({ ...entryOf(index), categories: many });
+    await ledger.append([spilled(1), spilled(2), spilled(3)]);
+    const { keys } = await namespace.list({
+      prefix: `${KV_FORGET_LEDGER_ROOT}%landed/landed-gone/`,
+    });
+    const gone = keys.find(({ name }) => name.endsWith(":e-0001"));
+    await namespace.put(gone?.name ?? "", "not an entry", { metadata: gone?.metadata });
+    expect((await ledger.readLanded?.({ limit: 2 }))?.map(({ eventId }) => eventId)).toEqual([
+      "e-0002",
+      "e-0003",
+    ]);
+    expect((await ledger.readLanded?.({ limit: 10 }))?.[0]?.categories).toEqual(many);
   });
 });

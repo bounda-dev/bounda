@@ -2071,6 +2071,26 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
     expect(await ledger.read({ limit: 10 })).toEqual([]);
   });
 
+  it("reads the disclosures a copy lost by where they landed, presuming every declared recipient while that read fails", async () => {
+    let down = false;
+    const { told } = await restoredAfterForgetting({
+      ledger: (store) =>
+        defineForgetLedger(async ({ tenant }) => {
+          const inner = await store.createForgetLedger({ tenant });
+          // Read by time as before, by landing not at all once restored.
+          const readLanded: ForgetLedger["readLanded"] = (args) =>
+            down
+              ? Promise.reject(new Error("ledger down"))
+              : (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(inner, args);
+          return { ...inner, readLanded };
+        }),
+      onRestored: () => {
+        down = true;
+      },
+    });
+    expect(told).toEqual(presumedAll);
+  });
+
   it("presumes every declared recipient holds the tenant's data in a copy without a ledger", async () => {
     const { told } = await restoredAfterForgetting({ ledger: () => null });
     expect(told).toEqual(presumedAll);

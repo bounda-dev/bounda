@@ -392,6 +392,27 @@ describe("pruning a forget ledger with no app running", () => {
     expect(await kept(ledger)).toEqual(["e-2"]);
   });
 
+  it("keeps, by landing, from the oldest of the entries landed since the cursor the database lacks, whatever order they landed in, and skips the younger, those exactly keepFor old and those held", async () => {
+    const ledger = await landedLedgerWith([
+      entry("0", 9),
+      // Landed since: one exactly keepFor old, a younger one, one held, and two the database lacks.
+      entry("cut", 0),
+      entry("young", -2),
+      entry("held", 7),
+      entry("1", 2),
+      entry("3", 4),
+      entry("2", 3),
+    ]);
+    const [first] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const { withStorage } = opening(
+      database({ landed: (first?.landed ?? 0) + 1, held: ["e-held", "e-cut"] }),
+    );
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: at(4), unapplied: true });
+    expect(await kept(ledger)).toEqual(["e-3", "e-2", "e-1", "e-cut", "e-young"]);
+  });
+
   it("removes up to keepFor when the cursor stands past it", async () => {
     const ledger = await ledgerWith([entry("1", 5), entry("2", -1), entry("3", -2)]);
     const { withStorage } = opening(database({ cursor: Date.parse(at(-3)) }));
@@ -955,6 +976,28 @@ describe("entries no app of the tenant applies", () => {
         storage: database({ keys: [key("f-1")], held: ["e-1"] }),
       }),
     ).toEqual(["e-1b"]);
+  });
+
+  it("stops walking the ledger the configuration names, read by time, where its reconciliation reads it", async () => {
+    const ledger = await ledgerWith([applies, nobody, retained, later]);
+    let reads = 0;
+    const counted = {
+      ...ledger,
+      read: (args: Parameters<typeof ledger.read>[0]) => {
+        reads += 1;
+        return ledger.read(args);
+      },
+    };
+    expect(await stranded({ ledger: counted, named: null, readFrom: at(4), pageSize: 1 })).toEqual([
+      "e-1",
+    ]);
+    // e-1, then the entry at the time it reads from, which ends the walk.
+    expect(reads).toBe(2);
+    reads = 0;
+    expect(
+      await stranded({ ledger: counted, named: null, readFrom: at(4), until: at(3), pageSize: 1 }),
+    ).toEqual(["e-1"]);
+    expect(reads).toBe(2);
   });
 
   it("lists no disclosure the database holds", async () => {

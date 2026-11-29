@@ -463,6 +463,9 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       // Nothing raised before: nothing goes.
       await other.pruneMarks?.("restore:count", mark(0, 1).raisedAt);
       expect(await other.readMark("restore:count")).toEqual([mark(1, 1)]);
+      // A mark never raised stays so.
+      await other.pruneMarks?.("never", mark(0, 9).raisedAt);
+      expect(await other.readMark("never")).toEqual([]);
     });
 
     it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async (context) => {

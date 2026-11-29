@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  ReadLandedForgetLedgerArgs,
+} from "../../adapter/storage/forget-ledger.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import { landedSince, readsByTime, reconciledReadsOf } from "./reconciled-reads.ts";
+import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
+
+const entry = (eventId: string, forgottenAt = "2026-01-01T00:00:00.000Z"): ForgetLedgerEntry => ({
+  personId: `p-${eventId}`,
+  categories: null,
+  eventId,
+  forgottenAt,
+  reason: "requested",
+});
+
+// A memory ledger read by landing, each read recorded; a time ledger without `readLanded`.
+const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
+  const inner = createMemoryForgetLedgers().ledgerOf("acme");
+  for (const each of entries) await inner.append([each]);
+  const reads: ReadLandedForgetLedgerArgs[] = [];
+  const readLanded = inner.readLanded as NonNullable<ForgetLedger["readLanded"]>;
+  const landed = {
+    ...inner,
+    readLanded: (args: ReadLandedForgetLedgerArgs) => {
+      reads.push(args);
+      return readLanded.call(inner, args);
+    },
+  };
+  const { readLanded: _, ...byTime } = inner;
+  return { landed, byTime, reads };
+};
+
+describe("the pages of a ledger by landing", () => {
+  it("reads past each page's last landing, once more after a full one, and stops at a short page", async () => {
+    // Event ids that do not follow the landing order.
+    const { landed, reads } = await ledgerWith([entry("d"), entry("c"), entry("b"), entry("a")]);
+    const pages: string[][] = [];
+    for await (const page of landedSince(landed, undefined, 2)) {
+      pages.push(page.map(({ eventId }) => eventId));
+    }
+    expect(pages).toEqual([["d", "c"], ["b", "a"], []]);
+    const all = await landed.readLanded({ limit: 10 });
+    expect(reads.slice(0, 3)).toEqual([
+      { limit: 2 },
+      { after: { landed: all[1]?.landed, eventId: "c" }, limit: 2 },
+      { after: { landed: all[3]?.landed, eventId: "a" }, limit: 2 },
+    ]);
+    const short: string[][] = [];
+    for await (const page of landedSince(landed, all[0], 4)) {
+      short.push(page.map(({ eventId }) => eventId));
+    }
+    expect(short).toEqual([["c", "b", "a"]]);
+  });
+});
+
+describe("what the reconciliation of a database reads", () => {
+  it("reads by time, from its cursor less what it reads again, the entries the ledger holds at their time, whatever their id", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const { byTime } = await ledgerWith([entry("Z-upper", at), entry("e-lower", at)]);
+    const reads = readsByTime(byTime, at, 1);
+    expect(reads.before).toBe(at);
+    expect(await reads.reads(entry("Z-upper", at))).toBe(true);
+    expect(await reads.reads(entry("e-lower", at))).toBe(true);
+    expect(await reads.reads(entry("e-other", at))).toBe(false);
+    expect(await reads.reads(entry("Z-upper", "2025-12-31T23:59:59.999Z"))).toBe(false);
+  });
+
+  it("reads everything of a database without Bounda's tables, by time or by landing", async () => {
+    const { landed, byTime } = await ledgerWith([entry("e-1", "1970-01-01T00:00:00.000Z")]);
+    const timed = await reconciledReadsOf({ ledger: byTime, checkpoints: null });
+    expect(timed.before).toBe(new Date(-15 * 60_000).toISOString());
+    expect(await timed.reads(entry("e-1", "1970-01-01T00:00:00.000Z"))).toBe(true);
+    const byLanding = await reconciledReadsOf({ ledger: landed, checkpoints: null });
+    expect(byLanding.before).toBeUndefined();
+    expect(await byLanding.reads(entry("e-1"))).toBe(true);
+  });
+
+  it("reads by landing what landed since the database's landed cursor, whatever its time, and nothing by its time cursor", async () => {
+    const { landed } = await ledgerWith([entry("read", "2026-02-01T00:00:00.000Z")]);
+    const [first] = await landed.readLanded({ limit: 1 });
+    await landed.append([entry("late", "2026-01-01T00:00:00.000Z")]);
+    const checkpoints = {
+      get: async (name: string) =>
+        name === FORGET_LEDGER_LANDED
+          ? (first?.landed ?? 0) + 1
+          : name === FORGET_LEDGER_CURSOR
+            ? Date.parse("2027-01-01T00:00:00.000Z")
+            : 0,
+    };
+    const reads = await reconciledReadsOf({ ledger: landed, checkpoints });
+    expect(await reads.reads(entry("late"))).toBe(true);
+    expect(await reads.reads(entry("read"))).toBe(false);
+  });
+});

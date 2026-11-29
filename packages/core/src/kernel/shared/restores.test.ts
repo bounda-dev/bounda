@@ -2626,3 +2626,112 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
     expect(valuesOf(RESTORE_MARK)).toEqual([3, 4, 5]);
   });
 });
+
+describe("createRestoreWatch, on a ledger that keeps every count and shows every write", () => {
+  // The memory ledger, its reads of each mark counted and failing while `down`, beside a clock
+  // the test moves.
+  const setUpKeeping = async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const store = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const { logger, entries } = createRecordingLogger("omit");
+    const state = { down: false, now: 0, reads: new Map<string, number>() };
+    const stream = { head: 0 };
+    const ledger = {
+      readMark: async (name: string) => {
+        state.reads.set(name, (state.reads.get(name) ?? 0) + 1);
+        if (state.down) throw new Error("ledger is down");
+        return store.readMark(name);
+      },
+      raiseMark: (name: string, mark: ForgetLedgerMark) => store.raiseMark(name, mark),
+      pruneMarks: (name: string, before: string) =>
+        (store.pruneMarks as NonNullable<ForgetLedger["pruneMarks"]>).call(store, name, before),
+    };
+    const watchOver = () =>
+      createRestoreWatch({
+        checkpoints: checkpointStore,
+        events: { lastPosition: async () => stream.head, readAll: async () => [] },
+        marks: ledger,
+        clock: { now: () => at(state.now), after: never },
+        logger,
+      });
+    const count = (value: number, ms: number) =>
+      store.raiseMark(RESTORE_COUNT_MARK, { value, raisedAt: at(ms).toISOString() });
+    return { checkpointStore, store, entries, state, stream, watchOver, count };
+  };
+
+  it("counts one restore more where two counts took one number, once, and reads the recounts only while a count since meets one before it", async () => {
+    const { checkpointStore, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await count(1, 0);
+    // Counted again, while the ledger could not say the latest count.
+    await count(1, 1_000);
+    state.now = 2_000;
+    const watch = watchOver();
+    await watch.start();
+    expect(await watch.check(at(state.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    const read = state.reads.get(RESTORE_RECOUNTED_MARK) ?? 0;
+    for (let round = 1; round <= 3; round += 1) {
+      state.now += GENERATION_INTERVAL_MS;
+      expect(await watch.check(at(state.now))).toBeNull();
+    }
+    expect(state.reads.get(RESTORE_RECOUNTED_MARK) ?? 0).toBe(read);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    // A later instance reads the recount once, and counts nothing more.
+    const later = watchOver();
+    await later.start();
+    expect(await later.check(at(state.now))).toBeNull();
+    expect(await later.check(at(state.now + GENERATION_INTERVAL_MS))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+  });
+
+  it("leaves two counts with one number to the next check when this one counts a restore, and to one whose ledger answers", async () => {
+    const { checkpointStore, store, entries, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await count(1, 0);
+    const watch = watchOver();
+    await watch.start();
+    await count(1, 1_000);
+    // Another instance's mark past the database: a copy, which this check counts.
+    await raiseTo(store, RESTORE_MARK, 9);
+    expect(await watch.check(at(state.now))).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    // Down, the next check compares nothing.
+    state.down = true;
+    expect(await watch.check(at(state.now + GENERATION_INTERVAL_MS))).toBeNull();
+    expect(entries.map(({ message }) => message)).not.toContain(
+      "the database could not be checked for a restore",
+    );
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    state.down = false;
+    expect(await watch.check(at(state.now + 2 * GENERATION_INTERVAL_MS))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
+  });
+
+  it("lets the generation's values go at most once a minute, the highest at its earliest time staying, and keeps every count", async () => {
+    const { checkpointStore, store, stream, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 2);
+    await count(1, 0);
+    await count(2, 1);
+    const watch = watchOver();
+    await watch.start();
+    await watch.check(at(0));
+    const counts = await store.readMark(RESTORE_COUNT_MARK);
+    for (let round = 1; round <= 30; round += 1) {
+      stream.head += 1;
+      state.now = round * GENERATION_INTERVAL_MS;
+      await watch.check(at(state.now));
+    }
+    const values = (await store.readMark(RESTORE_MARK)).map(({ value }) => value);
+    expect(values.length).toBeLessThan(15);
+    expect(values[0]).toBe(await checkpointStore.get(RESTORE_GENERATION));
+    expect(counts).toHaveLength(2);
+    // A count raised a minute on lets none of those before go.
+    state.now += 2 * 60_000;
+    expect((await watch.declare()).counted).toBe(true);
+    expect(await store.readMark(RESTORE_COUNT_MARK)).toEqual([
+      expect.objectContaining({ value: 3 }),
+      ...counts,
+    ]);
+  });
+});

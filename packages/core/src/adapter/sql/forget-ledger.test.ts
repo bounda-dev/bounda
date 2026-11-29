@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../storage/forget-ledger.ts";
 import type { SqlDatabase, SqlTransaction } from "./database.ts";
@@ -8,6 +8,7 @@ import {
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
   forgetLedgerDisclosureStatement,
+  forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
@@ -86,6 +87,87 @@ describe("the SQL forget ledger", () => {
     expect(index).toBe(
       `CREATE INDEX IF NOT EXISTS "t_forget_ledger_order_idx" ON "t_forget_ledger" ("tenant", "forgotten_at", "event_id")`,
     );
+  });
+
+  it("keeps every value of a mark with each time, the times by code unit and the key named on PostgreSQL", () => {
+    const marksOf = (dialect: typeof postgresqlDialect | typeof sqliteDialect) =>
+      forgetLedgerLatestSchema(`"t_forget_ledger"`, dialect).statements.find((statement) =>
+        statement.includes(`"t_forget_ledger_marks"`),
+      );
+    expect(marksOf(postgresqlDialect)).toBe(`CREATE TABLE IF NOT EXISTS "t_forget_ledger_marks" (
+    "tenant" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "value" BIGINT NOT NULL,
+    "raised_at" TEXT COLLATE "C" NOT NULL DEFAULT '1970-01-01T00:00:00.000Z',
+    CONSTRAINT "t_forget_ledger_marks_pkey" PRIMARY KEY ("tenant", "name", "value", "raised_at")
+  )`);
+    expect(marksOf(sqliteDialect)).toBe(`CREATE TABLE IF NOT EXISTS "t_forget_ledger_marks" (
+    "tenant" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "value" BIGINT NOT NULL,
+    "raised_at" TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z',
+    PRIMARY KEY ("tenant", "name", "value", "raised_at")
+  )`);
+  });
+
+  it("adds where each entry landed, the table of the last landing, and the marks keyed by value and time, in the fourteenth version", () => {
+    const moved = `CREATE TABLE IF NOT EXISTS "t_marks_v14" (`;
+    const rest = [
+      `CREATE INDEX IF NOT EXISTS "t_landed_idx" ON "t" ("tenant", "landed", "event_id")`,
+      `CREATE TABLE IF NOT EXISTS "t_landing" (
+    "tenant" TEXT NOT NULL PRIMARY KEY,
+    "landed" BIGINT NOT NULL
+  )`,
+    ];
+    const postgresql = forgetLedgerLandedStatements(`"t"`, postgresqlDialect, { landed: false });
+    expect(postgresql.slice(0, 3)).toEqual([
+      `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "landed" BIGINT NOT NULL DEFAULT 0`,
+      ...rest,
+    ]);
+    expect(postgresql[3]).toContain(moved);
+    expect(postgresql[3]).toContain(`CONSTRAINT "t_marks_v14_pkey" PRIMARY KEY`);
+    expect(postgresql.slice(4)).toEqual([
+      `INSERT INTO "t_marks_v14" ("tenant", "name", "value", "raised_at") SELECT "tenant", "name", "value", "raised_at" FROM "t_marks"`,
+      `DROP TABLE "t_marks"`,
+      `ALTER TABLE "t_marks_v14" RENAME TO "t_marks"`,
+      `ALTER TABLE "t_marks" RENAME CONSTRAINT "t_marks_v14_pkey" TO "t_marks_pkey"`,
+    ]);
+    const sqlite = forgetLedgerLandedStatements(`"t"`, sqliteDialect, { landed: false });
+    expect(sqlite[0]).toBe(`ALTER TABLE "t" ADD COLUMN "landed" BIGINT NOT NULL DEFAULT 0`);
+    expect(sqlite.at(-1)).toBe(`ALTER TABLE "t_marks_v14" RENAME TO "t_marks"`);
+    expect(sqlite[3]).not.toContain("CONSTRAINT");
+    // The column there already, SQLite adds nothing.
+    expect(forgetLedgerLandedStatements(`"t"`, sqliteDialect, { landed: true })).toEqual(
+      sqlite.slice(1),
+    );
+  });
+
+  it("writes nothing for no entries but the fence it reads, and lands the first write of a tenant at the time it is written", async () => {
+    const { db, statements } = recording();
+    const ledger = createSqlForgetLedger({
+      db,
+      table: `"t"`,
+      dialect: sqliteDialect,
+      tenant: DEFAULT_TENANT,
+      ensureSchema: async () => {},
+      close: async () => {},
+    });
+    await ledger.append([]);
+    expect(statements).toHaveLength(1);
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    try {
+      await ledger.append([entry(1), entry(2)]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(statements[2]?.[0]).toContain(`VALUES (?, MAX(?, (SELECT COALESCE(MAX("landed"), 0)`);
+    expect(statements[2]?.[1]).toEqual([
+      DEFAULT_TENANT,
+      Date.parse("2026-01-01T00:00:00.000Z") * 1_000 + 1,
+      DEFAULT_TENANT,
+      2,
+      2,
+    ]);
   });
 
   it("adds the reason, a request for the entries before it, and the keys, none recorded", () => {
