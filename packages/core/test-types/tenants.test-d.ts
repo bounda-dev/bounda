@@ -618,7 +618,9 @@ describe("the copies of tenants' keys across tenant key stores", () => {
         readonly files: readonly string[];
       };
     }>();
-    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<"forgotten" | "holds" | "differs" | "lacks">();
+    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<
+      "forgotten" | "anew" | "holds" | "differs" | "lacks"
+    >();
     expectTypeOf<FailedTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly error: unknown;
@@ -629,6 +631,9 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly string[] | undefined
     >();
     expectTypeOf<RemoveStaleTenantKeysArgs["despiteLostKeys"]>().toEqualTypeOf<
+      boolean | undefined
+    >();
+    expectTypeOf<RemoveStaleTenantKeysArgs["despiteForgetting"]>().toEqualTypeOf<
       boolean | undefined
     >();
     expectTypeOf(removeStaleTenantKeys).returns.toEqualTypeOf<Promise<RemovedStaleTenantKeys>>();

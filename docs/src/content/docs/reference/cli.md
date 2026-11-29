@@ -948,8 +948,10 @@ key when [`createWorker`'s `scheduled`](/adapters/cloudflare/#rotating-the-maste
 of their own configuration's, and every copy of a tenant's key in a store its configuration no
 longer names, with what the store it names holds of it. It exits with `2` while a tenant's stores
 could not be listed or its record read, naming each, since what they hold is unknown, while a
-forgotten tenant's key has a copy left, and while a tenant's only record is in such a store, which
-`remove-stale`, or the tenant's app when it starts, moves. `--json` prints what it read as one
+forgotten tenant's key has a copy left, while a tenant's only record is in such a store, which
+`remove-stale`, or the tenant's app when it starts, moves, and while a copy holds the forgetting of a
+tenant the store its configuration names holds a live record of, a tenant
+[forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store). `--json` prints what it read as one
 object, `{ stores, underPreviousMaster, stale, failed, unreached }`, each tenant not read with its
 `errorName`, `errorCode` and `errorMessage` as the logs carry them, and exits as the text does:
 
@@ -970,7 +972,9 @@ only record is never removed: it moves first into the store its configuration na
 forgetting before any other copy, or else a copy holding every key the others hold, and none while
 copies hold different keys or a store could not be listed; it is then removed from where it was.
 One holding keys the named store neither holds nor retired is removed only with
-`--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is
+`--despite-lost-keys`; one holding the tenant's forgetting while the named store holds a live record
+of it only with `--despite-forgetting`, for a tenant meant to live again, a tenant that is not being
+forgotten again instead; one in a store each tenant's own writer alone writes, as KV is, is
 named and left for the tenant's own app to remove; and one in what turns out to be the named store
 itself, told apart only as two definitions, is left too. A copy in a store named among
 `formerTenantKeys` says so:
@@ -1004,6 +1008,7 @@ moved globex's only record from the tenant key store default's configuration nam
 | `--json` | `status` prints what it read as JSON |
 | `[tenants...]` | The tenants whose copies `remove-stale` removes; every tenant's without any |
 | `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more |
+| `--despite-forgetting` | `remove-stale` removes too a copy holding the tenant's forgetting while the named store holds a live record of it, the tenant made anew: only for a tenant meant to live again |
 
 Every one takes `--root`, `--config`, `--registry`, `--error-text` and `--tenant`, which for
 `rewrap-master`, `status` and `remove-stale` names the tenant to start from; `rotate`, `retire` and

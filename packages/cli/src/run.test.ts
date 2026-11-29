@@ -2813,6 +2813,74 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         `${forgotten}: a copy of its key ${where}, though it is forgotten`,
       );
 
+      // A tenant forgotten, then made anew: its forgetting in the store it left, a live record in
+      // the one its configuration names.
+      const anew = tenantOf("anew");
+      const anewApp = await createApp({
+        ...(await loaded(anew)),
+        env: process.env,
+        logger: silentLogger,
+      });
+      await anewApp.stop();
+      const left = await firstKeysOf(anew);
+      const anewLive = await recordOf(left, anew);
+      process.env.MOVED_TENANTS = [held, only, differs, forgotten, anew].join(",");
+      await (await keysOf(anew)).put(anew, anewLive, null);
+      const anewForgetting = {
+        ...anewLive,
+        keys: [],
+        forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-anew" },
+      };
+      const before = (await left.get(anew))?.revision ?? 0;
+      expect(await left.put(anew, anewForgetting, before)).toBe(true);
+      const madeAnew = await cli(["tenant-key", "status", ...movedConfig], fixture);
+      expect(madeAnew.code).toBe(EXIT_FAILURE);
+      expect(madeAnew.stdout).toContain(
+        `${anew}: a copy of its key ${where}, holding its forgetting, while the store its own configuration names holds a live record of it, made anew since: forget it with bounda forget-tenant ${anew} if it is not meant to live again, after which the copy goes, or remove the copy with bounda tenant-key remove-stale ${anew} --despite-forgetting\n`,
+      );
+      expect(besidesLogs(madeAnew.stderr)).toBe(
+        "error: 1 tenant(s) forgotten and made anew since, their forgetting in a store their configuration does not name: forget each not meant to live again, or remove its copy with bounda tenant-key remove-stale --despite-forgetting\n",
+      );
+      const anewJson = await cli(["tenant-key", "status", ...movedConfig, "--json"], fixture);
+      expect(anewJson.code).toBe(EXIT_FAILURE);
+      expect(
+        (JSON.parse(anewJson.stdout) as { stale: { tenant: string; named: string }[] }).stale.find(
+          ({ tenant }) => tenant === anew,
+        )?.named,
+      ).toBe("anew");
+      const kept = await cli(["tenant-key", "remove-stale", anew, ...movedConfig], fixture);
+      expect(kept.code).toBe(EXIT_FAILURE);
+      expect(besidesLogs(kept.stderr)).toContain(
+        `error: ${anew}'s copy ${where} was not removed: The copy of tenant ${anew}'s key ${where} holds its forgetting`,
+      );
+      expect(await left.get(anew)).toEqual({ ...anewForgetting, revision: before + 1 });
+      const despiteForgetting = await cli(
+        [
+          "tenant-key",
+          "remove-stale",
+          anew,
+          ...movedConfig,
+          "--despite-forgetting",
+          "--actor",
+          "ops-9",
+        ],
+        fixture,
+      );
+      expect(besidesLogs(despiteForgetting.stderr)).toBe("");
+      expect(despiteForgetting.code).toBe(EXIT_OK);
+      expect(despiteForgetting.stdout).toBe(
+        `removed ${anew}'s copy ${where}\n1 stale copy(ies) removed; none is left\n`,
+      );
+      expect(logged(despiteForgetting.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          actor: "ops-9",
+          outcome: "ok",
+          detail: expect.objectContaining({ named: "anew", despiteForgetting: true }),
+        }),
+      ]);
+      expect(await left.get(anew)).toBeNull();
+
       // A tenant the tenants export names whose configuration cannot load: its stores are unread.
       process.env.MOVED_REACH = "broken-reach";
       const unread = await cli(["forget-tenant", held, ...movedConfig, "--yes"], fixture);
@@ -2980,6 +3048,8 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       "the tenants whose copies to remove (default: every tenant's)",
       "--despite-lost-keys",
       "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
+      "--despite-forgetting",
+      "remove too a copy holding the tenant's forgetting while the named store holds a live record of it, made anew since: only for a tenant meant to live again",
     ]) {
       expect(removing.stdout.replace(/\s+/g, " ")).toContain(text);
     }
@@ -3037,7 +3107,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       ],
       [
         "status",
-        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left or a tenant's only record is in such a store",
+        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left, a tenant's only record is in such a store, or a forgotten tenant was made anew",
         "print what it read as JSON",
       ],
     ] as const) {

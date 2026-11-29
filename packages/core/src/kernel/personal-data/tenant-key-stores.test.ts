@@ -433,6 +433,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: "hooli",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: false,
           named: "holds",
           lost: { versions: 0, files: 0 },
@@ -445,6 +446,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: "hooli",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: false,
           named: null,
           lost: null,
@@ -457,6 +459,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: "hooli",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: true,
           named: "holds",
           lost: { versions: 0, files: 0 },
@@ -469,6 +472,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: "hooli",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: false,
           named: "forgotten",
           lost: { versions: 1, files: 0 },
@@ -529,6 +533,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: "hooli",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: false,
           named: null,
           lost: null,
@@ -543,6 +548,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: null,
           former: null,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: null,
           named: null,
           lost: null,
@@ -557,6 +563,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: null,
           former: null,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: null,
           named: null,
           lost: null,
@@ -571,6 +578,7 @@ describe("removeStaleTenantKeys", () => {
           namedBy: null,
           former: null,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: null,
           named: null,
           lost: null,
@@ -665,6 +673,7 @@ describe("removeStaleTenantKeys", () => {
       tenant: "hooli",
       only: ["globex", "initech"],
       despiteLostKeys: true,
+      despiteForgetting: false,
     });
     expect(removed).toEqual([
       {
@@ -857,6 +866,7 @@ describe("removeStaleTenantKeys", () => {
       config: placed(listedOnce, { acme: currentKeys, globex: currentKeys }),
       env,
       despiteLostKeys: true,
+      despiteForgetting: false,
       registry: {
         audit: {
           onPersonalDataAccess: ({ access, tenant }) => {
@@ -875,6 +885,7 @@ describe("removeStaleTenantKeys", () => {
       namedBy: "default",
       former: false,
       despiteLostKeys: true,
+      despiteForgetting: false,
       moved: false,
       named: null,
       lost: null,
@@ -1749,6 +1760,7 @@ describe("the only record of a tenant, in stores its configuration does not name
           namedBy: "default",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: true,
           named: null,
           lost: null,
@@ -1794,6 +1806,7 @@ describe("the only record of a tenant, in stores its configuration does not name
           namedBy: "default",
           former: false,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: true,
           named: null,
           lost: null,
@@ -1952,5 +1965,113 @@ describe("moveFormerTenantKey", () => {
     }).catch((error: unknown) => error);
     expect(String((different as Error).cause)).toContain("hold different keys");
     expect(await current.get("acme")).toBeNull();
+  });
+});
+
+describe("a copy of a tenant's forgetting while the store its configuration names holds a live record", () => {
+  const madeAnew = async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(old, "acme", forgotten({ files: [fileKey("f-1")] }));
+    await put(current, "acme", record([version("t-9")]));
+    return { old, current, config: placed(sourceOf(old), { acme: sourceOf(current) }) };
+  };
+
+  it("is judged anew, neither held nor moved", async () => {
+    const { config } = await madeAnew();
+    const { stale } = await inspectTenantKeys({ config, env });
+    expect(stale).toEqual([
+      {
+        tenant: "acme",
+        namedBy: "default",
+        former: false,
+        named: "anew",
+        lost: { versions: [], files: ["f-1"] },
+        retired: none,
+      },
+    ]);
+  });
+
+  it("is removed only despite the forgetting, each judgement recorded, and goes as forgotten once the tenant is forgotten again", async () => {
+    const { old, current, config } = await madeAnew();
+    const outcomes: [string, unknown][] = [];
+    const registry = {
+      audit: {
+        onPersonalDataAccess: ({ access }: { access: PersonalDataAccess }) => {
+          outcomes.push([access.outcome, access.detail]);
+        },
+        onHostRejection: () => undefined,
+      },
+    };
+    // Even despite lost keys: the forgetting is not a lineage of keys.
+    const { removed, refused } = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config,
+      env,
+      despiteLostKeys: true,
+      registry,
+    });
+    expect(removed).toEqual([]);
+    expect(refused.map(({ error }) => String(error))).toEqual([
+      "ConfigurationError: The copy of tenant acme's key in the tenant key store default's configuration names holds its forgetting, and the store acme's own configuration names holds a live record of it, made anew since: forget acme if it is not meant to live again, after which the copy goes, or remove the copy despite its forgetting",
+    ]);
+    const kept = await removeKeyCopiesOf({
+      recordAccess: null,
+      config: unused,
+      project: { config, tenants: ["default"] },
+      env,
+      tenant: "acme",
+    });
+    expect(kept.refused.map(({ tenant }) => tenant)).toEqual(["acme"]);
+    expect(await old.get("acme")).not.toBeNull();
+    expect((await current.get("acme"))?.keys.map(({ kid }) => kid)).toEqual(["t-9"]);
+
+    const despite = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config,
+      env,
+      despiteForgetting: true,
+      registry,
+    });
+    expect(despite.removed.map(({ named, moved }) => [named, moved])).toEqual([["anew", false]]);
+    expect(await old.get("acme")).toBeNull();
+    expect(outcomes).toEqual([
+      [
+        "refused",
+        {
+          namedBy: "default",
+          former: false,
+          despiteLostKeys: true,
+          despiteForgetting: false,
+          moved: false,
+          named: null,
+          lost: null,
+          retired: null,
+        },
+      ],
+      [
+        "ok",
+        {
+          namedBy: "default",
+          former: false,
+          despiteLostKeys: false,
+          despiteForgetting: true,
+          moved: false,
+          named: "anew",
+          lost: { versions: 0, files: 1 },
+          retired: { versions: 0, files: 0 },
+        },
+      ],
+    ]);
+
+    // Forgotten again, its copy goes as any forgotten tenant's.
+    const again = await madeAnew();
+    const held = await again.current.get("acme");
+    await again.current.put("acme", forgotten(), held?.revision ?? null);
+    const { removed: gone } = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config: again.config,
+      env,
+    });
+    expect(gone.map(({ named }) => named)).toEqual(["forgotten"]);
   });
 });

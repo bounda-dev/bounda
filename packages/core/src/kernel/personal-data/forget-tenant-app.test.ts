@@ -1064,7 +1064,13 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(again).toEqual({ removed: [], refused: [], unreached: [] });
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
     // Each copy judged is recorded, as the runtime's work, naming no one.
-    const judged = { namedBy: DEFAULT_TENANT, former: true, despiteLostKeys: false, moved: false };
+    const judged = {
+      namedBy: DEFAULT_TENANT,
+      former: true,
+      despiteLostKeys: false,
+      despiteForgetting: false,
+      moved: false,
+    };
     expect(
       entries
         .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
@@ -1247,6 +1253,7 @@ describe("the only record of the tenant's key in a store its own configuration n
           namedBy: DEFAULT_TENANT,
           former: true,
           despiteLostKeys: false,
+          despiteForgetting: false,
           moved: true,
           named: "holds",
           lost: { versions: 0, files: 0 },

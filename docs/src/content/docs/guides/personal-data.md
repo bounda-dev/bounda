@@ -1500,7 +1500,7 @@ the runtime makes on its own:
 | `forgetAgain`, as [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) runs it | how many it forgot | `{ entries, forgotten }`: how many it was given, and forgot by the time it settled |
 | `applyAgain`, as [`bounda forget-ledger apply`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply) runs it | how many persons it applied an entry of | `{ entries, forgettings, restrictions, redactions, disclosures, held, reconciled, inapplicable }`: how many it was given, and what it did of them by the time it settled, as `AppliedAgain` tells each |
 | `reconciliation`, each one that [applied entries of the forget ledger again](#what-the-runtime-does-with-it), `actor` `null` | how many persons it applied an entry of | `{ forgettings, restrictions, redactions, disclosures, intended }`: what it applied of each kind, `intended` of them intentions whose commit had never happened; one that applied nothing is not recorded |
-| `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
+| `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, despiteForgetting, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `anew` (a live record, the copy holding the tenant's forgetting), `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
 
 The outcome follows the reads': `ok` once it changed what it changed, or found nothing to change;
 `refused` when it rejected before it changed anything, an argument that does not validate, a ground
@@ -2539,6 +2539,15 @@ more. The only record of a tenant never goes: it moves into the store the tenant
 names first, on the terms a start moves it, and goes from the store it was in once it is there,
 whatever the options say. A store in force each tenant's own writer alone writes, as KV is, takes
 it from the tenant's own app alone.
+
+A copy holding the tenant's forgetting while the named store holds a live record of it means the
+tenant was forgotten and later made anew: a start that found no record in the store in force made
+it a new key, as starts did before they moved a former store's record. The copy is the only trace
+of that forgetting among the stores, so it is neither removed as a copy of the same key nor moved over the live record: `status`
+names it, exiting with `2`, and every removal leaves it, `despiteLostKeys` included. Deciding is
+yours. A tenant not meant to live again is forgotten again, `bounda forget-tenant`, after which its
+copy goes as any forgotten tenant's; for one meant to live again, `--despite-forgetting`
+(`despiteForgetting`) removes the copy, its record in the access log saying so.
 
 Each store is read once, told apart by the `storeId` it gives: an adapter's gives one from its kind
 and options, a KV store from its binding and prefix, a keeper from its binding and jurisdiction,

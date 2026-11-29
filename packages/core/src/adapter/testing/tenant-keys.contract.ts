@@ -490,6 +490,61 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
       }
     });
 
+    it("has a copy of a tenant's forgetting judged anew while its own store holds a live record, and removed only despite the forgetting", async () => {
+      const [one, two] = [await create(), await create()];
+      try {
+        const forgetting = { ...record([]), forgotten: FORGOTTEN };
+        await one.put("acme", forgetting, null);
+        await two.put("acme", record(["t-9"]), null);
+        const [oneKeys, twoKeys] = [
+          defineTenantKeyStore(() => unclosed(one)),
+          defineTenantKeyStore(() => unclosed(two)),
+        ];
+        const config: ProjectConfig = ({ tenant }) => ({
+          storage: memory(),
+          runtime: {
+            personalData: {
+              tenantKeys: tenant === "acme" ? twoKeys : oneKeys,
+              formerTenantKeys: [oneKeys],
+            },
+          },
+        });
+        const { stale } = await inspectTenantKeys({ config, env: {} });
+        expect(stale.map(({ tenant, named }) => [tenant, named])).toEqual([["acme", "anew"]]);
+        // Not even the tenant's own app removes it, nor moves it over its live record.
+        const own = await removeKeyCopiesOf({
+          recordAccess: null,
+          project: undefined,
+          config: resolveConfig({
+            storage: memory(),
+            runtime: { personalData: { tenantKeys: twoKeys, formerTenantKeys: [oneKeys] } },
+          }),
+          env: {},
+          tenant: "acme",
+        });
+        expect(own.removed).toEqual([]);
+        expect(String(own.refused[0]?.error)).toContain("holds its forgetting");
+        const { removed, refused } = await removeStaleTenantKeys({
+          logger: silentLogger,
+          config,
+          env: {},
+          despiteForgetting: true,
+        });
+        expect(await two.get("acme")).toEqual({ ...record(["t-9"]), revision: 1 });
+        if (one.oneWriterPerTenant === true) {
+          expect(removed).toEqual([]);
+          expect(String(refused[0]?.error)).toContain("each tenant's own writer alone writes");
+          expect(await one.get("acme")).toEqual({ ...forgetting, revision: 1 });
+          return;
+        }
+        expect(removed.map(({ named }) => named)).toEqual(["anew"]);
+        expect(await one.get("acme")).toBeNull();
+      } finally {
+        await one.close?.();
+        await two.close?.();
+      }
+    });
+
     it("has every record rewrapped under the master key in force, whichever store a tenant's configuration names", async () => {
       const [one, two] = [await create(), await create()];
       try {

@@ -39,6 +39,8 @@ export const formatStale: FormatStaleFunction = (stale) => {
   switch (named) {
     case "forgotten":
       return `${copy}, though it is forgotten: ${remove}`;
+    case "anew":
+      return `${copy}, holding its forgetting, while the store its own configuration names holds a live record of it, made anew since: forget it with bounda forget-tenant ${tenant} if it is not meant to live again, after which the copy goes, or remove the copy with bounda tenant-key remove-stale ${tenant} --despite-forgetting`;
     case "holds":
       return retired.versions.length + retired.files.length === 0
         ? `${copy}; the store its own configuration names holds the same key: ${remove}`
@@ -83,6 +85,7 @@ export const formatTenantKeysStatus: FormatTenantKeysStatusFunction = (
       named === "forgotten" && (lost.versions.length > 0 || lost.files.length > 0),
   ).length;
   const only = new Set(stale.filter(({ named }) => named === "lacks").map(({ tenant }) => tenant));
+  const anew = new Set(stale.filter(({ named }) => named === "anew").map(({ tenant }) => tenant));
   return {
     out: [
       `${stores} tenant key store(s) read`,
@@ -108,6 +111,11 @@ export const formatTenantKeysStatus: FormatTenantKeysStatusFunction = (
         ? []
         : [
             `error: ${only.size} tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store`,
+          ]),
+      ...(anew.size === 0
+        ? []
+        : [
+            `error: ${anew.size} tenant(s) forgotten and made anew since, their forgetting in a store their configuration does not name: forget each not meant to live again, or remove its copy with bounda tenant-key remove-stale --despite-forgetting`,
           ]),
     ],
   };

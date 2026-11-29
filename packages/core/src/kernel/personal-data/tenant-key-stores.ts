@@ -47,11 +47,12 @@ const PAGE = 500;
 
 /**
  * What the tenant key store a tenant's own configuration names holds of it, against a copy of its
- * record in another store: its `forgotten` forgetting, every key the copy holds, or retired it
- * (`holds`), not all of them (`differs`), or no record at all, or the configuration names no store
- * (`lacks`).
+ * record in another store: its `forgotten` forgetting, a live record while the copy holds the
+ * tenant's forgetting, the tenant made `anew` after it was forgotten, every key the copy holds, or
+ * retired it (`holds`), not all of them (`differs`), or no record at all, or the configuration
+ * names no store (`lacks`).
  */
-export type NamedTenantKeys = "forgotten" | "holds" | "differs" | "lacks";
+export type NamedTenantKeys = "forgotten" | "anew" | "holds" | "differs" | "lacks";
 
 /**
  * A tenant's record in a tenant key store its own configuration does not name, as a move of the
@@ -166,6 +167,13 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
    * database the copy belonged to, opens no more. Without it such a copy is refused.
    */
   readonly despiteLostKeys?: boolean;
+  /**
+   * Removes a copy holding the tenant's forgetting while the store its configuration names holds a
+   * live record of it, the tenant made anew since: the copy is the only trace of that forgetting
+   * among the stores, so remove it only for a tenant meant to live again, and forget one that is
+   * not instead, after which its copy goes. Without it such a copy is refused.
+   */
+  readonly despiteForgetting?: boolean;
   /**
    * The project's registry: its `app/audit.ts` receives a record of each copy judged, with the
    * copy's tenant, as an app's access log does. Left out, or without `app/audit.ts`, the records go
@@ -290,9 +298,11 @@ const judge = (
       ? "lacks"
       : named.forgotten !== null
         ? "forgotten"
-        : holdsAll(lost)
-          ? "holds"
-          : "differs";
+        : copy.forgotten !== null
+          ? "anew"
+          : holdsAll(lost)
+            ? "holds"
+            : "differs";
   return { tenant, namedBy, former, named: state, lost, retired };
 };
 
@@ -514,9 +524,22 @@ const refusal = (message: string): ConfigurationError =>
 const storeText = ({ namedBy, former }: Omit<Where, "tenant">): string =>
   `${namedBy}'s configuration names${former ? " among its former ones" : ""}`;
 
-const refuseLost = (judged: StaleTenantKey, despite: boolean): void => {
+interface Despite {
+  readonly lostKeys: boolean;
+  readonly forgetting: boolean;
+}
+
+const refuseAnew = (judged: StaleTenantKey, { forgetting }: Despite): void => {
+  const { tenant, named } = judged;
+  if (named !== "anew" || forgetting) return;
+  throw refusal(
+    `The copy of tenant ${tenant}'s key in the tenant key store ${storeText(judged)} holds its forgetting, and the store ${tenant}'s own configuration names holds a live record of it, made anew since: forget ${tenant} if it is not meant to live again, after which the copy goes, or remove the copy despite its forgetting`,
+  );
+};
+
+const refuseLost = (judged: StaleTenantKey, { lostKeys }: Despite): void => {
   const { tenant, named, lost } = judged;
-  if (named !== "differs" || despite) return;
+  if (named !== "differs" || lostKeys) return;
   const held = [
     ...(lost.versions.length === 0 ? [] : [`versions ${lost.versions.join(", ")}`]),
     ...(lost.files.length === 0 ? [] : [`file keys ${lost.files.join(", ")}`]),
@@ -535,7 +558,7 @@ const removeCopy = async (
   store: TenantKeyStore,
   namedStore: () => Promise<TenantKeyStore | null>,
   at: Where,
-  despite: boolean,
+  despite: Despite,
   ownWriter: boolean,
   removing: () => void,
 ): Promise<StaleTenantKey | null> => {
@@ -556,6 +579,7 @@ const removeCopy = async (
         `The copy of tenant ${tenant}'s key in the tenant key store ${storeText(at)} is the only one: the store ${tenant}'s own configuration names holds no record of it, so removing it would leave its data nothing to open with`,
       );
     }
+    refuseAnew(judged, despite);
     refuseLost(judged, despite);
     const { revision, ...held } = copy;
     if (!(await store.put(tenant, held, revision))) continue;
@@ -579,7 +603,7 @@ const removeCopy = async (
 interface RemoveFromArgs {
   // The tenants whose copies to remove, `null` for every tenant's.
   readonly wanted: ReadonlySet<string> | null;
-  readonly despiteLostKeys: boolean;
+  readonly despite: Despite;
   // Whether the caller is the app of the one tenant `wanted` names, the one writer of its record.
   readonly ownWriter: boolean;
   // Where each copy judged is recorded, `null` for a forgetting that counts them in its own.
@@ -591,7 +615,7 @@ interface RecordCopy {
     tenant: string,
     outcome: CallOutcome,
     error: unknown,
-    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys">,
+    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys" | "despiteForgetting">,
   ): Promise<void>;
 }
 
@@ -689,7 +713,7 @@ const counted = ({ versions, files }: StaleTenantKey["lost"]) => ({
 // removed meanwhile stay so.
 const removeFrom = async (
   walked: Walked,
-  { wanted, despiteLostKeys, ownWriter, record }: RemoveFromArgs,
+  { wanted, despite, ownWriter, record }: RemoveFromArgs,
 ): Promise<RemovedStaleTenantKeys> => {
   const removed: RemovedTenantKeyCopy[] = [];
   const refused: RefusedStaleTenantKey[] = [];
@@ -739,7 +763,7 @@ const removeFrom = async (
             store,
             async () => (named === null ? null : walked.open(named, resolved.storage)),
             { tenant, namedBy, former },
-            despiteLostKeys,
+            despite,
             ownWriter,
             () => {
               removing = true;
@@ -785,7 +809,8 @@ const removeFrom = async (
  * copies hold or retired it; none while copies hold different keys, a store is not read, or the
  * named store is one each tenant's own writer alone writes, as KV is. A copy is removed only once
  * the named store holds the tenant's forgetting, or every key the copy holds or retired it, unless
- * `despiteLostKeys`; never from a store each tenant's own writer alone writes, which only the
+ * `despiteLostKeys`; one holding the tenant's forgetting while the named store holds a live record
+ * of it, the tenant made anew, only with `despiteForgetting`; never from a store each tenant's own writer alone writes, which only the
  * tenant's own app removes it from; and only once the two stores are proven apart. Each copy
  * judged is recorded in the access log: `ok` once removed, `refused` when left having changed
  * nothing, `failed` when its move or removal itself failed or it was moved and left; a call that
@@ -798,6 +823,7 @@ const removeFrom = async (
 export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   only,
   despiteLostKeys = false,
+  despiteForgetting = false,
   registry,
   logger,
   errorText = "omit",
@@ -825,7 +851,7 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       clock: systemClock,
     })({
       operation: "removeStaleTenantKeys",
-      detail: { despiteLostKeys, ...detail },
+      detail: { despiteLostKeys, despiteForgetting, ...detail },
       actor: by,
       persons: [],
       personCount: 0,
@@ -843,7 +869,12 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       return { walked: await walk(args), wanted: named };
     },
   );
-  return removeFrom(walked, { wanted, despiteLostKeys, ownWriter: false, record });
+  return removeFrom(walked, {
+    wanted,
+    despite: { lostKeys: despiteLostKeys, forgetting: despiteForgetting },
+    ownWriter: false,
+    record,
+  });
 };
 
 /**
@@ -886,7 +917,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
       : (_tenant, outcome, error, detail) =>
           recordAccess({
             operation: "removeKeyCopies",
-            detail: { despiteLostKeys: false, ...detail },
+            detail: { despiteLostKeys: false, despiteForgetting: false, ...detail },
             actor: undefined,
             persons: [],
             personCount: 0,
@@ -908,7 +939,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
           });
     return await removeFrom(walked, {
       wanted: new Set([tenant]),
-      despiteLostKeys: false,
+      despite: { lostKeys: false, forgetting: false },
       ownWriter: true,
       record,
     });

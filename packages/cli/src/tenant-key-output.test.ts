@@ -236,3 +236,32 @@ describe("tenantKeysStatusJson", () => {
     ]);
   });
 });
+
+describe("formatTenantKeysStatus on tenants forgotten and made anew", () => {
+  it("names each copy of the forgetting, fails once a tenant, and says what the operator decides", () => {
+    const anew = (tenant: string) => ({
+      tenant,
+      namedBy: "hooli",
+      former: true,
+      named: "anew" as const,
+      lost: { versions: [], files: [] },
+      retired: { versions: [], files: [] },
+    });
+    expect(formatStale(anew("acme"))).toBe(
+      "acme: a copy of its key in the tenant key store hooli's configuration names among its former ones, holding its forgetting, while the store its own configuration names holds a live record of it, made anew since: forget it with bounda forget-tenant acme if it is not meant to live again, after which the copy goes, or remove the copy with bounda tenant-key remove-stale acme --despite-forgetting",
+    );
+    const { err } = formatTenantKeysStatus(
+      {
+        stores: 2,
+        underPreviousMaster: [],
+        stale: [anew("acme"), anew("acme"), anew("globex")],
+        failed: [],
+        unreached: [],
+      },
+      "omit",
+    );
+    expect(err).toEqual([
+      "error: 2 tenant(s) forgotten and made anew since, their forgetting in a store their configuration does not name: forget each not meant to live again, or remove its copy with bounda tenant-key remove-stale --despite-forgetting",
+    ]);
+  });
+});

@@ -408,10 +408,12 @@ export interface ReconciliationAccess extends AccessRecord {
  * whose configuration names the store that holds the copy, among its former stores when `former`,
  * and `moved` whether the copy, the tenant's only record, was moved into the store its
  * configuration names first, all three `null` in the record, to the starting tenant, of a call that
- * rejected before it judged any copy. `named` says what the store the
- * tenant's configuration names held then, `lost` how many versions of its key and keys of its files
- * went with the copy that it neither holds nor retired, and `retired` how many it had retired;
- * `null` unless `ok`, and for a copy moved that another writer removed before this call did. A forgetting of the tenant counts its copies in its own record instead.
+ * rejected before it judged any copy. `named` says what the store the tenant's configuration names
+ * held then, `anew` for a copy of the tenant's forgetting removed `despiteForgetting` though that
+ * store holds a live record of it, `lost` how many versions of its key and keys of its files went
+ * with the copy that it neither holds nor retired, and `retired` how many it had retired; `null`
+ * unless `ok`, and for a copy moved that another writer removed before this call did. A forgetting
+ * of the tenant counts its copies in its own record instead.
  */
 export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
   readonly operation: "removeStaleTenantKeys" | "removeKeyCopies";
@@ -419,8 +421,9 @@ export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
     readonly namedBy: string | null;
     readonly former: boolean | null;
     readonly despiteLostKeys: boolean;
+    readonly despiteForgetting: boolean;
     readonly moved: boolean | null;
-    readonly named: "forgotten" | "holds" | "differs" | null;
+    readonly named: "forgotten" | "anew" | "holds" | "differs" | null;
     readonly lost: { readonly versions: number; readonly files: number } | null;
     readonly retired: { readonly versions: number; readonly files: number } | null;
   };
