@@ -87,6 +87,19 @@ describe("what the reconciliation of a database reads", () => {
     expect(await byLanding.reads(entry("e-1"))).toBe(true);
   });
 
+  it("walks what landed since the cursor a page at a time for each entry asked, holding nothing more, and stops at the page that holds it", async () => {
+    const { landed, reads } = await ledgerWith(["a", "b", "c", "d", "e"].map((id) => entry(id)));
+    const asked = await reconciledReadsOf({ ledger: landed, checkpoints: null, pageSize: 2 });
+    // Nothing read before an entry is asked.
+    expect(reads).toEqual([]);
+    expect(await asked.reads(entry("c"))).toBe(true);
+    expect(reads.map(({ limit }) => limit)).toEqual([2, 2]);
+    reads.length = 0;
+    expect(await asked.reads(entry("z"))).toBe(false);
+    // Every page, two entries at most each, up to the short one.
+    expect(reads.map(({ limit }) => limit)).toEqual([2, 2, 2]);
+  });
+
   it("reads by landing what landed since the database's landed cursor, whatever its time, and nothing by its time cursor", async () => {
     const { landed } = await ledgerWith([entry("read", "2026-02-01T00:00:00.000Z")]);
     const [first] = await landed.readLanded({ limit: 1 });

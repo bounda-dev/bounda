@@ -114,8 +114,9 @@ export interface ReconciledReadsOfFunction {
   (args: ReconciledReadsOfArgs): Promise<ReconciledReads>;
 }
 
-// By landing, the events landed past the database's landed cursor, read once: what a database has
-// yet to read is what landed since it last read. By time, from a while before its cursor.
+// By landing, whether the event landed past the database's landed cursor: what a database has yet
+// to read is what landed since it last read, walked a page at a time for each entry asked, so
+// nothing held grows with the ledger. By time, from a while before its cursor.
 export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
   ledger,
   checkpoints,
@@ -124,12 +125,17 @@ export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
   const { readLanded } = ledger;
   if (readLanded !== undefined) {
     const cursor = checkpoints === null ? 0 : await checkpoints.get(FORGET_LEDGER_LANDED);
-    const unread = new Set<string>();
     const landed = { readLanded: readLanded.bind(ledger) };
-    for await (const page of landedSince(landed, landedReadFrom(cursor, ledger), pageSize)) {
-      for (const { eventId } of page) unread.add(eventId);
-    }
-    return { reads: async ({ eventId }) => unread.has(eventId), before: undefined };
+    const from = landedReadFrom(cursor, ledger);
+    return {
+      reads: async ({ eventId }) => {
+        for await (const page of landedSince(landed, from, pageSize)) {
+          if (page.some((entry) => entry.eventId === eventId)) return true;
+        }
+        return false;
+      },
+      before: undefined,
+    };
   }
   const cursor = checkpoints === null ? 0 : await checkpoints.get(FORGET_LEDGER_CURSOR);
   return readsByTime(ledger, readFromOf(cursor), pageSize);
