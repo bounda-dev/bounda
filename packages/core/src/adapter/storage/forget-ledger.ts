@@ -249,7 +249,7 @@ export interface ForgetLedger {
    * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
    * after a read that handed out that landing, but on a ledger whose reads lag, which shows
    * each within `visibilityDelayMs` of its `landed`. A ledger without it is read by
-   * `forgottenAt`, and a write that lands more than `FORGET_LEDGER_REREAD_MS` after a
+   * `forgottenAt`, and a write that lands more than fifteen minutes after a
    * reconciliation read past its time is never read.
    */
   readLanded?(args: ReadLandedForgetLedgerArgs): Promise<readonly LandedForgetLedgerEntry[]>;

@@ -95,7 +95,7 @@ interface StoredEntry {
 
 const timeKey = (forgottenAt: string): string => String(LATEST_MS - Date.parse(forgottenAt));
 
-// Sixteen digits for any landing up to the largest safe integer, which sort as numbers do.
+// As many digits for any landing up to the largest safe integer, which sort as numbers do.
 const landingKey = (landed: number): string =>
   String(Number.MAX_SAFE_INTEGER - landed).padStart(16, "0");
 

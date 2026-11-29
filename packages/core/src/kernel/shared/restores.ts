@@ -437,9 +437,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // before it: what a look compares with the database starts after it. The instances' clocks agree
   // to within the time a restart takes. What this instance read takes it too: changed under it, it
   // tells another instance's count.
-  const cover = async (): Promise<void> => {
+  const cover = async (): Promise<number> => {
     await advance(RESTORE_COVERED, clock.now().getTime());
-    if (seen !== null) seen = { ...seen, covered: await checkpoints.get(RESTORE_COVERED) };
+    const covered = await checkpoints.get(RESTORE_COVERED);
+    if (seen !== null) seen = { ...seen, covered };
+    return covered;
   };
 
   // Counts the restore unless another instance did first, past every restore the ledger counted,
@@ -448,9 +450,18 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     const counted = Math.max(past, countMark) + 1;
     const first = await checkpoints.compareAndSet(RESTORES_FOUND, stored.restores, counted);
     const restores = first ? counted : await checkpoints.get(RESTORES_FOUND);
-    if (first) await cover();
-    // Raised by the instance that counted it: once more, at another time, it would read as another.
-    if (first) await raiseCount(restores);
+    // Raised at the time the count is covered by: once more at another time, it would read as
+    // another restore. On a ledger whose reads show every write, an instance that joins the count
+    // raises it again at that time, once the first covered it, so a first whose raise failed
+    // before it stopped leaves it there all the same.
+    if (first) await raiseCount(restores, await cover());
+    else if (!lagging) {
+      // Read before the count again: still that count, the time is the one it was covered by.
+      const covered = await checkpoints.get(RESTORE_COVERED);
+      if (covered > stored.covered && (await checkpoints.get(RESTORES_FOUND)) === restores) {
+        await raiseCount(restores, covered);
+      }
+    }
     const generation = Math.max(stored.generation, floor) + 1;
     const moved = await checkpoints.compareAndSet(
       RESTORE_GENERATION,

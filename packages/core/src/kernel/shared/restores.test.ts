@@ -2753,3 +2753,39 @@ describe("createRestoreWatch, on a ledger that keeps every count and shows every
     ]);
   });
 });
+
+describe("createRestoreWatch, two instances counting one restore at once", () => {
+  it("leaves the count in a ledger whose reads show every write, at the time it was covered by, though the first instance's raise failed", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const store = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const failing = {
+      readMark: (name: string) => store.readMark(name),
+      raiseMark: async (name: string, mark: ForgetLedgerMark) => {
+        if (name === RESTORE_COUNT_MARK) throw new Error("ledger is down");
+        await store.raiseMark(name, mark);
+      },
+    };
+    const watchOn = (marks: Pick<ForgetLedger, "readMark" | "raiseMark">, ms: number) =>
+      createRestoreWatch({
+        checkpoints: checkpointStore,
+        events: { lastPosition: async () => 0, readAll: async () => [] },
+        marks,
+        clock: { now: () => at(ms), after: never },
+        logger: silentLogger,
+      });
+    const first = watchOn(failing, 0);
+    const joining = watchOn(store, 5);
+    await first.start();
+    await joining.start();
+    // Both committed an event a copy took back, and look at once.
+    first.saw({ id: "gone", position: 1 });
+    joining.saw({ id: "gone", position: 1 });
+    const found = await Promise.all([first.check(at(0)), joining.check(at(5))]);
+    expect(found.filter((restored) => restored?.first === true)).toHaveLength(1);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    const covered = await checkpointStore.get(RESTORE_COVERED);
+    expect(await store.readMark(RESTORE_COUNT_MARK)).toEqual([
+      { value: 1, raisedAt: new Date(covered).toISOString() },
+    ]);
+  });
+});
