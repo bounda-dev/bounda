@@ -3378,8 +3378,9 @@ reconciliation reads; or in that ledger, from before there, unless such a record
 reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
-checks in the transaction that applies it, under its own id and time, and only once the ledger the
-configuration names takes the record of its application: an entry of its own, made now, whose
+checks in the transaction that applies it, under its own id and time, after the app reconciled
+the ledger the configuration names first, so the restore what the reconciliation applies tells is
+counted, and only once that ledger takes the record of its application: an entry of its own, made now, whose
 `appliedAgain` names the one applied. It applies no line of another tenant than the one it serves.
 One command takes every kind because the order matters: a change of
 restrictions is applied only while no later change is held, and a store left behind holds them

@@ -733,8 +733,8 @@ database before it is restored, or regularly next to the backups.
 `bounda forget --from <file>` commits again each forgetting listed, of the categories it asked for
 or of the person as a whole, under its own id, time and reason, unless the database holds it, and
 only while the person holds a key in force the line covers and names, as a reconciliation would;
-with a forget ledger configured, it records each in the ledger first, as the record of its
-application, made now, which the reconciliation of a copy taken before then reads and commits again,
+with a forget ledger configured, it reconciles the ledger first, as `bounda forget-ledger apply`
+does, and records each in the ledger first, as the record of its application, made now, which the reconciliation of a copy taken before then reads and commits again,
 and forgets no one the ledger does not record, strict or not. A line may also be a bare person's id,
 forgotten as a whole, as a request, whenever they hold a key; blank lines are skipped. A line that
 records a change of restrictions, a redaction, a disclosure or an application by hand, as a forget
@@ -1108,8 +1108,10 @@ the retention. The count goes to standard error, so standard output is the list 
 `bounda forget-ledger apply --from <file>` boots the tenant's app and applies each line again, in
 the order given, as the reconciliation applies it: a forgetting, a change of restrictions, a
 redaction or a disclosure, under its own id and time, decided by the same checks in the
-transaction that applies it. Each one found due is applied only once the forget ledger the
-configuration names takes the record of its application: an entry made now, under an id of its own,
+transaction that applies it. The app first reconciles the ledger the configuration names, as it
+does at its start, so what the reconciliation applies, and the restore that tells, is its own: on a
+ledger whose reads lag, as Workers KV's, once they show what was written before it started. Each
+one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a change of restrictions applies only while no later one is held. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing. It prints a line per
