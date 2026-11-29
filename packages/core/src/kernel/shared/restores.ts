@@ -408,11 +408,10 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     return { generation, restores, covered };
   };
 
-  // A count past what this instance read, or the same count made since, as one made while the
-  // ledger's count could not be read takes a value already counted: another instance counted it.
+  // A count past what this instance read, or any count made since, as one made while the ledger's
+  // count could not be read takes a value already counted, or lower: another instance counted it.
   const countedSince = (stored: Seen, from: Seen): boolean =>
-    stored.restores > from.restores ||
-    (stored.restores === from.restores && stored.covered > from.covered);
+    stored.restores > from.restores || stored.covered > from.covered;
 
   // The count of restores goes to the ledger too, which a copy does not take back. Raised again,
   // it keeps the time it was counted at: two times for one value are two restores.
@@ -868,7 +867,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       stored.restores < seen.restores
     ) {
       await recountTo(seen.restores);
-      stored = await read();
+      stored = { ...stored, restores: await checkpoints.get(RESTORES_FOUND) };
     }
     let restored: Restored | null = null;
     let current = stored;

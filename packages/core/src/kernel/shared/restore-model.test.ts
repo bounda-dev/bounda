@@ -815,8 +815,11 @@ const createWorld = (
   // What a running instance read or committed that the copy lacks.
   // A count past what it read was moved by another instance, which counted a restore of a copy
   // without its newest event as well as one taken after: the event lost tells it nothing more.
-  // The same count, counted later than the copy says, is a count the copy lacks.
+  // The same count, counted later than the copy says, is a count the copy lacks. A copy counted
+  // later than it read, whatever count it holds, as one that could not read the ledger's takes a
+  // lower one, reads as another instance's count of a copy that lacked what it read.
   const remembers = (memory: Memory, copy: Snapshot): boolean => {
+    if (copy.covered > memory.covered) return false;
     if (memory.generation > copy.generation || memory.restores > copy.restores) return true;
     if (memory.restores === copy.restores && memory.covered > copy.covered) return true;
     const { witness } = memory;
@@ -3474,6 +3477,60 @@ const COUNTEREXAMPLES: readonly {
       { kind: "release" },
     ],
     counted: 1,
+  },
+  {
+    name: "counts on KV a copy taken before a recount and the move past a mark left behind, which the instance that made both remembers",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "declare", instance: 0 },
+      restore(0, ["pass", "pass"]),
+      restore(0, ["stop", "pass"]),
+      { kind: "together", first: by("start", 0), second: by("write", 1) },
+      { kind: "tick" },
+      { kind: "tick" },
+      { kind: "backUp", slot: 1 },
+      { kind: "together", first: by("pass", 0), second: by("pass", 0) },
+      restore(1, ["pass", "pass"]),
+      { kind: "together", first: by("pass", 0), second: by("redactUncommitted", 0) },
+    ],
+    lags: [3],
+    counted: 4,
+  },
+  {
+    name: "counts on KV a copy of the count a start made, put back after a pass recounted it and moved past the stop's mark",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      by("write", 0),
+      { kind: "declare", instance: 0 },
+      restore(1, ["stop", "pass"]),
+      by("start", 1),
+      { kind: "backUp", slot: 1 },
+      { kind: "tick" },
+      { kind: "tick" },
+      by("pass", 1),
+      restore(1, ["pass", "pass"]),
+      { kind: "release" },
+    ],
+    lags: [3],
+    counted: 4,
+  },
+  {
+    name: "counts once on SQL a copy one instance counted with fewer restores than another read, the ledger dropping the count it could not read",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      by("start", 1),
+      by("write", 0),
+      { kind: "declare", instance: 1 },
+      by("touch", 0),
+      { kind: "declare", instance: 1 },
+      { kind: "ledger", mode: "dropping" },
+      restore(0, ["pass", "pass"]),
+    ],
+    counted: 3,
   },
 ];
 
