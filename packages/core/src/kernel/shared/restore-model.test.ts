@@ -1381,17 +1381,19 @@ const createWorld = (
         }
         // The app reconciles before it applies anything by hand, a look that reads the entries
         // from its cursor, and on KV once its reads show every write made before it started,
-        // which the operator waits for.
+        // which the operator waits for, the instance's own checks running meanwhile, as a pass's.
         if (kind === "kv" && live.startedAt + KV_DELAY_MS > now) {
           elapse(live.startedAt + KV_DELAY_MS - now);
         }
         const answered = ledger.mode() === "up";
+        const readableBefore = readable();
         const proof =
-          readable() &&
+          (await proofFor(action.instance, "pass")) ??
+          (readable() &&
           open.length > 0 &&
           (await entriesProve(readFromCursor(await ledger.entries(kind === "kv"))))
             ? "the entries its reconciliation read before applying by hand"
-            : null;
+            : null);
         const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
         const at = now;
         const appliedIds = new Set(
@@ -1408,9 +1410,10 @@ const createWorld = (
               ...lineage,
               handled: { head: handling.at(-1) ?? null, counts: lineage.counts },
             };
-            live.memory = memoryOf();
           }
           settledAfter = false;
+          live.memory = memoryOf();
+          if (readableBefore && now >= live.startedAt + KV_DELAY_MS) live.judged = true;
         }
         const held = new Set(snapshotOf(db).events.map(({ id }) => id));
         for (const [index, { eventId, outcome }] of (applied ?? []).entries()) {
@@ -3103,7 +3106,7 @@ const COUNTEREXAMPLES: readonly {
         second: { kind: "redactUncommitted", instance: 0, person: 0 },
       },
     ] as readonly Action[],
-    counted: 4,
+    counted: 3,
   },
   {
     name: "counts once on KV a copy restored before a start, a hand application after it finding nothing more",
@@ -3143,6 +3146,78 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
     ] as readonly Action[],
     counted: 1,
+  },
+  {
+    name: "counts on KV a copy a hand application's look finds behind the marks, with the delay each write takes",
+    kind: "kv",
+    actions: [
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "declare", instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "restore", slot: 0, round: ["stop", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "start", instance: 0 },
+        second: { kind: "write", instance: 1 },
+      },
+      { kind: "applyStranded", instance: 0 },
+      { kind: "backUp", slot: 1 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "pass", instance: 0 },
+      },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "redactUncommitted", instance: 0, person: 0 },
+      },
+    ] as readonly Action[],
+    lags: [3],
+    counted: 3,
+  },
+  {
+    name: "counts on KV what was written before a start, once a hand application's look reads it",
+    kind: "kv",
+    actions: [
+      { kind: "together", first: { kind: "write", instance: 0 }, second: { kind: "prune" } },
+      { kind: "backUp", slot: 1 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "forgetUncommitted", instance: 0, person: 0 },
+      },
+      { kind: "restore", slot: 1, round: ["stop", "pass"] },
+      { kind: "start", instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "start", instance: 0 },
+      },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "prune" },
+    ] as readonly Action[],
+
+    counted: 1,
+  },
+  {
+    name: "counts on KV, at a hand application's look, what was written before the start of the instance that applies",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      { kind: "write", instance: 0 },
+      { kind: "declare", instance: 0 },
+      { kind: "restore", slot: 1, round: ["stop", "pass"] },
+      { kind: "start", instance: 1 },
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      { kind: "together", first: { kind: "prune" }, second: { kind: "pass", instance: 1 } },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      { kind: "release" },
+    ] as readonly Action[],
+
+    counted: 4,
   },
 ];
 

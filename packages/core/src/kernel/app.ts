@@ -1744,12 +1744,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await restores.settled();
     };
     // What the reconciliation applies of the ledger, and the restore that tells, comes before what
-    // is applied by hand, which would leave it nothing to apply: on a ledger whose reads lag, once
-    // they show every write made before this instance started.
+    // is applied by hand, which would leave it nothing to apply: a look as a pass makes, on a
+    // ledger whose reads lag once they show every write made before this instance started.
     const reconcileFirst = async (): Promise<void> => {
       if (reconciliation === undefined) return;
       const left = ledgerShownAt - clock.now().getTime();
       if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
+      await copies?.retry();
+      const found = await restores.check(clock.now());
+      if (found !== null) await restartFound(found);
       const result = await reconciliation.reconcile(clock.now());
       if (typeof result !== "number") throw new ForgetLedgerUnavailableError(result.failed);
       await declareUndone();
