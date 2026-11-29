@@ -126,6 +126,7 @@ export type {
   InventorySealing,
   InventoryStore,
   InventoryTransfer,
+  InventoryUnmarked,
   PersonalDataInventory,
   PersonalDataInventoryArgs,
   PersonalDataInventoryFunction,

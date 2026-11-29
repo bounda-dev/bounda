@@ -445,14 +445,29 @@ describe("a project created by create-bounda", () => {
     );
     expect(JSON.parse(inventory.stdout)).toMatchObject({
       records: expect.arrayContaining([
-        { name: "persons", where: "sqlite", location: "eu", transfer: null, keptFor: null },
-        { name: "master-key", where: "key-wrapper", location: "eu", transfer: null, keptFor: null },
+        {
+          name: "persons",
+          where: "sqlite",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
+        {
+          name: "master-key",
+          where: "key-wrapper",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
         {
           name: "tenant-keys",
           where: "tenant-keys",
           location: "eu",
           transfer: null,
           keptFor: null,
+          withheld: [],
         },
         {
           name: "forget-ledger",
@@ -460,6 +475,7 @@ describe("a project created by create-bounda", () => {
           location: "eu",
           transfer: null,
           keptFor: null,
+          withheld: [],
         },
       ]),
       findings: [],
@@ -540,14 +556,29 @@ describe("a project created by create-bounda", () => {
     });
     expect(JSON.parse(inventory.stdout)).toMatchObject({
       records: expect.arrayContaining([
-        { name: "persons", where: "postgresql", location: "eu", transfer: null, keptFor: null },
-        { name: "master-key", where: "key-wrapper", location: "eu", transfer: null, keptFor: null },
+        {
+          name: "persons",
+          where: "postgresql",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
+        {
+          name: "master-key",
+          where: "key-wrapper",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
         {
           name: "tenant-keys",
           where: "tenant-keys",
           location: "eu",
           transfer: null,
           keptFor: null,
+          withheld: [],
         },
         {
           name: "forget-ledger",
@@ -555,6 +586,7 @@ describe("a project created by create-bounda", () => {
           location: "eu",
           transfer: null,
           keptFor: null,
+          withheld: [],
         },
       ]),
       findings: [],
@@ -816,8 +848,22 @@ describe("a project created by create-bounda", () => {
     );
     expect(JSON.parse(inventory.stdout)).toMatchObject({
       records: expect.arrayContaining([
-        { name: "persons", where: "cloudflare", location: "eu", transfer: null, keptFor: null },
-        { name: "master-key", where: "key-wrapper", location: "eu", transfer: null, keptFor: null },
+        {
+          name: "persons",
+          where: "cloudflare",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
+        {
+          name: "master-key",
+          where: "key-wrapper",
+          location: "eu",
+          transfer: null,
+          keptFor: null,
+          withheld: [],
+        },
         // In the keeper, in the same jurisdiction as the objects.
         {
           name: "forget-ledger",
@@ -825,6 +871,7 @@ describe("a project created by create-bounda", () => {
           location: "eu",
           transfer: null,
           keptFor: null,
+          withheld: [],
         },
       ]),
     });
