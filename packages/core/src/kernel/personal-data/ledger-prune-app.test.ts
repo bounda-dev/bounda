@@ -366,6 +366,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
           through: DEFAULT_TENANT,
           tenants: [DEFAULT_TENANT],
           named: [DEFAULT_TENANT],
+          former: [],
         },
       ],
       unreached: [],
@@ -944,6 +945,7 @@ describe("a tenant's entries in a store its definition opens only for another te
       through: "alpha",
       tenants: ["alpha", "beta"],
       named: ["alpha"],
+      former: [],
     });
     const prune = () =>
       pruneTenantForgetLedger({

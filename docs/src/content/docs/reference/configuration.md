@@ -376,6 +376,16 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     `@bounda-dev/core/config`). How long each call to the ledger may take before it is given up
     with [`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes), and how long a start that is not
     strict waits for the reconciliation.
+- **`personalData.formerForgetLedgers`**, none by default. The forget ledgers a tenant's entries
+  were kept in before `forgetLedger.store`, as a move to another store leaves them, which hold
+  those entries until they are pruned or the tenant is forgotten: nothing else names them. The app
+  never opens one when it starts. `bounda forget-ledger prune --all-tenants` prunes each, past the
+  `keepFor` of each tenant it holds; `bounda forget-ledger stranded` reads each for the entries no
+  app applies, for `bounda forget-ledger apply`; `forgetTenant` records again the disclosures each
+  holds that the database lost, and clears the tenant's entries in each once every recipient is
+  told. No location is checked, since a store named to be emptied must open wherever it is; the
+  record of processing lists each. See
+  [keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
 
 ### Dead letters
 

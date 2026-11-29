@@ -424,6 +424,22 @@ export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
+ * A forgotten tenant's entries and marks cleared from one forget ledger's store by the runtime,
+ * `actor` `null`, once every recipient was told: the store its configuration names, `namedBy` the
+ * tenant itself; one it names among `formerForgetLedgers`, `former`; or one another tenant's
+ * configuration, `namedBy`, names, which holds entries of the tenant from before its ledger moved.
+ * `ok` once the store holds nothing of the tenant, `failed` when the clear failed, which is tried
+ * again.
+ */
+export interface ForgetLedgerClearAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "clearForgetLedger";
+  readonly detail: {
+    readonly namedBy: string;
+    readonly former: boolean;
+  };
+}
+
+/**
  * One record of the access log: an operation that handed out or changed personal data, who called
  * it and whose data it read.
  */
@@ -447,7 +463,8 @@ export type PersonalDataAccess =
   | ForgetAgainAccess
   | ApplyAgainAccess
   | ReconciliationAccess
-  | TenantKeyCopyAccess;
+  | TenantKeyCopyAccess
+  | ForgetLedgerClearAccess;
 
 /**
  * What `onPersonalDataAccess` receives: the record, and the host's environment and store name as a
@@ -467,7 +484,8 @@ export interface OnPersonalDataAccessArgs {
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
  * Called too once per call that changes it, `forget`, `restrict`, `unrestrict`, `redact`,
  * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, `removeKeyCopies`, after
- * it changed it or as it is refused, and once per change the runtime makes on its own. Never sampled. The operation
+ * it changed it or as it is refused, and once per change the runtime makes on its own, as each
+ * `clearForgetLedger`. Never sampled. The operation
  * waits for it and rejects with what it throws, handing nothing out, since data handed out
  * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
  * app's logger at `error` instead, and work of the runtime goes on. Without `app/audit.ts`, each

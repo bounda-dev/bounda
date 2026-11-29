@@ -199,6 +199,15 @@ export interface PersonalDataConfig {
    * restored backup brings back the keys of everyone forgotten after it was taken.
    */
   readonly forgetLedger?: ForgetLedgerConfig;
+  /**
+   * The forget ledgers the tenant's entries were kept in before `forgetLedger.store`, as a move to
+   * another store leaves them, holding its entries until they are pruned or the tenant is
+   * forgotten: nothing else names them. The app never opens one when it starts.
+   * `bounda forget-ledger prune --all-tenants` prunes each, `bounda forget-ledger stranded` reads
+   * each for the entries no app applies, `forgetTenant` records again the disclosures each holds
+   * and clears each once every recipient is told, and the record of processing lists them.
+   */
+  readonly formerForgetLedgers?: readonly ForgetLedgerSource[];
 }
 
 /**
@@ -490,6 +499,7 @@ export interface ResolvedConfig {
        * `null` when no forget ledger is configured.
        */
       readonly forgetLedger: ResolvedForgetLedgerConfig | null;
+      readonly formerForgetLedgers: readonly ForgetLedgerSource[];
     };
     readonly deadLetters: { readonly retentionMs: number };
     readonly subscriberFailures: { readonly retentionMs: number };

@@ -3,9 +3,11 @@ import type {
   EuKeeper,
   EuStore,
   FormerKeeper,
+  FormerLedgerKeeper,
   Keeper,
   KeptKeeper,
   KeptStore,
+  LedgerMovedStore,
   LedgerStore,
   MovedStore,
   ProcessStore,
@@ -50,6 +52,11 @@ declare global {
       readonly KEPT_STORE: DurableObjectNamespace<InstanceType<typeof KeptStore>>;
       readonly MOVED_STORE: DurableObjectNamespace<InstanceType<typeof MovedStore>>;
       readonly FORMER_KEEPER: DurableObjectNamespace<InstanceType<typeof FormerKeeper>>;
+      readonly LEDGER_MOVED_STORE: DurableObjectNamespace<InstanceType<typeof LedgerMovedStore>>;
+      readonly FORMER_LEDGER_KEEPER: DurableObjectNamespace<
+        InstanceType<typeof FormerLedgerKeeper>
+      >;
+      readonly FORMER_LEDGER: KVNamespace;
       readonly STORE_REGION: string;
       readonly BOUNDA_MASTER_KEY: string;
     }

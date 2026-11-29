@@ -354,6 +354,23 @@ has its object left alone, since its start would make the tenant anew: the run n
 `bounda worker found the only copy of a tenant's key in a former store` and counts its copy left.
 While the store in force cannot be read, no former store is.
 
+A [forget ledger moved](/guides/personal-data/#moving-the-ledger) to another binding, or from KV
+to keepers, leaves its entries in the ledger it left. Name it among `formerForgetLedgers`:
+
+```ts
+forgetLedger: { store: durableObjectForgetLedger({ storage }), keepFor: "35d" },
+formerForgetLedgers: [kvForgetLedger({ binding: "FORGET_LEDGER" })],
+```
+
+The object never opens a former ledger when it starts. When its tenant is forgotten, it records
+again the disclosures each holds that its storage lost, and, once every recipient is told, clears
+the tenant's entries there behind its fence, each clear recorded as `clearForgetLedger`, before it
+empties its storage. Until then a former KV ledger's keys expire as they were written to,
+`bounda forget-ledger expire --binding FORGET_LEDGER` giving those written without an expiration
+the one `keepFor` sets, and a former keeper removes its entries past `keepFor` on its own alarm. No
+command applies by hand what a former ledger holds, since only the object opens its storage: move
+a ledger with its entries (see [Limitations](/reference/limitations/)).
+
 ## One object per tenant
 
 `createWorker` addresses the object by the tenant `tenantOf` names for each request: in the

@@ -1055,7 +1055,9 @@ entry older than `keepFor` is there, and creates no table in a database without 
 instances of the tenant may run beside it.
 
 With `--all-tenants` it also prunes a tenant's entries in a store its configuration no longer
-names, as one it named before its ledger moved, which no app of the tenant reads: there an entry
+names as its ledger, as one it named before its ledger moved, among
+[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger) or not, which no app of the
+tenant reads: there an entry
 goes only once the database holds what it records or nothing can apply it, whatever its
 reconciliation read of its own ledger. It visits each store once and prunes there every tenant it
 holds: two adapters of one kind with the same options are one store, and so are ledgers that give
@@ -1078,7 +1080,7 @@ again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bou
 
 | Option | Meaning |
 | --- | --- |
-| `--all-tenants` | Every tenant whose entries a ledger's store the configuration names holds, each through its own configuration, in every store that holds them: from `--tenant`, or `default`, the tenants each reached tenant's ledger and tenant key store list, and those the `tenants` export of `bounda.config.ts` names, until none is new |
+| `--all-tenants` | Every tenant whose entries a ledger's store the configuration names holds, each through its own configuration, in every store that holds them: from `--tenant`, or `default`, the tenants each reached tenant's ledger, former ledgers and tenant key store list, and those the `tenants` export of `bounda.config.ts` names, until none is new |
 | `--tenant <name>` | The tenant to prune, as [which tenant](#which-tenant) says |
 | `--root <dir>`, `--config <file>`, `--registry <file>` | As every command that loads the project takes them |
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
@@ -1109,7 +1111,7 @@ it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,�
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its
-configuration no longer names, unless the ledger it names holds it, or the record of its
+configuration no longer names as its ledger, a former ledger included, unless the ledger it names holds it, or the record of its
 application by hand, where its reconciliation reads; or in that ledger, from before there, unless a
 record of its application sits where the reconciliation reads. A store a definition opens only for another tenant is read
 through that tenant's ledger, as `--all-tenants` prunes it. A forgetting for inactivity is left to

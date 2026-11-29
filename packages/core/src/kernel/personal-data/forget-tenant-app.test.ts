@@ -11,6 +11,7 @@ import { configForTenant } from "../../config/define-config.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type {
@@ -1177,6 +1178,115 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(copies.unreached).toEqual([
       { tenant: DEFAULT_TENANT, error: new Error("store unavailable") },
     ]);
+  });
+});
+
+describe("the forgotten tenant's entries in the forget ledgers' stores left behind", () => {
+  const entryOf = (personId: string) => ({
+    personId,
+    eventId: `${personId}-e`,
+    categories: null,
+    forgottenAt: "2026-02-01T00:00:00.000Z",
+    reason: "requested" as const,
+  });
+  const clears = (entries: ReturnType<typeof createRecordingLogger>["entries"]) =>
+    entries
+      .filter(
+        ({ message, fields }) =>
+          message === PERSONAL_DATA_ACCESSED && fields?.operation === "clearForgetLedger",
+      )
+      .map(({ fields }) => [fields?.actor, fields?.persons, fields?.outcome, fields?.detail]);
+
+  it("are cleared, its former stores' with no project, behind its fence, once the recipients are told, each clear recorded", async () => {
+    const named = memory();
+    const former = createMemoryForgetLedgers();
+    let failing = true;
+    const formerLedger = defineForgetLedger(({ tenant }) => {
+      const kept = former.ledgerOf(tenant);
+      return {
+        ...kept,
+        clear: async () => {
+          if (failing) throw new Error("former ledger down");
+          return kept.clear();
+        },
+      };
+    });
+    await former.ledgerOf(DEFAULT_TENANT).append([entryOf("c-0")]);
+    await former.ledgerOf("globex").append([entryOf("g-0")]);
+    const { logger, entries } = createRecordingLogger();
+    const clock = createFixedClock();
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: {
+          personalData: { forgetLedger: { store: named }, formerForgetLedgers: [formerLedger] },
+        },
+      },
+      clock,
+      logger,
+    });
+    stops.push(() => app.stop());
+    await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await app.runUntilIdle();
+    expect(await former.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toHaveLength(1);
+    expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: false });
+    expect(await app.nextDueAt()).toEqual(new Date(clock.now().getTime() + HOLD_MS));
+    failing = false;
+    clock.advance(HOLD_MS);
+    await app.runUntilIdle();
+    expect(await former.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toEqual([]);
+    expect(await former.ledgerOf(DEFAULT_TENANT).fence.read()).toMatchObject({
+      state: "forgotten",
+      tenant: DEFAULT_TENANT,
+    });
+    // Another tenant's entries stay.
+    expect(await former.ledgerOf("globex").read({ limit: 10 })).toEqual([entryOf("g-0")]);
+    expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
+    expect(await app.nextDueAt()).toBeNull();
+    // The ledger in force is cleared, and recorded, once: the retry clears the former store alone.
+    expect(clears(entries)).toEqual([
+      [null, [], "ok", { namedBy: DEFAULT_TENANT, former: false }],
+      [null, [], "failed", { namedBy: DEFAULT_TENANT, former: true }],
+      [null, [], "ok", { namedBy: DEFAULT_TENANT, former: true }],
+    ]);
+  });
+
+  it("are cleared, with the project, in the store another tenant's configuration names, which held them from before the move", async () => {
+    const left = memory();
+    const kept = await left.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await kept.append([entryOf("c-0")]);
+    const project: ProjectConfig = ({ tenant }) => ({
+      storage: memory(),
+      runtime: {
+        personalData: { forgetLedger: { store: tenant === "globex" ? left : memory() } },
+      },
+    });
+    const { logger, entries } = createRecordingLogger();
+    const app = await createApp({
+      registry,
+      config: configForTenant({ config: project, tenant: DEFAULT_TENANT }),
+      clock: createFixedClock(),
+      logger,
+      project: { config: project, tenants: ["globex"] },
+    });
+    stops.push(() => app.stop());
+    await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await app.runUntilIdle();
+    expect(await kept.read({ limit: 10 })).toEqual([]);
+    expect(clears(entries)).toEqual([
+      [null, [], "ok", { namedBy: DEFAULT_TENANT, former: false }],
+      [null, [], "ok", { namedBy: "globex", former: false }],
+    ]);
+    expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
+  });
+
+  it("says nothing of a ledger's clear for a configuration that names none, in force or former", async () => {
+    const app = await createApp({ registry, config: { storage: memory() } });
+    stops.push(() => app.stop());
+    await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await app.runUntilIdle();
+    expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: null });
   });
 });
 

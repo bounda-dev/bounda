@@ -8,11 +8,16 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { TenantForgottenError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { TenantForgottenPayload } from "../../modules/bounda-events.ts";
 import { startedBy } from "../shared/causation.ts";
 import { createRecordingLogger } from "../test-support.ts";
-import { rejecting, settleTenantForgetting } from "./forgotten-tenant.ts";
+import {
+  rejecting,
+  type SettleTenantForgettingArgs,
+  settleTenantForgetting,
+} from "./forgotten-tenant.ts";
 import {
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_PAGE,
@@ -69,6 +74,7 @@ const settle = async (
     tenant: "acme",
     forgetting: FORGETTING,
     ledger: { read, fence: { read: async () => ({ state: "open" }), set: async (fence) => fence } },
+    left: null,
     mayBeCopy: true,
     ports: [{ port: "customer.crm", categories: ["contact"] }],
     ids: createSequentialIdGenerator(),
@@ -148,6 +154,86 @@ describe("settling a tenant's forgetting with a forget ledger", () => {
   });
 });
 
+describe("settling a tenant's forgetting with forget ledger stores left behind", () => {
+  const settleLeft = async (
+    storage: Awaited<ReturnType<typeof opened>>,
+    left: SettleTenantForgettingArgs["left"],
+    logger = silentLogger,
+  ) => {
+    await settleTenantForgetting({
+      storage: storage.forgotten(),
+      readModels: [],
+      tenant: "acme",
+      forgetting: FORGETTING,
+      ledger: null,
+      left,
+      mayBeCopy: false,
+      ports: [{ port: "customer.crm", categories: ["contact"] }],
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(new Date(AT)),
+      logger,
+      concurrencyRetries: 3,
+      context: startedBy("c", undefined),
+    });
+    const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    return (event?.payload as TenantForgottenPayload | undefined)?.recipients;
+  };
+  const storeHolding = (entries: readonly ForgetLedgerEntry[]) => ({
+    namedBy: "acme",
+    former: true,
+    open: async () => ({
+      ledger: { ...createMemoryForgetLedgers().ledgerOf("acme"), read: async () => entries },
+      given: false,
+      close: async () => undefined,
+    }),
+  });
+
+  it("records again the disclosures a store left behind holds, read whole, so their recipients are told", async () => {
+    const storage = await opened(0);
+    const recipients = await settleLeft(storage, async () => ({
+      stores: [storeHolding([forgetting(1), disclosed])],
+      unreached: [],
+    }));
+    expect(recipients).toEqual([
+      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+    ]);
+  });
+
+  it("presumes every declared recipient holds the tenant's data when a store left behind cannot be read, and says so", async () => {
+    const storage = await opened(0);
+    const { logger, entries } = createRecordingLogger();
+    const recipients = await settleLeft(
+      storage,
+      async () => {
+        throw new Error("store down");
+      },
+      logger,
+    );
+    expect(recipients).toEqual([
+      { port: "customer.crm", categories: ["contact"], retained: [], presumed: true },
+    ]);
+    expect(entries.map(({ level, message, fields }) => [level, message, fields?.tenant])).toEqual([
+      [
+        "error",
+        "a forget ledger store left behind could not be read for the disclosures the database lost: every declared recipient is presumed to hold the tenant's data",
+        "acme",
+      ],
+    ]);
+  });
+
+  it("reads no store left behind for a database that holds the forgetting already", async () => {
+    const storage = await opened(0);
+    let reached = 0;
+    const left = async () => {
+      reached += 1;
+      return { stores: [], unreached: [] };
+    };
+    await settleLeft(storage, left);
+    await settleLeft(storage, left);
+    expect(reached).toBe(1);
+  });
+});
+
 describe("settling a tenant's forgetting behind its fences", () => {
   it("raises the ledger's fence, then the database's, before it reads anything, and every read model's", async () => {
     const storage = await opened(0);
@@ -202,6 +288,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
         },
         fence: fenceOf("ledger"),
       },
+      left: null,
       mayBeCopy: false,
       ports: [],
       ids: createSequentialIdGenerator(),
@@ -243,6 +330,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
           },
         },
       },
+      left: null,
       mayBeCopy: false,
       ports: [],
       ids: createSequentialIdGenerator(),

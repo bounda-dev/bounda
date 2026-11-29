@@ -998,6 +998,58 @@ describe("personalDataInventory", () => {
     ).toEqual(["tenant-keys", "former-tenant-keys"]);
   });
 
+  it("lists every ledger a tenant's entries were kept in before, once, none the ledger in force, kept as long as it keeps them", () => {
+    const ledgerOf = () => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    const inForce = defineForgetLedger(ledgerOf);
+    const placed = defineForgetLedger(ledgerOf, { location: "eu" });
+    const unplaced = defineForgetLedger(ledgerOf);
+    const ledgers = (personalData: Config["runtime"] & object) =>
+      personalDataInventory({
+        registry: { aggregates: {}, readModels: {} },
+        config: { storage: memory(), runtime: personalData },
+      }).records.filter(({ name }) => name === "forget-ledger");
+    expect(
+      ledgers({
+        personalData: {
+          forgetLedger: { store: inForce, keepFor: "35d" },
+          formerForgetLedgers: [inForce, placed, unplaced, placed],
+        },
+      }),
+    ).toEqual([
+      {
+        name: "forget-ledger",
+        where: "forget-ledger",
+        location: null,
+        transfer: null,
+        keptFor: "35d",
+      },
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: "eu",
+        transfer: null,
+        keptFor: "35d",
+      },
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: null,
+        transfer: null,
+        keptFor: "35d",
+      },
+    ]);
+    // Without a ledger in force, nothing prunes a former one: kept until the tenant is forgotten.
+    expect(ledgers({ personalData: { formerForgetLedgers: [unplaced] } })).toEqual([
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: null,
+        transfer: null,
+        keptFor: null,
+      },
+    ]);
+  });
+
   it("reports each store of personal data that declares no location, by what declares it", () => {
     const members = {
       aggregates: {},
@@ -1065,6 +1117,12 @@ describe("personalDataInventory", () => {
                   createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
                 ),
               },
+              formerForgetLedgers: [
+                defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT), {
+                  location: "eu",
+                }),
+                defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
+              ],
             },
           },
         },
@@ -1076,6 +1134,7 @@ describe("personalDataInventory", () => {
       "runtime.personalData.tenantKeys",
       "runtime.personalData.formerTenantKeys[1]",
       "runtime.personalData.forgetLedger.store",
+      "runtime.personalData.formerForgetLedgers[1]",
     ]);
     expect(
       unplaced({

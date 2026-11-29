@@ -52,6 +52,11 @@ export interface ForgetLedgerStore {
    * name one store when their ledgers give one `storeId`, as an adapter's do.
    */
   readonly named: readonly string[];
+  /**
+   * The tenants reached whose configuration names it among `formerForgetLedgers`, in code-unit
+   * order: once it holds none of their entries, it can leave their configurations.
+   */
+  readonly former: readonly string[];
 }
 
 export interface ForgetLedgerTenants {
@@ -62,7 +67,8 @@ export interface ForgetLedgerTenants {
   readonly tenants: readonly string[];
   /**
    * Every store read that holds a tenant's entries, in the order read: a tenant's entries in one
-   * its configuration no longer names, as one it named before the ledger moved, are pruned there.
+   * its configuration no longer names, as one it named before the ledger moved, or names among
+   * `formerForgetLedgers`, are pruned there.
    */
   readonly stores: readonly ForgetLedgerStore[];
   /**
@@ -80,9 +86,10 @@ export interface ListForgetLedgerTenantsFunction {
  * Every tenant whose entries a forget ledger's store the configuration can name holds: what
  * `bounda forget-ledger prune --all-tenants` prunes, each through its own configuration. It starts
  * from `tenant` and those `tenants` names, and reaches every tenant the forget ledger's store and
- * the tenant key store of each reached tenant's configuration list, until none is new, reading
- * each store once, opened as an app opens it, which creates its table where it is missing: an
- * adapter of one kind with the same options is one store, and so are ledgers that give one
+ * the tenant key store of each reached tenant's configuration list, its `formerForgetLedgers`
+ * included, until none is new, reading each store once, opened as an app opens it, which creates
+ * its table where it is missing: an adapter of one kind with the same options is one store, and so
+ * are ledgers that give one
  * `storeId`, as an adapter's do, whichever definition opens them, a function of the tenant that
  * makes one anew for every tenant included; a ledger of your own without it is one store per
  * definition. A database that holds both a forget ledger and tenant keys is read as both. A
@@ -106,7 +113,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
     readonly through: string;
     readonly tenants: readonly string[];
   }[] = [];
-  const { inLedgers, ledgers, unreached } = await reachTenants({
+  const { inLedgers, ledgers, formerLedgers, unreached } = await reachTenants({
     config,
     env,
     first,
@@ -133,6 +140,11 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       .filter(([, store]) => store === physical)
       .map(([tenant]) => tenant)
       .sort(byCodeUnit);
+  const formerFor = (physical: unknown): readonly string[] =>
+    [...formerLedgers]
+      .filter(([, stores]) => stores.includes(physical))
+      .map(([tenant]) => tenant)
+      .sort(byCodeUnit);
   return {
     tenants: [...inLedgers].sort(byCodeUnit),
     stores: held.map(({ store, physical, through, tenants }) => ({
@@ -140,6 +152,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       through,
       tenants,
       named: namedBy(physical),
+      former: formerFor(physical),
     })),
     unreached,
   };

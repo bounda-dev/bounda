@@ -317,6 +317,37 @@ export const MovedStore = createBoundaObject({
  */
 export const movedWorker = createWorker({ config: movedConfig, tenantOf: () => "default" });
 
+const ledgerMoved = cloudflare({ binding: "LEDGER_MOVED_STORE" });
+
+export const FormerLedgerKeeper = createBoundaKeeper({ config: { storage: ledgerMoved } });
+
+/**
+ * An app whose tenants' forget ledger entries were kept, before, in the `FORMER_LEDGER` KV
+ * namespace and in the keepers of `FORMER_LEDGER_KEEPER`, and now in `FORGET_LEDGER`.
+ */
+export const ledgerMovedConfig = {
+  storage: ledgerMoved,
+  runtime: {
+    personalData: {
+      ...keys,
+      forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
+      formerForgetLedgers: [
+        kvForgetLedger({ binding: "FORMER_LEDGER" }),
+        durableObjectForgetLedger({ storage: ledgerMoved, binding: "FORMER_LEDGER_KEEPER" }),
+        // The ledger in force again: never a former one.
+        kvForgetLedger({ binding: "FORGET_LEDGER" }),
+      ],
+    },
+  },
+};
+
+export const LedgerMovedStore = createBoundaObject({
+  registry: quietRegistry,
+  config: ledgerMovedConfig,
+  clock,
+  logger: recordingLogger,
+});
+
 /**
  * An object with no app in it: an empty SQLite for the storage contracts.
  */

@@ -106,6 +106,7 @@ import {
   type BoundedForgetLedger,
   boundForgetLedger,
   openForgetLedger,
+  physicalStoreOf,
   waitForLedger,
 } from "./personal-data/forget-ledger.ts";
 import { createForgottenLedger } from "./personal-data/forgotten-ledger.ts";
@@ -119,6 +120,7 @@ import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
+import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left.ts";
 import { marksPersonalFields } from "./personal-data/marks.ts";
 import {
   createForgetLedgerReconciliation,
@@ -1287,6 +1289,24 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await settleTenantForgetting(args);
       await writePending(adapted.forgotten(), true);
     };
+    const { formerForgetLedgers } = unkeyed.runtime.personalData;
+    // The stores but the named one that may hold the tenant's entries, as a move of its ledger
+    // leaves them: those the project reaches, as `removeKeyCopies` reaches tenant key stores, or
+    // its own former ones.
+    const ledgersLeft =
+      project === undefined && formerForgetLedgers.length === 0
+        ? null
+        : () =>
+            reachLedgersLeft({
+              project,
+              config: unkeyed,
+              env,
+              tenant: tenantId,
+              named:
+                forgetLedger === null
+                  ? null
+                  : physicalStoreOf(forgetLedger.store, forgetLedger.config.store),
+            });
     const settleForgotten = (
       forgetting: NonNullable<ReturnType<NonNullable<typeof hierarchy>["tenantKeys"]["forgotten"]>>,
       {
@@ -1300,6 +1320,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         tenant: tenantId,
         forgetting,
         ledger: forgetLedger?.store ?? null,
+        left: ledgersLeft,
         mayBeCopy,
         ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
         ids,
@@ -1317,7 +1338,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             reconcileEveryMs: forgetLedger.config.reconcileEveryMs,
             tenant: tenantId,
             logger,
+            recordAccess,
           });
+    // Each cleared once by this instance: a fence keeps it so, and a restore leaves it alone.
+    let namedLedgerCleared = false;
+    let ledgersLeftCleared = false;
     const forgottenRunnerOf = (keys: NonNullable<typeof hierarchy>): ForgottenRunner => {
       const told = {
         ...appStorage({
@@ -1378,9 +1403,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           }
           const forgetting = keys.tenantKeys.forgotten();
           // Before the storage is emptied, which a later discharge would find gone.
-          if (forgottenLedger !== null && forgetting !== null) {
+          if (forgottenLedger !== null && forgetting !== null && !namedLedgerCleared) {
             const again = await forgottenLedger.clear(forgetting, clock.now());
             if (again !== null) return again;
+            namedLedgerCleared = true;
+          }
+          if (ledgersLeft !== null && forgetting !== null && !ledgersLeftCleared) {
+            const again = await clearLedgersLeft({
+              left: ledgersLeft,
+              tenant: tenantId,
+              forgetting,
+              now: clock.now(),
+              recordAccess,
+              logger,
+            });
+            if (again !== null) return again;
+            ledgersLeftCleared = true;
           }
           // Only a database that holds more than the forgetting's own event: one emptied already
           // holds that alone, appended again when it opened.
@@ -1397,7 +1435,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         retain: async (now) => {
           await forgottenLedger?.retain(now);
         },
-        ledgerCleared: async () => (forgottenLedger === null ? null : forgottenLedger.cleared()),
+        ledgerCleared: async () => {
+          if (forgottenLedger === null && formerForgetLedgers.length === 0) return null;
+          return (
+            (ledgersLeft === null || ledgersLeftCleared) &&
+            (forgottenLedger === null || (await forgottenLedger.cleared()))
+          );
+        },
         // Read again, as another instance may have destroyed them.
         fileKeysDestroyed: async () => (await keys.tenantKeys.refresh())?.files === undefined,
         pendingRetries,

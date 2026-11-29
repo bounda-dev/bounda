@@ -102,9 +102,15 @@ const RECORDS: Readonly<Record<InventoryRecordName, { holds: string; kept: strin
 // A store a tenant's key was kept in before holds a copy of it until the copy is removed.
 const FORMER_TENANT_KEYS = "former-tenant-keys";
 
+// A ledger a tenant's entries were kept in before holds them until pruned or the tenant forgotten.
+const FORMER_FORGET_LEDGERS = "former-forget-ledgers";
+
 const keptFor = (record: InventoryRecord): string => {
   if (record.where === FORMER_TENANT_KEYS) {
     return "a copy, until removed with bounda tenant-key remove-stale or by the tenant's forgetting";
+  }
+  if (record.where === FORMER_FORGET_LEDGERS) {
+    return `the entries written before the move, ${record.keptFor === null ? "" : `pruned past ${record.keptFor} with bounda forget-ledger prune --all-tenants, `}until the tenant is forgotten and every recipient of its data told`;
   }
   if (record.keptFor === null) return RECORDS[record.name].kept;
   switch (record.name) {

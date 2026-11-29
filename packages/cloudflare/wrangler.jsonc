@@ -9,7 +9,8 @@
   },
   "kv_namespaces": [
     { "binding": "FORGET_LEDGER", "id": "forget-ledger" },
-    { "binding": "TENANT_KEYS", "id": "tenant-keys" }
+    { "binding": "TENANT_KEYS", "id": "tenant-keys" },
+    { "binding": "FORMER_LEDGER", "id": "former-ledger" }
   ],
   "durable_objects": {
     "bindings": [
@@ -33,7 +34,9 @@
       { "name": "KEPT_KEEPER", "class_name": "KeptKeeper" },
       { "name": "UNBOUND_SPLIT_KEEPER", "class_name": "UnboundSplitKeeper" },
       { "name": "MOVED_STORE", "class_name": "MovedStore" },
-      { "name": "FORMER_KEEPER", "class_name": "FormerKeeper" }
+      { "name": "FORMER_KEEPER", "class_name": "FormerKeeper" },
+      { "name": "LEDGER_MOVED_STORE", "class_name": "LedgerMovedStore" },
+      { "name": "FORMER_LEDGER_KEEPER", "class_name": "FormerLedgerKeeper" }
     ]
   },
   "migrations": [
@@ -51,6 +54,7 @@
       "new_sqlite_classes": ["Keeper", "EuKeeper", "UnboundEuKeeper", "KeptStore", "KeptKeeper"]
     },
     { "tag": "v11", "new_sqlite_classes": ["UnboundSplitKeeper"] },
-    { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] }
+    { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] },
+    { "tag": "v13", "new_sqlite_classes": ["LedgerMovedStore", "FormerLedgerKeeper"] }
   ]
 }

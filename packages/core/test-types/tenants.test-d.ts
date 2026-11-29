@@ -104,6 +104,7 @@ import {
   type ConfigForTenantArgs,
   configForTenant,
   defineConfig,
+  defineForgetLedger,
   defineTenantKeyStore,
   type ForgetLedgerSource,
   masterKey,
@@ -482,6 +483,7 @@ describe("pruning a forget ledger with no app running", () => {
       readonly through: string;
       readonly tenants: readonly string[];
       readonly named: readonly string[];
+      readonly former: readonly string[];
     }>();
     // What `loadProject` hands is what the prune takes.
     expectTypeOf<LoadedProject["registry"]>().toExtend<Registry>();
@@ -642,6 +644,28 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly former: boolean;
       readonly error: unknown;
     }>();
+  });
+
+  it("names the forget ledgers a tenant's entries were kept in before, which every walk reads", () => {
+    const ledger = defineForgetLedger(() => {
+      throw new Error("never opened");
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: { store: ledger }, formerForgetLedgers: [ledger] },
+      },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      // @ts-expect-error a path is not a ledger
+      runtime: { personalData: { formerForgetLedgers: ["./ledger/old.db"] } },
+    });
+    expectTypeOf<ResolvedConfig["runtime"]["personalData"]["formerForgetLedgers"]>().toEqualTypeOf<
+      readonly ForgetLedgerSource[]
+    >();
   });
 
   it("names the stores a tenant's key was kept in before, which every walk reads and the app sweeps", () => {
