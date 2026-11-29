@@ -339,7 +339,9 @@ the tenant: nothing lands after the forgetting, nor after the ledger's clear, an
 raced it either landed first, and its recipient is told, or never reached its port. A copy of the
 tenant's key left in a tenant key store its configuration no longer names goes with it, in an app
 that knows the whole project, and `bounda tenant-key status` names one left
-([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)).
+([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)); a
+tenant's only record left there moves into the store in force when its app starts, or with
+`bounda tenant-key remove-stale`, so no key of a tenant stays where nothing erases it.
 What a copy kept in the clear is in the [limitations](/reference/limitations/).
 
 **The record of an erasure.** The access log records every forgetting, whoever makes it, as the
@@ -350,7 +352,8 @@ retention commits; `forgetTenant`; a hand application of the forget ledger, `for
 `applyAgain`, entries reached in another tenant's store included, refused while the ledger cannot
 be reconciled first, and each reconciliation that commits forgettings again after a restore, the
 one a record of a hand application tells on a copy taken before it included; and each
-stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes. A call refused before it erased
+stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes,
+saying whether it moved the tenant's only record first. A call refused before it erased
 anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
 left to the store and the forget ledger to finish. The log is kept apart from the database for this
 reason too: a restore takes the database back to before an erasure, and the record stays. Each

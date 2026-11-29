@@ -439,10 +439,34 @@ describe("the Worker's schedule over former stores", () => {
     }
   });
 
-  it("leaves alone the object of a tenant whose only copy a former store holds, and names it", async () => {
-    const tenant = "former-only";
+  it("has the object of a tenant whose only record a former store holds move it into the store in force", async () => {
+    const [running, forgotten, elsewhere] = [
+      "former-only-running",
+      "former-only-forgotten",
+      "former-only-elsewhere",
+    ];
     const kv = await formerKv();
-    expect(await kv.put(tenant, { store: "s-1", keys: [], forgotten: null }, null)).toBe(true);
+    // A running object whose record a move by hand left in the former store alone.
+    await connect<typeof quietRegistry>(stubOf(running)).commands.placeOrder({
+      orderId: "o-1",
+      total: 1,
+      customer: "ada",
+    });
+    const store = await named();
+    const held = await store.get(running);
+    if (held === null) throw new Error("no record");
+    const { revision, ...record } = held;
+    expect(await kv.put(running, record, null)).toBe(true);
+    expect(await store.remove(running, revision)).toBe(true);
+    // A forgetting whose object never started, and a record of a database that is not the object's.
+    const forgetting = {
+      store: "s-f",
+      keys: [],
+      forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-1" },
+    };
+    expect(await kv.put(forgotten, forgetting, null)).toBe(true);
+    const another = { store: "s-1", keys: [], forgotten: null };
+    expect(await kv.put(elsewhere, another, null)).toBe(true);
     const { entries } = await scheduled({
       ...movedConfig,
       runtime: {
@@ -452,22 +476,33 @@ describe("the Worker's schedule over former stores", () => {
         },
       },
     });
-    expect(entries).toContainEqual(
-      expect.objectContaining({
-        message: "bounda worker found the only copy of a tenant's key in a former store",
-        tenant,
-      }),
-    );
+    expect(await store.get(running)).toEqual({ ...record, revision: 1 });
+    expect(await store.get(forgotten)).toEqual({ ...forgetting, revision: 1 });
+    // Moved as any start moves it, then refused as a record of another database is.
+    expect(await store.get(elsewhere)).toEqual({ ...another, revision: 1 });
+    for (const tenant of [running, forgotten, elsewhere]) expect(await kv.get(tenant)).toBeNull();
+    expect(
+      entries.filter(
+        ({ message }) => message === "bounda worker could not remove the copies of a tenant's key",
+      ),
+    ).toEqual([expect.objectContaining({ tenant: elsewhere })]);
     expect(entries).toContainEqual(
       expect.objectContaining({
         message: "bounda worker swept the former tenant key stores",
-        left: 1,
+        tenants: 3,
+        only: 3,
+        left: 0,
+        failed: 1,
       }),
     );
-    // Its object never started: the store in force holds no record of it.
-    expect(await (await named()).get(tenant)).toBeNull();
-    expect(await kv.get(tenant)).not.toBeNull();
-    await kv.remove(tenant, 1);
+    await connect<typeof quietRegistry>(stubOf(running)).commands.placeOrder({
+      orderId: "o-2",
+      total: 2,
+      customer: "bea",
+    });
+    for (const tenant of [running, forgotten, elsewhere]) {
+      await store.remove(tenant, (await store.get(tenant))?.revision ?? 0);
+    }
   });
 
   it("names a tenant whose object could not remove its copies, and goes on", async () => {

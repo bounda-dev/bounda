@@ -947,8 +947,11 @@ key when [`createWorker`'s `scheduled`](/adapters/cloudflare/#rotating-the-maste
 `rewrap-master` runs and after: the tenants whose key, in any store, is under a previous master key
 of their own configuration's, and every copy of a tenant's key in a store its configuration no
 longer names, with what the store it names holds of it. It exits with `2` while a tenant's stores
-could not be listed or its record read, naming each, since what they hold is unknown, and while a
-forgotten tenant's key has a copy left:
+could not be listed or its record read, naming each, since what they hold is unknown, while a
+forgotten tenant's key has a copy left, and while a tenant's only record is in such a store, which
+`remove-stale`, or the tenant's app when it starts, moves. `--json` prints what it read as one
+object, `{ stores, underPreviousMaster, stale, failed, unreached }`, each tenant not read with its
+`errorName`, `errorCode` and `errorMessage` as the logs carry them, and exits as the text does:
 
 ```bash
 bounda tenant-key status
@@ -962,9 +965,12 @@ acme: a copy of its key in the tenant key store default's configuration names; t
 
 `remove-stale` removes [those copies](/guides/personal-data/#moving-a-tenants-key-to-another-store),
 every tenant's or those it names, once the store each tenant's configuration names holds every
-version and file key the copy holds, or retired it, or holds the tenant's forgetting. The only copy
-of a key is never removed; one holding keys the named store neither holds nor retired is removed
-only with `--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is
+version and file key the copy holds, or retired it, or holds the tenant's forgetting. A tenant's
+only record is never removed: it moves first into the store its configuration names, its
+forgetting before any other copy, or else a copy holding every key the others hold, and none while
+copies hold different keys or a store could not be listed; it is then removed from where it was.
+One holding keys the named store neither holds nor retired is removed only with
+`--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is
 named and left for the tenant's own app to remove; and one in what turns out to be the named store
 itself, told apart only as two definitions, is left too. A copy in a store named among
 `formerTenantKeys` says so:
@@ -987,8 +993,15 @@ removed acme's copy in the tenant key store default's configuration names
 1 stale copy(ies) removed; none is left
 ```
 
+A tenant's only record moved says so, and its record says `moved`:
+
+```
+moved globex's only record from the tenant key store default's configuration names among its former ones into the store its own configuration names, and removed it there
+```
+
 | Option | Meaning |
 | --- | --- |
+| `--json` | `status` prints what it read as JSON |
 | `[tenants...]` | The tenants whose copies `remove-stale` removes; every tenant's without any |
 | `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more |
 

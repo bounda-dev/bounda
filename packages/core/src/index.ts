@@ -217,6 +217,7 @@ export type {
   NamedTenantKeys,
   RefusedStaleTenantKey,
   RemovedStaleTenantKeys,
+  RemovedTenantKeyCopy,
   RemoveStaleTenantKeysArgs,
   RemoveStaleTenantKeysFunction,
   StaleTenantKey,

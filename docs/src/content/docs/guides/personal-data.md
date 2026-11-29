@@ -1500,7 +1500,7 @@ the runtime makes on its own:
 | `forgetAgain`, as [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) runs it | how many it forgot | `{ entries, forgotten }`: how many it was given, and forgot by the time it settled |
 | `applyAgain`, as [`bounda forget-ledger apply`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply) runs it | how many persons it applied an entry of | `{ entries, forgettings, restrictions, redactions, disclosures, held, reconciled, inapplicable }`: how many it was given, and what it did of them by the time it settled, as `AppliedAgain` tells each |
 | `reconciliation`, each one that [applied entries of the forget ledger again](#what-the-runtime-does-with-it), `actor` `null` | how many persons it applied an entry of | `{ forgettings, restrictions, redactions, disclosures, intended }`: what it applied of each kind, `intended` of them intentions whose commit had never happened; one that applied nothing is not recorded |
-| `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as `createWorker`'s `scheduled` runs it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
+| `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
 
 The outcome follows the reads': `ok` once it changed what it changed, or found nothing to change;
 `refused` when it rejected before it changed anything, an argument that does not validate, a ground
@@ -2470,12 +2470,16 @@ A tenant whose name changes is another tenant: its database is refused with the 
 
 ### Moving a tenant's key to another store
 
-A configuration may move a tenant to another tenant key store: copy its record there, with its
-revision's record as it is, then name the new store for it. The record in the store it moved from
-is left behind, and nothing in the app reads it again, but it still holds the tenant's key, wrapped
-under the master key: a stale copy. It outlives a [forgetting](#forgetting-a-tenant) unless
-something reaches it, and it keeps a version [retired](#rotating-the-tenants-key) since, so data
-meant to open no more opens with it.
+A configuration may move a tenant to another tenant key store: name the new store as `tenantKeys`
+and the one it left in `formerTenantKeys`. The tenant's record follows when its app starts: while
+the store in force holds no record of the tenant, the start reads the former stores and moves the
+record there, whole, before anything reads the store in force, which would otherwise make the
+tenant a new key and leave the old one, in the store it left, the only key of its data. Copying the
+record there by hand first, with its revision's record as it is, does the same. Either way the
+record in the store it moved from is left behind, and nothing in the app reads it again, but it
+still holds the tenant's key, wrapped under the master key: a stale copy. It outlives a
+[forgetting](#forgetting-a-tenant) unless something reaches it, and it keeps a version
+[retired](#rotating-the-tenants-key) since, so data meant to open no more opens with it.
 
 Name the store the tenant left in `formerTenantKeys`, beside the one in force:
 
@@ -2492,16 +2496,31 @@ runtime: {
 
 Nothing records which store a tenant was in before: a record holds the key, not where it was
 kept, and a store is reached only through the code and environment that build it. So a store no
-configuration names, as `tenantKeys` or among `formerTenantKeys`, is never read. The app never
-opens a former store when it starts; the [record of processing](#the-record-of-processing-activities) lists
-each, as `former-tenant-keys`, since it holds keys until they are removed. Keep it there until
-`bounda tenant-key status` finds no copy in it.
+configuration names, as `tenantKeys` or among `formerTenantKeys`, is never read. An app opens the
+former stores only when it starts while the store in force holds no record of its tenant; the
+[record of processing](#the-record-of-processing-activities) lists each, as `former-tenant-keys`,
+since it holds keys until they are removed. Keep it there until `bounda tenant-key status` finds no
+copy in it.
+
+What moves is the tenant's whole record, its forgetting, its retired keys and the recipients a
+freeze holds included. A copy holding the tenant's forgetting moves first, since no copy taken
+before it may undo it; else one holding every version and file key the other copies hold, or
+retired it, after which they go as copies of the same key. Copies holding keys none of the others
+holds move none, nor does anything move while a store the walk reaches cannot be read, since it
+may hold the forgetting: the start is refused then with a `ConfigurationError` whose `cause` says
+why, rather than making the tenant a key anew. List among `formerTenantKeys` only the store whose
+copy belongs to the tenant's database until that copy has moved, then the others again. A tool that
+opens the database's [encrypted files](#encrypted-database-files) without starting the app, as
+`bounda migrate` does, refuses to make the record anew while a former store holds it. A record that
+moved belongs to its database as before: a database that is not its own refuses it, as it refuses
+any other database's record.
 
 `bounda tenant-key status` reads every tenant key store the configuration can name, former ones
 included, as [`rewrap-master`](#rotating-the-master-key) reaches them, writing nothing, and names
 each copy of a tenant's record in a store its configuration does not name as `tenantKeys`, with
 what the named store holds of it: the same key, the tenant's forgetting, not all of the copy's
-versions and file keys, or no record at all. `bounda tenant-key remove-stale` removes the copies,
+versions and file keys, or no record at all, which exits with `2`; `--json` prints the same as
+JSON. `bounda tenant-key remove-stale` moves each tenant's only record and removes the copies,
 every tenant's or those it names:
 
 ```bash
@@ -2516,7 +2535,10 @@ was encrypted under those keys opens with nothing else, and the tenant keeps not
 them. One holding keys the named store neither holds nor retired, another lineage of keys under the
 same ids or versions written to the store left after the move, stays unless `--despite-lost-keys`
 says what was encrypted under them, a backup or the database the copy belonged to, may open no
-more; and the only copy of a tenant's key never goes, whatever the options say.
+more. The only record of a tenant never goes: it moves into the store the tenant's configuration
+names first, on the terms a start moves it, and goes from the store it was in once it is there,
+whatever the options say. A store in force each tenant's own writer alone writes, as KV is, takes
+it from the tenant's own app alone.
 
 Each store is read once, told apart by the `storeId` it gives: an adapter's gives one from its kind
 and options, a KV store from its binding and prefix, a keeper from its binding and jurisdiction,

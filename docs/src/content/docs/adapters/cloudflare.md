@@ -338,21 +338,24 @@ runtime: {
 },
 ```
 
-The object never opens a former store when it starts. Its `forgetTenant` removes the copies there
-once the tenant is forgotten, and `keyCopies` names them, as in Node. The `scheduled` of
-`createWorker` lists every tenant each former store holds a record of, skipping a store that is
-the store in force, and calls `removeKeyCopies()` on the object of each one the store in force
-holds a record of too, which removes its copies once
-the store in force holds every key they hold, or retired it, or holds its forgetting, and leaves
-the others, as `bounda tenant-key remove-stale` does. Each run logs `bounda worker swept the
-former tenant key stores`, with how many tenants it reached, copies removed and left, objects
-that failed and stores it could not list, and an error line for each tenant whose copies stay;
-keep the cron trigger and the former store until a run removes and leaves none. A KV store is
-told apart by its binding and prefix, and a keeper by its binding and jurisdiction, so a former
-store that is the store in force is never swept. A tenant whose record only a former store holds
-has its object left alone, since its start would make the tenant anew: the run names it in
-`bounda worker found the only copy of a tenant's key in a former store` and counts its copy left.
-While the store in force cannot be read, no former store is.
+The object opens the former stores when it starts only while the store in force holds no record
+of its tenant, and then [moves the record](/guides/personal-data/#moving-a-tenants-key-to-another-store)
+into the store in force before anything reads it, so a move needs no copy by hand. Its
+`forgetTenant` removes the copies there once the tenant is forgotten, and `keyCopies` names them,
+as in Node. The `scheduled` of `createWorker` lists every tenant each former store holds a record
+of, skipping a store that is the store in force, and calls `removeKeyCopies()` on the object of
+each one, which moves first the only record of its tenant into the store in force, then removes
+its copies once the store in force holds every key they hold, or retired it, or holds its
+forgetting, and leaves the others, as `bounda tenant-key remove-stale` does. An object whose
+tenant's only record a former store holds starts then, and its start moves the record; one whose
+database is not that record's refuses to start, as it would with the record copied by hand, and
+the run logs it as an object that failed. Each run logs `bounda worker swept the former tenant key
+stores`, with how many tenants it reached, how many of them `only` a former store held a record
+of, copies removed and left, objects that failed and stores it could not list, and an error line
+for each tenant whose copies stay; keep the cron trigger and the former store until a run removes
+and leaves none. A KV store is told apart by its binding and prefix, and a keeper by its binding
+and jurisdiction, so a former store that is the store in force is never swept. While the store in
+force cannot be read, no former store is.
 
 ## One object per tenant
 

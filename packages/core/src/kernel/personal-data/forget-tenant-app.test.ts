@@ -10,7 +10,11 @@ import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
 import { configForTenant } from "../../config/define-config.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
+import {
+  ConfigurationError,
+  TenantForgottenError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type {
@@ -904,6 +908,7 @@ describe("forgetTenant in an app given the project", () => {
             named: "forgotten",
             lost: { versions: [kid], files: [] },
             retired: { versions: [], files: [] },
+            moved: false,
           },
         ],
         refused: [],
@@ -1015,7 +1020,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
       const { revision: _, ...record } = held;
       await old.put(DEFAULT_TENANT, { ...record, keys: change(record.keys) as never }, null);
     };
-    return { old, current, start, copyKey, entries };
+    return { old, current, storage: config.storage, env, start, copyKey, entries };
   };
 
   it("are removed by the tenant's own app, the one writer of its record, once its own store holds the key", async () => {
@@ -1049,6 +1054,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
           named: "holds",
           lost: { versions: [], files: [] },
           retired: { versions: [], files: [] },
+          moved: false,
         },
       ],
       refused: [],
@@ -1058,7 +1064,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(again).toEqual({ removed: [], refused: [], unreached: [] });
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
     // Each copy judged is recorded, as the runtime's work, naming no one.
-    const judged = { namedBy: DEFAULT_TENANT, former: true, despiteLostKeys: false };
+    const judged = { namedBy: DEFAULT_TENANT, former: true, despiteLostKeys: false, moved: false };
     expect(
       entries
         .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
@@ -1150,11 +1156,13 @@ describe("the copies of the tenant's key in the stores its own configuration nam
   });
 
   it("name the tenant unreached when a former store cannot be opened, and go on with the others", async () => {
-    const { old, current, copyKey } = world();
+    const { old, current, storage, env, start, copyKey } = world();
+    // Its record in the store in force: the start reads no former store.
+    await (await start()).stop();
     const app = await createApp({
       registry,
       config: {
-        storage: memory(),
+        storage,
         runtime: {
           personalData: {
             keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
@@ -1168,7 +1176,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
           },
         },
       },
-      env: { BOUNDA_MASTER_KEY: randomKey() },
+      env,
     });
     stops.push(() => app.stop());
     await copyKey();
@@ -1177,6 +1185,117 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(copies.unreached).toEqual([
       { tenant: DEFAULT_TENANT, error: new Error("store unavailable") },
     ]);
+  });
+});
+
+describe("the only record of the tenant's key in a store its own configuration names before", () => {
+  type ByEmail = (payload: { readonly email: string }) => Promise<unknown>;
+
+  const moved = async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    const leaving: TenantKeyStore = { ...old, oneWriterPerTenant: true };
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    const { logger, entries } = createRecordingLogger();
+    const adapter = memory();
+    const configOf = (formerTenantKeys: readonly ReturnType<typeof defineTenantKeyStore>[]) => ({
+      storage: adapter,
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+          tenantKeys: defineTenantKeyStore(() => current),
+          formerTenantKeys,
+        },
+      },
+    });
+    const start = async (formers = [defineTenantKeyStore(() => leaving)]): Promise<BoundaApp> => {
+      const app = await createApp({ registry, config: configOf(formers), env, logger });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const first = await start([]);
+    await register(first, "c-1");
+    await first.runUntilIdle();
+    await first.stop();
+    // A move by hand that never copied the record: the store the tenant left holds it alone.
+    const held = await current.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no record");
+    const { revision, ...record } = held;
+    await old.put(DEFAULT_TENANT, record, null);
+    await current.remove(DEFAULT_TENANT, revision);
+    return { old, current, record, start, entries };
+  };
+
+  it("moves into the store in force when the tenant's app starts, its data opening with the same key, and is recorded", async () => {
+    const { old, current, record, start, entries } = await moved();
+    const app = await start();
+    expect(
+      await (app.queries as unknown as { byEmail: ByEmail }).byEmail({ email: "c-1@example.com" }),
+    ).toMatchObject({ customerId: "c-1", email: "c-1@example.com" });
+    expect(await current.get(DEFAULT_TENANT)).toEqual({ ...record, revision: 1 });
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "removeKeyCopies")
+        .map((fields) => [fields?.actor, fields?.outcome, fields?.detail]),
+    ).toEqual([
+      [
+        null,
+        "ok",
+        {
+          namedBy: DEFAULT_TENANT,
+          former: true,
+          despiteLostKeys: false,
+          moved: true,
+          named: "holds",
+          lost: { versions: 0, files: 0 },
+          retired: { versions: 0, files: 0 },
+        },
+      ],
+    ]);
+    await register(app, "c-2");
+  });
+
+  it("refuses the start while a former store cannot be read or the copies hold different keys, making no key anew", async () => {
+    const { old, current, record, start } = await moved();
+    const down = defineTenantKeyStore(() => {
+      throw new Error("store unavailable");
+    });
+    const refusal = await start([down, defineTenantKeyStore(() => old)]).catch(
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(ConfigurationError);
+    expect(String(refusal)).toBe(
+      "ConfigurationError: The tenant key store holds no key for tenant default, and a store runtime.personalData.formerTenantKeys names may hold it, which could not be moved there, as the error's cause says",
+    );
+    expect((refusal as Error).cause).toEqual(new Error("store unavailable"));
+    // Another lineage of keys in a second former store: neither is taken for the other.
+    const other = createMemoryTenantKeyStore();
+    await other.put(
+      DEFAULT_TENANT,
+      { ...record, keys: record.keys.map((key) => ({ ...key, fingerprint: "another" })) },
+      null,
+    );
+    const diverging = await start([
+      defineTenantKeyStore(() => old),
+      defineTenantKeyStore(() => other),
+    ]).catch((error: unknown) => error);
+    expect(String((diverging as Error).cause)).toContain("hold different keys");
+    expect(await current.get(DEFAULT_TENANT)).toBeNull();
+    expect(await old.get(DEFAULT_TENANT)).toEqual({ ...record, revision: 1 });
+  });
+
+  it("opens no former store when the store in force holds the tenant's record", async () => {
+    const { start } = await moved();
+    await (await start()).stop();
+    let opened = 0;
+    const counted = defineTenantKeyStore(() => {
+      opened += 1;
+      return createMemoryTenantKeyStore();
+    });
+    await start([counted]);
+    expect(opened).toBe(0);
   });
 });
 

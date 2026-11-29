@@ -1,9 +1,11 @@
+import { ConfigurationError } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
 import {
   formatKeyCopiesLeft,
   formatRemovedCopy,
   formatStale,
   formatTenantKeysStatus,
+  tenantKeysStatusJson,
 } from "./tenant-key-output.ts";
 
 const where = "in the tenant key store hooli's configuration names";
@@ -30,7 +32,7 @@ describe("formatStale", () => {
       formatStale({ ...stale, named: "differs", lost: { versions: [], files: ["f-1"] } }),
     ).toContain("holding file keys f-1, which");
     expect(formatStale({ ...stale, named: "lacks", lost: { versions: ["t-1"], files: [] } })).toBe(
-      `acme: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it`,
+      `acme: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale acme, or start acme's app, which moves it`,
     );
   });
 
@@ -142,8 +144,8 @@ describe("formatKeyCopiesLeft and formatRemovedCopy", () => {
       formatKeyCopiesLeft(
         {
           refused: [
-            { tenant: "acme", namedBy: "hooli", former: false, error },
-            { tenant: "globex", namedBy: "hooli", former: true, error },
+            { tenant: "acme", namedBy: "hooli", former: false, moved: false, error },
+            { tenant: "globex", namedBy: "hooli", former: true, moved: true, error },
           ],
           unreached: [{ tenant: "globex", error }],
         },
@@ -152,13 +154,85 @@ describe("formatKeyCopiesLeft and formatRemovedCopy", () => {
     ).toEqual([
       "error: the stores globex's configuration names could not be listed: store unavailable",
       `error: acme's copy ${where} was not removed: store unavailable`,
-      `error: globex's copy ${where} among its former ones was not removed: store unavailable`,
+      `error: globex's copy ${where} among its former ones was moved into the store its own configuration names but not removed: store unavailable`,
     ]);
-    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: false })).toBe(
-      `removed acme's copy ${where}`,
+    expect(
+      formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: false, moved: false }),
+    ).toBe(`removed acme's copy ${where}`);
+    expect(
+      formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: true, moved: false }),
+    ).toBe(`removed acme's copy ${where} among its former ones`);
+    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: true, moved: true })).toBe(
+      "moved acme's only record from the tenant key store hooli's configuration names among its former ones into the store its own configuration names, and removed it there",
     );
-    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: true })).toBe(
-      `removed acme's copy ${where} among its former ones`,
+  });
+});
+
+describe("formatTenantKeysStatus on tenants whose only record a store their configuration does not name holds", () => {
+  it("fails once a tenant for all its copies, and says how to move them", () => {
+    const only = (tenant: string, former: boolean) => ({
+      tenant,
+      namedBy: "hooli",
+      former,
+      named: "lacks" as const,
+      lost: { versions: ["t-1"], files: [] },
+      retired: { versions: [], files: [] },
+    });
+    const { out, err } = formatTenantKeysStatus(
+      {
+        stores: 3,
+        underPreviousMaster: [],
+        stale: [only("acme", false), only("acme", true), only("globex", true)],
+        failed: [],
+        unreached: [],
+      },
+      "omit",
     );
+    expect(out).toHaveLength(5);
+    expect(err).toEqual([
+      "error: 2 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps",
+    ]);
+  });
+});
+
+describe("tenantKeysStatusJson", () => {
+  it("prints the inspection, each error as the runtime would log it", () => {
+    const stale = {
+      tenant: "acme",
+      namedBy: "hooli",
+      former: true,
+      named: "lacks" as const,
+      lost: { versions: ["t-1"], files: [] },
+      retired: { versions: [], files: [] },
+    };
+    const inspection = {
+      stores: 2,
+      underPreviousMaster: ["globex"],
+      stale: [stale],
+      failed: [{ tenant: "initech", error: new Error("refused for ana@example.com") }],
+      unreached: [{ tenant: "umbrella", error: new ConfigurationError("no store") }],
+    };
+    expect(tenantKeysStatusJson(inspection, "omit")).toEqual({
+      stores: 2,
+      underPreviousMaster: ["globex"],
+      stale: [stale],
+      failed: [{ tenant: "initech", errorName: "Error", errorCode: null, errorMessage: null }],
+      unreached: [
+        {
+          tenant: "umbrella",
+          errorName: "ConfigurationError",
+          errorCode: "INVALID_CONFIGURATION",
+          errorMessage: null,
+        },
+      ],
+    });
+    expect(tenantKeysStatusJson(inspection, "include").failed).toEqual([
+      {
+        tenant: "initech",
+        errorName: "Error",
+        errorCode: null,
+        errorMessage: "refused for ana@example.com",
+      },
+    ]);
   });
 });

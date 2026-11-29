@@ -199,7 +199,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
       }
     });
 
-    it("has a copy left in a store a tenant's configuration no longer names removed, only once its own store holds the same key", async () => {
+    it("has a copy left in a store a tenant's configuration no longer names removed, only once its own store holds the same key, the only one moved there first", async () => {
       const [one, two] = [await create(), await create()];
       try {
         // acme and initech moved to the second store; initech's record never followed.
@@ -225,23 +225,20 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           env: {},
         });
         expect(unreached).toEqual([]);
-        expect(refused.map(({ tenant, namedBy }) => [tenant, namedBy])).toEqual(
-          one.oneWriterPerTenant === true
-            ? [
-                ["acme", "default"],
-                ["initech", "default"],
-              ]
-            : [["initech", "default"]],
-        );
-        expect(String(refused.at(-1)?.error)).toContain(
-          one.oneWriterPerTenant === true
-            ? "which each tenant's own writer alone writes"
-            : "is the only one",
-        );
         if (one.oneWriterPerTenant === true) {
+          // Neither written from outside: each tenant's own app moves and removes its copies.
+          expect(refused.map(({ tenant, namedBy, moved }) => [tenant, namedBy, moved])).toEqual([
+            ["acme", "default", false],
+            ["initech", "default", false],
+          ]);
+          for (const { error } of refused) {
+            expect(String(error)).toContain("each tenant's own writer alone writes");
+          }
           expect(removed).toEqual([]);
+          expect(await two.get("initech")).toBeNull();
           return;
         }
+        expect(refused).toEqual([]);
         expect(removed).toEqual([
           {
             tenant: "acme",
@@ -250,11 +247,22 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             named: "holds",
             lost: { versions: [], files: [] },
             retired: { versions: [], files: [] },
+            moved: false,
+          },
+          {
+            tenant: "initech",
+            namedBy: "default",
+            former: false,
+            named: "holds",
+            lost: { versions: [], files: [] },
+            retired: { versions: [], files: [] },
+            moved: true,
           },
         ]);
         expect(await one.get("acme")).toBeNull();
         expect(await two.get("acme")).toEqual({ ...record(["t-1"]), revision: 1 });
-        expect(await one.get("initech")).toEqual({ ...record(["i-1"]), revision: 1 });
+        expect(await one.get("initech")).toBeNull();
+        expect(await two.get("initech")).toEqual({ ...record(["i-1"]), revision: 1 });
         expect(await one.get("globex")).toEqual({ ...record(["g-1"]), revision: 1 });
       } finally {
         await one.close?.();
@@ -380,6 +388,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             named: "holds",
             lost: NONE,
             retired: { versions: ["t-1"], files: [] },
+            moved: false,
           },
         ]);
         expect(refused.map(({ tenant }) => tenant)).toEqual(["globex"]);
@@ -425,6 +434,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
               named: "forgotten",
               lost: { versions: ["t-1"], files: [] },
               retired: NONE,
+              moved: false,
             },
           ],
           refused: [],
@@ -435,6 +445,48 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
       } finally {
         await one.close?.();
         await two.close?.();
+      }
+    });
+
+    it("has the tenant's own app move its only record from former stores into its own, its forgetting first, whoever else may write there", async () => {
+      const [one, two, current] = [await create(), await create(), await create()];
+      try {
+        // A copy of the keys taken before the tenant was forgotten, and its forgetting.
+        await one.put("acme", record(["t-1"]), null);
+        const forgetting = { ...record([]), forgotten: FORGOTTEN };
+        await two.put("acme", forgetting, null);
+        const config = resolveConfig({
+          storage: memory(),
+          runtime: {
+            personalData: {
+              tenantKeys: defineTenantKeyStore(() => unclosed(current)),
+              formerTenantKeys: [
+                defineTenantKeyStore(() => unclosed(one)),
+                defineTenantKeyStore(() => unclosed(two)),
+              ],
+            },
+          },
+        });
+        const { removed, refused, unreached } = await removeKeyCopiesOf({
+          recordAccess: null,
+          project: undefined,
+          config,
+          env: {},
+          tenant: "acme",
+        });
+        expect(refused).toEqual([]);
+        expect(unreached).toEqual([]);
+        expect(removed.map(({ former, named, moved }) => [former, named, moved])).toEqual([
+          [true, "forgotten", false],
+          [true, "forgotten", true],
+        ]);
+        expect(await current.get("acme")).toEqual({ ...forgetting, revision: 1 });
+        expect(await one.get("acme")).toBeNull();
+        expect(await two.get("acme")).toBeNull();
+      } finally {
+        await one.close?.();
+        await two.close?.();
+        await current.close?.();
       }
     });
 

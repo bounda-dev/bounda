@@ -2641,8 +2641,9 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       }));
 
       const status = await cli(["tenant-key", "status", ...movedConfig], fixture);
-      expect(besidesLogs(status.stderr)).toBe("");
-      expect(status.code).toBe(EXIT_OK);
+      const onlyLeft = `error: 1 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps\n`;
+      expect(besidesLogs(status.stderr)).toBe(onlyLeft);
+      expect(status.code).toBe(EXIT_FAILURE);
       const kid = (await (await keysOf(differs)).get(differs))?.keys[0]?.kid;
       expect(status.stdout).toBe(
         [
@@ -2651,10 +2652,28 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
           `${differs}: a copy of its key ${where}, holding versions ${kid}, which the store its own configuration names neither holds nor retired`,
           `${forgotten}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${forgotten}`,
           `${held}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${held}`,
-          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it`,
+          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${only}, or start ${only}'s app, which moves it`,
           "",
         ].join("\n"),
       );
+      // The same, as JSON, and failing the same.
+      const json = await cli(["tenant-key", "status", ...movedConfig, "--json"], fixture);
+      expect(json.code).toBe(EXIT_FAILURE);
+      expect(besidesLogs(json.stderr)).toBe("");
+      const read = JSON.parse(json.stdout) as {
+        stores: number;
+        stale: { tenant: string; named: string; former: boolean }[];
+        failed: unknown[];
+        unreached: unknown[];
+      };
+      expect(read.stores).toBe(2);
+      expect(read.stale.map(({ tenant, named }) => [tenant, named])).toEqual([
+        [differs, "differs"],
+        [forgotten, "holds"],
+        [held, "holds"],
+        [only, "lacks"],
+      ]);
+      expect([read.failed, read.unreached]).toEqual([[], []]);
 
       const live = await recordOf(await firstKeysOf(forgotten), forgotten);
       const forgetting = await cli(
@@ -2683,7 +2702,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         `${forgotten}: a copy of its key ${where}, though it is forgotten: remove it with bounda tenant-key remove-stale ${forgotten}\n`,
       );
       expect(besidesLogs(breach.stderr)).toBe(
-        "error: 1 copy(ies) of forgotten tenants' keys left: remove them with bounda tenant-key remove-stale\n",
+        `error: 1 copy(ies) of forgotten tenants' keys left: remove them with bounda tenant-key remove-stale\n${onlyLeft}`,
       );
 
       const removing = await cli(
@@ -2738,26 +2757,49 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       );
       expect(unregistered.code).toBe(EXIT_OK);
 
+      const onlyRecord = await recordOf(await firstKeysOf(only), only);
       const refusing = await cli(["tenant-key", "remove-stale", ...movedConfig], fixture);
       expect(refusing.code).toBe(EXIT_FAILURE);
-      expect(refusing.stdout).toBe("");
+      // The only record moves into the store the tenant's configuration names, whole.
+      expect(refusing.stdout).toBe(
+        `moved ${only}'s only record from the tenant key store default's configuration names into the store its own configuration names, and removed it there\n`,
+      );
+      expect(await recordOf(await keysOf(only), only)).toEqual(onlyRecord);
+      expect(await (await firstKeysOf(only)).get(only)).toBeNull();
+      expect(
+        (logged(refusing.stderr, "info", "personal data accessed") as { outcome: string }[]).filter(
+          ({ outcome }) => outcome === "ok",
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          detail: expect.objectContaining({ moved: true, named: "holds" }),
+        }),
+      ]);
       expect(besidesLogs(refusing.stderr)).toBe(
         [
           `error: ${differs}'s copy ${where} was not removed: The copy of tenant ${differs}'s key ${where} holds versions ${kid}, which the store ${differs}'s own configuration names neither holds nor retired: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them`,
-          `error: ${only}'s copy ${where} was not removed: The copy of tenant ${only}'s key ${where} is the only one: the store ${only}'s own configuration names holds no record of it, so removing it would leave its data nothing to open with`,
-          "2 copy(ies) not removed or store(s) not listed: run again once what failed is fixed",
+          "1 copy(ies) not removed or store(s) not listed: run again once what failed is fixed",
           "",
         ].join("\n"),
       );
+      // Its app starts on the record moved, its data opening as before.
+      const onlyApp = await createApp({
+        ...(await loaded(only)),
+        env: process.env,
+        logger: silentLogger,
+      });
+      await onlyApp.commands.join({ memberId: "m-2", name: "Bea" });
+      await onlyApp.stop();
 
       const despite = await cli(
         ["tenant-key", "remove-stale", differs, only, ...movedConfig, "--despite-lost-keys"],
         fixture,
       );
-      expect(despite.code).toBe(EXIT_FAILURE);
-      expect(despite.stdout).toBe(`removed ${differs}'s copy ${where}\n`);
-      expect(besidesLogs(despite.stderr)).toContain(
-        `error: ${only}'s copy ${where} was not removed`,
+      expect(besidesLogs(despite.stderr)).toBe("");
+      expect(despite.code).toBe(EXIT_OK);
+      expect(despite.stdout).toBe(
+        `removed ${differs}'s copy ${where}\n1 stale copy(ies) removed; none is left\n`,
       );
 
       // A copy of the forgetting alone, holding no key, opens nothing: named, but not a breach.

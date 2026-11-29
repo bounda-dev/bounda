@@ -191,14 +191,29 @@ export interface RefusedStaleTenantKey {
   readonly tenant: string;
   readonly namedBy: string;
   readonly former: boolean;
+  /**
+   * Whether the copy was moved into the store the tenant's configuration names before it was left.
+   */
+  readonly moved: boolean;
   readonly error: unknown;
+}
+
+/**
+ * A copy of a tenant's record that was removed.
+ */
+export interface RemovedTenantKeyCopy extends StaleTenantKey {
+  /**
+   * Whether the copy was the tenant's only record: moved first into the store its configuration
+   * names, which held none, and judged against it there.
+   */
+  readonly moved: boolean;
 }
 
 export interface RemovedStaleTenantKeys {
   /**
    * The copies removed, by tenant in code-unit order.
    */
-  readonly removed: readonly StaleTenantKey[];
+  readonly removed: readonly RemovedTenantKeyCopy[];
   /**
    * The copies left, and the tenants whose record could not be read, by tenant in code-unit order.
    */
@@ -485,7 +500,7 @@ export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
 const refusal = (message: string): ConfigurationError =>
   runtimeText(new ConfigurationError(message));
 
-const storeText = ({ namedBy, former }: Where): string =>
+const storeText = ({ namedBy, former }: Omit<Where, "tenant">): string =>
   `${namedBy}'s configuration names${former ? " among its former ones" : ""}`;
 
 const refuseLost = (judged: StaleTenantKey, despite: boolean): void => {
@@ -571,19 +586,105 @@ interface RecordCopy {
 
 const NOT_JUDGED = { named: null, lost: null, retired: null } as const;
 
+interface Copy {
+  readonly reached: ReachedKeyStore;
+  readonly record: VersionedTenantKeyRecord;
+}
+
+const copyText = ({ reached }: Copy): string => `the tenant key store ${storeText(reached)}`;
+
+// A forgetting moves first, since no copy of the keys before it may undo it; else a copy holding
+// every key the others hold, or retired it, which leaves the others removable as the same key.
+const copyToMove = (tenant: string, copies: readonly Copy[]): Copy => {
+  const forgotten = copies.find(({ record }) => record.forgotten !== null);
+  if (forgotten !== undefined) return forgotten;
+  const covering = copies.find((one) =>
+    copies.every(
+      (other) =>
+        other === one ||
+        judge({ tenant, ...other.reached }, other.record, one.record).named === "holds",
+    ),
+  );
+  if (covering !== undefined) return covering;
+  throw refusal(
+    `The copies of tenant ${tenant}'s key in ${copies.map(copyText).join(" and ")} hold different keys, none every key the others hold, and the store ${tenant}'s own configuration names holds no record of it: name among formerTenantKeys only the store whose copy belongs to its database until that copy has moved, then the others again`,
+  );
+};
+
+interface Moves {
+  // The store, as `physicalStoreOf` tells it, each tenant's moved copy was in.
+  readonly from: ReadonlyMap<string, unknown>;
+  // Why each tenant's copies could not move.
+  readonly refused: ReadonlyMap<string, unknown>;
+}
+
+// Moves each wanted tenant's whole record, while the store its configuration names holds none, from
+// a store the walk reaches into that one: the copy is then judged against it as any other. Nothing
+// moves while a store is not read, which may hold the tenant's forgetting.
+const moveOnlyCopies = async (
+  walked: Walked,
+  wanted: ReadonlySet<string> | null,
+  ownWriter: boolean,
+): Promise<Moves> => {
+  const stale = new Map<string, { readonly owned: Owned; readonly reached: ReachedKeyStore[] }>();
+  for (const reached of walked.keyStores) {
+    for (const owned of ownedIn(reached, walked)) {
+      if (!owned.stale || (wanted !== null && !wanted.has(owned.tenant))) continue;
+      const known = stale.get(owned.tenant) ?? { owned, reached: [] };
+      known.reached.push(reached);
+      stale.set(owned.tenant, known);
+    }
+  }
+  const from = new Map<string, unknown>();
+  const refused = new Map<string, unknown>();
+  const [unread] = walked.unreached;
+  for (const { owned, reached } of stale.values()) {
+    const { tenant, resolved, named } = owned;
+    if (named === null) continue;
+    try {
+      const target = await walked.open(named, resolved.storage);
+      if ((await target.get(tenant)) !== null) continue;
+      if (unread !== undefined) {
+        throw refusal(
+          `The store ${tenant}'s own configuration names holds no record of its key, and the stores ${unread.tenant}'s configuration names could not be listed, which may hold its forgetting: no copy of it moves until they are`,
+        );
+      }
+      const copies: Copy[] = [];
+      for (const each of reached) {
+        const record = await (await walked.open(each.source, each.storage)).get(tenant);
+        if (record !== null) copies.push({ reached: each, record });
+      }
+      if (copies.length === 0) continue;
+      const moving = copyToMove(tenant, copies);
+      if (target.oneWriterPerTenant === true && !ownWriter) {
+        throw refusal(
+          `The only record of tenant ${tenant}'s key is in ${copyText(moving)}, and the store its own configuration names, which holds none, is one each tenant's own writer alone writes, as KV is: ${tenant}'s own app moves it there when it starts, through removeKeyCopies or, on Cloudflare, createWorker's scheduled`,
+        );
+      }
+      const { revision: _, ...held } = moving.record;
+      // Lost to a record written meanwhile, the copies are judged against that one.
+      if (await target.put(tenant, held, null)) from.set(tenant, moving.reached.store);
+    } catch (error) {
+      refused.set(tenant, error);
+    }
+  }
+  return { from, refused };
+};
+
 const counted = ({ versions, files }: StaleTenantKey["lost"]) => ({
   versions: versions.length,
   files: files.length,
 });
 
-// Removes the copies the walk reaches, and closes it. Every copy judged is recorded once it was; a
-// record of a change the hook fails to take rejects the call once every copy is judged, as the
-// copies removed meanwhile stay removed.
+// Moves each tenant's only record into the store its configuration names, then removes the copies
+// the walk reaches, and closes it. Every copy judged is recorded once it was; a record of a change
+// the hook fails to take rejects the call once every copy is judged, as the copies moved and
+// removed meanwhile stay so.
 const removeFrom = async (
   walked: Walked,
   { wanted, despiteLostKeys, ownWriter, record }: RemoveFromArgs,
 ): Promise<RemovedStaleTenantKeys> => {
-  const removed: StaleTenantKey[] = [];
+  const removed: RemovedTenantKeyCopy[] = [];
   const refused: RefusedStaleTenantKey[] = [];
   const unrecorded: unknown[] = [];
   const recorded = async (...recording: Parameters<RecordCopy>): Promise<void> => {
@@ -591,12 +692,18 @@ const removeFrom = async (
       unrecorded.push(error);
     });
   };
-  const left = async (where: Where, error: unknown, outcome: CallOutcome): Promise<void> => {
+  const left = async (
+    where: Where,
+    moved: boolean,
+    error: unknown,
+    outcome: CallOutcome,
+  ): Promise<void> => {
     const { tenant, namedBy, former } = where;
-    refused.push({ tenant, namedBy, former, error });
-    await recorded(tenant, outcome, error, { namedBy, former, ...NOT_JUDGED });
+    refused.push({ tenant, namedBy, former, moved, error });
+    await recorded(tenant, outcome, error, { namedBy, former, moved, ...NOT_JUDGED });
   };
   try {
+    const moves = await moveOnlyCopies(walked, wanted, ownWriter);
     for (const reached of walked.keyStores) {
       const { namedBy, former } = reached;
       const owned = ownedIn(reached, walked).filter(
@@ -606,11 +713,18 @@ const removeFrom = async (
       try {
         store = await walked.open(reached.source, reached.storage);
       } catch (error) {
-        for (const { tenant } of owned) await left({ tenant, namedBy, former }, error, "refused");
+        for (const { tenant } of owned) {
+          await left({ tenant, namedBy, former }, false, error, "refused");
+        }
         continue;
       }
       for (const each of owned) {
         const { tenant, resolved, named } = each;
+        if (moves.refused.has(tenant)) {
+          await left({ tenant, namedBy, former }, false, moves.refused.get(tenant), "refused");
+          continue;
+        }
+        const moved = moves.from.get(tenant) === reached.store;
         let removing = false;
         let done: StaleTenantKey | null;
         try {
@@ -625,14 +739,16 @@ const removeFrom = async (
             },
           );
         } catch (error) {
-          await left({ tenant, namedBy, former }, error, removing ? "failed" : "refused");
+          const outcome = removing || moved ? "failed" : "refused";
+          await left({ tenant, namedBy, former }, moved, error, outcome);
           continue;
         }
         if (done === null) continue;
-        removed.push(done);
+        removed.push({ ...done, moved });
         await recorded(tenant, "ok", undefined, {
           namedBy,
           former,
+          moved,
           // A copy whose tenant's named store holds no record is never removed.
           named: done.named as Exclude<NamedTenantKeys, "lacks">,
           lost: counted(done.lost),
@@ -652,16 +768,20 @@ const removeFrom = async (
  * names, as a move to another store leaves one: a copy of its key that a forgetting, which reaches
  * only the named store, would leave behind. What `bounda tenant-key remove-stale` runs, and what
  * `forgetTenant` and `removeKeyCopies` run for an app's own tenant. It reaches the stores as
- * `inspectTenantKeys` does. A copy is removed only once the named store holds the tenant's
- * forgetting, or every key the copy holds or retired it, unless `despiteLostKeys`; never while the
- * named store holds no record of the tenant, nor from a store each tenant's own writer alone
- * writes, as KV is, which only the tenant's own app removes it from; and only once the two stores
- * are proven apart. Each copy judged is recorded in the access log: `ok` once removed, `refused`
- * when left before its removal, `failed` when the removal itself failed; a call that rejects is
- * recorded `refused` for the starting tenant. Rejects when the starting tenant's stores cannot be
- * listed, with `ValidationError` an `actor` `as` would refuse, with `ConfigurationError` when the
- * registry's `app/audit.ts` does not export `onPersonalDataAccess`, and with what the hook throws on
- * a copy's record once every copy is judged; any other failure is in `refused` or `unreached`.
+ * `inspectTenantKeys` does. While the named store holds no record of a tenant, its only record
+ * moves there first, whole: a copy holding its forgetting, else one holding every key the other
+ * copies hold or retired it; none while copies hold different keys, a store is not read, or the
+ * named store is one each tenant's own writer alone writes, as KV is. A copy is removed only once
+ * the named store holds the tenant's forgetting, or every key the copy holds or retired it, unless
+ * `despiteLostKeys`; never from a store each tenant's own writer alone writes, which only the
+ * tenant's own app removes it from; and only once the two stores are proven apart. Each copy
+ * judged is recorded in the access log: `ok` once removed, `refused` when left having changed
+ * nothing, `failed` when its move or removal itself failed or it was moved and left; a call that
+ * rejects is recorded `refused` for the starting tenant. Rejects when the starting tenant's stores
+ * cannot be listed, with `ValidationError` an `actor` `as` would refuse, with `ConfigurationError`
+ * when the registry's `app/audit.ts` does not export `onPersonalDataAccess`, and with what the hook
+ * throws on a copy's record once every copy is judged; any other failure is in `refused` or
+ * `unreached`.
  */
 export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   only,
@@ -703,7 +823,7 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   // A tenant `only` names that is no name refuses the call before any store opens.
   const { walked, wanted } = await checked(
     (outcome, error) =>
-      record(first, outcome, error, { namedBy: null, former: null, ...NOT_JUDGED }),
+      record(first, outcome, error, { namedBy: null, former: null, moved: null, ...NOT_JUDGED }),
     async () => {
       if (actor !== undefined) checkActor(actor);
       by = actor;
@@ -785,6 +905,54 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
   }
 };
 
+export interface MoveFormerTenantKeyArgs {
+  // The app's own configuration.
+  readonly config: ResolvedConfig;
+  readonly env: AppEnv;
+  readonly tenant: string;
+  readonly recordAccess: RecordAccess;
+}
+
+export interface MoveFormerTenantKeyFunction {
+  (args: MoveFormerTenantKeyArgs): Promise<void>;
+}
+
+// What a start runs before it reads the store in force, which creates a record when it holds none:
+// a key made anew would leave a former store's copy the only key of what was encrypted before. Only
+// while that store holds no record of the tenant are the former ones read; the copy moves as
+// `removeKeyCopies` moves it. Rejects while one may hold the tenant's record and none moved.
+export const moveFormerTenantKey: MoveFormerTenantKeyFunction = async ({
+  config,
+  env,
+  tenant,
+  recordAccess,
+}) => {
+  const named = tenantKeySourceOf(config);
+  if (named === null || config.runtime.personalData.formerTenantKeys.length === 0) return;
+  const opener = openerIn(env);
+  try {
+    if ((await (await opener.open(named, config.storage)).get(tenant)) !== null) return;
+  } finally {
+    await opener.close();
+  }
+  const { removed, refused, unreached } = await removeKeyCopiesOf({
+    project: undefined,
+    config,
+    env,
+    tenant,
+    recordAccess,
+  });
+  if ([...removed, ...refused].some(({ moved }) => moved)) return;
+  const [left] = [...unreached, ...refused];
+  if (left === undefined) return;
+  throw runtimeText(
+    new ConfigurationError(
+      `The tenant key store holds no key for tenant ${tenant}, and a store runtime.personalData.formerTenantKeys names may hold it, which could not be moved there, as the error's cause says`,
+      { cause: left.error },
+    ),
+  );
+};
+
 export interface ListTenantsWithKeyCopiesArgs {
   /**
    * The configuration of one tenant, the same for every tenant, as on Cloudflare.
@@ -807,8 +975,8 @@ export interface TenantsWithKeyCopies {
   readonly tenants: readonly string[];
   /**
    * The tenants a former store holds a record of and the store in force holds none of, in
-   * code-unit order: the copy is the only one, which nothing removes, and no app of the tenant
-   * runs to need it.
+   * code-unit order: the copy is the only one, which the tenant's own app moves into the store in
+   * force when it starts.
    */
   readonly only: readonly string[];
   /**
@@ -824,10 +992,10 @@ export interface ListTenantsWithKeyCopiesFunction {
 
 /**
  * The tenants a tenant key store the configuration names among `formerTenantKeys` holds a record
- * of: those whose own app, `removeKeyCopies`, has a copy of their key to remove, as
- * `createWorker`'s `scheduled` reaches every such tenant's object to, and those whose copy is the
- * only one, whose object it never reaches, since its start would make the tenant anew. A store
- * that is the one `tenantKeys` names is not read.
+ * of: those whose own app, `removeKeyCopies`, has a copy of their key to remove, and those whose
+ * copy is the only one, which their app moves into the store in force when it starts, as
+ * `createWorker`'s `scheduled` reaches every such tenant's object to. A store that is the one
+ * `tenantKeys` names is not read.
  */
 export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async ({
   config,

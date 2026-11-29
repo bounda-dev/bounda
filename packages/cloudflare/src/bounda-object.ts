@@ -120,8 +120,8 @@ export interface BoundaObjectMethods {
   /**
    * Removes every copy of the object's tenant's key left in a store its configuration names among
    * `formerTenantKeys`, as `BoundaApp.removeKeyCopies` does, the object being the one writer of
-   * its tenant's record: what `createWorker`'s `scheduled` calls on every tenant such a store
-   * holds.
+   * its tenant's record, its start having moved first the only record of its tenant into the
+   * store in force: what `createWorker`'s `scheduled` calls on every tenant such a store holds.
    */
   removeKeyCopies(): Promise<RpcOutcome<RemovedStaleTenantKeys>>;
   status(): Promise<RpcOutcome<AppStatus>>;
