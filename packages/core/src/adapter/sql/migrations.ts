@@ -182,34 +182,29 @@ const behindIn = (
     .map((schema) => ({ schema, at: versionOf(versions, schema) }))
     .filter(({ schema, at }) => at < schema.migrations.length);
 
-// What a Durable Object's SQLite binds to one statement at most.
-const DURABLE_OBJECT_PARAMETERS = 100;
-const VERSIONS_PER_INSERT = Math.floor(DURABLE_OBJECT_PARAMETERS / 3);
-
-// The versions of each scope's `migrations`, recorded as applied at `appliedAt`, in as few
-// statements as fit.
+// The versions of each scope's `migrations`, recorded as applied at `appliedAt`. Written as
+// literals, it binds nothing: a driver sends it with the statements around it that bind nothing
+// either, so a new schema costs no round trip more however many migrations shaped it.
 const insertVersions = (
   table: string,
   dialect: SqlDialect,
   scopes: readonly Pick<SchemaScope, "scope" | "migrations">[],
   appliedAt: string,
 ): readonly SqlFragment[] => {
-  const rows = scopes.flatMap(({ scope, migrations }) =>
-    migrations.map(({ version }) => [scope, version, appliedAt]),
+  const values = scopes.flatMap(({ scope, migrations }) =>
+    migrations.map(
+      ({ version }) =>
+        `(${dialect.literal(scope)}, ${String(version)}, ${dialect.literal(appliedAt)})`,
+    ),
   );
-  const statements: SqlFragment[] = [];
-  for (let start = 0; start < rows.length; start += VERSIONS_PER_INSERT) {
-    const chunk = rows.slice(start, start + VERSIONS_PER_INSERT);
-    const values = chunk.map(
-      (_, row) =>
-        `(${[1, 2, 3].map((column) => dialect.placeholder(row * 3 + column)).join(", ")})`,
-    );
-    statements.push({
-      sql: `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES ${values.join(", ")}`,
-      params: chunk.flat(),
-    });
-  }
-  return statements;
+  return values.length === 0
+    ? []
+    : [
+        {
+          sql: `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES ${values.join(", ")}`,
+          params: [],
+        },
+      ];
 };
 
 // Each scope in a transaction of its own, after reading its version again under the lock, so
