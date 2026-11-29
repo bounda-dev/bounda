@@ -1,5 +1,8 @@
+import { adapterStoreOf } from "../../kernel/personal-data/forget-ledger.ts";
 import type {
   PendingRecipientDeclaration,
+  RetiredFileKey,
+  RetiredTenantKey,
   StoredFileKey,
   StoredTenantKey,
   TenantForgetting,
@@ -25,6 +28,17 @@ export const tenantKeysTableStatement: TenantKeysTableStatementFunction = (table
     "record" TEXT NOT NULL
   )`;
 
+export interface MarkRetiredKeysFunction {
+  (): Promise<void>;
+}
+
+/**
+ * The tenant key store's second migration, which changes no table: records may hold the versions
+ * and file keys retired from then on, and a Bounda that keeps neither would write them away, so
+ * the version it raises makes such a Bounda refuse the table instead.
+ */
+export const markRetiredKeys: MarkRetiredKeysFunction = async () => undefined;
+
 export interface CreateSqlTenantKeyStoreArgs {
   readonly db: SqlExecutor;
   /**
@@ -37,6 +51,15 @@ export interface CreateSqlTenantKeyStoreArgs {
    */
   readonly ensureSchema: () => Promise<unknown>;
   readonly close: () => Promise<void>;
+  /**
+   * The adapter the store belongs to: its kind and options tell the store's `storeId`.
+   */
+  readonly adapter?: { readonly name: string; readonly options: unknown };
+  /**
+   * The store's `storeId` instead, for a database its adapter's options do not name, as one that
+   * lives in the process alone.
+   */
+  readonly storeId?: unknown;
 }
 
 export interface CreateSqlTenantKeyStoreFunction {
@@ -93,6 +116,35 @@ const listOf = (value: unknown, field: string): readonly unknown[] => {
   if (!Array.isArray(value)) throw new Error(`A tenant key record holds no list in ${field}`);
   return value;
 };
+
+const retiredKeyOf = (value: unknown): RetiredTenantKey => {
+  const key = value as Record<string, unknown>;
+  return {
+    kid: textOf(key.kid, "kid"),
+    fingerprint: textOf(key.fingerprint, "fingerprint"),
+    at: textOf(key.at, "at"),
+  };
+};
+
+const retiredFileOf = (value: unknown): RetiredFileKey => {
+  const key = value as Record<string, unknown>;
+  return {
+    database: textOf(key.database, "database"),
+    id: textOf(key.id, "id"),
+    at: textOf(key.at, "at"),
+  };
+};
+
+const retiredOf = (
+  parsed: Record<string, unknown>,
+): Pick<TenantKeyRecord, "retiredKeys" | "retiredFiles"> => ({
+  ...(parsed.retiredKeys === undefined
+    ? {}
+    : { retiredKeys: listOf(parsed.retiredKeys, "retiredKeys").map(retiredKeyOf) }),
+  ...(parsed.retiredFiles === undefined
+    ? {}
+    : { retiredFiles: listOf(parsed.retiredFiles, "retiredFiles").map(retiredFileOf) }),
+});
 
 const pendingDeclarationOf = (value: unknown): PendingRecipientDeclaration => {
   const declaration = value as Record<string, unknown>;
@@ -155,6 +207,7 @@ export const parseTenantKeyRecord: ParseTenantKeyRecordFunction = (text, revisio
     keys: parsed.keys.map(storedKeyOf),
     forgotten: forgettingOf(parsed.forgotten),
     ...filesOf(parsed.files),
+    ...retiredOf(parsed),
     ...(typeof parsed.frozenAt === "string" ? { frozenAt: parsed.frozenAt } : {}),
     ...pendingRecipientsOf(parsed.pendingRecipients),
   };
@@ -178,6 +231,8 @@ export const tenantKeyRecordText: TenantKeyRecordTextFunction = ({
   keys,
   forgotten,
   files,
+  retiredKeys,
+  retiredFiles,
   frozenAt,
   pendingRecipients,
 }) =>
@@ -199,6 +254,12 @@ export const tenantKeyRecordText: TenantKeyRecordTextFunction = ({
             ...(forgotten.files === undefined ? {} : { files: forgotten.files.map(fileKeyText) }),
           },
     ...(files === undefined ? {} : { files: files.map(fileKeyText) }),
+    ...(retiredKeys === undefined
+      ? {}
+      : { retiredKeys: retiredKeys.map(({ kid, fingerprint, at }) => ({ kid, fingerprint, at })) }),
+    ...(retiredFiles === undefined
+      ? {}
+      : { retiredFiles: retiredFiles.map(({ database, id, at }) => ({ database, id, at })) }),
     ...(frozenAt === undefined ? {} : { frozenAt }),
     ...(pendingRecipients === undefined
       ? {}
@@ -215,6 +276,8 @@ export const createSqlTenantKeyStore: CreateSqlTenantKeyStoreFunction = ({
   dialect,
   ensureSchema,
   close,
+  adapter,
+  storeId = adapter === undefined ? undefined : adapterStoreOf(adapter),
 }) => {
   const p = dialect.placeholder;
   let ready: Promise<unknown> | null = null;
@@ -226,6 +289,7 @@ export const createSqlTenantKeyStore: CreateSqlTenantKeyStoreFunction = ({
     return ready;
   };
   return {
+    ...(storeId === undefined ? {} : { storeId }),
     get: async (tenant) => {
       await schema();
       const [row] = await db.all(

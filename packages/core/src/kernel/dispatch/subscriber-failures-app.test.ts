@@ -500,7 +500,7 @@ describe("the status of the app", () => {
       { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
       { database: "readModels.customers", scope: "checkpoints", version: 5, latest: 5 },
       { database: "forgetLedger", scope: "forget-ledger", version: 14, latest: 14 },
-      { database: "tenantKeys", scope: "tenant-keys", version: 1, latest: 1 },
+      { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(status).toMatchObject({
       forgetLedger: { reconciled: true, held: null },

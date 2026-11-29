@@ -99,7 +99,13 @@ const RECORDS: Readonly<Record<InventoryRecordName, { holds: string; kept: strin
   },
 };
 
+// A store a tenant's key was kept in before holds a copy of it until the copy is removed.
+const FORMER_TENANT_KEYS = "former-tenant-keys";
+
 const keptFor = (record: InventoryRecord): string => {
+  if (record.where === FORMER_TENANT_KEYS) {
+    return "a copy, until removed with bounda tenant-key remove-stale or by the tenant's forgetting";
+  }
   if (record.keptFor === null) return RECORDS[record.name].kept;
   switch (record.name) {
     case "dead-letters":

@@ -35,6 +35,29 @@ describe("createSqlTenantKeyStore", () => {
     expect(attempts()).toBe(2);
   });
 
+  it("tells its store by its adapter's kind and options, or by the storeId given instead", () => {
+    const of = (more: object) =>
+      createSqlTenantKeyStore({
+        db: { all: async () => [], run: async () => undefined } as never,
+        table: '"tenant_keys"',
+        dialect: { placeholder: (index: number) => `?${index}` },
+        ensureSchema: async () => undefined,
+        close: async () => undefined,
+        ...more,
+      });
+    const adapter = { name: "sqlite", options: { path: "keys.db" } };
+    expect(of({ adapter }).storeId).toBeDefined();
+    expect(of({ adapter }).storeId).toBe(of({ adapter: { ...adapter } }).storeId);
+    expect(of({ adapter }).storeId).not.toBe(
+      of({ adapter: { name: "sqlite", options: { path: "other.db" } } }).storeId,
+    );
+    const own = {};
+    expect(of({ adapter, storeId: own }).storeId).toBe(own);
+    expect("storeId" in of({})).toBe(false);
+    // A memory adapter is a store of its own whatever its options: its stores give none.
+    expect("storeId" in of({ adapter: { name: "memory", options: {} } })).toBe(false);
+  });
+
   it("refuses a row it did not write, naming the column", async () => {
     await expect(storeOver([{ revision: 1, record: 1 }]).store.get("acme")).rejects.toThrow(
       new Error("A tenant key record holds no text in record"),
@@ -140,8 +163,47 @@ describe("parseTenantKeyRecord", () => {
     ).not.toContain("extra");
   });
 
+  it("reads back the versions and file keys retired, and only what they hold", () => {
+    const retired = {
+      ...record,
+      retiredKeys: [{ kid: "t-0", fingerprint: "fp-0", at: "2026-01-02" }],
+      retiredFiles: [{ database: "app.db", id: "f-0", at: "2026-01-02" }],
+    };
+    expect(parseTenantKeyRecord(tenantKeyRecordText(retired), 2)).toEqual({
+      ...retired,
+      revision: 2,
+    });
+    expect(parseTenantKeyRecord(tenantKeyRecordText(record), 2)).toEqual({
+      ...record,
+      revision: 2,
+    });
+    const text = tenantKeyRecordText({
+      ...record,
+      retiredKeys: [{ ...retired.retiredKeys[0], extra: 1 } as never],
+      retiredFiles: [{ ...retired.retiredFiles[0], more: 1 } as never],
+    });
+    expect(text).not.toContain("extra");
+    expect(text).not.toContain("more");
+  });
+
   it.each<readonly [unknown, string]>([
     [{ ...record, keys: "none" }, "A tenant key record holds no keys"],
+    [{ ...record, retiredKeys: "none" }, "A tenant key record holds no list in retiredKeys"],
+    [{ ...record, retiredFiles: {} }, "A tenant key record holds no list in retiredFiles"],
+    ...(["kid", "fingerprint", "at"] as const).map(
+      (field) =>
+        [
+          { ...record, retiredKeys: [{ kid: "t-0", fingerprint: "fp", at: "a", [field]: 1 }] },
+          `A tenant key record holds no text in ${field}`,
+        ] as const,
+    ),
+    ...(["database", "id", "at"] as const).map(
+      (field) =>
+        [
+          { ...record, retiredFiles: [{ database: "d", id: "f", at: "a", [field]: null }] },
+          `A tenant key record holds no text in ${field}`,
+        ] as const,
+    ),
     [{ ...record, store: 1 }, "A tenant key record holds no text in store"],
     ...(["kid", "fingerprint", "key", "wrappedBy", "createdAt"] as const).map(
       (field) =>

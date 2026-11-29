@@ -37,6 +37,10 @@ export interface ReachedKeyStore {
   readonly storage: AdapterDefinition;
   // The tenant whose configuration it was read through.
   readonly namedBy: string;
+  // Whether that configuration names it among `formerTenantKeys` rather than as `tenantKeys`.
+  readonly former: boolean;
+  // What tells it apart, as `physicalStoreOf` reads it.
+  readonly store: unknown;
   readonly tenants: readonly string[];
 }
 
@@ -68,8 +72,11 @@ export interface ReachedTenants {
   // The store, as `physicalStoreOf` tells it, of the forget ledger each reached tenant's
   // configuration names.
   readonly ledgers: ReadonlyMap<string, unknown>;
-  // In the order read: the first tenant's first.
+  // In the order read, each store once: the first tenant's first.
   readonly keyStores: readonly ReachedKeyStore[];
+  // The store, as `physicalStoreOf` tells it, of the tenant key store each reached tenant's
+  // configuration names.
+  readonly keyStoresOf: ReadonlyMap<string, unknown>;
   readonly unreached: readonly UnreachedTenant[];
 }
 
@@ -87,18 +94,11 @@ export const tenantKeySourceOf: TenantKeySourceOfFunction = ({ storage, runtime 
     ? keySourcesOf({ storage, personalData: runtime.personalData }).tenantKeys
     : runtime.personalData.tenantKeys;
 
-const firstRead = (read: Set<unknown>, source: ForgetLedgerSource | TenantKeySource): boolean => {
-  const store = storeOf(source);
-  if (read.has(store)) return false;
-  read.add(store);
-  return true;
-};
-
 // Each store is read once, by what it is: an adapter's, which is one store whichever tenant opens
 // it, before it is opened, and a definition's, which may open another for every tenant, once it is,
-// by what its ledger says. A database that holds a forget ledger and tenant keys is read as both,
-// since each lists other tenants. What fails for the first tenant rejects; any other tenant's
-// failure is in `unreached`.
+// by what the ledger or the tenant key store says. A database that holds a forget ledger and tenant
+// keys is read as both, since each lists other tenants. What fails for the first tenant rejects;
+// any other tenant's failure is in `unreached`.
 export const reachTenants: ReachTenantsFunction = async ({
   config,
   env,
@@ -122,6 +122,10 @@ export const reachTenants: ReachTenantsFunction = async ({
   const adapterStores = new Map<unknown, unknown>();
   const ledgers = new Map<string, unknown>();
   const keysRead = new Set<unknown>();
+  // Of each tenant key source opened, the store it opened: what another tenant naming the same
+  // source reads without opening it again.
+  const keySources = new Map<unknown, unknown>();
+  const keyStoresOf = new Map<string, unknown>();
   const configs = new Map<string, ResolvedConfig>();
   const inLedgers = new Set<string>();
   const keyStores: ReachedKeyStore[] = [];
@@ -142,13 +146,22 @@ export const reachTenants: ReachTenantsFunction = async ({
       await ledger.close?.();
     }
   };
-  const readTenantKeys = async (namedBy: string, resolved: ResolvedConfig): Promise<void> => {
-    const { storage } = resolved;
-    const source = tenantKeySourceOf(resolved);
-    if (source === null || !firstRead(keysRead, source)) return;
+  // Lists the store, unless read already, and resolves to what tells it apart.
+  const readTenantKeys = async (
+    namedBy: string,
+    source: TenantKeySource,
+    storage: AdapterDefinition,
+    former: boolean,
+  ): Promise<unknown> => {
+    const known = keySources.get(storeOf(source));
+    if (known !== undefined) return known;
     const store = await openTenantKeyStore({ source, storage, env });
+    const physical = physicalStoreOf(store, source);
     const listed: string[] = [];
     try {
+      keySources.set(storeOf(source), physical);
+      if (keysRead.has(physical)) return physical;
+      keysRead.add(physical);
       let cursor: string | null = null;
       do {
         const page = await store.list({ cursor, limit: PAGE });
@@ -161,12 +174,19 @@ export const reachTenants: ReachTenantsFunction = async ({
     } finally {
       await store.close?.();
     }
-    keyStores.push({ source, storage, namedBy, tenants: listed });
+    keyStores.push({ source, storage, namedBy, former, store: physical, tenants: listed });
+    return physical;
   };
   const visit = async (tenant: string, tenantConfig: Config, ledgerRead = false) => {
     const resolved = resolveConfig(tenantConfig);
     configs.set(tenant, resolved);
-    await readTenantKeys(tenant, resolved);
+    const named = tenantKeySourceOf(resolved);
+    if (named !== null) {
+      keyStoresOf.set(tenant, await readTenantKeys(tenant, named, resolved.storage, false));
+    }
+    for (const former of resolved.runtime.personalData.formerTenantKeys) {
+      await readTenantKeys(tenant, former, resolved.storage, true);
+    }
     const { forgetLedger } = resolved.runtime.personalData;
     if (forgetLedger === null || ledgerRead) return;
     const { store: source } = forgetLedger;
@@ -212,5 +232,5 @@ export const reachTenants: ReachTenantsFunction = async ({
       unreached.push({ tenant, error });
     }
   }
-  return { configs, inLedgers, ledgers, keyStores, unreached };
+  return { configs, inLedgers, ledgers, keyStores, keyStoresOf, unreached };
 };

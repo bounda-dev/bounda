@@ -2600,7 +2600,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         [
           "2 tenant key store(s) read",
           "no tenant's key read is under a previous master key",
-          `${differs}: a copy of its key ${where}, holding versions ${kid}, which the store its own configuration names lacks`,
+          `${differs}: a copy of its key ${where}, holding versions ${kid}, which the store its own configuration names neither holds nor retired`,
           `${forgotten}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${forgotten}`,
           `${held}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${held}`,
           `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it`,
@@ -2645,7 +2645,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       expect(refusing.stdout).toBe("");
       expect(besidesLogs(refusing.stderr)).toBe(
         [
-          `error: ${differs}'s copy ${where} was not removed: The copy of tenant ${differs}'s key ${where} holds versions ${kid}, which the store ${differs}'s own configuration names lacks: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them`,
+          `error: ${differs}'s copy ${where} was not removed: The copy of tenant ${differs}'s key ${where} holds versions ${kid}, which the store ${differs}'s own configuration names neither holds nor retired: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them`,
           `error: ${only}'s copy ${where} was not removed: The copy of tenant ${only}'s key ${where} is the only one: the store ${only}'s own configuration names holds no record of it, so removing it would leave its data nothing to open with`,
           "2 copy(ies) not removed or store(s) not listed: run again once what failed is fixed",
           "",
@@ -2709,6 +2709,89 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
     }
   });
 
+  it("reads a store each configuration defines anew once, and removes the copies a former store holds, those its own store retired included", async () => {
+    process.env.FORMER_MASTER = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+      "base64",
+    );
+    const formerConfig = ["--config", "former-keys.config.ts"];
+    const [held, retired] = [tenantOf("held"), tenantOf("retired")];
+    process.env.FORMER_REACH = [held, retired].join(",");
+    const loaded = (tenant: string) =>
+      loadProject<typeof fixtureRegistry>({
+        root: fixture,
+        configPath: "former-keys.config.ts",
+        tenant,
+        logger: silentLogger,
+      });
+    const opened = async (tenant: string) => {
+      const { config: tenantConfig } = await loaded(tenant);
+      const personalData = tenantConfig.runtime?.personalData;
+      const [current, former] = [personalData?.tenantKeys, personalData?.formerTenantKeys?.[0]];
+      if (
+        current?.kind !== "bounda-tenant-key-store" ||
+        former?.kind !== "bounda-tenant-key-store"
+      ) {
+        throw new Error("no tenant key stores");
+      }
+      return {
+        current: await current.create({ env: process.env }),
+        former: await former.create({ env: process.env }),
+      };
+    };
+    const where = "in the tenant key store default's configuration names among its former ones";
+    try {
+      for (const tenant of [held, retired]) {
+        const app = await createApp({
+          ...(await loaded(tenant)),
+          env: process.env,
+          logger: silentLogger,
+        });
+        await app.commands.join({ memberId: "m-1", name: "Ana" });
+        await app.stop();
+        const { current, former } = await opened(tenant);
+        const record = await current.get(tenant);
+        if (record === null) throw new Error("no record");
+        const { revision, ...copied } = record;
+        if (tenant === held) {
+          await former.put(tenant, copied, null);
+          continue;
+        }
+        // A version its own store retired since the copy was taken.
+        const version = { ...copied.keys[0], kid: "t-0", fingerprint: "fp-0" } as never;
+        await former.put(tenant, { ...copied, keys: [...copied.keys, version] }, null);
+        await current.put(
+          tenant,
+          { ...copied, retiredKeys: [{ kid: "t-0", fingerprint: "fp-0", at: "2026-01-01" }] },
+          revision,
+        );
+      }
+
+      const status = await cli(["tenant-key", "status", ...formerConfig], fixture);
+      expect(besidesLogs(status.stderr)).toBe("");
+      expect(status.code).toBe(EXIT_OK);
+      expect(status.stdout).toBe(
+        [
+          "2 tenant key store(s) read",
+          "no tenant's key read is under a previous master key",
+          `${held}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${held}`,
+          `${retired}: a copy of its key ${where}; the store its own configuration names holds the same key, and retired versions t-0, which the copy holds too: remove it with bounda tenant-key remove-stale ${retired}`,
+          "",
+        ].join("\n"),
+      );
+
+      const removing = await cli(["tenant-key", "remove-stale", ...formerConfig], fixture);
+      expect(besidesLogs(removing.stderr)).toBe("");
+      expect(removing.code).toBe(EXIT_OK);
+      expect(removing.stdout).toBe(
+        `removed ${held}'s copy ${where}\nremoved ${retired}'s copy ${where}\n2 stale copy(ies) removed; none is left\n`,
+      );
+      const { former } = await opened(held);
+      expect(await former.list({ cursor: null, limit: 10 })).toEqual({ tenants: [], cursor: null });
+    } finally {
+      for (const name of ["FORMER_MASTER", "FORMER_REACH"]) delete process.env[name];
+    }
+  });
+
   it("says why it rewraps nothing for a project without keys, or one it cannot load", async () => {
     const plain = await cli(["tenant-key", "rewrap-master"], fixture);
     expect(plain.code).toBe(EXIT_FAILURE);
@@ -2754,7 +2837,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       "[tenants...]",
       "the tenants whose copies to remove (default: every tenant's)",
       "--despite-lost-keys",
-      "remove too a copy holding versions or file keys the named store lacks, as versions retired there: what was encrypted under them opens no more",
+      "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
     ]) {
       expect(removing.stdout.replace(/\s+/g, " ")).toContain(text);
     }

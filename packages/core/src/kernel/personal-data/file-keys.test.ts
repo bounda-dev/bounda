@@ -251,6 +251,7 @@ describe("the files' keys through the tenant's key", () => {
     await opened.retire();
     // The file is under its earlier key, which a retire keeps until it moves.
     expect((await record()).files).toHaveLength(2);
+    expect((await record()).retiredFiles).toBeUndefined();
     expect(await access.current()).not.toEqual(moved);
   });
 
@@ -265,10 +266,14 @@ describe("the files' keys through the tenant's key", () => {
 
     await opened.rotate();
     await confirmInForce((await files()).forDatabase("app.db"));
+    const dropped = (await record()).files?.slice(1).map(({ database, id }) => ({ database, id }));
     await opened.retire();
     const retired = await record();
     expect(retired.files).toHaveLength(1);
     expect(retired.files?.[0]?.wrappedBy).toBe(retired.keys[0]?.kid);
+    // The keys dropped are named, so a copy that still holds them loses nothing.
+    expect(retired.retiredFiles?.map(({ database, id }) => ({ database, id }))).toEqual(dropped);
+    expect(retired.retiredFiles?.every(({ at }) => at === clock.now().toISOString())).toBe(true);
   });
 
   it("go under the master key when the tenant is forgotten, until released, and open no more after", async () => {

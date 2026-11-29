@@ -10,8 +10,8 @@ const where = "in the tenant key store hooli's configuration names";
 
 describe("formatStale", () => {
   it("says what the store the tenant's configuration names holds of the copy", () => {
-    const stale = { tenant: "acme", namedBy: "hooli" };
     const none = { versions: [], files: [] };
+    const stale = { tenant: "acme", namedBy: "hooli", former: false, retired: none };
     expect(formatStale({ ...stale, named: "holds", lost: none })).toBe(
       `acme: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale acme`,
     );
@@ -21,7 +21,7 @@ describe("formatStale", () => {
     expect(
       formatStale({ ...stale, named: "differs", lost: { versions: ["t-1", "t-0"], files: [] } }),
     ).toBe(
-      `acme: a copy of its key ${where}, holding versions t-1, t-0, which the store its own configuration names lacks`,
+      `acme: a copy of its key ${where}, holding versions t-1, t-0, which the store its own configuration names neither holds nor retired`,
     );
     expect(
       formatStale({ ...stale, named: "differs", lost: { versions: ["t-1"], files: ["f-1"] } }),
@@ -31,6 +31,34 @@ describe("formatStale", () => {
     ).toContain("holding file keys f-1, which");
     expect(formatStale({ ...stale, named: "lacks", lost: { versions: ["t-1"], files: [] } })).toBe(
       `acme: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it`,
+    );
+  });
+
+  it("says the store is a former one, and what the copy holds that its own store retired", () => {
+    const none = { versions: [], files: [] };
+    expect(
+      formatStale({
+        tenant: "acme",
+        namedBy: "hooli",
+        former: true,
+        named: "holds",
+        lost: none,
+        retired: { versions: ["t-0"], files: ["f-0"] },
+      }),
+    ).toBe(
+      "acme: a copy of its key in the tenant key store hooli's configuration names among its former ones; the store its own configuration names holds the same key, and retired versions t-0 and file keys f-0, which the copy holds too: remove it with bounda tenant-key remove-stale acme",
+    );
+    expect(
+      formatStale({
+        tenant: "acme",
+        namedBy: "hooli",
+        former: false,
+        named: "holds",
+        lost: none,
+        retired: { versions: [], files: ["f-0"] },
+      }),
+    ).toContain(
+      `${where}; the store its own configuration names holds the same key, and retired file keys f-0`,
     );
   });
 });
@@ -78,8 +106,10 @@ describe("formatTenantKeysStatus on forgotten tenants' copies", () => {
     const copy = (versions: readonly string[], files: readonly string[]) => ({
       tenant: "acme",
       namedBy: "hooli",
+      former: false,
       named: "forgotten" as const,
       lost: { versions, files },
+      retired: { versions: [], files: [] },
     });
     const status = (stale: ReturnType<typeof copy>[]) =>
       formatTenantKeysStatus(
@@ -111,7 +141,10 @@ describe("formatKeyCopiesLeft and formatRemovedCopy", () => {
     expect(
       formatKeyCopiesLeft(
         {
-          refused: [{ tenant: "acme", namedBy: "hooli", error }],
+          refused: [
+            { tenant: "acme", namedBy: "hooli", former: false, error },
+            { tenant: "globex", namedBy: "hooli", former: true, error },
+          ],
           unreached: [{ tenant: "globex", error }],
         },
         "include",
@@ -119,9 +152,13 @@ describe("formatKeyCopiesLeft and formatRemovedCopy", () => {
     ).toEqual([
       "error: the stores globex's configuration names could not be listed: store unavailable",
       `error: acme's copy ${where} was not removed: store unavailable`,
+      `error: globex's copy ${where} among its former ones was not removed: store unavailable`,
     ]);
-    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli" })).toBe(
+    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: false })).toBe(
       `removed acme's copy ${where}`,
+    );
+    expect(formatRemovedCopy({ tenant: "acme", namedBy: "hooli", former: true })).toBe(
+      `removed acme's copy ${where} among its former ones`,
     );
   });
 });
