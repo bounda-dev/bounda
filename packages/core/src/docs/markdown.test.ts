@@ -392,6 +392,35 @@ describe("headingAnchors", () => {
     ]);
   });
 
+  it("starts a setext heading only from the paragraph right above it, its lines trimmed", () => {
+    const body = [
+      "## Atx",
+      "---",
+      "",
+      "Para",
+      "   ",
+      "---",
+      "Under",
+      "===",
+      "===",
+      "",
+      "Text a break ends",
+      "___",
+      "Broken",
+      "---",
+      "",
+      "  Indented",
+      " paragraph",
+      "===",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "atx",
+      "under",
+      "broken",
+      "indentedparagraph",
+    ]);
+  });
+
   it("starts no setext heading inside code, nor from a line a code block ends", () => {
     const body = ["```", "Code", "---", "```", "---", "Text", "```", "---", "```"].join("\n");
     expect([...headingAnchors({ path: "a.md", body })]).toEqual([]);

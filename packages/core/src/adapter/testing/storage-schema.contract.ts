@@ -727,6 +727,43 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await recipientColumnsOf(target, dialect)).toEqual(order);
     });
 
+    it("leaves, at its last version, disclosures already told apart by identity and transfer as they are, never building them again", async () => {
+      const target = await create();
+      const disclosures = recipientTableOf(target, "disclosures");
+      const built = async (): Promise<string> => {
+        const [row] = await target.execute(
+          dialect === "sqlite"
+            ? `SELECT "rootpage" AS "built" FROM sqlite_master WHERE "name" = '${disclosures.slice(1, -1)}'`
+            : `SELECT "indexrelid"::text AS "built" FROM pg_index WHERE "indrelid" = to_regclass('${disclosures}') AND "indisprimary"`,
+        );
+        return String(row?.built);
+      };
+      await opened(target.adapter, (storage) =>
+        storage.recipients.disclose(
+          [
+            {
+              person: "c-1",
+              port: "customer.mailer",
+              recipient: "Brevo",
+              kind: "processor",
+              country: "FR",
+              transfer: null,
+              category: "contact",
+            },
+          ],
+          "2026-01-01T00:00:00.000Z",
+        ),
+      );
+      const before = await built();
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.recipients.disclosures("c-1")).toHaveLength(1);
+      });
+      expect(await built()).toBe(before);
+    });
+
     it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
       const target = await create();
       const disclosures = recipientTableOf(target, "disclosures");

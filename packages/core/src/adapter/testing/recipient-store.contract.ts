@@ -224,6 +224,33 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-1")).toEqual(kept.slice(4));
     });
 
+    it("orders a person's disclosures to a recipient of a category from the first, then by kind, country and transfer", async () => {
+      const bcr: RecipientTransfer = {
+        ...SCC,
+        safeguard: "binding-corporate-rules",
+        article: "47",
+      };
+      const rows = [
+        disclosure({ kind: "third-party" }),
+        disclosure(),
+        disclosure({ country: "CA", transfer: { ...SCC, regime: "CA" } }),
+        disclosure({ transfer: bcr }),
+      ];
+      await storage.recipients.disclose([disclosure({ transfer: ADEQUACY })], at(2));
+      await storage.recipients.disclose(rows, at(1));
+      expect(
+        (await storage.recipients.disclosures("c-1")).map(
+          ({ kind, country, transfer, firstAt }) => [kind, country, transfer?.safeguard, firstAt],
+        ),
+      ).toEqual([
+        ["processor", "CA", "standard-contractual-clauses", at(1)],
+        ["processor", "US", "binding-corporate-rules", at(1)],
+        ["processor", "US", "standard-contractual-clauses", at(1)],
+        ["third-party", "US", "standard-contractual-clauses", at(1)],
+        ["processor", "US", "adequacy", at(2)],
+      ]);
+    });
+
     it("keeps the forgotten persons apart from the disclosures, which a forgetting does not touch", async () => {
       await storage.recipients.disclose([disclosure()], at(1));
       await storage.recipients.countForgotten([counted()]);

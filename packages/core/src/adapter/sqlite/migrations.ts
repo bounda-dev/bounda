@@ -260,11 +260,11 @@ const keyDisclosuresByTransfer = async (
   tx: SqlTransaction,
   { disclosures }: StorageTables,
 ): Promise<void> => {
-  const transfer = (await tx.all(`PRAGMA table_info(${disclosures})`, [])).find(
-    ({ name }) => name === "transfer",
-  );
   // A table this version created, or built again at its thirteenth migration, is keyed so already.
-  if (Number(transfer?.pk) > 0) return;
+  const keyed = (await tx.all(`PRAGMA table_info(${disclosures})`, [])).some(
+    ({ name, pk }) => name === "transfer" && Number(pk) > 0,
+  );
+  if (keyed) return;
   const next = quoteIdentifier(`${disclosures.slice(1, -1)}_next`);
   await tx.run(disclosuresTableStatement(next), []);
   await tx.run(
