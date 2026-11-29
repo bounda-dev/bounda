@@ -1812,13 +1812,15 @@ describe("bounda forget-ledger prune", () => {
 
 describe("bounda forget-ledger expire", () => {
   const ROOT = "bounda/forget-ledger/";
+  // A project whose registry the records go to.
+  const project = resolve(import.meta.dirname, "fixtures/rebuild-project");
   const expire = async (argv: readonly string[], listed: unknown = []) => {
     const stdout = capture();
     const stderr = capture();
     const calls: { readonly root: string; readonly args: readonly string[] }[] = [];
     const code = await runCli({
       argv: ["forget-ledger", "expire", ...argv],
-      cwd: "/project",
+      cwd: project,
       stdout,
       stderr,
       wrangler: (root) => async (args) => {
@@ -1847,19 +1849,28 @@ describe("bounda forget-ledger expire", () => {
         "--persist-to",
         ".state",
         "--root",
-        "app",
+        project,
+        "--actor",
+        "ops-1",
       ],
       [{ name: `${ROOT}t/1:e-1`, metadata: old }],
     );
     expect(done).toMatchObject({
       code: EXIT_OK,
       stdout: "gave 0 entries the expiration keepFor sets; removed 1 already past it\n",
-      stderr: "",
     });
-    expect(done.calls.map(({ root }) => root)).toEqual([
-      resolve("/project", "app"),
-      resolve("/project", "app"),
+    expect(besidesLogs(done.stderr)).toBe("");
+    // Recorded in the project's access log, the tenant's entries counted, as --actor.
+    expect(logged(done.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "expireForgetLedger",
+        actor: "ops-1",
+        persons: [],
+        outcome: "ok",
+        detail: { entries: 0, expiresFrom: null, expiresUntil: null, removed: 1 },
+      }),
     ]);
+    expect(done.calls.map(({ root }) => root)).toEqual([project, project]);
     expect(done.calls[0]?.args).toEqual([
       "kv",
       "key",
@@ -1881,15 +1892,38 @@ describe("bounda forget-ledger expire", () => {
       [{ name: `${ROOT}t/1:e-1`, metadata: { ...old, forgottenAt: new Date().toISOString() } }],
     );
     expect(one.code).toBe(EXIT_FAILURE);
-    expect(one.stderr).toBe(
+    // A write that failed may have landed: recorded as failed, with what it was giving.
+    expect(logged(one.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "expireForgetLedger",
+        outcome: "failed",
+        errorName: "Error",
+        detail: expect.objectContaining({ entries: 1, removed: 0 }),
+      }),
+    ]);
+    expect(besidesLogs(one.stderr)).toBe(
       "error: Error; its message may quote personal data: run again with --error-text to print it\n",
     );
     const told = await expire(["--binding", "L", "--keep-for", "35d", "--error-text"], one.listed);
-    expect(told.stderr).toBe("error: wrangler: not authorized\n");
+    expect(besidesLogs(told.stderr)).toBe("error: wrangler: not authorized\n");
     expect(one.calls.map(({ root, args }) => [root, args.at(-1)])).toEqual([
-      [resolve("/project"), "--remote"],
-      [resolve("/project"), "--remote"],
+      [project, "--remote"],
+      [project, "--remote"],
     ]);
+  });
+
+  it("refuses, before it reaches wrangler, a project whose registry does not load", async () => {
+    const refused = await expire([
+      "--binding",
+      "L",
+      "--keep-for",
+      "35d",
+      "--registry",
+      "missing.ts",
+    ]);
+    expect(refused.code).toBe(EXIT_FAILURE);
+    expect(refused.stderr).toMatch(/^error: .*missing\.ts/);
+    expect(refused.calls).toEqual([]);
   });
 
   it("says how many it gave an expiration, one or more", async () => {
@@ -1901,7 +1935,7 @@ describe("bounda forget-ledger expire", () => {
     for (const keys of [listed.slice(0, 1), listed]) {
       await runCli({
         argv: ["forget-ledger", "expire", "--binding", "L", "--keep-for", "35d"],
-        cwd: "/project",
+        cwd: project,
         stdout,
         stderr: capture(),
         wrangler: () => async (args) => (args[1] === "key" ? JSON.stringify(keys) : ""),
@@ -1925,7 +1959,7 @@ describe("bounda forget-ledger expire", () => {
   it("documents itself in its help", async () => {
     const parent = await runCli({
       argv: ["forget-ledger", "--help"],
-      cwd: "/project",
+      cwd: project,
       stdout: capture(),
       stderr: capture(),
     });
@@ -1933,7 +1967,7 @@ describe("bounda forget-ledger expire", () => {
     const group = capture();
     await runCli({
       argv: ["forget-ledger", "--help"],
-      cwd: "/project",
+      cwd: project,
       stdout: group,
       stderr: capture(),
     });

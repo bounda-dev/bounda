@@ -7,6 +7,7 @@ import {
   type DeadLetterKind,
   type DeadLetterStatus,
   errorFields,
+  forgetLedgerExpiryLogOf,
   inspectTenantKeys,
   isUnreadable,
   type ListDeadLettersArgs,
@@ -21,6 +22,7 @@ import {
   personalDataInventory,
   pruneTenantForgetLedger,
   RESTRICTION_GROUNDS,
+  type RecordForgetLedgerExpiry,
   type Registry,
   type RestrictionGround,
   type RestrictionNotice,
@@ -632,6 +634,9 @@ const runUnrestrict = (
 
 interface ExpireOptions {
   readonly root?: string;
+  readonly config: string;
+  readonly registry: string;
+  readonly actor?: string;
   readonly errorText: boolean;
   readonly binding: string;
   readonly keepFor: number;
@@ -666,8 +671,36 @@ const runExpire = async (
     );
     return EXIT_FAILURE;
   }
+  const errorText = resolveErrorText({
+    forced: options.errorText ? "include" : undefined,
+    env: process.env,
+  });
+  // What each tenant's entries are given goes to the project's access log.
+  let record: RecordForgetLedgerExpiry;
+  try {
+    standInWorkersRuntime();
+    const { registry } = await loadProject({
+      root: rootOf(options, cwd),
+      configPath: options.config,
+      registryPath: options.registry,
+      logger: logTo(stderr),
+    });
+    record = forgetLedgerExpiryLogOf({ registry, logger: logTo(stderr), errorText });
+  } catch (error) {
+    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    return EXIT_FAILURE;
+  }
   try {
     const { expired, removed } = await expireKvLedger({
+      record: ({ tenant, ...detail }, outcome, error) =>
+        record({
+          env: process.env,
+          tenant,
+          actor: options.actor,
+          outcome,
+          error,
+          detail,
+        }),
       wrangler: wrangler(rootOf(options, cwd)),
       ledger,
       binding: options.binding,
@@ -686,11 +719,7 @@ const runExpire = async (
     );
     return EXIT_OK;
   } catch (error) {
-    return failed(
-      stderr,
-      error,
-      resolveErrorText({ forced: options.errorText ? "include" : undefined, env: process.env }),
-    );
+    return failed(stderr, error, errorText);
   }
 };
 
@@ -1861,6 +1890,17 @@ export const runCli: RunCliFunction = async ({
     .option("--wrangler-config <path>", "the wrangler configuration file")
     .option("--persist-to <dir>", "with --local, where wrangler dev keeps its state")
     .option("--root <dir>", "the project's root directory, where wrangler is installed")
+    .option("--config <file>", "configuration module under the root", "bounda.config.ts")
+    .option(
+      "--registry <file>",
+      "generated registry module under the root, whose app/audit.ts receives the access log",
+      ".bounda/registry.ts",
+    )
+    .option(
+      "--actor <id>",
+      "the id of who runs the command, named in the access log record of each tenant's entries",
+      parseActor,
+    )
     .option("--error-text", "print the message of the error the command fails on", false)
     .action(async (options: ExpireOptions) => {
       exitCode = await runExpire(options, cwd, stdout, stderr, wrangler);

@@ -952,6 +952,8 @@ describe("createBounda's host log", () => {
     return {
       records,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {},
           onHostRejection: (args: OnHostRejectionArgs) => {
@@ -1066,6 +1068,8 @@ describe("createBounda's host log", () => {
       tenant: () => "",
       boot: async () => strictApp(),
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {},
           onHostRejection: () => {

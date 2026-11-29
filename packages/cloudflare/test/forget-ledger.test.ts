@@ -6,6 +6,7 @@ import {
   FORGET_LEDGER_GRACE_MS,
   ForgetLedgerUnavailableError,
   type PersonalDataForgottenPayload,
+  type Registry,
 } from "@bounda-dev/core";
 import { type Adapter, LANDED_PER_MS } from "@bounda-dev/core/adapter";
 import { forgetLedgerContract } from "@bounda-dev/core/adapter/testing";
@@ -20,14 +21,19 @@ import {
   expireKvForgetLedger,
   KV_FORGET_LEDGER_ROOT,
   KV_LIST_DELAY_MS,
+  kvExpiryByTenant,
   kvForgetLedger,
   planKvForgetLedgerExpiry,
 } from "../src/forget-ledger.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
 import { quietRegistry } from "./app.ts";
 import { clock } from "./clock.ts";
+import { logs, recordingLogger } from "./logs.ts";
 
 let stores = 0;
+
+// What every expiry is given to record what it does.
+const audited = { registry: quietRegistry, env: {}, logger: recordingLogger };
 
 describe("the forget ledger in Workers KV", () => {
   forgetLedgerContract({
@@ -979,7 +985,23 @@ describe("expiring a KV forget ledger", () => {
     const valued = `${KV_FORGET_LEDGER_ROOT}expire-c/3:e-3`;
     const held = JSON.stringify({ categories: null, fingerprints: ["k-1"] });
     await namespace.put(valued, held, { metadata: { ...written(1), inValue: true } });
-    const expiry = await expireKvForgetLedger({ namespace, keepForMs: 35 * DAY, now });
+    const recorded: { tenant: string; access: unknown }[] = [];
+    const expiry = await expireKvForgetLedger({
+      ...audited,
+      registry: {
+        ...quietRegistry,
+        audit: {
+          onPersonalDataAccess: ({ tenant, access }: { tenant: string; access: unknown }) => {
+            recorded.push({ tenant, access });
+          },
+          onHostRejection: () => undefined,
+        },
+      } as unknown as Registry,
+      namespace,
+      keepForMs: 35 * DAY,
+      now,
+      actor: "ops-1",
+    });
     expect(await namespace.get(valued)).toBe(held);
     expect(expiry.expire.map(({ key }) => key)).toContain(`${KV_FORGET_LEDGER_ROOT}expire-a/1:e-1`);
     expect(expiry.remove).toContain(`${KV_FORGET_LEDGER_ROOT}expire-b/2:e-2`);
@@ -989,10 +1011,38 @@ describe("expiring a KV forget ledger", () => {
       metadata: written(1),
     });
     expect(listed.keys.some(({ name }) => name.endsWith("expire-b/2:e-2"))).toBe(false);
+    // Recorded tenant by tenant, as whoever ran it, naming no one.
+    expect(
+      recorded
+        .filter(({ tenant }) => tenant.startsWith("expire-"))
+        .map(({ tenant, access }) => [tenant, access]),
+    ).toEqual(
+      ["expire-a", "expire-b", "expire-c"].map((tenant) => [
+        tenant,
+        expect.objectContaining({
+          operation: "expireForgetLedger",
+          actor: "ops-1",
+          persons: [],
+          personCount: 0,
+          outcome: "ok",
+          detail:
+            tenant === "expire-b"
+              ? { entries: 0, expiresFrom: null, expiresUntil: null, removed: 1 }
+              : {
+                  entries: 1,
+                  expiresFrom: new Date(Math.ceil((now + 34 * DAY) / 1000) * 1000).toISOString(),
+                  expiresUntil: new Date(Math.ceil((now + 34 * DAY) / 1000) * 1000).toISOString(),
+                  removed: 0,
+                },
+        }),
+      ]),
+    );
     expect((await namespace.list({ prefix: "expire-elsewhere" })).keys).toEqual([
       { name: "expire-elsewhere", metadata: written(1) },
     ]);
-    expect(await expireKvForgetLedger({ namespace, keepForMs: 35 * DAY })).toMatchObject({
+    expect(
+      await expireKvForgetLedger({ ...audited, namespace, keepForMs: 35 * DAY }),
+    ).toMatchObject({
       remove: [],
     });
   });
@@ -1003,6 +1053,7 @@ describe("expiring a KV forget ledger", () => {
     keys.set(gone, { ...at(1), inValue: true });
     const reading = { ...namespace, get: async () => null } as unknown as KVNamespace;
     const expiry = await expireKvForgetLedger({
+      ...audited,
       namespace: reading,
       keepForMs: 35 * DAY,
       now: NOW,
@@ -1016,13 +1067,143 @@ describe("expiring a KV forget ledger", () => {
     for (let index = 0; index < 1_001; index += 1) {
       keys.set(`${KV_FORGET_LEDGER_ROOT}t/${index}:e-${index}`, at(0));
     }
-    const expiry = await expireKvForgetLedger({ namespace, keepForMs: DAY, now: NOW });
+    const expiry = await expireKvForgetLedger({ ...audited, namespace, keepForMs: DAY, now: NOW });
     expect(expiry.expire).toHaveLength(1_001);
     expect(pages()).toBe(2);
+  });
+
+  it("counts each tenant's entries once, though each has a second key under where it landed", () => {
+    expect(
+      kvExpiryByTenant({
+        expire: [
+          { key: `${KV_FORGET_LEDGER_ROOT}b%2Fc/1:e-1`, value: "", expiration: 300, metadata: {} },
+          {
+            key: `${KV_FORGET_LEDGER_ROOT}%landed/b%2Fc/1:e-1`,
+            value: "",
+            expiration: 300,
+            metadata: {},
+          },
+          { key: `${KV_FORGET_LEDGER_ROOT}b%2Fc/2:e-2`, value: "", expiration: 100, metadata: {} },
+          { key: `${KV_FORGET_LEDGER_ROOT}a/3:e-3`, value: "", expiration: 200, metadata: {} },
+        ],
+        remove: [`${KV_FORGET_LEDGER_ROOT}a/4:e-4`, `${KV_FORGET_LEDGER_ROOT}%landed/a/4:e-4`],
+      }),
+    ).toEqual([
+      {
+        tenant: "a",
+        entries: 1,
+        expiresFrom: new Date(200_000).toISOString(),
+        expiresUntil: new Date(200_000).toISOString(),
+        removed: 1,
+      },
+      {
+        tenant: "b/c",
+        entries: 2,
+        expiresFrom: new Date(100_000).toISOString(),
+        expiresUntil: new Date(300_000).toISOString(),
+        removed: 0,
+      },
+    ]);
+    expect(kvExpiryByTenant({ expire: [], remove: [] })).toEqual([]);
+  });
+
+  it("records a write that failed as failed, with what it was giving each tenant, and rejects with it", async () => {
+    const { namespace, keys } = countingNamespace();
+    keys.set(`${KV_FORGET_LEDGER_ROOT}t/1:e-1`, at(1));
+    const down = new Error("KV is down");
+    const failing = { ...namespace, put: () => Promise.reject(down) } as unknown as KVNamespace;
+    logs.info.length = 0;
+    await expect(
+      expireKvForgetLedger({ ...audited, namespace: failing, keepForMs: 35 * DAY, now: NOW }),
+    ).rejects.toBe(down);
+    expect(
+      logs.info.flatMap(([message, fields]) =>
+        message === "personal data accessed" ? [fields] : [],
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        operation: "expireForgetLedger",
+        actor: null,
+        outcome: "failed",
+        errorName: "Error",
+        detail: expect.objectContaining({ entries: 1, removed: 0 }),
+      }),
+    ]);
+  });
+
+  it("rejects with what the hook throws once every tenant's record is tried, and refuses a registry without it", async () => {
+    const { namespace, keys } = countingNamespace();
+    keys.set(`${KV_FORGET_LEDGER_ROOT}t/1:e-1`, at(1));
+    keys.set(`${KV_FORGET_LEDGER_ROOT}u/1:e-2`, at(1));
+    const tried: string[] = [];
+    const sink = new Error("sink down");
+    const registry = {
+      ...quietRegistry,
+      audit: {
+        onPersonalDataAccess: ({ tenant }: { tenant: string }) => {
+          tried.push(tenant);
+          throw sink;
+        },
+        onHostRejection: () => undefined,
+      },
+    } as unknown as Registry;
+    await expect(
+      expireKvForgetLedger({ ...audited, registry, namespace, keepForMs: 35 * DAY, now: NOW }),
+    ).rejects.toBe(sink);
+    expect(tried).toEqual(["t", "u"]);
+    await expect(
+      expireKvForgetLedger({
+        ...audited,
+        registry: { ...quietRegistry, audit: {} } as unknown as Registry,
+        namespace,
+        keepForMs: 35 * DAY,
+      }),
+    ).rejects.toThrow("app/audit.ts does not export onPersonalDataAccess");
   });
 });
 
 describe("a Durable Object's forgetting and the KV ledger", () => {
+  it("records each entry it gives KV, which erases it keepFor later on its own, as it writes it", async () => {
+    const tenant = `expiring-${Date.now()}`;
+    const stub = env.EXPIRING_LEDGER_STORE.get(env.EXPIRING_LEDGER_STORE.idFromName(tenant));
+    const store = connect<typeof quietRegistry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "bell" });
+    logs.info.length = 0;
+    await store.as("dpo-1").forget("ada");
+    const listed = await env.FORGET_LEDGER.list<{ forgottenAt: string }>({
+      prefix: `${KV_FORGET_LEDGER_ROOT}${tenant}/`,
+    });
+    const [written] = listed.keys;
+    if (written?.metadata === undefined) throw new Error("no entry");
+    const expiresAt = new Date(Date.parse(written.metadata.forgottenAt) + 400 * 86_400_000);
+    // KV expires the key on its own, as the record says.
+    expect(written.expiration).toBe(Math.ceil(expiresAt.getTime() / 1000));
+    expect(
+      logs.info.flatMap(([message, fields]) =>
+        message === "personal data accessed" &&
+        (fields as { operation: string }).operation === "expireForgetLedger"
+          ? [fields]
+          : [],
+      ),
+    ).toEqual(
+      // The intention, written first, then its committed copy, which removes it.
+      ["intention", "committed"].map(() =>
+        expect.objectContaining({
+          actor: null,
+          persons: [],
+          personCount: 0,
+          outcome: "ok",
+          detail: {
+            entries: 1,
+            expiresFrom: expiresAt.toISOString(),
+            expiresUntil: expiresAt.toISOString(),
+            removed: 0,
+          },
+        }),
+      ),
+    );
+  });
+
   it("records the intention in KV before it commits, and the next start commits one whose commit never happened", async () => {
     const stub = env.LEDGER_STORE.get(env.LEDGER_STORE.idFromName("intended-tenant"));
     const store = connect<typeof quietRegistry>(stub);

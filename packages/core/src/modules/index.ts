@@ -20,6 +20,7 @@ export type {
   ExportOutcome,
   ForgetAccess,
   ForgetAgainAccess,
+  ForgetLedgerExpiryAccess,
   ForgetLedgerPruneAccess,
   ForgetTenantAccess,
   HostRejection,

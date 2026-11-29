@@ -244,6 +244,46 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
       ]);
     });
 
+    it("records the entries a ledger that erases them on its own takes, with when they go, as it takes them", async () => {
+      const clock = createFixedClock(START);
+      const ledger = await create();
+      const { config } = await configOf({
+        personalData: {
+          forgetLedger: {
+            // As Workers KV keeps it: no prune, each entry erased keepFor after it, by the store.
+            store: defineForgetLedger(async ({ tenant, keepForMs }) => {
+              const { prune: _, ...expiring } = await ledger.createForgetLedger({
+                tenant,
+                keepForMs,
+              });
+              return expiring;
+            }),
+            keepFor: "1d",
+          },
+        },
+      } as Partial<Config["runtime"]>);
+      const { app, accesses } = await start(config, clock, "expiring");
+      await app.commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
+      await app.forget("c-1");
+      const expiresAt = new Date(START.getTime() + DAY).toISOString();
+      const expiries = changes(accesses, "expireForgetLedger");
+      expect(expiries.length).toBeGreaterThan(0);
+      expect(expiries).toEqual(
+        expiries.map(() =>
+          expect.objectContaining(
+            change("expireForgetLedger", null, {
+              entries: 1,
+              expiresFrom: expiresAt,
+              expiresUntil: expiresAt,
+              removed: 0,
+            }),
+          ),
+        ),
+      );
+      // A ledger that prunes is pruned and recorded so, never as one that expires.
+      expect(changes(accesses, "pruneForgetLedger")).toEqual([]);
+    });
+
     it("records a tenant's forgetting once, as whoever asked for it, when the call dies before it recorded it and other instances settle it", async () => {
       const clock = createFixedClock(START);
       const { config, keys } = await configOf();

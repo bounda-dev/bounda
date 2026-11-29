@@ -1503,6 +1503,7 @@ the runtime makes on its own:
 | `retireTenantKeys` | 0 | `{ versions, files }`: how many versions of the tenant's key it destroyed, and keys of its database files, with what was wrapped or encrypted under them |
 | `reseal`, `actor` `null`: the keys a [reseal](#rotating-the-tenants-key) destroys, once nothing sealed under them is left | 0 | `{ personKeys, databaseKeys }`: the persons' keys it replaced, destroyed in its last transaction, and, in a record of its own, the database's previous key, once the last answer filed under it expired |
 | `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named }`: no entry older than `before` is left, `entries` is how many it removed, and `named` whether the store is the one the configuration names; the runtime's prunes are recorded only when they removed an entry |
+| `expireForgetLedger`: the entries of a ledger that erases them on its own, as [Workers KV](#keeping-the-ledger-short) does, each recorded as it is written, since no code runs when the store erases it, `actor` `null`, an intention and its committed copy each; and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` give an expiration, as whoever runs them | 0 | `{ entries, expiresFrom, expiresUntil, removed }`: how many it gave an expiration, when the first and the last of them go, and how many it removed at once, already past `keepFor`; `failed` when a write rejected once it may have landed, with what it was writing |
 | `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
 | `purgeSubscriberFailures`, `actor` `null`: a pass of the [retention of subscriber failures](/reference/configuration/#subscriber-failures) that removed any | 0 | `{ failures }`, how many it removed |
 | `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as `createWorker`'s `scheduled` runs it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
@@ -3463,7 +3464,8 @@ copy is still forgotten again at its next start, after which the next prune remo
 says when it kept one. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does.
 It runs safely beside the tenant's running instances. Each prune, the command's and the runtime's,
 is recorded in the [access log](#erasures-restrictions-and-redactions) with how many entries it
-removed, the command's as `--actor`; KV's expiry runs in the store, and records nothing.
+removed, the command's as `--actor`. KV erases each entry on its own, with no code running then:
+each is recorded as it is written instead, with when it goes, as `expireForgetLedger`.
 
 An intention whose commit never happened, a forgetting that failed and was asked again, goes too
 once nothing can apply it, decided as the reconciliation decides it, with the project's registry
@@ -3571,8 +3573,10 @@ bounda forget-ledger expire --binding FORGET_LEDGER --keep-for 35d
 It goes through the project's wrangler, logged in to the account, to the deployed namespace,
 `--local` to the state of `wrangler dev`, with `--env` and `--wrangler-config` as wrangler takes
 them; it writes every object's keys again with their expiration and removes those already past
-it. `expireKvForgetLedger({ namespace, keepForMs })` from `@bounda-dev/cloudflare` does the same
-from a Worker, within the KV operations one invocation may make.
+it, and records in the access log, tenant by tenant, what it gave each one's entries, through the
+project's `app/audit.ts`. `expireKvForgetLedger({ namespace, keepForMs, registry, env })` from
+`@bounda-dev/cloudflare` does the same from a Worker, within the KV operations one invocation may
+make.
 
 ### Without a ledger
 

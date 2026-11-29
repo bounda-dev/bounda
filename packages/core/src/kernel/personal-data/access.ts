@@ -33,6 +33,7 @@ const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
   "removeStaleTenantKeys",
   "removeKeyCopies",
   "pruneForgetLedger",
+  "expireForgetLedger",
   "purgeDeadLetters",
   "purgeSubscriberFailures",
   "retireTenantKeys",

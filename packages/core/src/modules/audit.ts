@@ -451,6 +451,28 @@ export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
+ * Entries of a forget ledger that erases them on its own, as Workers KV does, given the expiration
+ * `keepFor` sets: recorded as the store takes them, since it erases each then with no code running
+ * to record it. Each append the app makes, `actor` `null`, one record for the entries it wrote,
+ * an intention and its committed copy each;
+ * and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` reach, as
+ * whoever runs them, `removed` counting those already past `keepFor`, removed at once. `entries` is
+ * how many were given an expiration, the first of them to go at `expiresFrom` and the last at
+ * `expiresUntil`, `null` with none. `failed` when the write rejected once it may have landed, as
+ * one given up for the ledger's timeout goes on behind, with what it was writing; `detail` is
+ * `null` for a call refused.
+ */
+export interface ForgetLedgerExpiryAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "expireForgetLedger";
+  readonly detail: {
+    readonly entries: number;
+    readonly expiresFrom: string | null;
+    readonly expiresUntil: string | null;
+    readonly removed: number;
+  } | null;
+}
+
+/**
  * A pass of the retention of dead letters that removed any: the resolved letters past
  * `runtime.deadLetters.retention`, and the held ones no restriction keeps any longer, `actor`
  * `null`.
@@ -524,6 +546,7 @@ export type PersonalDataAccess =
   | ReconciliationAccess
   | TenantKeyCopyAccess
   | ForgetLedgerPruneAccess
+  | ForgetLedgerExpiryAccess
   | DeadLettersPurgeAccess
   | SubscriberFailuresPurgeAccess
   | RetireTenantKeysAccess

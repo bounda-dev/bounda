@@ -126,6 +126,7 @@ import { HOLD_MS } from "./personal-data/hold.ts";
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
 import { marksPersonalFields } from "./personal-data/marks.ts";
 import {
@@ -1034,7 +1035,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       if (ledger.close !== undefined) opened.unshift(ledger.close.bind(ledger));
       forgetLedger = {
         config: ledgerConfig,
-        store: boundForgetLedger({ ledger, timeoutMs: ledgerConfig.timeoutMs, clock }),
+        store: boundForgetLedger({
+          // A ledger that erases its entries on its own is recorded as it takes them.
+          ledger:
+            keepForMs === null || ledger.prune !== undefined
+              ? ledger
+              : expiringLedger({
+                  ledger,
+                  keepForMs,
+                  clock,
+                  recordAccess: (args) => recordAccess(args),
+                }),
+          timeoutMs: ledgerConfig.timeoutMs,
+          clock,
+        }),
       };
     }
     const intentionsOf = (strict: boolean) =>

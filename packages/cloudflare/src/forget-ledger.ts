@@ -1,4 +1,9 @@
-import { ConfigurationError } from "@bounda-dev/core";
+import {
+  ConfigurationError,
+  forgetLedgerExpiryLogOf,
+  type Logger,
+  type Registry,
+} from "@bounda-dev/core";
 import {
   byForgetLedgerOrder,
   byLanding,
@@ -22,6 +27,7 @@ import {
 } from "@bounda-dev/core/adapter";
 import { defineForgetLedger, type ForgetLedgerDefinition } from "@bounda-dev/core/config";
 import { type KvPlacementOptions, keptInKv, kvPlacementOf, kvStoreId } from "./kv-placement.ts";
+import { workersLogger } from "./logger.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT } from "./worker-runtime.ts";
 
 /**
@@ -744,6 +750,65 @@ export const planKvForgetLedgerExpiry: PlanKvForgetLedgerExpiryFunction = ({
   return { expire, remove };
 };
 
+/**
+ * What an expiry gives one tenant's entries, as the access log records it.
+ */
+export interface KvTenantExpiry {
+  readonly tenant: string;
+  /**
+   * How many entries are given an expiration, the first to go at `expiresFrom` and the last at
+   * `expiresUntil`, and how many are removed at once, already past `keepFor`.
+   */
+  readonly entries: number;
+  readonly expiresFrom: string | null;
+  readonly expiresUntil: string | null;
+  readonly removed: number;
+}
+
+export interface KvExpiryByTenantFunction {
+  (expiry: KvForgetLedgerExpiry): readonly KvTenantExpiry[];
+}
+
+// The tenant whose entry a key is, `null` for the copy of an entry under where it landed, which
+// counts once with the entry.
+const entryTenantOf = (key: string): string | null => {
+  const [encoded] = key.slice(KV_FORGET_LEDGER_ROOT.length).split("/");
+  if (encoded === undefined || encoded === "%landed") return null;
+  return decodeURIComponent(encoded);
+};
+
+/**
+ * What an expiry gives each tenant's entries, by tenant in code-unit order, an entry counted once
+ * though it has a second key under where it landed.
+ */
+export const kvExpiryByTenant: KvExpiryByTenantFunction = ({ expire, remove }) => {
+  const tenants = new Map<string, { expirations: number[]; removed: number }>();
+  const of = (tenant: string) => {
+    const found = tenants.get(tenant) ?? { expirations: [], removed: 0 };
+    tenants.set(tenant, found);
+    return found;
+  };
+  for (const { key, expiration } of expire) {
+    const tenant = entryTenantOf(key);
+    if (tenant !== null) of(tenant).expirations.push(expiration * 1000);
+  }
+  for (const key of remove) {
+    const tenant = entryTenantOf(key);
+    if (tenant !== null) of(tenant).removed += 1;
+  }
+  return [...tenants]
+    .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
+    .map(([tenant, { expirations, removed }]) => ({
+      tenant,
+      entries: expirations.length,
+      expiresFrom:
+        expirations.length === 0 ? null : new Date(Math.min(...expirations)).toISOString(),
+      expiresUntil:
+        expirations.length === 0 ? null : new Date(Math.max(...expirations)).toISOString(),
+      removed,
+    }));
+};
+
 export interface ExpireKvForgetLedgerArgs {
   readonly namespace: KVNamespace;
   readonly keepForMs: number;
@@ -751,6 +816,24 @@ export interface ExpireKvForgetLedgerArgs {
    * Defaults to now.
    */
   readonly now?: number;
+  /**
+   * The app's registry, whose `app/audit.ts` receives a record of what the expiry gives each
+   * tenant's entries.
+   */
+  readonly registry: Registry;
+  /**
+   * The Worker's `env`, as `onPersonalDataAccess` receives it.
+   */
+  readonly env: object;
+  /**
+   * Where the records go without `app/audit.ts`, and a record its hook fails to take. Defaults to
+   * Workers Logs.
+   */
+  readonly logger?: Logger;
+  /**
+   * Who runs it, named in each record, as `as` names who acts.
+   */
+  readonly actor?: string | undefined;
 }
 
 export interface ExpireKvForgetLedgerFunction {
@@ -761,13 +844,21 @@ export interface ExpireKvForgetLedgerFunction {
  * Gives every object's entries in the namespace the expiration `keepFor` sets, as
  * `planKvForgetLedgerExpiry` decides, from a Worker, as `bounda forget-ledger expire` does from a
  * terminal. Resolves to what it changed. Run it once after setting or shortening `keepFor`: the
- * entries written from then on expire on their own.
+ * entries written from then on expire on their own. Records in the access log what it gives each
+ * tenant's entries, as `expireForgetLedger`: `failed` when a write rejected, with what it was
+ * giving them. Rejects with what the hook throws, once every record is tried, and throws
+ * `ConfigurationError` when the registry's `app/audit.ts` does not export `onPersonalDataAccess`.
  */
 export const expireKvForgetLedger: ExpireKvForgetLedgerFunction = async ({
   namespace,
   keepForMs,
   now = Date.now(),
+  registry,
+  env,
+  logger = workersLogger,
+  actor,
 }) => {
+  const record = forgetLedgerExpiryLogOf({ registry, logger });
   const keys: KvLedgerKey[] = [];
   for (let cursor: string | undefined; ; ) {
     const page = await namespace.list({
@@ -780,12 +871,27 @@ export const expireKvForgetLedger: ExpireKvForgetLedgerFunction = async ({
     cursor = page.cursor;
   }
   const expiry = planKvForgetLedgerExpiry({ keys, keepForMs, now });
-  await Promise.all([
-    ...expiry.expire.map(async ({ key, value, expiration, metadata }) => {
-      const kept = value ?? (await namespace.get(key));
-      if (kept !== null) await namespace.put(key, kept, { expiration, metadata });
-    }),
-    ...expiry.remove.map((key) => namespace.delete(key)),
-  ]);
+  const recordEach = async (outcome: "ok" | "failed", error: unknown): Promise<void> => {
+    const unrecorded: unknown[] = [];
+    for (const { tenant, ...detail } of kvExpiryByTenant(expiry)) {
+      await record({ env, tenant, actor, outcome, error, detail }).catch((failure: unknown) => {
+        unrecorded.push(failure);
+      });
+    }
+    if (unrecorded.length > 0) throw unrecorded[0];
+  };
+  try {
+    await Promise.all([
+      ...expiry.expire.map(async ({ key, value, expiration, metadata }) => {
+        const kept = value ?? (await namespace.get(key));
+        if (kept !== null) await namespace.put(key, kept, { expiration, metadata });
+      }),
+      ...expiry.remove.map((key) => namespace.delete(key)),
+    ]);
+  } catch (error) {
+    await recordEach("failed", error);
+    throw error;
+  }
+  await recordEach("ok", undefined);
   return expiry;
 };

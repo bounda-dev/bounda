@@ -91,7 +91,7 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
    * Left out, or without `app/audit.ts`, the records go to `logger` at `info`. The `bounda()` Vite
    * plugin passes the project's.
    */
-  readonly registry?: Pick<Registry, "audit"> | undefined;
+  readonly registry?: Registry | undefined;
   /**
    * For tests: what `createWitness()` from `@bounda-dev/core/testing` returns. `boot` receives it
    * with each app's arguments, the default one handing it to `boot()`, so the witness records

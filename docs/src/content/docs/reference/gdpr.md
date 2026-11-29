@@ -352,7 +352,8 @@ be reconciled first, and each reconciliation that commits forgettings again afte
 one a record of a hand application tells on a copy taken before it included; each
 stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes;
 and what goes without a person being asked about: each prune of the forget ledger past `keepFor`,
-`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, each pass of the retention
+`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
+its own, recorded as each entry is written with when it goes, each pass of the retention
 of dead letters and of subscriber failures that removed any, the older versions of a tenant's key
 `retireTenantKeys` destroys, and the keys a reseal destroys. A tenant's forgetting is recorded once
 whatever process dies: when its call dies before it records it, the first instance that settles it

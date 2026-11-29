@@ -1014,7 +1014,10 @@ bounda forget-ledger expire --binding FORGET_LEDGER --keep-for 35d
 It runs the project's own wrangler, logged in to the account: it lists every object's keys under
 the ledger, writes again with their expiration those that expire later than `keepFor` after their
 forgetting or never, and removes those already past it, through `wrangler kv bulk`. A key that is
-not an entry of the ledger is never touched. It prints what it changed:
+not an entry of the ledger is never touched. What it gives each tenant's entries is recorded in the
+[access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
+`expireForgetLedger`, through the project's `app/audit.ts`, as `--actor`, and as `failed` when
+wrangler failed once it may have written some. It prints what it changed:
 
 ```
 gave 1204 entries the expiration keepFor sets; removed 37 already past it
@@ -1027,10 +1030,13 @@ gave 1204 entries the expiration keepFor sets; removed 37 already past it
 | `--local` | The local state of `wrangler dev` instead of the deployed namespace |
 | `--env <name>`, `--wrangler-config <path>`, `--persist-to <dir>` | As wrangler takes `--env`, `--config` and `--persist-to` |
 | `--root <dir>` | The project's root, where wrangler is installed |
+| `--config <file>`, `--registry <file>` | The project's configuration and generated registry, whose `app/audit.ts` receives the records |
+| `--actor <id>` | Who runs it, named in each record |
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
 
-Exit codes: `0` done, `1` bad arguments, `2` wrangler failed, is not installed, or
-`@bounda-dev/cloudflare` is not; the failure is printed as [error text](#error-text) says.
+Exit codes: `0` done, `1` bad arguments, `2` the project or its registry did not load, wrangler
+failed, is not installed, `@bounda-dev/cloudflare` is not, or `app/audit.ts` refused a record; the
+failure is printed as [error text](#error-text) says.
 
 ## `bounda forget-ledger prune`
 

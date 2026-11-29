@@ -19,11 +19,13 @@ export { cloudflare, isCloudflareDefinition } from "./definition.ts";
 export type {
   ExpireKvForgetLedgerArgs,
   ExpireKvForgetLedgerFunction,
+  KvExpiryByTenantFunction,
   KvForgetLedgerExpiry,
   KvForgetLedgerFunction,
   KvForgetLedgerOptions,
   KvLedgerKey,
   KvLedgerPut,
+  KvTenantExpiry,
   PlanKvForgetLedgerExpiryArgs,
   PlanKvForgetLedgerExpiryFunction,
 } from "./forget-ledger.ts";
@@ -31,6 +33,7 @@ export {
   expireKvForgetLedger,
   KV_FORGET_LEDGER_ROOT,
   KV_LIST_DELAY_MS,
+  kvExpiryByTenant,
   kvForgetLedger,
   planKvForgetLedgerExpiry,
 } from "./forget-ledger.ts";

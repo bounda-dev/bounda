@@ -21,6 +21,7 @@
       { "name": "RETAINED_STORE", "class_name": "RetainedStore" },
       { "name": "WRAPPED_STORE", "class_name": "WrappedStore" },
       { "name": "LEDGER_STORE", "class_name": "LedgerStore" },
+      { "name": "EXPIRING_LEDGER_STORE", "class_name": "ExpiringLedgerStore" },
       { "name": "SNAPSHOT_STORE", "class_name": "SnapshotStore" },
       { "name": "WITNESSED_STORE", "class_name": "WitnessedStore" },
       { "name": "BARE", "class_name": "Bare" },
@@ -51,6 +52,7 @@
       "new_sqlite_classes": ["Keeper", "EuKeeper", "UnboundEuKeeper", "KeptStore", "KeptKeeper"]
     },
     { "tag": "v11", "new_sqlite_classes": ["UnboundSplitKeeper"] },
-    { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] }
+    { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] },
+    { "tag": "v13", "new_sqlite_classes": ["ExpiringLedgerStore"] }
   ]
 }

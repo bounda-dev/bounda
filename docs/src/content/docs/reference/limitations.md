@@ -128,9 +128,6 @@ is what is not sealed:
   once](/guides/personal-data/#a-forgetting-recorded-once) by another instance when its call dies,
   and twice, with the same `eventId`, only when a process dies after the hook took the record and
   before the tenant key store dropped it, or the tenant key store does not answer then.
-- **What Workers KV expires.** A forget ledger kept in Workers KV expires each key `keepFor` after
-  its forgetting on its own, as `bounda forget-ledger expire` sets it: no code runs then, so no
-  record says when an entry went. `keepFor` in the configuration says when each goes.
 - **A starting tenant that is no name.** `removeStaleTenantKeys` refuses a `tenant` of `""` before
   it knows which tenant a record would go to, and records nothing, as `as` refuses an actor.
 

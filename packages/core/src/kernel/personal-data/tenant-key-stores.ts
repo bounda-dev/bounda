@@ -166,7 +166,7 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
    * copy's tenant, as an app's access log does. Left out, or without `app/audit.ts`, the records go
    * to `logger` at `info`.
    */
-  readonly registry?: Pick<Registry, "audit"> | undefined;
+  readonly registry?: Registry | undefined;
   readonly logger: Logger;
   /**
    * Whether a log line quotes the error it names, as `runtime.telemetry.errorText` says for an app:

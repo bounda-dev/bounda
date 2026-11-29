@@ -91,6 +91,26 @@ export const LedgerStore = createBoundaObject({
 });
 
 /**
+ * The same app recording every forgetting in `FORGET_LEDGER`, each entry kept for `keepFor`, whose
+ * logs the tests read.
+ */
+export const ExpiringLedgerStore = createBoundaObject({
+  registry: quietRegistry,
+  config: {
+    storage: cloudflare(),
+    runtime: {
+      personalData: {
+        ...keys,
+        // Longer than the tests' clock lags the wall clock, which KV expires keys by.
+        forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }), keepFor: "400d" },
+      },
+    },
+  },
+  clock,
+  logger: recordingLogger,
+});
+
+/**
  * The same app without policies or processes, recording every forgetting in `FORGET_LEDGER` and
  * rebuilding one event per slice, whose objects the witness tests watch.
  */
