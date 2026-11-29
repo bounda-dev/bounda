@@ -10,6 +10,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
+import { REDACTION_SCRUB_COMMAND } from "./redaction.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
 
@@ -685,18 +686,87 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     await expectRedacted(app, "ana", { values: ["ana@old.example"] });
   });
 
-  it("redacts again an old value a command that read it before the redaction wrote after it", async () => {
+  it("redacts again an old value a command that read it before the redaction wrote after it, as whoever redacted", async () => {
     const { app, commands, events, exported, registered, holding } = await setUp(adapterOf());
     await registered("ana", "ana@old.example");
-    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    await app.as("ops-3").redact("ana", { events: await holding("ana", "ana@old.example") });
     // As a command decided on the state read before the redaction committed would.
     await commands.correctEmail?.({ customerId: "ana", email: "ana@old.example" });
     await app.runUntilIdle();
     const redactions = (await events()).filter(({ type }) => type === "PersonalDataRedacted");
-    expect(redactions).toHaveLength(2);
+    expect(redactions.map(({ metadata }) => metadata.actor)).toEqual(["ops-3", "ops-3"]);
     expect(
       (await exported("ana")).events.find(({ type }) => type === "EmailCorrected"),
     ).toMatchObject({ data: { email: null }, redacted: ["email"] });
+    await expectRedacted(app, "ana");
+  });
+
+  it("records on its event who redacted, and no one for a call that names nobody", async () => {
+    const { app, events, registered, holding } = await setUp(adapterOf());
+    await registered("ana", "ana@old.example");
+    await registered("bo", "bo@old.example");
+    const named = await app.as("ops-3").redact("ana", {
+      events: await holding("ana", "ana@old.example"),
+    });
+    const unnamed = await app.redact("bo", { events: await holding("bo", "bo@old.example") });
+    const stored = await events();
+    const eventOf = (id: string | undefined) => stored.find((event) => event.id === id);
+    expect(eventOf(named.eventIds[0])).toMatchObject({
+      type: "PersonalDataRedacted",
+      aggregateId: "ana",
+      metadata: { actor: "ops-3" },
+    });
+    expect(eventOf(unnamed.eventIds[0])).toMatchObject({
+      type: "PersonalDataRedacted",
+      aggregateId: "bo",
+    });
+    expect(eventOf(unnamed.eventIds[0])?.metadata).not.toHaveProperty("actor");
+  });
+
+  it("changes nothing when its transaction fails at its last write, and redacts in full once asked again", async () => {
+    const inner = adapterOf();
+    let failing = true;
+    const adapter: Adapter = {
+      ...inner,
+      createStorage: async () => {
+        const storage = await inner.createStorage();
+        return {
+          ...storage,
+          transact: (work) =>
+            storage.transact((transaction) =>
+              work({
+                ...transaction,
+                scheduler: {
+                  ...transaction.scheduler,
+                  schedule: (args) =>
+                    failing && args.command.type === REDACTION_SCRUB_COMMAND
+                      ? Promise.reject(new Error("the disk is full"))
+                      : transaction.scheduler.schedule(args),
+                },
+              }),
+            ),
+        };
+      },
+    };
+    const { app, commands, exported, holding, events } = await setUp(adapter);
+    await commands.registerCustomer?.({ customerId: "ana", email: "ana@old.example", plan: "pro" });
+    await commands.echoEmail?.({ customerId: "ana" });
+    await app.runUntilIdle();
+    const wrong = await holding("ana", "ana@old.example");
+    const before = await adapter.inspect();
+    const exportedBefore = await exported("ana");
+    await expect(app.redact("ana", { events: wrong })).rejects.toThrow("the disk is full");
+    // Not an event resealed, a snapshot removed, an answer forgotten or the event appended.
+    expect(await adapter.inspect()).toEqual(before);
+    expect({ ...(await exported("ana")), exportedAt: null }).toEqual({
+      ...exportedBefore,
+      exportedAt: null,
+    });
+    expect((await events()).some(({ type }) => type === "PersonalDataRedacted")).toBe(false);
+    failing = false;
+    await app.redact("ana", { events: wrong });
+    await app.runUntilIdle();
+    expect(JSON.stringify(await exported("ana"))).not.toContain("ana@old.example");
     await expectRedacted(app, "ana");
   });
 

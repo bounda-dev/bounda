@@ -66,6 +66,18 @@ const schemaOf = (db: DatabaseSync): unknown[] =>
     "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
   );
 
+// Every object of the database and every row of each table, Bounda's and SQLite's counters included.
+const everythingIn = (db: DatabaseSync): unknown => ({
+  schema: schemaOf(db),
+  rows: Object.fromEntries(
+    rowsOf(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((row) => {
+      const { name } = row as { name: string };
+      const rows = rowsOf(db, `SELECT * FROM "${name}"`).map((row) => JSON.stringify(row));
+      return [name, rows.sort()];
+    }),
+  ),
+});
+
 // A database with Bounda's tables, migrated, a counter, rows past a page in a table with a rowid
 // and in one without, and an index and a trigger of the app's own.
 const seeded = async (path: string, rows: number): Promise<NodeSqliteAdapter> => {
@@ -114,6 +126,28 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     live.db.exec("INSERT INTO notes (text) VALUES ('after')");
     expect(rowsOf(live.db, "SELECT max(id) AS id FROM notes")).toEqual([{ id: 1_204 }]);
     expect(rowsOf(live.db, "SELECT count(*) AS n FROM log")).toEqual([{ n: 1_204 }]);
+  });
+
+  it("leaves the live database as it was when the copy fails part-way through its rows", async () => {
+    const copy = fresh("copy");
+    const source = await seeded(copy, 1_203);
+    // The copy's last table holds, past a page of rows that go in, one its own check refuses.
+    source.db.exec("CREATE TABLE tail (n INTEGER CHECK (n >= 0))");
+    source.db.exec("PRAGMA ignore_check_constraints = ON");
+    const insert = source.db.prepare("INSERT INTO tail (n) VALUES (?)");
+    source.db.exec("BEGIN");
+    for (let index = 0; index < 600; index += 1) insert.run(index);
+    insert.run(-1);
+    source.db.exec("COMMIT");
+    source.db.exec("PRAGMA ignore_check_constraints = OFF");
+    const live = await seeded(fresh("live"), 10);
+    live.db.exec("CREATE TABLE stray (x); CREATE VIEW strays AS SELECT * FROM stray;");
+    const before = everythingIn(live.db);
+    await expect(live.adapter.restore?.({ copy })).rejects.toThrow(/CHECK constraint failed/);
+    expect(everythingIn(live.db)).toEqual(before);
+    // Nothing of the restore holds the database: it takes the next write.
+    live.db.exec("INSERT INTO stray VALUES (1)");
+    expect(rowsOf(live.db, "SELECT x FROM stray")).toEqual([{ x: 1 }]);
   });
 
   it("takes a copy bound to a tenant into a database bound to none, and one bound to none into a tenant's", async () => {

@@ -1530,7 +1530,9 @@ A notice to a recipient names no one either, whatever it told of.
 A change is done once it commits, so a hook that throws cannot undo it: the record it failed to
 take goes to the app's logger at `error`, under `personal data access unrecorded`, as `{ access,
 errorName, errorCode }`, with the hook's error named as every log line names one, quoted only
-under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`. A call then
+under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`,
+and counted in [`bounda.access_log.unrecorded`](/reference/observability/#who-opened-personal-data)
+for an alert to catch. A call then
 rejects with the hook's error, the change made, as a dead letter's `retry` does; work of the runtime goes on, since an erasure that waited on an audit sink would keep data
 past its time. A refused call changed nothing: its record failing only rejects it.
 `removeStaleTenantKeys` and `pruneTenantForgetLedger`, which run outside an app, take the
@@ -2189,7 +2191,9 @@ bounda personal-data inventory --markdown > record-of-processing.md
 It reads the registry and `bounda.config.ts`, as `bounda rebuild` loads them, and opens no
 database. As JSON it is what `personalDataInventory` returns, `version` first: the version of its
 format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a list holds, or adds
-one, raises, and which a record printed before Bounda numbered the format lacks. The record lists:
+one, raises, and which a record printed before Bounda numbered the format lacks. Version 2 adds the
+fields left unmarked and what an export holds back of each record, and names each field without a
+basis in a finding of its own. The record lists:
 
 - each [category](#categories), with its basis, the [special categories of data and the criminal
   data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
@@ -2225,7 +2229,8 @@ one, raises, and which a record printed before Bounda numbered the format lacks.
   [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) has passed
   since the subscriber got past it or the app stopped running it, each with the error
   text encrypted under everyone whose data the work read and [held back](#someone-elses-data) from
-  an export when that is more than one person, what went to each recipient, the
+  an export when that is more than one person, which each record's `withheld` names as the export
+  does, what went to each recipient, the
   [master key](#a-master-key), the [tenant key store](#the-tenant-key-store) and each
   [former one](#moving-a-tenants-key-to-another-store), the [forget ledger](#the-forget-ledger) for its
   `keepFor` and no longer than until its tenant is [forgotten](#forgetting-a-tenant) and every
@@ -2234,7 +2239,10 @@ one, raises, and which a record printed before Bounda numbered the format lacks.
   `storage`'s jurisdiction, the transfer, its regime, safeguard and article;
 - whether a [master key](#a-master-key), a [tenant key store](#the-tenant-key-store) and a forget
   ledger are configured;
-- the fields marked `notPersonal`.
+- the fields marked `notPersonal`, and every other field, in `unmarked`: one that cannot hold text,
+  which needs no mark, a moment of a process state, or one the findings below name. With the person
+  and the personal fields of each holder, that is every field of every event, command, process state
+  and read model, once, for whoever judges what each purpose needs.
 
 What it cannot know is the controller's to add: who the controller, its representative and its
 data protection officer are, which categories of persons each person id stands for, and the
@@ -2253,8 +2261,9 @@ so a CI step fails on it:
   [declare them](#special-categories-and-criminal-data);
 - text no mark reaches: a payload or a state that is not an object, or an object that keeps keys it
   does not declare, as `z.looseObject` and `.catchall()` do, which does not compile either;
-- personal fields in the default category, which declares no legal basis, purpose or source, so
-  a person's export cannot tell them: declare [categories](#categories) and give each field one;
+- each personal field in the default category, which declares no legal basis, purpose or source,
+  so a person's export cannot tell it, named with what holds it: declare
+  [categories](#categories) and give each field one;
 - [`runtime.telemetry.errorText: "include"`](/reference/observability/#error-text), which puts the
   text of errors, personal data included, in logs no forgetting reaches;
 - a store of personal data, the storage, a read model in `readModels`, the tenant key store or the

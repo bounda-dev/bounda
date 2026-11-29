@@ -49,6 +49,12 @@ const message = (config: unknown): string => {
 };
 
 describe("resolveConfig", () => {
+  it("keeps resolved dead letters and subscribers' last failures 30 days when their retention is left out", () => {
+    const day = 86_400_000;
+    expect(DEFAULT_DEAD_LETTER_RETENTION_MS).toBe(30 * day);
+    expect(DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS).toBe(30 * day);
+  });
+
   it("runs the check of storage and of every read model's adapter, and refuses what they refuse", () => {
     const checked: string[] = [];
     const checking = (name: string, refusal?: string): AdapterDefinition => ({

@@ -3,6 +3,8 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError, NotFoundError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { OnPersonalDataAccessArgs } from "../../modules/audit.ts";
+import { ATTRIBUTES, METRICS } from "../telemetry.ts";
+import { installFakeTelemetry } from "../telemetry-fake.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
   accessLogOf,
@@ -124,7 +126,9 @@ describe("createAccessLog's records of changes", () => {
     error: undefined,
   } as const;
 
-  it("logs at error the record of a change the hook fails to take, then rejects with the hook's error", async () => {
+  it("logs at error the record of a change the hook fails to take, counts it, then rejects with the hook's error", async () => {
+    const telemetry = installFakeTelemetry();
+    expect(telemetry.registered).toBe(true);
     const { logger, entries } = createRecordingLogger("omit");
     const down = new NotFoundError("sink gone");
     const record = createAccessLog({
@@ -184,6 +188,24 @@ describe("createAccessLog's records of changes", () => {
         },
       }),
     ]);
+    // One count for each record logged, by its operation.
+    expect(telemetry.counts).toEqual([
+      {
+        metric: METRICS.accessUnrecorded,
+        value: 1,
+        attributes: { [ATTRIBUTES.operation]: "restrict" },
+      },
+      {
+        metric: METRICS.accessUnrecorded,
+        value: 1,
+        attributes: { [ATTRIBUTES.operation]: "restrict" },
+      },
+    ]);
+    expect(telemetry.instruments).toContainEqual({
+      metric: METRICS.accessUnrecorded,
+      description: "Records of a change to personal data the access log's hook failed to take",
+      unit: "{record}",
+    });
   });
 
   it("logs nothing more without a hook than the record at info", async () => {

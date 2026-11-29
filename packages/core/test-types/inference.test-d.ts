@@ -1357,8 +1357,22 @@ describe("personal data", () => {
       BoundaClient["exportPersonalData"]
     >();
     expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<2>();
-    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<1>();
-    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<1>();
+    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<2>();
+    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<2>();
+    expectTypeOf<PersonalDataInventory["unmarked"]>().toEqualTypeOf<
+      readonly {
+        readonly kind: "event" | "command" | "process-state" | "read-model";
+        readonly name: string;
+        readonly field: string;
+      }[]
+    >();
+    expectTypeOf<PersonalDataInventory["records"][number]["withheld"]>().toEqualTypeOf<
+      readonly {
+        readonly field: string;
+        readonly reason: "rights-of-others";
+        readonly article: string;
+      }[]
+    >();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
       readonly version: 2;
       readonly personId: string;
