@@ -170,6 +170,37 @@ describe("the records of hand applications", () => {
     expect(appended).toEqual([]);
   });
 
+  it("pass on as it is any other refusal, as a fence's", async () => {
+    const fence = new Error("the tenant is forgotten");
+    const refusing = {
+      intend: async () => {
+        throw fence;
+      },
+      record: async () => {
+        throw fence;
+      },
+      disclose: async () => undefined,
+    };
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const records = createApplicationRecords({
+      intentions: refusing,
+      ledger: null,
+      ids,
+      clock,
+      logger: createRecordingLogger().logger,
+    });
+    await expect(records.intentions.record(forgetting)).rejects.toBe(fence);
+    await expect(
+      records.intentions.intend({
+        personId: "c-1",
+        reason: "requested",
+        scope: { kind: "whole" },
+        keys: { list: async () => [], predecessors: async () => [] },
+      }),
+    ).rejects.toBe(fence);
+  });
+
   it("keep an intention, and say so, the record whose committed copy the ledger does not take", async () => {
     const { appended, records, logs } = setUp((entries) =>
       entries.some(({ committed }) => committed !== false),
