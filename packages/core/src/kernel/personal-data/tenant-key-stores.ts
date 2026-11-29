@@ -506,12 +506,14 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   return removeCopies(args, record, refusedCall);
 };
 
-type RecordCopy = (
-  tenant: string,
-  outcome: CallOutcome,
-  error: unknown,
-  detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys">,
-) => Promise<void>;
+interface RecordCopy {
+  (
+    tenant: string,
+    outcome: CallOutcome,
+    error: unknown,
+    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys">,
+  ): Promise<void>;
+}
 
 // Every copy judged is recorded once it was; a record of a change the hook fails to take rejects
 // the call once every copy is judged, as the copies removed meanwhile stay removed.
@@ -524,8 +526,11 @@ const removeCopies = async (
   record: RecordCopy | null,
   refusedCall: (outcome: "refused", error: unknown) => Promise<void>,
 ): Promise<RemovedStaleTenantKeys> => {
-  const walked = await checked(refusedCall, () => walk(args));
-  const wanted = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
+  // A tenant `only` names that is no name refuses the call before any store opens.
+  const { walked, wanted } = await checked(refusedCall, async () => {
+    const named = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
+    return { walked: await walk(args), wanted: named };
+  });
   const removed: StaleTenantKey[] = [];
   const refused: RefusedStaleTenantKey[] = [];
   const unrecorded: unknown[] = [];

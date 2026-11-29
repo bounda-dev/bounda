@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Config } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
-import type { PersonalDataAccess } from "../../modules/audit.ts";
+import type { ForgetAccess, PersonalDataAccess } from "../../modules/audit.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { ReactionForgetFunction } from "../../modules/policy.ts";
@@ -438,7 +438,7 @@ describe("forget in a reaction", () => {
     await app.runUntilIdle();
     expect(
       accesses
-        .filter(({ operation }) => operation === "forget")
+        .filter((access): access is ForgetAccess => access.operation === "forget")
         .map(({ outcome, personCount, detail }) => [outcome, personCount, detail?.handler]),
     ).toEqual([
       ["ok", 1, "customer.forgetOnErasureRequested"],

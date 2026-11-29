@@ -1422,7 +1422,8 @@ failed. A refused call names no one, since it opened nothing,
 but the person an export or `recipientsOf` was asked for, and keeps in `restricted` the basis it
 named, when it is one. A `get` of a dead letter or a subscriber's failure that finds none is
 recorded `ok`, naming no one, as a query that matches no row is. So every call of an operation in
-the table leaves a record however it ends. An export's is `started` in the record written
+the table leaves a record however it ends, as every call that [changes personal
+data](#erasures-restrictions-and-redactions) does, whose record names no one. An export's is `started` in the record written
 before it hands anything out, then `ok`, `failed`, or `cancelled` when the reader of a [streamed
 export](#a-long-history) stopped before its end, having been handed part of it: a `started` with no
 end of the same `exportId` is one whose reader left it, or whose process died, part way; one

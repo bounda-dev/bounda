@@ -429,6 +429,9 @@ describe("removeStaleTenantKeys", () => {
     await expect(
       removeStaleTenantKeys({ logger, config: moving, env, tenant: "hooli", actor: "" }),
     ).rejects.toThrow();
+    await expect(
+      removeStaleTenantKeys({ logger, config: moving, env, tenant: "hooli", only: [""] }),
+    ).rejects.toThrow();
     const unlisted = placed(
       defineTenantKeyStore(() => {
         throw new Error("unlisted");
@@ -453,6 +456,12 @@ describe("removeStaleTenantKeys", () => {
         null,
         "refused",
         "ValidationError",
+        { namedBy: null, despiteLostKeys: false, named: null, lost: null },
+      ],
+      [
+        null,
+        "refused",
+        "ConfigurationError",
         { namedBy: null, despiteLostKeys: false, named: null, lost: null },
       ],
       [

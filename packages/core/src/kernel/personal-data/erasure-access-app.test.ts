@@ -268,9 +268,11 @@ describe("the access log of the operations that change personal data", () => {
         categories: null,
       },
     });
-    expect(await eventOf(lift?.detail?.eventId as string)).toMatchObject({
-      type: "ProcessingRestrictionLifted",
-    });
+    expect(await eventOf((lift?.detail as { eventId: string } | undefined)?.eventId)).toMatchObject(
+      {
+        type: "ProcessingRestrictionLifted",
+      },
+    );
   });
 
   it("records restrict and unrestrict refused before they changed anything", async () => {
