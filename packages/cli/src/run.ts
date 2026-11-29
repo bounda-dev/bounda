@@ -1171,7 +1171,8 @@ const loadKeyProject = async (
     const project = await loadProject({
       root: rootOf(options, cwd),
       configPath: options.config,
-      ...(audited ? { registryPath: options.registry } : { registry: NO_REGISTRY }),
+      registryPath: options.registry,
+      ...(audited ? {} : { registry: NO_REGISTRY }),
       logger: logTo(stderr),
       ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
     });
