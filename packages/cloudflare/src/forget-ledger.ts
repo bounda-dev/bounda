@@ -769,12 +769,12 @@ export interface KvExpiryByTenantFunction {
   (expiry: KvForgetLedgerExpiry): readonly KvTenantExpiry[];
 }
 
-// The tenant whose entry a key is, `null` for the copy of an entry under where it landed, which
-// counts once with the entry, and for a key whose tenant does not decode, which no ledger wrote.
+// The tenant whose entry a key is, `null` for a key whose tenant does not decode: one no ledger
+// wrote, and the copy of an entry under where it landed, `%landed`, which counts once with the
+// entry and decodes to no tenant.
 const entryTenantOf = (key: string): string | null => {
   // A split gives one part at least.
   const encoded = key.slice(KV_FORGET_LEDGER_ROOT.length).split("/")[0] as string;
-  if (encoded === "%landed") return null;
   try {
     return decodeURIComponent(encoded);
   } catch {
