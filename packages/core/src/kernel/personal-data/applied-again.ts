@@ -59,6 +59,8 @@ export interface ApplyEntriesAgainArgs
   readonly actor: string | undefined;
   // Told each person forgotten again.
   readonly forgotten: (personId: string) => void;
+  // Told what each entry did, once it did it.
+  readonly each?: (entry: ForgetLedgerEntry, applied: AppliedAgain) => void;
 }
 
 export interface ApplyEntriesAgainFunction {
@@ -80,12 +82,17 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   entries,
   actor,
   forgotten,
+  each,
   ...applying
 }) => {
   for (const { personId } of entries) checkPersonId(personId, "applyAgain");
   const { storage, intentions, redactions, ids, clock, logger } = applying;
   const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
   const done: AppliedAgain[] = [];
+  const told = (entry: ForgetLedgerEntry, applied: AppliedAgain): void => {
+    done.push(applied);
+    each?.(entry, applied);
+  };
   // Whether the reconciliation reads it, or a record of its application, in the ledger.
   const reads =
     ledger === null
@@ -95,11 +102,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
     if (await heldEntry(storage, entry)) {
-      done.push({ ...of, outcome: "held" });
+      told(entry, { ...of, outcome: "held" });
       continue;
     }
     if (reads !== null && (await reads.reads(entry))) {
-      done.push({ ...of, outcome: "reconciled" });
+      told(entry, { ...of, outcome: "reconciled" });
       continue;
     }
     const applied = await applyEntryAgain({
@@ -113,7 +120,8 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     });
     await records.settle(applied !== null);
     if (applied === "forgetting") forgotten(entry.personId);
-    done.push(
+    told(
+      entry,
       applied === null
         ? { ...of, outcome: "inapplicable" }
         : { ...of, kind: applied, outcome: "applied" },

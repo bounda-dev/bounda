@@ -503,6 +503,132 @@ describe("forgetPersonalData", () => {
     expect(await storage.personalKeys.list("c-1")).toEqual([]);
   });
 
+  it("tells its report it is changing before it writes, then the forgetting it committed, or the one the store held already", async () => {
+    const forgetting = async (held: boolean) => {
+      const storage = await memory().createStorage();
+      const { logger, entries: logs } = createRecordingLogger();
+      const ids = createSequentialIdGenerator();
+      const clock = createFixedClock();
+      const told: unknown[] = [];
+      await storage.personalKeys.add("c-1", "default", testPersonalKey("1"));
+      if (held) {
+        // The intention's id, held already, as a reconciliation that committed it meanwhile.
+        await storage.eventStore.append({
+          aggregateType: "bounda",
+          aggregateId: "c-1",
+          expectedVersion: 0,
+          events: [
+            pendingEvent({
+              aggregateType: "bounda",
+              aggregateId: "c-1",
+              version: 1,
+              type: "PersonalDataForgotten",
+              id: "id-2",
+              person: "c-1",
+              payload: {
+                personId: "c-1",
+                reason: "objection",
+                whole: false,
+                categories: ["default"],
+                retained: [],
+                expired: [],
+                cancelledCommands: [],
+                removedDeadLetters: [],
+                recipients: [{ port: "customer.mailer" }],
+              },
+            }),
+          ],
+        });
+      }
+      await forgetPersonalData({
+        recipients: NO_RECIPIENTS,
+        storage,
+        intentions: createForgetIntentions({
+          ledger: {
+            store: boundForgetLedger({
+              ledger: {
+                readMark: async () => [],
+                raiseMark: async () => undefined,
+                clear: async () => true,
+                fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+                append: async () => undefined,
+                read: async () => [],
+              },
+              timeoutMs: 1_000,
+              clock,
+            }),
+            strict: true,
+          },
+          ids,
+          clock,
+          logger,
+        }),
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        categories: buildPersonalCategories({ module: undefined, retention: null }),
+        batchSize: 10,
+        personId: "c-1",
+        options: undefined,
+        report: {
+          changing: () => {
+            told.push("changing");
+          },
+          changed: (detail) => {
+            told.push(detail);
+          },
+        },
+      });
+      return {
+        told,
+        logged: logs.filter(({ message }) => message === "personal data forgotten").length,
+      };
+    };
+    const detail = {
+      eventId: "id-2",
+      reason: "requested",
+      whole: true,
+      categories: ["default"],
+      retained: [],
+      expired: [],
+      cancelledCommands: 0,
+      removedDeadLetters: 0,
+      recipients: 0,
+      handler: null,
+    };
+    expect(await forgetting(false)).toEqual({ told: ["changing", detail], logged: 1 });
+    // Only the forgetting it committed itself is logged.
+    expect(await forgetting(true)).toEqual({
+      told: ["changing", { ...detail, reason: "objection", whole: false, recipients: 1 }],
+      logged: 0,
+    });
+  });
+
+  it("tells its report nothing of a forget refused before it wrote", async () => {
+    const told: unknown[] = [];
+    const storage = await memory().createStorage();
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock();
+    await expect(
+      forgetPersonalData({
+        recipients: NO_RECIPIENTS,
+        storage,
+        intentions: withoutLedger({ ids, clock }),
+        ids,
+        clock,
+        logger: createRecordingLogger().logger,
+        concurrencyRetries: 2,
+        categories: buildPersonalCategories({ module: undefined, retention: null }),
+        batchSize: 10,
+        personId: "c-1",
+        options: { objection: "yes" as unknown as boolean },
+        report: { changing: () => told.push("changing"), changed: (detail) => told.push(detail) },
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(told).toEqual([]);
+  });
+
   it("refuses an empty id", async () => {
     const { storage, forget } = await setup();
     await expect(forget("")).rejects.toThrow(

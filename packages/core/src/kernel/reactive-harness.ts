@@ -224,6 +224,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     reconciliation,
     ...(paused === undefined ? {} : { paused }),
     intentions,
+    recordAccess,
     reactive: [POLICIES_SUBSCRIBER, PROCESSES_SUBSCRIBER],
     standing: (subscriber) => dispatcher.positionOf(subscriber),
     config,

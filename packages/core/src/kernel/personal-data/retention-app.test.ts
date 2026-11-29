@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Config } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import type { ForgetAccess, PersonalDataAccess } from "../../modules/audit.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { ReactionForgetFunction } from "../../modules/policy.ts";
@@ -199,6 +200,55 @@ describe("retention", () => {
     ]);
   });
 
+  it("records each forgetting in the access log, naming no one, with no actor", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const { app, clock } = await createTestApp({
+      registry,
+      config: retention,
+      adapter: memory(),
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: { customerId: string }) => Promise<unknown>
+    >;
+    await commands.touchCustomer?.({ customerId: "c-1" });
+    await app.runUntilIdle();
+    clock.set(new Date(clock.now().getTime() + 31 * DAY));
+    await app.runUntilIdle();
+    const [event] = (await app.events.read({ limit: 1000 })).filter(
+      ({ type }) => type === "PersonalDataForgotten",
+    );
+    const payload = event?.payload as PersonalDataForgottenPayload;
+    expect(accesses.map(({ at: _at, ...access }) => access)).toEqual([
+      {
+        operation: "forget",
+        actor: null,
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        errorName: null,
+        errorCode: null,
+        restricted: null,
+        detail: {
+          eventId: event?.id,
+          reason: "retention",
+          whole: true,
+          categories: payload.categories,
+          retained: [],
+          expired: [],
+          cancelledCommands: 0,
+          removedDeadLetters: 0,
+          recipients: 0,
+          handler: null,
+        },
+      },
+    ]);
+  });
+
   it("never moves a test's clock to a retention deadline, which nextDueAt still names", async () => {
     const { app, clock, run, reasons } = await setUp();
     const start = clock.now();
@@ -360,6 +410,40 @@ describe("forget in a reaction", () => {
     ]);
     expect(await storage.personalKeys.get("c-1", "default")).toBeNull();
     expect(await storage.personalKeys.get("c-2", "default")).not.toBeNull();
+  });
+
+  it("records the forgetting of a process's deadline, and of a policy's attempt that committed, once each, with the handler", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const { app, clock } = await createTestApp({
+      registry,
+      config: {
+        runtime: { policies: { retry: { strategy: "fixed", maxAttempts: 3, baseDelay: "1s" } } },
+      },
+      adapter: memory(),
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: { customerId: string }) => Promise<unknown>
+    >;
+    policyFailures = 1;
+    await commands.requestErasure?.({ customerId: "c-1" });
+    await app.runUntilIdle();
+    await commands.closeAccount?.({ customerId: "c-2" });
+    await app.runUntilIdle();
+    clock.set(new Date(clock.now().getTime() + 31 * DAY));
+    await app.runUntilIdle();
+    expect(
+      accesses
+        .filter((access): access is ForgetAccess => access.operation === "forget")
+        .map(({ outcome, personCount, detail }) => [outcome, personCount, detail?.handler]),
+    ).toEqual([
+      ["ok", 1, "customer.forgetOnErasureRequested"],
+      ["ok", 1, "customer.erasure"],
+    ]);
   });
 
   it("forgets once from a policy whose first attempt failed after forgetting", async () => {

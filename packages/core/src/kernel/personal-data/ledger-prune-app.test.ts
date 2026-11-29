@@ -15,6 +15,8 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
@@ -960,18 +962,34 @@ describe("a tenant's entries in a store its definition opens only for another te
       stranded: true,
     });
 
+    const { logger, entries: logged } = createRecordingLogger();
     const app = await createApp({
       registry,
       config: configFor("beta"),
       tenant: "beta",
       ids: createSequentialIdGenerator({ prefix: "beta-again-" }),
       clock: createFixedClock(START),
+      logger,
     });
     stops.push(() => app.stop());
     expect(
       (await app.applyAgain((await listed(project)).entries)).map(({ outcome }) => outcome),
     ).toEqual(["applied"]);
     await app.stop();
+    // Recorded in the access log as any hand application is, naming no one.
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "applyAgain"),
+    ).toEqual([
+      expect.objectContaining({
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        detail: expect.objectContaining({ entries: 1, forgettings: 1 }),
+      }),
+    ]);
     expect((await listed(project)).entries).toEqual([]);
     expect(await prune()).toEqual({
       tenant: "beta",

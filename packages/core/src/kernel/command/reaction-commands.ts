@@ -8,13 +8,16 @@ import { BoundaError, ChainDepthExceededError } from "../../contracts/errors.ts"
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
+import type { CallOutcome, ForgetAccess } from "../../modules/audit.ts";
 import type { ForgetOptions, RestrictionBasis } from "../../modules/personal-data.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { checked, type RecordAccess } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import {
   endsKeptOf,
   forgetReasonOf,
   forgetScopeOf,
+  forgettingDetail,
   forgetWithin,
   logForgotten,
   STALE_INTENTION,
@@ -123,6 +126,11 @@ export interface CreateReactionCommandsArgs {
    * `processRestricted` unless a dispatch names its own.
    */
   readonly restricted?: RestrictionBasis | null;
+  /**
+   * The policy's or process's key, which the access log names as whoever called `forget`.
+   */
+  readonly handler: string;
+  readonly recordAccess: RecordAccess;
 }
 
 export interface CreateReactionCommandsFunction {
@@ -151,6 +159,8 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
   recipients,
   batchSize,
   restricted,
+  handler: handlerKey,
+  recordAccess,
 }) => {
   const commandIds = createReactionCommandIds(idempotencyKey);
   const forgetting = new Set<string>();
@@ -235,18 +245,35 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
     commands,
     signal: handler.signal,
     forget: async (personId, options) => {
-      checkPersonId(personId, "forget");
-      const scope = forgetScopeOf({ categories: personalCategories, options });
-      const reason = forgetReasonOf(options);
-      if (abandoned.signal.aborted) throw abandoned.signal.reason;
-      if (finished) {
-        throw new ReactionFinishedError(
-          "forget",
-          "forget was called after its run had finished: call it while the handler runs",
-        );
-      }
-      const depth = context.depth + 1;
-      if (depth > maxChainDepth) throw new ChainDepthExceededError(depth, maxChainDepth);
+      const record = (outcome: CallOutcome, error: unknown, detail: ForgetAccess["detail"]) =>
+        recordAccess({
+          operation: "forget",
+          detail,
+          actor: context.actor,
+          persons: [],
+          personCount: detail === null ? 0 : 1,
+          outcome,
+          error,
+        });
+      // The run's commit forgets, so a call either is refused or forgets once the run commits.
+      const { scope, reason, depth } = await checked(
+        (outcome, error) => record(outcome, error, null),
+        () => {
+          checkPersonId(personId, "forget");
+          const scope = forgetScopeOf({ categories: personalCategories, options });
+          const reason = forgetReasonOf(options);
+          if (abandoned.signal.aborted) throw abandoned.signal.reason;
+          if (finished) {
+            throw new ReactionFinishedError(
+              "forget",
+              "forget was called after its run had finished: call it while the handler runs",
+            );
+          }
+          const depth = context.depth + 1;
+          if (depth > maxChainDepth) throw new ChainDepthExceededError(depth, maxChainDepth);
+          return { scope, reason, depth };
+        },
+      );
       const asked = JSON.stringify([personId, scope, reason]);
       if (forgetting.has(asked)) return;
       forgetting.add(asked);
@@ -280,9 +307,14 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
         let outcome = await forget(intended);
         if (outcome === STALE_INTENTION)
           outcome = await forget({ ...intended, fingerprints: undefined });
-        if (outcome === STALE_INTENTION || "held" in outcome) return;
+        if (outcome === STALE_INTENTION) return;
         const forgotten = outcome;
-        within.afterCommit(() => logForgotten(logger, forgotten));
+        within.afterCommit(async () => {
+          if (!("held" in forgotten)) logForgotten(logger, forgotten);
+          const event = "held" in forgotten ? forgotten.held : forgotten.event;
+          // The run committed: a record the hook fails to take is logged, and the run stands.
+          await record("ok", undefined, forgettingDetail(event, handlerKey)).catch(() => undefined);
+        });
       });
     },
     decided: async () => {

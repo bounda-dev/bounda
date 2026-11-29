@@ -7,11 +7,28 @@ import type {
 } from "../../adapter/storage/tenant-key-store.ts";
 import { configForTenant } from "../../config/define-config.ts";
 import { resolveConfig } from "../../config/schema.ts";
-import type { Config, ProjectConfig, ProjectTenants, ResolvedConfig } from "../../config/types.ts";
+import type {
+  Config,
+  ErrorText,
+  ProjectConfig,
+  ProjectTenants,
+  ResolvedConfig,
+} from "../../config/types.ts";
+import { systemClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { Logger } from "../../contracts/logger.ts";
+import { checkActor } from "../../contracts/metadata.ts";
+import type {
+  CallOutcome,
+  OnPersonalDataAccess,
+  TenantKeyCopyAccess,
+} from "../../modules/audit.ts";
+import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
+import { checked, createAccessLog, type RecordAccess } from "./access.ts";
 import { physicalStoreOf, storeOf } from "./forget-ledger.ts";
 import { mastersIn, underPrevious, wrappingMasters } from "./master-rotation.ts";
 import { openTenantKeyStore, type TenantKeySource } from "./tenant-key-source.ts";
@@ -149,6 +166,22 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
    * database the copy belonged to, opens no more. Without it such a copy is refused.
    */
   readonly despiteLostKeys?: boolean;
+  /**
+   * The project's registry: its `app/audit.ts` receives a record of each copy judged, with the
+   * copy's tenant, as an app's access log does. Left out, or without `app/audit.ts`, the records go
+   * to `logger` at `info`.
+   */
+  readonly registry?: Pick<Registry, "audit"> | undefined;
+  readonly logger: Logger;
+  /**
+   * Whether a log line quotes the error it names, as `runtime.telemetry.errorText` says for an app:
+   * what the host resolves, such as `BOUNDA_ERROR_TEXT`. Defaults to `"omit"`.
+   */
+  readonly errorText?: ErrorText | undefined;
+  /**
+   * Who removes them, named in each record, as `as` names who acts.
+   */
+  readonly actor?: string | undefined;
 }
 
 /**
@@ -478,6 +511,7 @@ const removeCopy = async (
   at: Where,
   despite: boolean,
   ownWriter: boolean,
+  removing: () => void,
 ): Promise<StaleTenantKey | null> => {
   const { tenant } = at;
   if (store.oneWriterPerTenant === true && !ownWriter) {
@@ -501,6 +535,7 @@ const removeCopy = async (
     if (!(await store.put(tenant, held, revision))) continue;
     const again = await named.store.get(tenant);
     if (again?.revision === named.record.revision) {
+      removing();
       if (await store.remove(tenant, revision + 1)) return judged;
       continue;
     }
@@ -521,15 +556,46 @@ interface RemoveFromArgs {
   readonly despiteLostKeys: boolean;
   // Whether the caller is the app of the one tenant `wanted` names, the one writer of its record.
   readonly ownWriter: boolean;
+  // Where each copy judged is recorded, `null` for a forgetting that counts them in its own.
+  readonly record: RecordCopy | null;
 }
 
-// Removes the copies the walk reaches, and closes it.
+interface RecordCopy {
+  (
+    tenant: string,
+    outcome: CallOutcome,
+    error: unknown,
+    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys">,
+  ): Promise<void>;
+}
+
+const NOT_JUDGED = { named: null, lost: null, retired: null } as const;
+
+const counted = ({ versions, files }: StaleTenantKey["lost"]) => ({
+  versions: versions.length,
+  files: files.length,
+});
+
+// Removes the copies the walk reaches, and closes it. Every copy judged is recorded once it was; a
+// record of a change the hook fails to take rejects the call once every copy is judged, as the
+// copies removed meanwhile stay removed.
 const removeFrom = async (
   walked: Walked,
-  { wanted, despiteLostKeys, ownWriter }: RemoveFromArgs,
+  { wanted, despiteLostKeys, ownWriter, record }: RemoveFromArgs,
 ): Promise<RemovedStaleTenantKeys> => {
   const removed: StaleTenantKey[] = [];
   const refused: RefusedStaleTenantKey[] = [];
+  const unrecorded: unknown[] = [];
+  const recorded = async (...recording: Parameters<RecordCopy>): Promise<void> => {
+    await record?.(...recording).catch((error: unknown) => {
+      unrecorded.push(error);
+    });
+  };
+  const left = async (where: Where, error: unknown, outcome: CallOutcome): Promise<void> => {
+    const { tenant, namedBy, former } = where;
+    refused.push({ tenant, namedBy, former, error });
+    await recorded(tenant, outcome, error, { namedBy, former, ...NOT_JUDGED });
+  };
   try {
     for (const reached of walked.keyStores) {
       const { namedBy, former } = reached;
@@ -540,28 +606,44 @@ const removeFrom = async (
       try {
         store = await walked.open(reached.source, reached.storage);
       } catch (error) {
-        for (const { tenant } of owned) refused.push({ tenant, namedBy, former, error });
+        for (const { tenant } of owned) await left({ tenant, namedBy, former }, error, "refused");
         continue;
       }
       for (const each of owned) {
         const { tenant, resolved, named } = each;
+        let removing = false;
+        let done: StaleTenantKey | null;
         try {
-          const done = await removeCopy(
+          done = await removeCopy(
             store,
             async () => (named === null ? null : walked.open(named, resolved.storage)),
             { tenant, namedBy, former },
             despiteLostKeys,
             ownWriter,
+            () => {
+              removing = true;
+            },
           );
-          if (done !== null) removed.push(done);
         } catch (error) {
-          refused.push({ tenant, namedBy, former, error });
+          await left({ tenant, namedBy, former }, error, removing ? "failed" : "refused");
+          continue;
         }
+        if (done === null) continue;
+        removed.push(done);
+        await recorded(tenant, "ok", undefined, {
+          namedBy,
+          former,
+          // A copy whose tenant's named store holds no record is never removed.
+          named: done.named as Exclude<NamedTenantKeys, "lacks">,
+          lost: counted(done.lost),
+          retired: counted(done.retired),
+        });
       }
     }
   } finally {
     await walked.close();
   }
+  if (unrecorded.length > 0) throw unrecorded[0];
   return { removed: byTenant(removed), refused: byTenant(refused), unreached: walked.unreached };
 };
 
@@ -574,19 +656,63 @@ const removeFrom = async (
  * forgetting, or every key the copy holds or retired it, unless `despiteLostKeys`; never while the
  * named store holds no record of the tenant, nor from a store each tenant's own writer alone
  * writes, as KV is, which only the tenant's own app removes it from; and only once the two stores
- * are proven apart. Rejects when the starting tenant's stores cannot be listed; any other failure
- * is in `refused` or `unreached`.
+ * are proven apart. Each copy judged is recorded in the access log: `ok` once removed, `refused`
+ * when left before its removal, `failed` when the removal itself failed; a call that rejects is
+ * recorded `refused` for the starting tenant. Rejects when the starting tenant's stores cannot be
+ * listed, with `ValidationError` an `actor` `as` would refuse, with `ConfigurationError` when the
+ * registry's `app/audit.ts` does not export `onPersonalDataAccess`, and with what the hook throws on
+ * a copy's record once every copy is judged; any other failure is in `refused` or `unreached`.
  */
 export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   only,
   despiteLostKeys = false,
+  registry,
+  logger,
+  errorText = "omit",
+  actor,
   ...args
-}) =>
-  removeFrom(await walk(args), {
-    wanted: only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant))),
-    despiteLostKeys,
-    ownWriter: false,
-  });
+}) => {
+  const first = tenantIdOf(args.tenant);
+  const audit = registry?.audit;
+  const hook: unknown =
+    audit === undefined ? undefined : Reflect.get(audit, "onPersonalDataAccess");
+  if (audit !== undefined && typeof hook !== "function") {
+    throw new ConfigurationError(
+      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+    );
+  }
+  const guarded = guardedLogger(logger, errorText);
+  // An actor `as` would refuse is named nowhere, as what it refuses may be an email.
+  let by: string | undefined;
+  const record: RecordCopy = (tenant, outcome, error, detail) =>
+    createAccessLog({
+      hook: hook as OnPersonalDataAccess | undefined,
+      env: args.env,
+      tenant,
+      logger: guarded,
+      clock: systemClock,
+    })({
+      operation: "removeStaleTenantKeys",
+      detail: { despiteLostKeys, ...detail },
+      actor: by,
+      persons: [],
+      personCount: 0,
+      outcome,
+      error,
+    });
+  // A tenant `only` names that is no name refuses the call before any store opens.
+  const { walked, wanted } = await checked(
+    (outcome, error) =>
+      record(first, outcome, error, { namedBy: null, former: null, ...NOT_JUDGED }),
+    async () => {
+      if (actor !== undefined) checkActor(actor);
+      by = actor;
+      const named = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
+      return { walked: await walk(args), wanted: named };
+    },
+  );
+  return removeFrom(walked, { wanted, despiteLostKeys, ownWriter: false, record });
+};
 
 /**
  * What `bounda.config.ts` exports as a whole, and its `tenants` export, as `boot` hands them to
@@ -604,6 +730,8 @@ export interface RemoveKeyCopiesOfArgs {
   readonly config: ResolvedConfig;
   readonly env: AppEnv;
   readonly tenant: string;
+  // Where each copy judged is recorded, `null` for a forgetting that counts them in its own.
+  readonly recordAccess: RecordAccess | null;
 }
 
 export interface RemoveKeyCopiesOfFunction {
@@ -617,7 +745,22 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
   config,
   env,
   tenant,
+  recordAccess,
 }) => {
+  // Work of the runtime: a record the hook fails to take is logged, and the removal goes on.
+  const record: RecordCopy | null =
+    recordAccess === null
+      ? null
+      : (_tenant, outcome, error, detail) =>
+          recordAccess({
+            operation: "removeKeyCopies",
+            detail: { despiteLostKeys: false, ...detail },
+            actor: undefined,
+            persons: [],
+            personCount: 0,
+            outcome,
+            error,
+          }).catch(() => undefined);
   try {
     const walked =
       project === undefined
@@ -635,6 +778,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
       wanted: new Set([tenant]),
       despiteLostKeys: false,
       ownWriter: true,
+      record,
     });
   } catch (error) {
     return { removed: [], refused: [], unreached: [{ tenant, error }] };

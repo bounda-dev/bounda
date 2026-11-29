@@ -193,6 +193,8 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       intentions,
       maxChainDepth: config.forAggregate(process.aggregate).policies.maxChainDepth,
       restricted: process.restricted,
+      handler: process.name,
+      recordAccess,
     });
 
   const handlerArgs = (

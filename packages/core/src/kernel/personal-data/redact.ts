@@ -6,12 +6,18 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
-import { BOUNDA_AGGREGATE, type RedactedEvent } from "../../modules/bounda-events.ts";
+import type { RedactAccess } from "../../modules/audit.ts";
+import {
+  BOUNDA_AGGREGATE,
+  type PersonalDataRedactedPayload,
+  type RedactedEvent,
+} from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import type { ChangeReport } from "./access.ts";
 import { sealedKeys } from "./commands.ts";
 import type { PersonalKey } from "./crypto.ts";
 import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
@@ -167,11 +173,37 @@ export interface RedactPersonalDataArgs {
   // As a client takes it, checked here.
   readonly options: { readonly events?: unknown } | undefined;
   readonly actor?: string | undefined;
+  readonly report: ChangeReport<NonNullable<RedactAccess["detail"]>>;
 }
 
 export interface RedactPersonalDataFunction {
   (args: RedactPersonalDataArgs): Promise<StoredDispatch>;
 }
+
+// What the access log records of a redaction: ids, categories and counts, never a value or whose.
+const redactionDetail = (event: StoredEvent | null): NonNullable<RedactAccess["detail"]> => {
+  if (event === null) {
+    return {
+      eventId: null,
+      events: 0,
+      fields: 0,
+      categories: [],
+      cancelledCommands: 0,
+      removedDeadLetters: 0,
+      recipients: 0,
+    };
+  }
+  const payload = event.payload as PersonalDataRedactedPayload;
+  return {
+    eventId: event.id,
+    events: payload.events.length,
+    fields: payload.events.reduce((total, { fields }) => total + fields.length, 0),
+    categories: payload.categories,
+    cancelledCommands: payload.cancelledCommands.length,
+    removedDeadLetters: payload.removedDeadLetters.length,
+    recipients: payload.recipients?.length ?? 0,
+  };
+};
 
 // `redact` of a client: `redactIntended`, as a request of the person, refusing what it cannot
 // reach. Nothing left to redact appends nothing, and resolves with the stream's version.
@@ -180,6 +212,7 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
   personId,
   options,
   actor,
+  report,
 }) => {
   checkPersonId(personId, "redact");
   const targets = checkRedactionTargets({
@@ -188,6 +221,7 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     events: options?.events,
   });
   await checkReachable({ eventStore: redactions.storage.eventStore, personId, targets });
+  report.changing();
   const outcome = await redactIntended({
     redactions,
     personId,
@@ -206,9 +240,11 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
       aggregateId: personId,
       fromVersion: Number.MAX_SAFE_INTEGER,
     });
+    report.changed(redactionDetail(null));
     return dispatchOf(personId, null, version);
   }
   const event = "held" in outcome ? outcome.held : outcome.event;
+  report.changed(redactionDetail(event));
   return dispatchOf(personId, event, event.version);
 };
 

@@ -2,6 +2,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import {
   type AccessOutcome,
+  type CallOutcome,
   MAX_ACCESS_PERSONS,
   type OnPersonalDataAccess,
   type PersonalDataAccess,
@@ -12,13 +13,30 @@ import { errorIdentity } from "../shared/retry.ts";
 
 export const PERSONAL_DATA_ACCESSED = "personal data accessed";
 
+export const PERSONAL_DATA_ACCESS_UNRECORDED = "personal data access unrecorded";
+
+type Operation = PersonalDataAccess["operation"];
+
+// The operations that change personal data, whose records name no one: what such a call did once
+// it may have changed something cannot be undone, so a record the hook fails to take is logged.
+const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
+  "forget",
+  "restrict",
+  "unrestrict",
+  "redact",
+  "forgetTenant",
+  "forgetAgain",
+  "applyAgain",
+  "reconciliation",
+  "removeStaleTenantKeys",
+  "removeKeyCopies",
+]);
+
 // Named as a log line names it, never quoted: its message may quote what the call read.
 const errorOf = (error: unknown) => {
   const { errorName, errorCode } = errorIdentity(error);
   return { errorName, errorCode: errorCode ?? null };
 };
-
-type Operation = PersonalDataAccess["operation"];
 
 export interface RecordAccessArgs<Op extends Operation> {
   readonly operation: Op;
@@ -50,7 +68,8 @@ export interface RecordAccessArgs<Op extends Operation> {
 }
 
 /**
- * Records one access; rejects with what the app's hook throws.
+ * Records one access; rejects with what the app's hook throws, once it logged at `error` the
+ * record of a change that may have been made.
  */
 export interface RecordAccess {
   <Op extends Operation>(args: RecordAccessArgs<Op>): Promise<void>;
@@ -107,7 +126,16 @@ export const createAccessLog: CreateAccessLogFunction = ({ hook, env, tenant, lo
       logger.info(PERSONAL_DATA_ACCESSED, { ...access });
       return;
     }
-    await hook({ access, env, tenant, logger });
+    try {
+      await hook({ access, env, tenant, logger });
+    } catch (error) {
+      // As every line of the runtime, the logger names the error, and quotes it only as
+      // `runtime.telemetry.errorText` says.
+      if (CHANGES.has(operation) && outcome !== "refused") {
+        logger.error(PERSONAL_DATA_ACCESS_UNRECORDED, { access, error });
+      }
+      throw error;
+    }
   };
   return recordAccess;
 };
@@ -154,5 +182,49 @@ export const recorded: RecordedFunction = async (record, run) => {
     throw error;
   }
   await record("ok", undefined);
+  return result;
+};
+
+/**
+ * What a call that changes personal data tells its record as it goes.
+ */
+export interface ChangeReport<Detail> {
+  /**
+   * Before its first write: a rejection from then on may follow a change, and is `failed`.
+   */
+  readonly changing: () => void;
+  readonly changed: (detail: Detail) => void;
+}
+
+export interface RecordedChangeFunction {
+  <Detail, Result>(
+    record: (outcome: CallOutcome, error: unknown, detail: Detail | null) => Promise<void>,
+    run: (report: ChangeReport<Detail>) => Promise<Result>,
+  ): Promise<Result>;
+}
+
+/**
+ * Runs a call that changes personal data and records it however it settles: `refused` when it
+ * rejected before it said it was `changing`, `failed` after, `ok` with what it said it `changed`.
+ * A record that fails rejects in its place.
+ */
+export const recordedChange: RecordedChangeFunction = async (record, run) => {
+  let changing = false;
+  let detail: Parameters<typeof record>[2] = null;
+  let result: Awaited<ReturnType<typeof run>>;
+  try {
+    result = await run({
+      changing: () => {
+        changing = true;
+      },
+      changed: (value) => {
+        detail = value;
+      },
+    });
+  } catch (error) {
+    await record(changing ? "failed" : "refused", error, null);
+    throw error;
+  }
+  await record("ok", undefined, detail);
   return result;
 };

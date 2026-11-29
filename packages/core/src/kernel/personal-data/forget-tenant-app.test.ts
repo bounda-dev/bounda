@@ -13,7 +13,11 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
-import type { HostRejection, OnHostRejectionArgs } from "../../modules/audit.ts";
+import type {
+  HostRejection,
+  OnHostRejectionArgs,
+  PersonalDataAccess,
+} from "../../modules/audit.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -23,6 +27,7 @@ import { type BoundaApp, createApp } from "../app.ts";
 import { HOST_REJECTED } from "../host-log.ts";
 import { GENERATION_INTERVAL_MS, RESTORE_MARK } from "../shared/restores.ts";
 import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "./forgotten-tenant.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -431,6 +436,100 @@ describe("forgetTenant", () => {
     await expectTenantForgotten(app);
   });
 
+  it("records each call in the access log, naming no one: refused, then the forgetting, then the same forgetting again", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const { app } = await createTestApp({
+      registry,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(app.forgetTenant("acme")).rejects.toThrow();
+    await expect(app.forgetTenant("default")).rejects.toThrow("a legal obligation keeps");
+    const forgotten = await app
+      .as("ops-1")
+      .forgetTenant("default", { despiteLegalObligations: true });
+    await app.forgetTenant("default");
+    const records = accesses
+      .filter(({ operation }) => operation === "forgetTenant")
+      .map(({ at: _at, ...access }) => access);
+    const refused = {
+      operation: "forgetTenant",
+      actor: null,
+      persons: [],
+      personCount: 0,
+      outcome: "refused",
+      errorName: "ValidationError",
+      errorCode: "VALIDATION_FAILED",
+      restricted: null,
+      detail: null,
+    };
+    const done = {
+      ...refused,
+      outcome: "ok",
+      errorName: null,
+      errorCode: null,
+      detail: { eventId: forgotten.eventId, keyCopies: { removed: 0, refused: 0, unreached: 0 } },
+    };
+    expect(records).toEqual([refused, refused, { ...done, actor: "ops-1" }, done]);
+  });
+
+  it("records a forgetting that failed once it destroyed the key as failed, and the call that settles it as ok", async () => {
+    const adapter = memory();
+    let failing = true;
+    const flaky: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        const forgotten = storage.forgotten();
+        return {
+          ...storage,
+          forgotten: () => ({
+            ...forgotten,
+            snapshotStore: {
+              ...forgotten.snapshotStore,
+              clear: async () => {
+                if (failing) {
+                  failing = false;
+                  throw new Error("the database is busy");
+                }
+                await forgotten.snapshotStore.clear();
+              },
+            },
+          }),
+        };
+      },
+    };
+    const accesses: PersonalDataAccess[] = [];
+    const { app } = await createTestApp({
+      registry,
+      adapter: flaky,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(app.forgetTenant("default", { despiteLegalObligations: true })).rejects.toThrow(
+      "the database is busy",
+    );
+    const settled = await app.forgetTenant("default");
+    expect(
+      accesses
+        .filter(({ operation }) => operation === "forgetTenant")
+        .map(({ outcome, errorName, detail }) => ({ outcome, errorName, detail })),
+    ).toEqual([
+      { outcome: "failed", errorName: "Error", detail: null },
+      {
+        outcome: "ok",
+        errorName: null,
+        detail: { eventId: settled.eventId, keyCopies: { removed: 0, refused: 0, unreached: 0 } },
+      },
+    ]);
+  });
+
   it("is seen by another instance within TENANT_CHECK_INTERVAL_MS, which opens nothing meanwhile", async () => {
     const adapter = memory();
     const one = await createTestApp({ registry, adapter });
@@ -817,6 +916,21 @@ describe("forgetTenant in an app given the project", () => {
     expect(
       entries.filter(({ message }) => message === "copies of the tenant's key left"),
     ).toHaveLength(1);
+    // Each call recorded with what it did of the copies, never one record a copy.
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => [fields?.operation, fields?.detail]),
+    ).toEqual([
+      [
+        "forgetTenant",
+        { eventId: first.eventId, keyCopies: { removed: 0, refused: 1, unreached: 0 } },
+      ],
+      [
+        "forgetTenant",
+        { eventId: first.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
+      ],
+    ]);
     await app.stop();
 
     // A copy put back by hand meets an app started on the forgotten tenant.
@@ -943,11 +1057,33 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     // One removal at a time: the second finds the copy gone.
     expect(again).toEqual({ removed: [], refused: [], unreached: [] });
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    // Each copy judged is recorded, as the runtime's work, naming no one.
+    const judged = { namedBy: DEFAULT_TENANT, former: true, despiteLostKeys: false };
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "removeKeyCopies")
+        .map((fields) => [fields?.actor, fields?.persons, fields?.outcome, fields?.detail]),
+    ).toEqual([
+      [null, [], "refused", { ...judged, named: null, lost: null, retired: null }],
+      [
+        null,
+        [],
+        "ok",
+        {
+          ...judged,
+          named: "holds",
+          lost: { versions: 0, files: 0 },
+          retired: { versions: 0, files: 0 },
+        },
+      ],
+    ]);
     await register(app, "c-1");
   });
 
   it("are removed when the tenant is forgotten, with no project, and when a forgotten tenant's app is asked", async () => {
-    const { old, start, copyKey } = world();
+    const { old, start, copyKey, entries } = world();
     const app = await start();
     await copyKey();
     const { keyCopies } = await app.forgetTenant(DEFAULT_TENANT, {
@@ -965,6 +1101,29 @@ describe("the copies of the tenant's key in the stores its own configuration nam
       "forgotten",
     ]);
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    // A forgotten tenant's app records forgetTenant as the live one does, the copies counted.
+    await expect(restarted.forgetTenant("acme")).rejects.toThrow("serves another");
+    // Its copies are counted in its own record, never recorded one by one.
+    await copyKey();
+    const again = await restarted.as("ops-1").forgetTenant(DEFAULT_TENANT);
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    const records = entries
+      .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+      .map(({ fields }) => fields);
+    expect(records.map((fields) => fields?.persons)).toEqual(records.map(() => []));
+    expect(
+      records.map((fields) => [fields?.operation, fields?.actor, fields?.outcome, fields?.detail]),
+    ).toEqual([
+      ["forgetTenant", null, "ok", { eventId: again.eventId, keyCopies: expect.any(Object) }],
+      ["removeKeyCopies", null, "ok", expect.objectContaining({ named: "forgotten" })],
+      ["forgetTenant", null, "refused", null],
+      [
+        "forgetTenant",
+        "ops-1",
+        "ok",
+        { eventId: again.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
+      ],
+    ]);
   });
 
   it("are not looked for without a former store, the own store opened no more", async () => {

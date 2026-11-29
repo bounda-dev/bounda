@@ -116,6 +116,17 @@ is what is not sealed:
 - **What a port that declares no recipient sends out.** A port that declares a
   [recipient](/guides/personal-data/#recipients) has each disclosure recorded, as `disclosure`;
   one that declares none is, to Bounda, a port that sends no personal data out.
+- **A change whose process dies before its record.** A [forgetting, a restriction or a
+  redaction](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it
+  commits, so one whose process dies in between has none. Its event stays in the store, naming
+  whoever acted, and the forget ledger's entry with it; a record taken first would claim changes
+  that never committed. Work of the runtime whose record the hook fails to take goes on, the record
+  logged at `error` instead of reaching the sink.
+- **A starting tenant that is no name.** `removeStaleTenantKeys` refuses a `tenant` of `""` before
+  it knows which tenant a record would go to, and records nothing, as `as` refuses an actor.
+- **Settling a forgotten tenant on another instance.** The record of `forgetTenant` is the
+  caller's: an instance that finds the tenant forgotten and deletes what is left records nothing of
+  its own, since the forgetting it finishes is the key's destruction, recorded once.
 
 ## The host log
 

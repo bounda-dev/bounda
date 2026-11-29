@@ -399,6 +399,19 @@ describe("createUnitOfWork", () => {
     ).toEqual(["theirs"]);
   });
 
+  it("waits for what waits for the commit before the commit resolves, in order", async () => {
+    const storage = await memory().createStorage();
+    const ran: string[] = [];
+    const unit = createUnitOfWork({ storage });
+    unit.afterCommit(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      ran.push("slow");
+    });
+    unit.afterCommit(() => ran.push("next"));
+    await unit.commit();
+    expect(ran).toEqual(["slow", "next"]);
+  });
+
   it("runs what waits for the commit once the unit has committed, with or without writes, and never for a commit that fails", async () => {
     const storage = await memory().createStorage();
     const ran: string[] = [];

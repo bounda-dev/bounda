@@ -9,6 +9,7 @@ import {
 import type { IdGenerator } from "../contracts/ids.ts";
 import type { Logger } from "../contracts/logger.ts";
 import { checkActor } from "../contracts/metadata.ts";
+import type { ForgetTenantAccess } from "../modules/audit.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registry.ts";
 import type { AppLag, BoundaApp, BoundaClient } from "./app.ts";
 import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
@@ -18,7 +19,7 @@ import type { SubscriberFailures } from "./dispatch/subscriber-failures.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
 import type { GlobalStream } from "./events/global-stream.ts";
 import { type RecordHostRejection, recordedRejections } from "./host-log.ts";
-import type { RecordAccess } from "./personal-data/access.ts";
+import { type RecordAccess, recordedChange } from "./personal-data/access.ts";
 import { createTenantNoticeSubscriber, rejecting } from "./personal-data/forgotten-tenant.ts";
 import type { RemovedStaleTenantKeys } from "./personal-data/tenant-key-stores.ts";
 import type { TenantKeys } from "./personal-data/tenant-keys.ts";
@@ -238,8 +239,11 @@ export interface ForgottenAppArgs {
   readonly forgotten: () => TenantForgottenError;
   readonly forgetting: TenantForgetting;
   readonly tenant: string;
-  // What `forgetTenant` tries again: the copies of the tenant's key its forgetting left.
+  // The copies of the tenant's key its forgetting left, each recorded.
   readonly removeKeyCopies: () => Promise<RemovedStaleTenantKeys>;
+  // The same, as `forgetTenant` tries them again, counted in its own record.
+  readonly copiesOfForgetting: () => Promise<RemovedStaleTenantKeys>;
+  readonly recordAccess: RecordAccess;
   readonly recordRejection: RecordHostRejection;
   /**
    * Closes everything the start opened.
@@ -260,6 +264,8 @@ export const forgottenApp = <R extends Registry>({
   forgetting,
   tenant,
   removeKeyCopies,
+  copiesOfForgetting,
+  recordAccess,
   recordRejection,
   close,
 }: ForgottenAppArgs): BoundaApp<R> => {
@@ -288,21 +294,46 @@ export const forgottenApp = <R extends Registry>({
         restrict: reject,
         unrestrict: reject,
         redact: reject,
-        forgetTenant: async (name) => {
-          if (name !== tenant) {
-            throw runtimeText(
-              new ValidationError(`forgetTenant names tenant ${name}, and the app serves another`, [
-                { path: ["tenant"], message: "Expected the tenant the app serves" },
-              ]),
-            );
-          }
-          return {
-            tenant,
-            forgottenAt: forgetting.at,
-            eventId: forgetting.eventId,
-            keyCopies: await removeKeyCopies(),
-          };
-        },
+        // Recorded as the live app records it: the forgetting as it was, with the copies it left.
+        forgetTenant: (name) =>
+          recordedChange(
+            (outcome, error, detail: ForgetTenantAccess["detail"]) =>
+              recordAccess({
+                operation: "forgetTenant",
+                detail,
+                actor,
+                persons: [],
+                personCount: 0,
+                outcome,
+                error,
+              }),
+            async (report) => {
+              if (name !== tenant) {
+                throw runtimeText(
+                  new ValidationError(
+                    `forgetTenant names tenant ${name}, and the app serves another`,
+                    [{ path: ["tenant"], message: "Expected the tenant the app serves" }],
+                  ),
+                );
+              }
+              report.changing();
+              const keyCopies = await copiesOfForgetting();
+              report.changed({
+                eventId: forgetting.eventId,
+                keyCopies: {
+                  removed: keyCopies.removed.length,
+                  refused: keyCopies.refused.length,
+                  unreached: keyCopies.unreached.length,
+                },
+              });
+              return {
+                tenant,
+                forgottenAt: forgetting.at,
+                eventId: forgetting.eventId,
+                keyCopies,
+              };
+            },
+          ),
         exportTenant: reject,
         freezeTenant: reject,
         unfreezeTenant: reject,
