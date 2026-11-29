@@ -125,8 +125,8 @@ const outsideCode = (body: string, transform: (text: string) => string): string 
   return parts.join("\n");
 };
 
-// A code span: a run of backticks, what it holds, and a run of the same length.
-const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+// A code span: a run of backticks, what it holds within its paragraph, and a run of the same length.
+const CODE_SPAN = /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
 // Inline code is left as written too: `[x](y)` in a sentence about links is not a link.
 const outsideCodeSpans = (text: string, transform: (prose: string) => string): string => {
@@ -139,11 +139,13 @@ const outsideCodeSpans = (text: string, transform: (prose: string) => string): s
   return written + transform(text.slice(from));
 };
 
-// The destination of an inline link or image, with any title after it.
-const INLINE = /(\]\()([^)\s]+)((?:[ \t]+"[^"]*")?\))/g;
-// A link reference definition, `[label]: destination "title"`, the destination maybe in `<>`.
-const DEFINITION = /^( {0,3}\[[^\]]+\]:[ \t]*)(<[^>\n]*>|\S+)(.*)$/gm;
-const ATTRIBUTE = /\b(src|href)=(["'])(.*?)\2/g;
+// The destination of an inline link or image, maybe in `<>`, with any title after it.
+const INLINE = /(\]\()(<[^>\n]*>|[^)\s]+)((?:[ \t]+"[^"]*")?\))/g;
+// A link reference definition, `[label]: destination "title"`, the destination maybe in `<>`; a
+// footnote's, `[^label]: text`, is none.
+const DEFINITION = /^( {0,3}\[(?!\^)[^\]]+\]:[ \t]*)(<[^>\n]*>|\S+)(.*)$/gm;
+// An attribute of its own, not one whose name ends so, such as `data-href`.
+const ATTRIBUTE = /(?<![\w-])(src|href)=(["'])(.*?)\2/g;
 // A destination that leaves the site: by its scheme, such as `https:` or `mailto:`, or its host.
 const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
@@ -184,11 +186,13 @@ export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
     }
     return `${toFile(url, anchor, link)}${anchor}`;
   };
+  const bracketed = (link: string): string =>
+    link.startsWith("<") ? `<${destination(link.slice(1, -1))}>` : destination(link);
   const inProse = (text: string): string =>
     text
       .replace(
         INLINE,
-        (_, open: string, link: string, rest: string) => `${open}${destination(link)}${rest}`,
+        (_, open: string, link: string, rest: string) => `${open}${bracketed(link)}${rest}`,
       )
       .replace(
         ATTRIBUTE,
@@ -197,10 +201,9 @@ export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
       );
   // Definitions are read over whole lines, before code spans: none starts inside one.
   const defined = (text: string): string =>
-    text.replace(DEFINITION, (_, label: string, link: string, rest: string) =>
-      link.startsWith("<")
-        ? `${label}<${destination(link.slice(1, -1))}>${rest}`
-        : `${label}${destination(link)}${rest}`,
+    text.replace(
+      DEFINITION,
+      (_, label: string, link: string, rest: string) => `${label}${bracketed(link)}${rest}`,
     );
   return outsideCode(page.body, (text) => outsideCodeSpans(defined(text), inProse));
 };
@@ -209,13 +212,15 @@ export interface HeadingAnchorsFunction {
   (page: Pick<Page, "path" | "body">): ReadonlySet<string>;
 }
 
-// Up to three spaces before it, as CommonMark allows, and in a blockquote too.
-const HEADING = /^(?:> ?)* {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+// Up to three spaces before it, as CommonMark allows.
+const HEADING = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const QUOTE = /^ {0,3}>[ \t]?/;
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(?=\S)/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-// A line that starts a block of its own, so no setext heading's text: a list item, a quote, a
-// table, HTML, or code indented four spaces.
-const BLOCK = /^(?: {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|\||<)| {4}|\t)/;
+// A line that starts a block of its own, so no setext heading's text: a table, HTML, or code
+// indented four spaces.
+const BLOCK = /^(?: {0,3}(?:\||<)| {4}|\t)/;
 const CONTAINER = /^ *:::/;
 
 // What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
@@ -233,6 +238,11 @@ const headingText = (heading: string): string =>
     )
     .join("");
 
+interface ListItem {
+  readonly quotes: number;
+  readonly indent: number;
+}
+
 // The anchors the site gives a page's headings, as Astro names them: `github-slugger` over each
 // heading's text. Two headings of one anchor throw: Astro numbers the second, and every link written
 // to the anchor lands on the first; with none repeated, no anchor takes a number.
@@ -246,25 +256,62 @@ export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
     anchors.add(anchor);
   };
   outsideCode(body, (text) => {
+    // The list item the lines are in, by how deep in quotes and how far its content is indented.
+    let item = null as ListItem | null;
     // The lines of the paragraph a setext underline would make a heading of, `null` in a block of
-    // another kind, whose lines that follow continue it.
+    // another kind, whose lines that follow continue it; where it started, and whether a line of it
+    // came lazily from outside, which no underline then makes a heading of.
     let paragraph: string[] | null = [];
+    let started = "";
+    let lazy = false;
     for (const line of text.split("\n")) {
-      const heading = HEADING.exec(line)?.[1];
+      let content = line;
+      let quotes = 0;
+      for (let quote = QUOTE.exec(content); quote !== null; quote = QUOTE.exec(content)) {
+        content = content.slice(quote[0].length);
+        quotes += 1;
+      }
+      const blank = content.trim() === "";
+      const indent = content.length - content.trimStart().length;
+      if (item !== null && (item.quotes !== quotes || (!blank && indent < item.indent))) {
+        item = null;
+      }
+      const base: number = item?.indent ?? 0;
+      content = blank ? "" : content.slice(base);
+      const marker = THEMATIC_BREAK.test(content) ? null : LIST_ITEM.exec(content);
+      if (marker !== null) {
+        item = { quotes, indent: base + marker[0].length };
+        content = content.slice(marker[0].length);
+        paragraph = [];
+      }
+      const container = `${quotes}:${item?.indent ?? 0}`;
+      const heading = HEADING.exec(content)?.[1];
       if (heading !== undefined) {
         add(heading);
         paragraph = [];
-      } else if (line.trim() === "" || CONTAINER.test(line)) {
+      } else if (blank || CONTAINER.test(content)) {
         paragraph = [];
-      } else if (SETEXT.test(line) && paragraph !== null && paragraph.length > 0) {
+      } else if (
+        SETEXT.test(content) &&
+        paragraph !== null &&
+        paragraph.length > 0 &&
+        container === started &&
+        !lazy
+      ) {
         add(paragraph.join("\n"));
         paragraph = [];
-      } else if (THEMATIC_BREAK.test(line)) {
+      } else if (THEMATIC_BREAK.test(content)) {
         paragraph = [];
-      } else if (BLOCK.test(line)) {
+      } else if (BLOCK.test(content)) {
         paragraph = null;
-      } else {
-        paragraph?.push(line.trim());
+      } else if (paragraph !== null) {
+        if (paragraph.length === 0) {
+          started = container;
+          lazy = false;
+        } else if (container !== started) {
+          lazy = true;
+        }
+        paragraph.push(content.trim());
       }
     }
     return text;

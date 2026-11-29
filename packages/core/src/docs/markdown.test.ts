@@ -298,6 +298,31 @@ describe("rewriteLinks", () => {
     expect(rewriteLinks({ page: page(external), pages, site: SITE })).toBe(external);
   });
 
+  it("reads a footnote's definition as no link, and an attribute whose name ends in href as none", () => {
+    const body =
+      'A claim.[^1]\n\n[^1]: Article 44 of the GDPR.\n<div data-href="local" hx-src="x"></div>';
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(body);
+  });
+
+  it("checks and points an inline destination written in angle brackets", () => {
+    expect(rewriteLinks({ page: page("[a](</guides/testing/#doubles>)"), pages, site: SITE })).toBe(
+      "[a](<./testing.md#doubles>)",
+    );
+    expect(() =>
+      rewriteLinks({ page: page("[a](</guides/testing/#gone>)"), pages, site: SITE }),
+    ).toThrow("guides/sagas.md: no heading for the link /guides/testing/#gone");
+  });
+
+  it("ends a code span with its paragraph, so a backtick left open hides no link after it", () => {
+    expect(() =>
+      rewriteLinks({
+        page: page("Press the ` key.\n\nSee [gone](#gone) and `code`."),
+        pages,
+        site: SITE,
+      }),
+    ).toThrow("no heading for the link #gone");
+  });
+
   it("leaves links in inline code as written, before and after it and across lines", () => {
     const body =
       'Write `[a](b.md)` or ``[c](d.md)`x`` and `<a href="e">\nf`, not [real](/guides/testing/).';
@@ -418,6 +443,44 @@ describe("headingAnchors", () => {
       "under",
       "broken",
       "indentedparagraph",
+    ]);
+  });
+
+  it("names headings in blockquotes and list items, setext ones only when their underline is in the same place", () => {
+    const body = [
+      "> Quoted",
+      "> ---",
+      "",
+      "> Not quoted",
+      "---",
+      "",
+      "- Item",
+      "  ---",
+      "",
+      "1. ## In a list",
+      "",
+      "- Outer",
+      "  - Inner",
+      "    ===",
+      "",
+      "- Lazy",
+      "continued",
+      "---",
+      "",
+      "> - Quoted item",
+      ">   ---",
+      "",
+      "* * *",
+      "Under a break",
+      "---",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "quoted",
+      "item",
+      "in-a-list",
+      "inner",
+      "quoted-item",
+      "under-a-break",
     ]);
   });
 
