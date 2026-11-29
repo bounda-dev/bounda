@@ -1772,14 +1772,19 @@ recipient by hand and discard the letter.
 
 ### What a disclosure keeps
 
-The first disclosure of each category of a person to a recipient is recorded with the recipient's
-identity then, its name, kind and country, and the transfer it rested on then: out of the European
-Economic Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and
-any partial adequacy decision. It is kept as it was: a later disclosure of the same category moves
-only its last time, and a change of the lists, a country that leaves or joins the area, an article
-renumbered, a decision amended or struck down, leaves what each past disclosure rested on. So
-`recipientsOf`, the export and the tenant's export tell each transfer under what allowed it when it
-was made (articles 15(2) and 30(1)(e)).
+Each disclosure of a category of a person to a recipient is recorded with the recipient's identity
+then, its name, kind and country, and the transfer it rested on then: out of the European Economic
+Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and any
+partial adequacy decision. A later disclosure under the same identity and transfer moves only the
+last time of the one recorded; one under another, the recipient moved to another country, its
+declaration resting on another safeguard, or a decision adopted for its country since, is recorded
+beside it, from its own first time, so every transfer the person's data went through stays on the
+record. Each is kept as it was: a change of the lists, a country that leaves or joins the area, an
+article renumbered, a decision amended or struck down, leaves what each past disclosure rested on.
+So `recipientsOf`, the export and the tenant's export list a recipient once under each identity and
+transfer, each under what allowed it when it was made, with its first and last time (articles 15(2)
+and 30(1)(e)), and a forgetting counts the person under each of them for the [tenant's
+export](#handing-a-tenant-back).
 
 A database written before disclosures kept their transfer held the safeguard alone, and their
 exports took the rest from the lists of the version that read them. The storage's thirteenth
@@ -1788,12 +1793,15 @@ version on SQLite, its fourteenth on PostgreSQL, gives each disclosure kept so, 
 lists of the version that migrates it, what its exports showed until then, once, and keeps it from
 then on. A row whose country or safeguard no version of Bounda records fails the migration, which
 leaves the tables as they were, rather than lose it: correct or remove it, then start again.
+The storage's fourteenth version on SQLite, its fifteenth on PostgreSQL, tells the disclosures kept
+until then apart by the recipient's identity and transfer too, each as it was; before it, each
+person, port, recipient and category kept one.
 
 ### Disclosures and restores
 
 With a [forget ledger](#backups), the first disclosure of each category of a person to a recipient
-goes to the ledger before the port is called, with the recipient's identity and the transfer it
-rests on then, so a restore that loses it records it again at the next reconciliation, with the
+under each identity and transfer goes to the ledger before the port is called, with the recipient's
+identity and the transfer it rests on then, so a restore that loses it records it again at the next reconciliation, with the
 transfer the ledger kept, unless a forgetting of that category came after it. Without one, once the
 database is known to have gone back, by `bounda restored` or the restore watch, every recipient is
 presumed to hold the data of every person whose data existed then.
@@ -2966,8 +2974,8 @@ nothing left counts no more. A port no longer declared counts what was recorded 
 not what it was only presumed to hold, which has no identity left. The counts hold no person and no
 time: the earliest or latest disclosure of a forgotten person is that person's own, which the
 forgetting erased (see [the GDPR reference](/reference/gdpr/#erasure-article-17)). With a [forget
-ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient is
-also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
+ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient under
+each identity and transfer is also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
 identity and country then and the `transfer` it rested on as the ledger kept it when it was first
 recorded, `null` in the European Economic Area: its `safeguard`, `article`, `regime` and `partialAdequacy` of that day,
 never derived again from what the country is now.

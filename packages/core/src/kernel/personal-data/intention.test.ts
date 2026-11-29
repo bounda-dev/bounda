@@ -433,10 +433,30 @@ describe("the intentions of forgetting", () => {
         committed: false,
       },
     ]);
-    expect(disclosureEntryId(disclosure)).toBe("f8d89ec8-eb75-5ec1-8312-46f9fc212492");
-    expect(disclosureEntryId(disclosure)).not.toBe(
-      disclosureEntryId({ ...disclosure, category: "profile" }),
-    );
+    expect(disclosureEntryId(disclosure)).toBe("206b242b-a79b-5985-8586-4b83b5972413");
+    // Every part of what tells one disclosure from another tells its entry apart, a later
+    // transfer to the recipient too; the transfer by its text, whatever order its fields came in.
+    for (const other of [
+      { person: "c-9" },
+      { port: "customer.crm" },
+      { recipient: "Brevo" },
+      { kind: "third-party" },
+      { country: "CA" },
+      { transfer: null },
+      { transfer: { ...disclosure.transfer, regime: "US" } },
+      { category: "profile" },
+    ] as const) {
+      expect(disclosureEntryId({ ...disclosure, ...other }), JSON.stringify(other)).not.toBe(
+        disclosureEntryId(disclosure),
+      );
+    }
+    const { partialAdequacy, regime, article, safeguard } = disclosure.transfer;
+    expect(
+      disclosureEntryId({
+        ...disclosure,
+        transfer: { partialAdequacy, regime, article, safeguard },
+      }),
+    ).toBe(disclosureEntryId(disclosure));
     const failing = await setUp({
       ledger: recordingLedger(async () => {
         throw new Error("down");

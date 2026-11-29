@@ -125,13 +125,32 @@ const outsideCode = (body: string, transform: (text: string) => string): string 
   return parts.join("\n");
 };
 
-const LINK = /\]\((\/[^)\s#]*)(#[^)\s]*)?\)/g;
-const SAME_PAGE = /\]\((#[^)\s]*)\)/g;
-const SOURCE = /\b(src|href)="(\/[^"]*)"/g;
+// A code span: a run of backticks, what it holds, and a run of the same length.
+const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
 
-// Links between pages become relative file links, so they work from `node_modules`. One to a page
-// that does not exist, or to an anchor no heading of its page has, throws: a broken link fails the
-// build instead of shipping.
+// Inline code is left as written too: `[x](y)` in a sentence about links is not a link.
+const outsideCodeSpans = (text: string, transform: (prose: string) => string): string => {
+  let written = "";
+  let from = 0;
+  for (const span of text.matchAll(CODE_SPAN)) {
+    written += transform(text.slice(from, span.index)) + span[0];
+    from = span.index + span[0].length;
+  }
+  return written + transform(text.slice(from));
+};
+
+// The destination of an inline link or image, with any title after it.
+const INLINE = /(\]\()([^)\s]+)((?:[ \t]+"[^"]*")?\))/g;
+// A link reference definition, `[label]: destination "title"`, the destination maybe in `<>`.
+const DEFINITION = /^( {0,3}\[[^\]]+\]:[ \t]*)(<[^>\n]*>|\S+)(.*)$/gm;
+const ATTRIBUTE = /\b(src|href)=(["'])(.*?)\2/g;
+// A destination that leaves the site: by its scheme, such as `https:` or `mailto:`, or its host.
+const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+// Links between pages become relative file links, so they work from `node_modules`, in inline links,
+// reference definitions and HTML attributes alike. One to a page that does not exist, to an anchor
+// no heading of its page has, or relative, which the site resolves against the page's own path,
+// throws: a broken link fails the build instead of shipping.
 export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
   const from = posix.dirname(page.path);
   const anchored = (target: string, anchor: string, link: string): void => {
@@ -141,30 +160,63 @@ export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
       throw new Error(`${page.path}: no heading for the link ${link}`);
     }
   };
-  const toFile = (url: string, anchor = ""): string => {
+  const toFile = (url: string, anchor: string, link: string): string => {
     if (/\.[a-z0-9]+$/i.test(url)) return `${site}${url}`;
     const target = pagePathOf({ url, pages });
     if (target === undefined) throw new Error(`${page.path}: no page for the link ${url}`);
-    anchored(target, anchor, `${url}${anchor}`);
+    anchored(target, anchor, link);
     const relative = posix.relative(from, target);
     return relative.startsWith(".") ? relative : `./${relative}`;
   };
-  return outsideCode(page.body, (text) =>
+  const destination = (link: string): string => {
+    if (EXTERNAL.test(link)) return link;
+    const hash = link.indexOf("#");
+    const url = hash === -1 ? link : link.slice(0, hash);
+    const anchor = hash === -1 ? "" : link.slice(hash);
+    if (url === "") {
+      anchored(page.path, anchor, link);
+      return link;
+    }
+    if (!url.startsWith("/")) {
+      throw new Error(
+        `${page.path}: the link ${link} is relative, which the site resolves against the page's own path; write its site path, such as /guides/testing/`,
+      );
+    }
+    return `${toFile(url, anchor, link)}${anchor}`;
+  };
+  const inProse = (text: string): string =>
     text
-      .replace(LINK, (_, url: string, anchor = "") => `](${toFile(url, anchor)}${anchor})`)
-      .replace(SAME_PAGE, (link, anchor: string) => {
-        anchored(page.path, anchor, anchor);
-        return link;
-      })
-      .replace(SOURCE, (_, attribute: string, url: string) => `${attribute}="${toFile(url)}"`),
-  );
+      .replace(
+        INLINE,
+        (_, open: string, link: string, rest: string) => `${open}${destination(link)}${rest}`,
+      )
+      .replace(
+        ATTRIBUTE,
+        (_, attribute: string, quote: string, link: string) =>
+          `${attribute}=${quote}${destination(link)}${quote}`,
+      );
+  // Definitions are read over whole lines, before code spans: none starts inside one.
+  const defined = (text: string): string =>
+    text.replace(DEFINITION, (_, label: string, link: string, rest: string) =>
+      link.startsWith("<")
+        ? `${label}<${destination(link.slice(1, -1))}>${rest}`
+        : `${label}${destination(link)}${rest}`,
+    );
+  return outsideCode(page.body, (text) => outsideCodeSpans(defined(text), inProse));
 };
 
 export interface HeadingAnchorsFunction {
   (page: Pick<Page, "path" | "body">): ReadonlySet<string>;
 }
 
-const HEADING = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+// Up to three spaces before it, as CommonMark allows, and in a blockquote too.
+const HEADING = /^(?:> ?)* {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+// A line that starts a block of its own, so no setext heading's text: a list item, a quote, a
+// table, HTML, or code indented four spaces.
+const BLOCK = /^(?: {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|\||<)| {4}|\t)/;
+const CONTAINER = /^ *:::/;
 
 // What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
 // HTML, and its code as written, `<name>` in it text; the slug drops the backticks.
@@ -186,15 +238,34 @@ const headingText = (heading: string): string =>
 // to the anchor lands on the first; with none repeated, no anchor takes a number.
 export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
   const anchors = new Set<string>();
+  const add = (heading: string): void => {
+    const anchor = slug(headingText(heading));
+    if (anchors.has(anchor)) {
+      throw new Error(`${path}: two headings make the anchor #${anchor}; name one apart`);
+    }
+    anchors.add(anchor);
+  };
   outsideCode(body, (text) => {
+    // The lines of the paragraph a setext underline would make a heading of, `null` in a block of
+    // another kind, whose lines that follow continue it.
+    let paragraph: string[] | null = [];
     for (const line of text.split("\n")) {
       const heading = HEADING.exec(line)?.[1];
-      if (heading === undefined) continue;
-      const anchor = slug(headingText(heading));
-      if (anchors.has(anchor)) {
-        throw new Error(`${path}: two headings make the anchor #${anchor}; name one apart`);
+      if (heading !== undefined) {
+        add(heading);
+        paragraph = [];
+      } else if (line.trim() === "" || CONTAINER.test(line)) {
+        paragraph = [];
+      } else if (SETEXT.test(line) && paragraph !== null && paragraph.length > 0) {
+        add(paragraph.join("\n"));
+        paragraph = [];
+      } else if (THEMATIC_BREAK.test(line)) {
+        paragraph = [];
+      } else if (BLOCK.test(line)) {
+        paragraph = null;
+      } else {
+        paragraph?.push(line.trim());
       }
-      anchors.add(anchor);
     }
     return text;
   });

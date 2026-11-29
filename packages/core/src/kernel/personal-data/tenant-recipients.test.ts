@@ -133,6 +133,31 @@ describe("tallyRecipients", () => {
     ]);
   });
 
+  it("orders a recipient's identities and transfers under one name from the earliest disclosed, then by identity", () => {
+    const at = (day: number) => `2026-01-0${day}T00:00:00.000Z`;
+    const adequacy = {
+      safeguard: "adequacy",
+      article: "45",
+      regime: "US",
+      partialAdequacy: null,
+    } as const;
+    const identities = tallied([
+      [
+        listed({ transfer: adequacy, firstDisclosedAt: at(3), lastDisclosedAt: at(3) }),
+        listed({ country: "CA", firstDisclosedAt: at(3), lastDisclosedAt: at(3) }),
+        listed({ firstDisclosedAt: at(5), lastDisclosedAt: at(5) }),
+      ],
+      [listed({ firstDisclosedAt: at(1), lastDisclosedAt: at(1) })],
+    ]).map(({ country, transfer, firstDisclosedAt }) =>
+      [country, transfer?.safeguard, firstDisclosedAt].join(" "),
+    );
+    expect(identities).toEqual([
+      `US standard-contractual-clauses ${at(1)}`,
+      `CA standard-contractual-clauses ${at(3)}`,
+      `US adequacy ${at(3)}`,
+    ]);
+  });
+
   it("lists a recipient the app declares under an identity no person lists, for none", () => {
     const declared = (recipient: Partial<RecipientRuntime>): RecipientRuntime =>
       ({

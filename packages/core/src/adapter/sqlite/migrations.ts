@@ -197,25 +197,30 @@ const adoptCategories = async (tx: SqlTransaction, tables: StorageTables): Promi
   await tx.run(forgettings, []);
 };
 
+// Every column of a disclosure but the transfer, in the order of `disclosuresTableStatement`.
+const DISCLOSED_COLUMNS = `"person", "port", "recipient", "kind", "country", "category", "first_at", "last_at"`;
+
 interface KeptTransferTable {
   readonly table: string;
   readonly statement: (table: string) => string;
   // Every column but the transfer, in the order of `statement`.
   readonly columns: string;
+  // What the safeguard column held for no transfer.
   readonly none: null | "";
 }
 
 /**
  * The thirteenth migration: disclosures and the counts of forgotten persons keep the transfer each
  * rested on, in place of the safeguard alone. SQLite changes neither a column of a primary key nor
- * the text of a table in place, so each table is built again with what it held.
+ * the text of a table in place, so each table is built again with what it held, as the latest
+ * version has it, `''` for no transfer.
  */
 const keepTransfers = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
   const kept: readonly KeptTransferTable[] = [
     {
       table: tables.disclosures,
       statement: disclosuresTableStatement,
-      columns: `"person", "port", "recipient", "kind", "country", "category", "first_at", "last_at"`,
+      columns: DISCLOSED_COLUMNS,
       none: null,
     },
     {
@@ -232,8 +237,8 @@ const keepTransfers = async (tx: SqlTransaction, tables: StorageTables): Promise
     const next = quoteIdentifier(`${table.slice(1, -1)}_next`);
     await tx.run(statement(next), []);
     await tx.run(
-      `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, ? FROM ${table} WHERE "safeguard" IS ?`,
-      [none, none],
+      `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, '' FROM ${table} WHERE "safeguard" IS ?`,
+      [none],
     );
     for (const { country, safeguard, text } of transfers) {
       await tx.run(
@@ -244,6 +249,30 @@ const keepTransfers = async (tx: SqlTransaction, tables: StorageTables): Promise
     await tx.run(`DROP TABLE ${table}`, []);
     await tx.run(`ALTER TABLE ${next} RENAME TO ${table}`, []);
   }
+};
+
+/**
+ * The fourteenth migration: a disclosure is told apart by the recipient's identity and the transfer
+ * too, so a later one under another keeps a row of its own. Disclosures the thirteenth migration of
+ * an earlier version kept, `NULL` for no transfer, are built again with what they held.
+ */
+const keyDisclosuresByTransfer = async (
+  tx: SqlTransaction,
+  { disclosures }: StorageTables,
+): Promise<void> => {
+  const transfer = (await tx.all(`PRAGMA table_info(${disclosures})`, [])).find(
+    ({ name }) => name === "transfer",
+  );
+  // A table this version created, or built again at its thirteenth migration, is keyed so already.
+  if (Number(transfer?.pk) > 0) return;
+  const next = quoteIdentifier(`${disclosures.slice(1, -1)}_next`);
+  await tx.run(disclosuresTableStatement(next), []);
+  await tx.run(
+    `INSERT INTO ${next} (${DISCLOSED_COLUMNS}, "transfer") SELECT ${DISCLOSED_COLUMNS}, COALESCE("transfer", '') FROM ${disclosures}`,
+    [],
+  );
+  await tx.run(`DROP TABLE ${disclosures}`, []);
+  await tx.run(`ALTER TABLE ${next} RENAME TO ${disclosures}`, []);
 };
 
 export interface SqliteStorageScopeFunction {
@@ -361,6 +390,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       migrate: (tx) => tx.run(forgottenRecipientsTableStatement(tables.forgottenRecipients), []),
     },
     { version: 13, migrate: (tx) => keepTransfers(tx, tables) },
+    { version: 14, migrate: (tx) => keyDisclosuresByTransfer(tx, tables) },
   ],
 });
 
