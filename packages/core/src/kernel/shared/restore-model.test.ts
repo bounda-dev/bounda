@@ -67,8 +67,12 @@ import {
 //     brings back as it held it, also a mark raised before a lower one, and no recount;
 //   - an entry written after the latest restore counted, committed and whose event the database
 //     lacks, or written where the database had gone further than it now stands, which a start
-//     reads, and a pass whose reconciliation reads the ledger through; one written by then is what
+//     reads, and a pass whose reconciliation reads the ledger through, if it landed in the ledger
+//     past the last write the database read, however old its time; one written by then is what
 //     that restore lost, however late the ledger shows or takes it;
+//   - a restore the adapter counted in place, putting a copy back as `bounda restore` does, which
+//     the database holds until a look takes it: the database counts each such restore, though one
+//     look handles it with another;
 //   - what an instance running when the copy came back read or committed past it, which its own
 //     next pass reads, or its stop leaves in the ledger as a mark: a generation past the copy's, a
 //     count past it, the same count counted later, or its newest event gone while the count stayed
@@ -2944,6 +2948,66 @@ const COUNTEREXAMPLES: readonly {
       { kind: "declare", instance: 0 },
       { kind: "backUp", slot: 0 },
     ] as Action[],
+    counted: 1,
+  },
+  {
+    name: "counts once a copy the adapter put back in place under the running app, which a pass takes",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      by("write", 0),
+      by("start", 1),
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once two copies the adapter put back in place with no look between, the second over the first's count no instance took",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "restoreInPlace", slot: 1, round: ["crash", "pass"] },
+      { kind: "backUp", slot: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once copies put back in place, and by rows between, that leave the counts made in place no copy holds",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["crash", "pass"] },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles in one start a copy a stop's mark tells and a copy put back in place after it",
+    kind: "sql",
+    actions: [
+      by("write", 0),
+      { kind: "backUp", slot: 1 },
+      by("pass", 0),
+      restore(1, ["stop", "pass"]),
+      { kind: "restoreInPlace", slot: 1, round: ["pass", "pass"] },
+      by("start", 0),
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once a copy put back in place after a copy put back by rows that a crash left unlooked at",
+    kind: "sql",
+    actions: [
+      by("start", 1),
+      { kind: "backUp", slot: 1 },
+      { kind: "together", first: by("write", 1), second: by("pass", 1) },
+      restore(1, ["crash", "stop"]),
+      { kind: "restoreInPlace", slot: 1, round: ["pass", "pass"] },
+      { kind: "release" },
+    ],
     counted: 1,
   },
 ];
