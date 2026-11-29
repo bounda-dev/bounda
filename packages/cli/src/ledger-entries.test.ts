@@ -111,7 +111,7 @@ describe("parseLedgerEntries", () => {
   it("reads a disclosure written before disclosures kept their transfer, deriving it from its country and safeguard", () => {
     const { transfer: _, ...identity } = disclosure;
     expect(
-      parseLedgerEntries(
+      parsed(
         lines(
           { ...base, disclosure: { ...identity, country: "US", safeguard: scc.safeguard } },
           { ...base, eventId: "e-2", disclosure: { ...identity, safeguard: null } },
