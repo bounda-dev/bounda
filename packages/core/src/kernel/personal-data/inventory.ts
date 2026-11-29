@@ -36,6 +36,7 @@ import {
 import { EXEMPTION_ARTICLES, type ExportedErasureExemption } from "./export.ts";
 import { looksPersonal, looksSpecial } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
+import type { TenantKeySource } from "./tenant-key-source.ts";
 import { storeTransfer } from "./transfers.ts";
 
 /**
@@ -210,8 +211,9 @@ export interface InventoryRecord {
   readonly name: InventoryRecordName;
   /**
    * The name of the adapter of the database that keeps it, `"key-wrapper"` for the master key,
-   * `"tenant-keys"` for the tenant key store, `"forget-ledger"` for the ledger and
-   * `"app/audit.ts"` for the access log and the host log.
+   * `"tenant-keys"` for the tenant key store, `"former-tenant-keys"` for each of
+   * `formerTenantKeys`, `"forget-ledger"` for the ledger and `"app/audit.ts"` for the access log and
+   * the host log.
    */
   readonly where: string;
   /**
@@ -517,6 +519,16 @@ const recipientsOf = (registry: Registry): InventoryRecipient[] =>
       }),
   );
 
+// Each former store once, and none that is the store in force: the same definition or adapter
+// named again is the same store.
+const formersOf = (
+  tenantKeys: TenantKeySource | null,
+  formerTenantKeys: readonly TenantKeySource[],
+): readonly TenantKeySource[] =>
+  formerTenantKeys.filter(
+    (former, index) => former !== tenantKeys && formerTenantKeys.indexOf(former) === index,
+  );
+
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
@@ -524,7 +536,12 @@ const recordsOf = (
 ): InventoryRecord[] => {
   const { database: where, ...placed } = keptIn(config.storage);
   const storage = { where, ...placed };
-  const { keyWrapper, tenantKeys, forgetLedger: ledger } = config.runtime.personalData;
+  const {
+    keyWrapper,
+    tenantKeys,
+    formerTenantKeys,
+    forgetLedger: ledger,
+  } = config.runtime.personalData;
   return [
     { name: "personal-keys", ...storage, keptFor: null },
     { name: "persons", ...storage, keptFor: null },
@@ -569,6 +586,14 @@ const recordsOf = (
             keptFor: null,
           },
         ]),
+    // A copy of a tenant's key stays in a former store until it is removed.
+    ...formersOf(tenantKeys, formerTenantKeys).map((former) => ({
+      name: "tenant-keys" as const,
+      where: "former-tenant-keys",
+      location: former.location ?? null,
+      transfer: transferOf(former),
+      keptFor: null,
+    })),
     ...(ledger === null
       ? []
       : [
@@ -622,7 +647,7 @@ const unlocated = (
   // Nothing personal, nothing to place: a disclosure alone still names its person in storage.
   if (holders.length === 0 && recipients.length === 0) return [];
   const { storage, readModels } = config;
-  const { keyWrapper, tenantKeys, forgetLedger } = config.runtime.personalData;
+  const { keyWrapper, tenantKeys, formerTenantKeys, forgetLedger } = config.runtime.personalData;
   const stores: Placed[] = [
     { path: "storage", declared: storage, through: optionsOf(storage) },
     ...holders.flatMap((holder) => {
@@ -655,6 +680,11 @@ const unlocated = (
             through: declaredThrough(tenantKeys, "defineTenantKeyStore"),
           },
         ]),
+    ...formersOf(tenantKeys, formerTenantKeys).map((former) => ({
+      path: `runtime.personalData.formerTenantKeys[${formerTenantKeys.indexOf(former)}]`,
+      declared: former,
+      through: declaredThrough(former, "defineTenantKeyStore"),
+    })),
     ...(forgetLedger === null
       ? []
       : [

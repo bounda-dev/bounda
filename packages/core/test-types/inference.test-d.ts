@@ -878,6 +878,7 @@ describe("personal data", () => {
       | "applyAgain"
       | "reconciliation"
       | "removeStaleTenantKeys"
+      | "removeKeyCopies"
     >();
     expectTypeOf<PersonalDataAccess["actor"]>().toEqualTypeOf<string | null>();
     expectTypeOf<PersonalDataAccess["persons"]>().toEqualTypeOf<readonly string[]>();
@@ -993,7 +994,8 @@ describe("personal data", () => {
             | "forgetTenant"
             | "forgetAgain"
             | "applyAgain"
-            | "removeStaleTenantKeys";
+            | "removeStaleTenantKeys"
+            | "removeKeyCopies";
         }
       >["outcome"]
     >().toEqualTypeOf<CallOutcome>();
@@ -1036,7 +1038,7 @@ describe("personal data", () => {
         readonly removed: number;
         readonly refused: number;
         readonly unreached: number;
-      } | null;
+      };
     } | null>();
     expectTypeOf<ForgetAgainAccess["detail"]>().toEqualTypeOf<{
       readonly entries: number;
@@ -1059,11 +1061,16 @@ describe("personal data", () => {
     expectTypeOf<ReconciliationAccess["detail"]>().toEqualTypeOf<
       AppliedAgainCounts & { readonly intended: number }
     >();
+    expectTypeOf<TenantKeyCopyAccess["operation"]>().toEqualTypeOf<
+      "removeStaleTenantKeys" | "removeKeyCopies"
+    >();
     expectTypeOf<TenantKeyCopyAccess["detail"]>().toEqualTypeOf<{
       readonly namedBy: string | null;
+      readonly former: boolean | null;
       readonly despiteLostKeys: boolean;
       readonly named: "forgotten" | "holds" | "differs" | null;
       readonly lost: { readonly versions: number; readonly files: number } | null;
+      readonly retired: { readonly versions: number; readonly files: number } | null;
     }>();
     expectTypeOf<RemoveStaleTenantKeysArgs["registry"]>().toEqualTypeOf<
       Pick<AnyRegistry, "audit"> | undefined

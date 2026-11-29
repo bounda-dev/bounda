@@ -348,7 +348,7 @@ and 17(1), and that the time limits its record of processing envisages for erasu
 kept: a call of `forget`, from a client, the CLI or a policy or process; each forgetting the
 retention commits; `forgetTenant`; a hand application of the forget ledger, `forgetAgain` and
 `applyAgain`, and each reconciliation that commits forgettings again after a restore; and each
-stale copy of a tenant's key `removeStaleTenantKeys` removes. A call refused before it erased
+stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes. A call refused before it erased
 anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
 left to the store and the forget ledger to finish. The log is kept apart from the database for this
 reason too: a restore takes the database back to before an erasure, and the record stays. Each

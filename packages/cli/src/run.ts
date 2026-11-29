@@ -839,7 +839,6 @@ const runForgetTenant = (
         `forgot tenant ${forgotten.tenant} at ${forgotten.forgottenAt} (event ${forgotten.eventId}); the app tells its recipients in the background`,
       );
       const copies = forgotten.keyCopies;
-      if (copies === null) return EXIT_OK;
       for (const copy of copies.removed) line(stdout, formatRemovedCopy(copy));
       const left = formatKeyCopiesLeft(copies, errorText);
       for (const each of left) line(stderr, each);
@@ -2002,7 +2001,7 @@ export const runCli: RunCliFunction = async ({
       .argument("[tenants...]", "the tenants whose copies to remove (default: every tenant's)")
       .option(
         "--despite-lost-keys",
-        "remove too a copy holding versions or file keys the named store lacks, as versions retired there: what was encrypted under them opens no more",
+        "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
         false,
       ),
   ).action(async (tenants: readonly string[], options: RemoveStaleOptions) => {

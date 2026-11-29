@@ -29,6 +29,7 @@ const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
   "applyAgain",
   "reconciliation",
   "removeStaleTenantKeys",
+  "removeKeyCopies",
 ]);
 
 // Named as a log line names it, never quoted: its message may quote what the call read.

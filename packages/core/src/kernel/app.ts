@@ -420,9 +420,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * times and the fields no schema marks. From then on the app serves nothing: every call rejects
    * with `TenantForgottenError`, here at once and on another instance within
    * `TENANT_CHECK_INTERVAL_MS`, and only the notices to the recipients of the tenant's data go out.
-   * In an app given `project`, as `boot` creates it, every copy of the tenant's key left in a
-   * tenant key store its configuration no longer names is removed too, as `removeStaleTenantKeys`
-   * does, and `keyCopies` says what was left. Calling it again resolves to the same forgetting,
+   * Every copy of the tenant's key left in a tenant key store its configuration no longer names
+   * is removed too, as `removeKeyCopies` does, and `keyCopies` says what was left. Calling it again resolves to the same forgetting,
    * and tries the copies left again. Rejects with `ValidationError`, forgetting
    * nothing, when `tenant` is not the app's, or while a person holds a key of a category whose
    * basis is `legal-obligation`, unless `despiteLegalObligations`; with `ConfigurationError` in an
@@ -638,6 +637,19 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * that moment: `again` counts that copy.
    */
   restored(options?: RestoredOptions): Promise<RestoreDeclaration>;
+  /**
+   * Removes every copy of the tenant's key left in a tenant key store its configuration no longer
+   * names, on the terms `removeStaleTenantKeys` sets, despite no lost key, as `forgetTenant` does
+   * once the tenant is forgotten. The tenant's own app is the one writer of its record, so it
+   * removes a copy from a store each tenant's own writer alone writes too, as KV is. Given
+   * `project`, as `boot` creates the app, it reaches every store the project's configurations can
+   * name; without it, those its own configuration names, `formerTenantKeys` included, as a Durable
+   * Object's, which `createWorker`'s `scheduled` calls for every tenant a former store holds.
+   * Serves a forgotten tenant too. Never rejects: what it leaves is in `refused` and `unreached`,
+   * and logged. Each copy judged is recorded in the access log, naming no one; a record the hook
+   * fails to take is logged at `error`.
+   */
+  removeKeyCopies(): Promise<RemovedStaleTenantKeys>;
 }
 
 export interface RestoredOptions {
@@ -1380,20 +1392,33 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         errorText,
       });
     };
-    // Every copy of the forgotten tenant's key the project's stores hold, which its forgetting, in
-    // the named store, left behind.
-    const removeKeyCopies = async (): Promise<RemovedStaleTenantKeys | null> => {
-      if (project === undefined) return null;
-      const keyCopies = await removeKeyCopiesOf({ project, env, tenant: tenantId });
-      if (keyCopies.refused.length + keyCopies.unreached.length > 0) {
-        logger.error("copies of the forgotten tenant's key left", {
+    // The tenant's app is the one writer of its record wherever a copy of it is: one removal at a
+    // time.
+    let removing: Promise<unknown> = Promise.resolve();
+    // Recorded copy by copy, unless a forgetting counts them in its own record.
+    const copiesRemoved = (recorded: boolean): Promise<RemovedStaleTenantKeys> => {
+      const removal = removing.then(async () => {
+        const keyCopies = await removeKeyCopiesOf({
+          project,
+          config: unkeyed,
+          env,
           tenant: tenantId,
-          refused: keyCopies.refused.length,
-          unreached: keyCopies.unreached.length,
+          recordAccess: recorded ? recordAccess : null,
         });
-      }
-      return keyCopies;
+        if (keyCopies.refused.length + keyCopies.unreached.length > 0) {
+          logger.error("copies of the tenant's key left", {
+            tenant: tenantId,
+            refused: keyCopies.refused.length,
+            unreached: keyCopies.unreached.length,
+          });
+        }
+        return keyCopies;
+      });
+      // Never rejects: what fails is in the result, and the logger swallows its own failures.
+      removing = removal;
+      return removal;
     };
+    const removeKeyCopies = (): Promise<RemovedStaleTenantKeys> => copiesRemoved(true);
     const forgottenAtStart = hierarchy?.tenantKeys.forgotten() ?? null;
     if (hierarchy !== null && forgottenAtStart !== null) {
       await settleForgotten(forgottenAtStart);
@@ -1410,6 +1435,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           forgetting: forgottenAtStart,
           tenant: tenantId,
           removeKeyCopies,
+          copiesOfForgetting: () => copiesRemoved(false),
+          recordAccess,
           recordRejection,
           close: async () => {
             await copies?.retry();
@@ -2300,7 +2327,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         tenant: tenantId,
         forgottenAt: forgetting.at,
         eventId: forgetting.eventId,
-        keyCopies: await removeKeyCopies(),
+        keyCopies: await copiesRemoved(false),
       };
     };
     const fencedStores: FencedStores = {
@@ -2809,14 +2836,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   const copies = forgotten.keyCopies;
                   report.changed({
                     eventId: forgotten.eventId,
-                    keyCopies:
-                      copies === null
-                        ? null
-                        : {
-                            removed: copies.removed.length,
-                            refused: copies.refused.length,
-                            unreached: copies.unreached.length,
-                          },
+                    keyCopies: {
+                      removed: copies.removed.length,
+                      refused: copies.refused.length,
+                      unreached: copies.unreached.length,
+                    },
                   });
                   return forgotten;
                 },
@@ -3095,6 +3119,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       forgetAgain: (entries, options) => operations.forgetAgain(entries, options),
       applyAgain: (entries, options) => operations.applyAgain(entries, options),
       restored: (options) => operations.restored(options),
+      removeKeyCopies,
       pendingRebuilds: async () => {
         if (entering !== null) return [];
         const paused = await Promise.all(

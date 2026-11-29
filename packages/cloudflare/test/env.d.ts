@@ -2,10 +2,12 @@ import type {
   Bare,
   EuKeeper,
   EuStore,
+  FormerKeeper,
   Keeper,
   KeptKeeper,
   KeptStore,
   LedgerStore,
+  MovedStore,
   ProcessStore,
   QuietStore,
   RegionStore,
@@ -46,6 +48,8 @@ declare global {
         InstanceType<typeof UnboundSplitKeeper>
       >;
       readonly KEPT_STORE: DurableObjectNamespace<InstanceType<typeof KeptStore>>;
+      readonly MOVED_STORE: DurableObjectNamespace<InstanceType<typeof MovedStore>>;
+      readonly FORMER_KEEPER: DurableObjectNamespace<InstanceType<typeof FormerKeeper>>;
       readonly STORE_REGION: string;
       readonly BOUNDA_MASTER_KEY: string;
     }

@@ -30,6 +30,7 @@ import {
   RebuildSupersededError,
   type RedactOptions,
   type Registry,
+  type RemovedStaleTenantKeys,
   type RestrictOptions,
   type RotateTenantKeyOptions,
   type StoredDispatch,
@@ -116,6 +117,13 @@ export interface BoundaObjectMethods {
    * its rotation then rewraps.
    */
   wake(): Promise<RpcOutcome<null>>;
+  /**
+   * Removes every copy of the object's tenant's key left in a store its configuration names among
+   * `formerTenantKeys`, as `BoundaApp.removeKeyCopies` does, the object being the one writer of
+   * its tenant's record: what `createWorker`'s `scheduled` calls on every tenant such a store
+   * holds.
+   */
+  removeKeyCopies(): Promise<RpcOutcome<RemovedStaleTenantKeys>>;
   status(): Promise<RpcOutcome<AppStatus>>;
   /**
    * Each subscriber's last failure with its text opened, recorded in the access log as
@@ -506,6 +514,10 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
         await this.#rearm(false, false);
         return null;
       });
+    }
+
+    removeKeyCopies(): Promise<RpcOutcome<RemovedStaleTenantKeys>> {
+      return settle(() => this.#ready().removeKeyCopies());
     }
 
     status(): Promise<RpcOutcome<AppStatus>> {

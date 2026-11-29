@@ -336,8 +336,7 @@ export interface RedactAccess extends AccessRecord<CallOutcome> {
 /**
  * A call of `forgetTenant`. `eventId` is the `TenantForgotten` it appended, or the one an earlier
  * call did; `keyCopies` how many copies of the tenant's key it removed, left, and how many
- * tenants it could not reach looking for them, `null` in an app without `project`. `detail` is
- * `null` for a call refused or failed.
+ * tenants it could not reach looking for them. `detail` is `null` for a call refused or failed.
  */
 export interface ForgetTenantAccess extends AccessRecord<CallOutcome> {
   readonly operation: "forgetTenant";
@@ -347,7 +346,7 @@ export interface ForgetTenantAccess extends AccessRecord<CallOutcome> {
       readonly removed: number;
       readonly refused: number;
       readonly unreached: number;
-    } | null;
+    };
   } | null;
 }
 
@@ -402,21 +401,25 @@ export interface ReconciliationAccess extends AccessRecord {
 }
 
 /**
- * A copy of a tenant's record in a tenant key store its configuration does not name, which
- * `removeStaleTenantKeys` removed, `ok`, or left, `refused` when it removed nothing and `failed`
- * when its removal itself failed; given to the hook with the copy's tenant. `namedBy` is a tenant
- * whose configuration names the store that holds the copy, `null` in the record, to the starting
- * tenant, of a call that rejected before it judged any copy. `named` and `lost` say what the store
- * the tenant's configuration names held then, and how many versions of its key and keys of its
- * files went with the copy; `null` unless `ok`.
+ * A copy of a tenant's record in a tenant key store its configuration does not name, judged by
+ * `removeStaleTenantKeys`, or by the tenant's own app's `removeKeyCopies`, `actor` `null`: removed,
+ * `ok`, or left, `refused` when it removed nothing and `failed` when its removal itself failed; given
+ * to the hook with the copy's tenant. `namedBy` is a tenant whose configuration names the store that
+ * holds the copy, among its former stores when `former`, both `null` in the record, to the starting
+ * tenant, of a call that rejected before it judged any copy. `named` says what the store the
+ * tenant's configuration names held then, `lost` how many versions of its key and keys of its files
+ * went with the copy that it neither holds nor retired, and `retired` how many it had retired;
+ * `null` unless `ok`. A forgetting of the tenant counts its copies in its own record instead.
  */
 export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
-  readonly operation: "removeStaleTenantKeys";
+  readonly operation: "removeStaleTenantKeys" | "removeKeyCopies";
   readonly detail: {
     readonly namedBy: string | null;
+    readonly former: boolean | null;
     readonly despiteLostKeys: boolean;
     readonly named: "forgotten" | "holds" | "differs" | null;
     readonly lost: { readonly versions: number; readonly files: number } | null;
+    readonly retired: { readonly versions: number; readonly files: number } | null;
   };
 }
 
@@ -463,8 +466,8 @@ export interface OnPersonalDataAccessArgs {
  * however it ends: after it read and before it settles, whether it hands its result out or
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
  * Called too once per call that changes it, `forget`, `restrict`, `unrestrict`, `redact`,
- * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, after it changed it or as
- * it is refused, and once per change the runtime makes on its own. Never sampled. The operation
+ * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, `removeKeyCopies`, after
+ * it changed it or as it is refused, and once per change the runtime makes on its own. Never sampled. The operation
  * waits for it and rejects with what it throws, handing nothing out, since data handed out
  * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
  * app's logger at `error` instead, and work of the runtime goes on. Without `app/audit.ts`, each
