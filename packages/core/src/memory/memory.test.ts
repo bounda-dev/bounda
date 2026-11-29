@@ -657,6 +657,7 @@ describe("memory adapter", () => {
         ["c-1", "c-2"].map((person) => ({
           person,
           ...disclosure,
+          transfer: "",
           first_at: "2026-03-01T00:00:00.000Z",
           last_at: "2026-03-01T00:00:00.000Z",
         })),

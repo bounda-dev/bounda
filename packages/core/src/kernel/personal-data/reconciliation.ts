@@ -451,7 +451,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
         storage.recipients.disclosures(personId),
       ]);
-      if (forgottenSince(events, { forgottenAt, disclosure }) || disclosureHeld(held, disclosure)) {
+      if (
+        forgottenSince(events, { forgottenAt, disclosure }) ||
+        disclosureHeld(held, { forgottenAt, disclosure })
+      ) {
         return null;
       }
       await intentions.disclose([{ person: personId, ...disclosure }], forgottenAt);

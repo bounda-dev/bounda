@@ -264,6 +264,39 @@ const keepTransfers = async (
   }
 };
 
+/**
+ * The fifteenth migration: a disclosure is told apart by the recipient's identity and the transfer
+ * too, so a later one under another keeps a row of its own. Its primary key takes them in, and no
+ * transfer is `''` there, where it was `NULL`.
+ */
+const keyDisclosuresByTransfer = async (
+  tx: SqlTransaction,
+  schema: string,
+  { disclosures }: StorageTables,
+): Promise<void> => {
+  const table = disclosures.slice(1, -1);
+  const nullable = await tx.all(
+    `SELECT "is_nullable" FROM information_schema.columns WHERE "table_schema" = $1 AND "table_name" = $2 AND "column_name" = 'transfer' AND "is_nullable" = 'YES'`,
+    [schema, table],
+  );
+  // A table this version created is keyed so already.
+  if (nullable.length === 0) return;
+  const primary = await tx.all(
+    `SELECT "constraint_name" FROM information_schema.table_constraints WHERE "table_schema" = $1 AND "table_name" = $2 AND "constraint_type" = 'PRIMARY KEY'`,
+    [schema, table],
+  );
+  // The primary key makes the transfer NOT NULL.
+  const statements = [
+    `UPDATE ${disclosures} SET "transfer" = '' WHERE "transfer" IS NULL`,
+    ...primary.map(
+      ({ constraint_name }) =>
+        `ALTER TABLE ${disclosures} DROP CONSTRAINT ${quoteIdentifier(String(constraint_name))}`,
+    ),
+    `ALTER TABLE ${disclosures} ADD PRIMARY KEY ("person", "port", "recipient", "kind", "country", "transfer", "category")`,
+  ];
+  for (const statement of statements) await tx.run(statement, []);
+};
+
 export interface PostgresqlStorageScopeArgs {
   readonly schema: string;
   readonly tables: StorageTables;
@@ -389,6 +422,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       migrate: (tx) => tx.run(forgottenRecipientsTableStatement(tables.forgottenRecipients), []),
     },
     { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
+    { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
   ],
 });
 

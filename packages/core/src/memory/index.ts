@@ -270,7 +270,7 @@ export const memory: MemoryFunction = (options = {}) => {
           storageTable({ table: "tenancy", key: ["scope"], rows: tenancy.rows() }),
           storageTable({
             table: "disclosures",
-            key: ["person", "port", "recipient", "category"],
+            key: ["person", "port", "recipient", "kind", "country", "transfer", "category"],
             rows: recipients.disclosureRows(),
           }),
           storageTable({ table: "recipients", key: ["port"], rows: recipients.recipientRows() }),

@@ -495,6 +495,50 @@ describe("recipientsOf, merged and ordered", () => {
     ]);
   });
 
+  it("lists a recipient once under each identity and transfer its disclosures were recorded with, the earliest first", async () => {
+    await key("c-1", "contact");
+    await key("c-1", "invoices");
+    const crm = { port: "customer.crm", recipient: "Brevo" };
+    const scc = disclosure({ ...crm }).transfer;
+    const adequacy = {
+      safeguard: "adequacy",
+      article: "45",
+      regime: "US",
+      partialAdequacy: null,
+    } as const;
+    const canada = { ...(scc as NonNullable<typeof scc>), regime: "CA" } as const;
+    await storage.recipients.disclose(
+      [
+        disclosure({ ...crm, category: "contact", transfer: adequacy }),
+        disclosure({ ...crm, category: "invoices", country: "CA", transfer: canada }),
+      ],
+      "2026-02-03T00:00:00.000Z",
+    );
+    await storage.recipients.disclose(
+      [disclosure({ ...crm, category: "contact" })],
+      "2026-02-05T00:00:00.000Z",
+    );
+    await storage.recipients.disclose(
+      [disclosure({ ...crm, category: "invoices" })],
+      "2026-02-01T00:00:00.000Z",
+    );
+    expect(
+      (await recipientsOf({ storage, recipients: runtime, categories, personId: "c-1" }))
+        .filter(({ port, status }) => port === "customer.crm" && status === "disclosed")
+        .map(({ country, transfer, firstDisclosedAt, lastDisclosedAt, categories: names }) => [
+          country,
+          transfer,
+          firstDisclosedAt,
+          lastDisclosedAt,
+          names.map(({ name }) => name),
+        ]),
+    ).toEqual([
+      ["US", scc, "2026-02-01T00:00:00.000Z", "2026-02-05T00:00:00.000Z", ["contact", "invoices"]],
+      ["CA", canada, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["invoices"]],
+      ["US", adequacy, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["contact"]],
+    ]);
+  });
+
   it("orders a port's statuses disclosed, presumed, declared", async () => {
     await key("c-1", "contact");
     await key("c-1", "invoices");

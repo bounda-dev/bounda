@@ -35,6 +35,12 @@ export interface CreateSqlRecipientStoreFunction {
 
 const DISCLOSURE_COLUMNS = `"person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer"`;
 
+const DISCLOSURE_KEY = `"person", "port", "recipient", "kind", "country", "transfer", "category"`;
+
+// A person's disclosures in the order the memory store lists them: the transfers to one recipient
+// of one category from the first.
+const DISCLOSURE_ORDER = `"port", "recipient", "category", "first_at", "kind", "country", "transfer"`;
+
 // `none` is what the column holds for no transfer.
 const transferOfColumn = (
   value: unknown,
@@ -63,7 +69,7 @@ const storedDisclosure = (row: Readonly<Record<string, unknown>>): StoredDisclos
   recipient: String(row.recipient),
   kind: String(row.kind),
   country: String(row.country),
-  transfer: transferOfColumn(row.transfer, null, row),
+  transfer: transferOfColumn(row.transfer, "", row),
   category: String(row.category),
   firstAt: String(row.first_at),
   lastAt: String(row.last_at),
@@ -121,7 +127,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const added: Disclosure[] = [];
       for (const row of rows) {
         const inserted = await db.all(
-          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT ("person", "port", "recipient", "category") DO NOTHING RETURNING "person"`,
+          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT (${DISCLOSURE_KEY}) DO NOTHING RETURNING "person"`,
           [
             row.person,
             row.port,
@@ -131,7 +137,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
             row.category,
             at,
             at,
-            transferText(row.transfer),
+            transferText(row.transfer) ?? "",
           ],
         );
         if (inserted.length === 1) {
@@ -139,8 +145,18 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
           continue;
         }
         await db.run(
-          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "recipient" = ${p(4)} AND "category" = ${p(5)} AND "last_at" < ${p(6)}`,
-          [at, row.person, row.port, row.recipient, row.category, at],
+          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "recipient" = ${p(4)} AND "kind" = ${p(5)} AND "country" = ${p(6)} AND "transfer" = ${p(7)} AND "category" = ${p(8)} AND "last_at" < ${p(9)}`,
+          [
+            at,
+            row.person,
+            row.port,
+            row.recipient,
+            row.kind,
+            row.country,
+            transferText(row.transfer) ?? "",
+            row.category,
+            at,
+          ],
         );
       }
       return added;
@@ -151,7 +167,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       for (let start = 0; start < distinct.length; start += PERSONS_PER_STATEMENT) {
         const chunk = distinct.slice(start, start + PERSONS_PER_STATEMENT);
         const rows = await db.all(
-          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person", "port", "recipient", "category"`,
+          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person", ${DISCLOSURE_ORDER}`,
           chunk,
         );
         for (const row of rows) {
@@ -164,7 +180,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     disclosures: async (person) =>
       (
         await db.all(
-          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" = ${p(1)} ORDER BY "port", "recipient", "category"`,
+          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" = ${p(1)} ORDER BY ${DISCLOSURE_ORDER}`,
           [person],
         )
       ).map(storedDisclosure),
@@ -202,7 +218,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const earlier = (column: string, table: string) =>
         `CASE WHEN excluded."${column}" < ${table}."${column}" THEN excluded."${column}" ELSE ${table}."${column}" END`;
       await db.run(
-        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE "port" = ${p(2)} ON CONFLICT ("person", "port", "recipient", "category") DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
+        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE "port" = ${p(2)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
         [to, from],
       );
       await db.run(`DELETE FROM ${disclosures} WHERE "port" = ${p(1)}`, [from]);
@@ -297,8 +313,9 @@ export interface DisclosuresTableStatementFunction {
   (table: string): string;
 }
 
-// The primary key leads with the person, which `disclosures` and `forget` read by. The transfer
-// comes last, as for the counts.
+// The primary key leads with the person, which `disclosures` and `forget` read by, and holds the
+// recipient's identity and the transfer, so each transfer is a disclosure of its own; no transfer is
+// `''` there. The transfer comes last, as for the counts.
 export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
   table,
 ) => `CREATE TABLE IF NOT EXISTS ${table} (
@@ -310,8 +327,8 @@ export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
     "category" TEXT NOT NULL,
     "first_at" TEXT NOT NULL,
     "last_at" TEXT NOT NULL,
-    "transfer" TEXT,
-    PRIMARY KEY ("person", "port", "recipient", "category")
+    "transfer" TEXT NOT NULL,
+    PRIMARY KEY ("person", "port", "recipient", "kind", "country", "transfer", "category")
   )`;
 
 export interface RecipientTablesStatementsFunction {
