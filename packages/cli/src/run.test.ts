@@ -3022,7 +3022,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
     expect(keys.stdout.replace(/\s+/g, " ")).toContain(
       "rotate the tenant's key and retire its older versions, rewrap every tenant's under a new master key, and look after the tenant key stores",
     );
-    for (const [command, text] of [
+    for (const [command, ...texts] of [
       [
         "rotate",
         "put a new version of the tenant's key in force: the worker rewraps every person's key and the database's key under it",
@@ -3042,7 +3042,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       ],
     ] as const) {
       const help = await cli(["tenant-key", command, "--help"], fixture);
-      expect(help.stdout.replace(/\s+/g, " ")).toContain(text);
+      for (const text of texts) expect(help.stdout.replace(/\s+/g, " ")).toContain(text);
     }
   });
 });
