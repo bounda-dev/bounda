@@ -592,6 +592,9 @@ interface Live {
   // When it last read the ledger through for a start or a restore it found: what had landed by
   // then is applied once its reads show it.
   anchor: number;
+  // The database's cursor then: an entry timed before what its reconciliation reads again from
+  // there landed late, as the stream's copy of an entry applied again by hand does.
+  anchorCursor: number;
   memory: Memory;
 }
 
@@ -690,7 +693,10 @@ const createWorld = (
           lineage = { ...lineage, counts: [...lineage.counts, firsts], covered: now };
         }
         const live = instances[instance];
-        if (message === RESTARTED && live != null) live.anchor = now;
+        if (message === RESTARTED && live != null) {
+          live.anchor = now;
+          live.anchorCursor = rowOf(db, FORGET_LEDGER_CURSOR);
+        }
         if (process.env.BOUNDA_MODEL_LOG === "1") {
           trace.push(
             `  ! ${level} ${message} ${JSON.stringify(fields, (key, value) => (key === "error" ? String(value) : value))}`,
@@ -954,6 +960,7 @@ const createWorld = (
     const owed =
       kind === "kv" && proof === null && open.length > 0 && (await ledgerProves("whole", "whole"));
     const clock = createFixedClock(new Date(now));
+    const anchorCursor = tablesOf(db).length === 0 ? 0 : rowOf(db, FORGET_LEDGER_CURSOR);
     const app = await createApp<Registry>({
       registry,
       config,
@@ -971,6 +978,7 @@ const createWorld = (
       commits: new Set(),
       judged: kind === "sql",
       anchor: startedAt,
+      anchorCursor,
       memory: memoryOf(),
     };
     instances[instance] = live;
@@ -1048,7 +1056,10 @@ const createWorld = (
     if (ledger.mode() !== "up" || ledger.upSince() >= anchor) return;
     if (restoredAt > anchor || now < anchor + (kind === "kv" ? KV_DELAY_MS : 0)) return;
     const held = new Set(snapshotOf(db).events.map(({ id }) => id));
+    const readFrom = live.anchorCursor - FORGET_LEDGER_REREAD_MS;
     for (const entry of await ledger.committedBy(anchor)) {
+      // What a record of its application covers, checked below, or what the database held.
+      if (live.anchorCursor !== 0 && Date.parse(entry.forgottenAt) < readFrom) continue;
       if (held.has(eventOf(entry)) || !(await pending(entry))) continue;
       violations.push(`${entry.eventId}, landed by ${anchor}, is not applied at ${now}`);
     }
@@ -3249,6 +3260,30 @@ const COUNTEREXAMPLES: readonly {
       { kind: "backUp", slot: 0 },
     ] as readonly Action[],
     counted: 2,
+  },
+  {
+    name: "applies nothing of a hand application's stream copy a copy read past, its record pruned with keepFor of nothing",
+    kind: "sql",
+    actions: [
+      { kind: "together", first: { kind: "prune" }, second: { kind: "write", instance: 0 } },
+      { kind: "redactRetried", instance: 0, person: 0 },
+      { kind: "together", first: { kind: "start", instance: 1 }, second: { kind: "prune" } },
+      { kind: "strand", instance: 0, person: 0 },
+      { kind: "backUp", slot: 0 },
+      { kind: "applyStranded", instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "forget", instance: 0, person: 0 },
+        second: { kind: "prune" },
+      },
+      {
+        kind: "together",
+        first: { kind: "write", instance: 0 },
+        second: { kind: "pass", instance: 0 },
+      },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+    ] as readonly Action[],
+    counted: 1,
   },
 ];
 
