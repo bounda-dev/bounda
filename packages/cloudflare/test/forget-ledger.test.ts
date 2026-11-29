@@ -1011,6 +1011,10 @@ describe("expiring a KV forget ledger", () => {
       metadata: written(1),
     });
     expect(listed.keys.some(({ name }) => name.endsWith("expire-b/2:e-2"))).toBe(false);
+    // A key whose value holds the entry is written again with it, and expires all the same.
+    expect(listed.keys.find(({ name }) => name === valued)?.expiration).toBe(
+      Math.ceil((now + 34 * DAY) / 1000),
+    );
     // Recorded tenant by tenant, as whoever ran it, naming no one.
     expect(
       recorded

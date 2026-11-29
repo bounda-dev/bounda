@@ -772,9 +772,9 @@ export interface KvExpiryByTenantFunction {
 // The tenant whose entry a key is, `null` for the copy of an entry under where it landed, which
 // counts once with the entry.
 const entryTenantOf = (key: string): string | null => {
-  const [encoded] = key.slice(KV_FORGET_LEDGER_ROOT.length).split("/");
-  if (encoded === undefined || encoded === "%landed") return null;
-  return decodeURIComponent(encoded);
+  // A split gives one part at least.
+  const encoded = key.slice(KV_FORGET_LEDGER_ROOT.length).split("/")[0] as string;
+  return encoded === "%landed" ? null : decodeURIComponent(encoded);
 };
 
 /**
@@ -796,9 +796,13 @@ export const kvExpiryByTenant: KvExpiryByTenantFunction = ({ expire, remove }) =
     const tenant = entryTenantOf(key);
     if (tenant !== null) of(tenant).removed += 1;
   }
-  return [...tenants]
-    .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
-    .map(([tenant, { expirations, removed }]) => ({
+  // In code-unit order, as `sort` orders strings by default.
+  return [...tenants.keys()].sort().map((tenant) => {
+    const { expirations, removed } = tenants.get(tenant) as {
+      expirations: number[];
+      removed: number;
+    };
+    return {
       tenant,
       entries: expirations.length,
       expiresFrom:
@@ -806,7 +810,8 @@ export const kvExpiryByTenant: KvExpiryByTenantFunction = ({ expire, remove }) =
       expiresUntil:
         expirations.length === 0 ? null : new Date(Math.max(...expirations)).toISOString(),
       removed,
-    }));
+    };
+  });
 };
 
 export interface ExpireKvForgetLedgerArgs {

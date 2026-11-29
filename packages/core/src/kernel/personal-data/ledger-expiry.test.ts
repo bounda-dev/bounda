@@ -5,6 +5,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import type { OnPersonalDataAccessArgs } from "../../modules/audit.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { createRecordingLogger } from "../test-support.ts";
 import type { RecordAccessArgs } from "./access.ts";
 import { expiringLedger, expiryOf, forgetLedgerExpiryLogOf } from "./ledger-expiry.ts";
 
@@ -121,6 +122,36 @@ describe("a ledger that erases its entries on its own", () => {
 });
 
 describe("forgetLedgerExpiryLogOf", () => {
+  it("logs a record its hook fails to take at error, naming the hook's error without its text unless told", async () => {
+    const registry = {
+      audit: {
+        onPersonalDataAccess: () => {
+          throw new Error("sink at secret.example");
+        },
+        onHostRejection: () => undefined,
+      },
+    } as unknown as Registry;
+    const detail = { entries: 1, expiresFrom: null, expiresUntil: null, removed: 0 };
+    const unrecorded = async (errorText?: "include") => {
+      const { logger, entries } = createRecordingLogger("include");
+      const record = forgetLedgerExpiryLogOf({
+        registry,
+        logger,
+        ...(errorText === undefined ? {} : { errorText }),
+      });
+      await expect(record({ env: {}, tenant: "acme", outcome: "ok", detail })).rejects.toThrow(
+        "sink at secret.example",
+      );
+      return entries.filter(({ level }) => level === "error").map(({ fields }) => fields);
+    };
+    expect(await unrecorded()).toEqual([
+      expect.not.objectContaining({ errorMessage: expect.anything() }),
+    ]);
+    expect(await unrecorded("include")).toEqual([
+      expect.objectContaining({ errorMessage: "sink at secret.example" }),
+    ]);
+  });
+
   it("records a call as whoever made it, and refuses a registry without the hook", async () => {
     const received: OnPersonalDataAccessArgs[] = [];
     const record = forgetLedgerExpiryLogOf({

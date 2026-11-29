@@ -2063,6 +2063,12 @@ describe("bounda forget-ledger expire", () => {
       "with --local, where wrangler dev keeps its state",
       "--root <dir>",
       "the project's root directory, where wrangler is installed",
+      "--config <file>",
+      "configuration module under the root",
+      "--registry <file>",
+      "generated registry module under the root, whose app/audit.ts receives the access log",
+      "--actor <id>",
+      "the id of who runs the command, named in the access log record of each tenant's entries",
       "--error-text",
       "print the message of the error the command fails on",
     ]) {
