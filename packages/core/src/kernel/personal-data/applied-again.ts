@@ -1,11 +1,11 @@
 import type { Storage } from "../../adapter/adapter.ts";
-import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
-import { heldEntry, holds, readFromOf } from "./ledger-prune.ts";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { heldEntry } from "./ledger-prune.ts";
+import { type ReadLedger, reconciledReadsOf } from "./reconciled-reads.ts";
 import {
   type AppliedEntryKind,
   type ApplyEntryAgainArgs,
   applyEntryAgain,
-  FORGET_LEDGER_CURSOR,
 } from "./reconciliation.ts";
 import { checkPersonId } from "./transact.ts";
 
@@ -44,7 +44,7 @@ export interface ApplyEntriesAgainArgs
   extends Omit<ApplyEntryAgainArgs, "entry" | "record" | "actor" | "storage"> {
   readonly storage: ApplyEntryAgainArgs["storage"] & Pick<Storage, "checkpointStore">;
   // The ledger the configuration names, `null` without one.
-  readonly ledger: Pick<ForgetLedger, "read"> | null;
+  readonly ledger: ReadLedger | null;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -75,18 +75,19 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   for (const { personId } of entries) checkPersonId(personId, "applyAgain");
   const { storage } = applying;
   const done: AppliedAgain[] = [];
+  const reads =
+    ledger === null
+      ? null
+      : await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore });
   for (const entry of entries) {
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
     if (await heldEntry(storage, entry)) {
       done.push({ ...of, outcome: "held" });
       continue;
     }
-    if (ledger !== null) {
-      const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
-      if (entry.forgottenAt >= readFrom && (await holds(ledger, entry))) {
-        done.push({ ...of, outcome: "reconciled" });
-        continue;
-      }
+    if (reads !== null && (await reads.reads(entry))) {
+      done.push({ ...of, outcome: "reconciled" });
+      continue;
     }
     const applied = await applyEntryAgain({ ...applying, entry, record: true, actor });
     if (applied === "forgetting") forgotten(entry.personId);

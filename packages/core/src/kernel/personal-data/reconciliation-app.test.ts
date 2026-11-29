@@ -31,6 +31,7 @@ import {
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_HELD_UNTIL,
+  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_REREAD_MS,
 } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -322,10 +323,15 @@ describe("the forget ledger", () => {
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
   });
 
-  it("reads the ledger from a while before its cursor, never from further back", async () => {
+  it("reads a ledger without readLanded from a while before its cursor, never from further back", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
-    const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
+    // Read by time, as a ledger of your own without `readLanded` is.
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await ledgerAdapter.createForgetLedger({ tenant });
+      return ledger;
+    });
+    const { app: first, register } = await start({ storage, forgetLedger: byTime });
     await register("c-1");
     await register("c-2");
     await first.stop();
@@ -336,13 +342,29 @@ describe("the forget ledger", () => {
       entry("c-1", "too-old", new Date(cursor - FORGET_LEDGER_REREAD_MS - 1)),
       entry("c-2", "in-window", new Date(cursor - FORGET_LEDGER_REREAD_MS + 1)),
     ]);
-    const { forgotten } = await start({
-      storage,
-      forgetLedger: ledgerAdapter,
-      now: new Date(cursor),
-    });
+    const { forgotten } = await start({ storage, forgetLedger: byTime, now: new Date(cursor) });
     expect(await forgotten()).toEqual([["c-2", "requested"]]);
     expect(await written.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(cursor);
+  });
+
+  it("reads the ledger from where the last write the database read landed, whatever the time of what landed since", async () => {
+    const storage = memory();
+    const ledgerAdapter = memory();
+    const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
+    await register("c-1");
+    await register("c-2");
+    await first.stop();
+    const ledger = await opened(ledgerAdapter);
+    await ledger.append([entry("c-1", "read-before", new Date(START.getTime() + 60_000))]);
+    const [read] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const written = await storage.createStorage();
+    await written.checkpointStore.set(FORGET_LEDGER_LANDED, (read?.landed ?? 0) + 1);
+    // Far older than the cursor's time, landed after it.
+    await ledger.append([entry("c-2", "landed-late", new Date(START.getTime() - 86_400_000))]);
+    const { forgotten } = await start({ storage, forgetLedger: ledgerAdapter });
+    expect(await forgotten()).toEqual([["c-2", "requested"]]);
+    const late = (await ledger.readLanded?.({ limit: 10 }))?.at(-1);
+    expect(await written.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(late?.landed);
   });
 
   it("forgets a person once when two apps start on the same store together", async () => {
@@ -1384,55 +1406,43 @@ describe("the intention a forgetting records first", () => {
   });
 
   it("commits again a forgetting the retention made only while the retention would still forget the person", async () => {
-    const storage = memory();
-    const ledgerAdapter = memory();
-    const config = (retention?: "1h" | "2h") => ({
-      storage,
-      runtime: {
-        personalData: {
-          ...(retention === undefined ? {} : { retention }),
-          forgetLedger: { store: ledgerAdapter },
+    const forgottenWith = async (retention?: "1h" | "2h") => {
+      const storage = memory();
+      const ledgerAdapter = memory();
+      const config = (kept?: "1h" | "2h") => ({
+        storage,
+        runtime: {
+          personalData: {
+            ...(kept === undefined ? {} : { retention: kept }),
+            forgetLedger: { store: ledgerAdapter },
+          },
         },
-      },
-    });
-    const clock = createFixedClock(START);
-    const first = await createApp({ registry, config: config("1h"), clock });
-    const commands = first.commands as unknown as Record<
-      string,
-      (payload: { customerId: string; name: string }) => Promise<unknown>
-    >;
-    await commands.registerCustomer?.({ customerId: "c-1", name: "Ada" });
-    await commands.registerCustomer?.({ customerId: "c-2", name: "Bob" });
-    await first.runUntilIdle();
-    await first.stop();
-    const retained = (person: string): ForgetLedgerEntry => ({
-      ...entry(person, `retained-${person}`, LOST),
-      reason: "retention",
-    });
-    await (await opened(ledgerAdapter)).append([retained("c-1"), retained("c-2")]);
-    clock.advance(90 * 60_000);
-    const later = await createApp({ registry, config: config("2h"), clock });
-    stops.push(() => later.stop());
-    expect(
-      (await later.events.read({ limit: 100 })).filter(
-        (event) => event.type === "PersonalDataForgotten",
-      ),
-    ).toEqual([]);
-    await later.stop();
-    const without = await createApp({ registry, config: config(), clock });
-    expect(
-      (await without.events.read({ limit: 100 })).filter(
-        (event) => event.type === "PersonalDataForgotten",
-      ),
-    ).toEqual([]);
-    await without.stop();
-    const due = await createApp({ registry, config: config("1h"), clock });
-    stops.push(() => due.stop());
-    expect(
-      (await due.events.read({ limit: 100 }))
+      });
+      const clock = createFixedClock(START);
+      const first = await createApp({ registry, config: config("1h"), clock });
+      const commands = first.commands as unknown as Record<
+        string,
+        (payload: { customerId: string; name: string }) => Promise<unknown>
+      >;
+      await commands.registerCustomer?.({ customerId: "c-1", name: "Ada" });
+      await commands.registerCustomer?.({ customerId: "c-2", name: "Bob" });
+      await first.runUntilIdle();
+      await first.stop();
+      const retained = (person: string): ForgetLedgerEntry => ({
+        ...entry(person, `retained-${person}`, LOST),
+        reason: "retention",
+      });
+      await (await opened(ledgerAdapter)).append([retained("c-1"), retained("c-2")]);
+      clock.advance(90 * 60_000);
+      const later = await createApp({ registry, config: config(retention), clock });
+      stops.push(() => later.stop());
+      return (await later.events.read({ limit: 100 }))
         .filter((event) => event.type === "PersonalDataForgotten")
-        .map((event) => [event.id, (event.payload as PersonalDataForgottenPayload).reason]),
-    ).toEqual([
+        .map((event) => [event.id, (event.payload as PersonalDataForgottenPayload).reason]);
+    };
+    expect(await forgottenWith("2h")).toEqual([]);
+    expect(await forgottenWith()).toEqual([]);
+    expect(await forgottenWith("1h")).toEqual([
       ["retained-c-1", "retention"],
       ["retained-c-2", "retention"],
     ]);

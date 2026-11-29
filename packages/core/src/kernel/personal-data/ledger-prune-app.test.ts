@@ -19,6 +19,7 @@ import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts"
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
 import { masterKey } from "./master-key.ts";
+import { FORGET_LEDGER_LANDED } from "./reconciliation.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -492,6 +493,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     return {
       before,
       now,
+      storage,
       config: configOf(storage, now, "30d"),
       left: await before.createForgetLedger({ tenant: DEFAULT_TENANT }),
       named: await now.createForgetLedger({ tenant: DEFAULT_TENANT }),
@@ -533,7 +535,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
   });
 
   it("removes what its database holds, and keeps what it lacks, stranded only while the ledger it names lacks it where its reconciliation reads", async () => {
-    const { before, config, left, named } = await moved();
+    const { before, now, storage, config, left, named } = await moved();
     // bob's forgetting, lost by a copy restored once the ledger moved.
     const lost = entry("bob", "lost-bob", new Date(START.getTime() + 60 * 60_000));
     await left.append([lost]);
@@ -549,6 +551,24 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     expect(
       await pruneTenantForgetLedger({ registry, config, store: before, now: LATER }),
     ).toMatchObject({ unapplied: true, named: false, stranded: false });
+    // A database without Bounda's tables reads all the ledger it names.
+    expect(
+      await pruneTenantForgetLedger({
+        registry,
+        config: configOf(memory(), now, "30d"),
+        store: before,
+        now: LATER,
+      }),
+    ).toMatchObject({ unapplied: true, named: false, stranded: false });
+    // Landed before where its reconciliation reads, as a copy restored after it read past it.
+    const landed = (await named.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    const database = await storage.createStorage();
+    const read = await database.checkpointStore.get(FORGET_LEDGER_LANDED);
+    await database.checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
+    expect(
+      await pruneTenantForgetLedger({ registry, config, store: before, now: LATER }),
+    ).toMatchObject({ unapplied: true, named: false, stranded: true });
+    await database.checkpointStore.set(FORGET_LEDGER_LANDED, read);
 
     // Once applied, it goes.
     await start(config).then((app) => app.stop());
@@ -701,8 +721,11 @@ describe("the entries of a tenant no app applies", () => {
     ]);
     // Each once, the one the ledger the configuration names holds too.
     await (await older.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostBob, lostCy]);
-    // Before what the database's reconciliation reads again in the ledger it names.
-    await (await now.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostCy]);
+    // Landed before where the database's reconciliation reads the ledger it names.
+    const named = await now.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await named.append([lostCy]);
+    const landed = (await named.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
     const project: ProjectConfig = ({ tenant }) =>
       tenant === "holder"
         ? configOf(memory(), before)

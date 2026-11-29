@@ -27,6 +27,7 @@ export const DOCUMENTED_TABLES: readonly string[] = [
   "forget_ledger",
   "forget_ledger_marks",
   "forget_ledger_fence",
+  "forget_ledger_landing",
   "tenant_keys",
 ];
 

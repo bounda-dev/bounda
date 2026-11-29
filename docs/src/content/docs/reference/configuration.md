@@ -338,8 +338,9 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   - **`store`**, required. The ledger: an adapter pointed at another database than `storage`, such
     as `sqlite({ path: "./ledger/forget-ledger.db" })` or `postgresql({ url })`, which creates its
     `bounda_forget_ledger` table there on first use, with `bounda_forget_ledger_marks` for the mark
-    that tells a [restore](/guides/personal-data/#restores) made while the app was stopped and
-    `bounda_forget_ledger_fence` for each tenant's [fence](/guides/personal-data/#freezing-a-tenant); `durableObjectForgetLedger({
+    that tells a [restore](/guides/personal-data/#restores) made while the app was stopped,
+    `bounda_forget_ledger_fence` for each tenant's [fence](/guides/personal-data/#freezing-a-tenant)
+    and `bounda_forget_ledger_landing` for where it took each tenant's last write; `durableObjectForgetLedger({
     storage })` or, for an app that names no jurisdiction, `kvForgetLedger({ binding })` from
     `@bounda-dev/cloudflare` on Cloudflare; or a ledger of your own through `defineForgetLedger`,
     whose `location` option declares where it keeps its entries, as the record of processing states

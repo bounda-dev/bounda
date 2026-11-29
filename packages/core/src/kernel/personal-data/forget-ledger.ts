@@ -217,7 +217,7 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
       cancel();
     }
   };
-  const { prune, pruneMarks, close } = ledger;
+  const { prune, pruneMarks, readLanded, close } = ledger;
   return {
     append: (entries) => bound("append", () => ledger.append(entries)),
     read: (args) => bound("read", () => ledger.read(args)),
@@ -232,6 +232,9 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
       ? {}
       : { visibilityDelayMs: ledger.visibilityDelayMs }),
     ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
+    ...(readLanded === undefined
+      ? {}
+      : { readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)) }),
     ...(prune === undefined
       ? {}
       : { prune: (args) => bound("prune", () => prune.call(ledger, args)) }),
