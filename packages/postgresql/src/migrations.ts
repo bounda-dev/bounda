@@ -274,20 +274,24 @@ const keyDisclosuresByTransfer = async (
   schema: string,
   { disclosures }: StorageTables,
 ): Promise<void> => {
-  const [transfer] = await tx.all(
-    `SELECT "is_nullable" FROM information_schema.columns WHERE "table_schema" = $1 AND "table_name" = $2 AND "column_name" = 'transfer'`,
-    [schema, disclosures.slice(1, -1)],
+  const table = disclosures.slice(1, -1);
+  const nullable = await tx.all(
+    `SELECT "is_nullable" FROM information_schema.columns WHERE "table_schema" = $1 AND "table_name" = $2 AND "column_name" = 'transfer' AND "is_nullable" = 'YES'`,
+    [schema, table],
   );
   // A table this version created is keyed so already.
-  if (transfer?.is_nullable !== "YES") return;
-  const [primary] = await tx.all(
+  if (nullable.length === 0) return;
+  const primary = await tx.all(
     `SELECT "constraint_name" FROM information_schema.table_constraints WHERE "table_schema" = $1 AND "table_name" = $2 AND "constraint_type" = 'PRIMARY KEY'`,
-    [schema, disclosures.slice(1, -1)],
+    [schema, table],
   );
+  // The primary key makes the transfer NOT NULL.
   const statements = [
     `UPDATE ${disclosures} SET "transfer" = '' WHERE "transfer" IS NULL`,
-    `ALTER TABLE ${disclosures} ALTER COLUMN "transfer" SET NOT NULL`,
-    `ALTER TABLE ${disclosures} DROP CONSTRAINT ${quoteIdentifier(String(primary?.constraint_name))}`,
+    ...primary.map(
+      ({ constraint_name }) =>
+        `ALTER TABLE ${disclosures} DROP CONSTRAINT ${quoteIdentifier(String(constraint_name))}`,
+    ),
     `ALTER TABLE ${disclosures} ADD PRIMARY KEY ("person", "port", "recipient", "kind", "country", "transfer", "category")`,
   ];
   for (const statement of statements) await tx.run(statement, []);
