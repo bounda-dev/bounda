@@ -29,12 +29,18 @@ import {
 } from "./forget-ledger.ts";
 import { keySourcesOf } from "./key-hierarchy.ts";
 import {
+  landedSince,
+  type ReadLedger,
+  type ReconciledReads,
+  reconciledReadsOf,
+} from "./reconciled-reads.ts";
+import {
   coverageOf,
   type DatabaseStand,
   dueKeysOf,
-  FORGET_LEDGER_CURSOR,
+  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_PAGE,
-  FORGET_LEDGER_REREAD_MS,
+  landedReadFrom,
   standOf,
   standsShortOf,
 } from "./reconciliation.ts";
@@ -84,7 +90,8 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry,
 };
 
 export interface PruneAsAppliedArgs {
-  readonly ledger: Pick<ForgetLedger, "read" | "fence"> & Required<Pick<ForgetLedger, "prune">>;
+  readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readLanded" | "visibilityDelayMs"> &
+    Required<Pick<ForgetLedger, "prune">>;
   // Whether the tenant is known forgotten outside the ledger, as its tenant key store knows it.
   readonly forgotten: () => Promise<boolean>;
   // `null` for a database that holds no table yet.
@@ -99,7 +106,7 @@ export interface PruneAsAppliedArgs {
   readonly followed: boolean;
   // Not followed, the ledger the configuration names, opened only to tell whether an entry kept
   // is stranded.
-  readonly named?: <T>(work: (ledger: Pick<ForgetLedger, "read">) => Promise<T>) => Promise<T>;
+  readonly named?: <T>(work: (ledger: ReadLedger) => Promise<T>) => Promise<T>;
   readonly pageSize?: number;
 }
 
@@ -179,9 +186,9 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
 
 // Whether the next reconciliation of the database leaves the entry as it is, as `appliedEntryOf`
 // gives it, and no restore count reads it: the database holds what it records, or, for a
-// disclosure, the forgetting since that removed it. An intention whose commit the database lacks may never have happened: it is left as
-// is when the reconciliation would apply nothing of it, and the database stands where it was
-// written or further.
+// disclosure, the forgetting since that removed it. An intention whose commit the database lacks
+// may never have happened: it is left as is when the reconciliation would apply nothing of it,
+// and the database stands where it was written or further.
 const leftAsIs = async (
   storage: AppliedStorage,
   entry: ForgetLedgerEntry,
@@ -205,10 +212,10 @@ export interface StrandedEntriesArgs {
   readonly now: Date;
   // The ledger walked, past `after` and before `until`.
   readonly ledger: Pick<ForgetLedger, "read">;
-  // The ledger the configuration names, which the database's reconciliation reads from `readFrom`
-  // on; `null` when `ledger` is that one.
+  // The ledger the configuration names, as `reads` says the database's reconciliation reads it;
+  // `null` when `ledger` is that one.
   readonly named: Pick<ForgetLedger, "read"> | null;
-  readonly readFrom: string;
+  readonly reads: ReconciledReads;
   readonly after?: ForgetLedgerPosition | undefined;
   readonly until?: string | undefined;
   readonly limit: number;
@@ -230,19 +237,17 @@ export const strandedEntries: StrandedEntriesFunction = async ({
   now,
   ledger,
   named,
-  readFrom,
+  reads,
   after: from,
   until: asked,
   limit,
   pageSize = FORGET_LEDGER_PAGE,
 }) => {
-  const until = named === null && (asked === undefined || readFrom < asked) ? readFrom : asked;
-  let recorded: Promise<ReadonlySet<string>> | undefined;
-  // What the reconciliation applies from a record of a hand application it reads.
-  const applying = (entry: ForgetLedgerEntry): Promise<boolean> => {
-    recorded ??= recordedFrom(named ?? ledger, readFrom, pageSize);
-    return recorded.then((ids) => ids.has(appliedEntryOf(entry).eventId));
-  };
+  const { before } = reads;
+  const until =
+    named === null && before !== undefined && (asked === undefined || before < asked)
+      ? before
+      : asked;
   const found: ForgetLedgerEntry[] = [];
   let after = from;
   for (;;) {
@@ -256,10 +261,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
         if (await heldEntry(storage, applied)) continue;
         if (!(await appliesNow(storage, applied, rules(), now))) continue;
       }
-      if (named !== null && entry.forgottenAt >= readFrom) {
-        if (await holds(named, entry, pageSize)) continue;
-      }
-      if (await applying(entry)) continue;
+      if (await reads.reads(appliedEntryOf(entry))) continue;
       found.push(entry);
       if (found.length >= limit) return found;
     }
@@ -268,11 +270,9 @@ export const strandedEntries: StrandedEntriesFunction = async ({
   }
 };
 
-// Where a prune stops short of `keepFor`: at the oldest entry the database has yet to apply, and
-// from when its reconciliation reads the ledger its configuration names.
+// Where a prune stops short of `keepFor`: at the oldest entry the database has yet to apply.
 interface Unapplied {
   readonly before: string;
-  readonly readFrom: string;
 }
 
 interface AppliedBefore {
@@ -282,15 +282,6 @@ interface AppliedBefore {
   readonly unapplied: Unapplied | null;
   readonly stranded: boolean;
 }
-
-export interface ReadFromOfFunction {
-  (cursor: number): string;
-}
-
-// From when a reconciliation of a database whose cursor is `cursor` reads the ledger: before 1970
-// for one that read nothing yet.
-export const readFromOf: ReadFromOfFunction = (cursor) =>
-  new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString();
 
 // How far the ledger can be pruned: the entries older than `keepFor` the database can no longer
 // need, those its reconciliation will not read again and those it applied. A copy restored brought
@@ -323,7 +314,7 @@ const appliedBefore = async ({
           }
           const unapplied =
             storage === null
-              ? { before: oldest.forgottenAt, readFrom: readFromOf(0) }
+              ? { before: oldest.forgottenAt }
               : await oldestUnapplied(storage, { ledger, rules, now, followed, cutoff, pageSize });
           if (unapplied === null || followed || named === undefined) {
             return { unapplied, stranded: false };
@@ -337,7 +328,11 @@ const appliedBefore = async ({
                   now,
                   ledger,
                   named: own,
-                  readFrom: unapplied.readFrom,
+                  reads: await reconciledReadsOf({
+                    ledger: own,
+                    checkpoints: storage?.checkpointStore ?? null,
+                    pageSize,
+                  }),
                   after: { forgottenAt: unapplied.before, eventId: "" },
                   until: cutoff,
                   limit: 1,
@@ -351,7 +346,7 @@ const appliedBefore = async ({
 };
 
 interface OldestUnappliedArgs {
-  readonly ledger: Pick<ForgetLedger, "read">;
+  readonly ledger: Pick<ForgetLedger, "read" | "readLanded" | "visibilityDelayMs">;
   readonly rules: () => ReconciliationRules;
   readonly now: Date;
   readonly followed: boolean;
@@ -359,29 +354,50 @@ interface OldestUnappliedArgs {
   readonly pageSize: number;
 }
 
-// The oldest entry before `cutoff` the database has yet to apply, read from where its
-// reconciliation reads when it follows the ledger, else from the oldest.
+// The oldest entry before `cutoff` the database has yet to apply: of those its reconciliation
+// reads, when it follows the ledger, else from the oldest. By landing, those landed since it last
+// read, whatever their time; by time, from a while before its cursor.
 const oldestUnapplied = async (
   storage: AppliedStorage,
   { ledger, rules, now, followed, cutoff, pageSize }: OldestUnappliedArgs,
 ): Promise<Unapplied | null> => {
-  const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
   const applied = rules();
-  let after: ForgetLedgerPosition | undefined = followed
-    ? { forgottenAt: readFrom, eventId: "" }
-    : undefined;
-  for (;;) {
-    const page = await ledger.read({ ...(after === undefined ? {} : { after }), limit: pageSize });
-    // Read after the page, as the reconciliation reads it.
+  // Read after the page, as the reconciliation reads it.
+  const standAfter = () => {
     let read: Promise<DatabaseStand> | undefined;
-    const stand = () => {
+    return () => {
       read ??= standOf(storage);
       return read;
     };
+  };
+  const { readLanded } = ledger;
+  if (followed && readLanded !== undefined) {
+    const from = landedReadFrom(await storage.checkpointStore.get(FORGET_LEDGER_LANDED), ledger);
+    let before: string | null = null;
+    for await (const page of landedSince({ readLanded: readLanded.bind(ledger) }, from, pageSize)) {
+      const stand = standAfter();
+      for (const entry of page) {
+        if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
+          continue;
+        }
+        if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, applied, now)))
+          before = entry.forgottenAt;
+      }
+    }
+    return before === null ? null : { before };
+  }
+  const reads = followed
+    ? await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore, pageSize })
+    : undefined;
+  let after: ForgetLedgerPosition | undefined =
+    reads?.before === undefined ? undefined : { forgottenAt: reads.before, eventId: "" };
+  for (;;) {
+    const page = await ledger.read({ ...(after === undefined ? {} : { after }), limit: pageSize });
+    const stand = standAfter();
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
       if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, applied, now))) {
-        return { before: entry.forgottenAt, readFrom };
+        return { before: entry.forgottenAt };
       }
     }
     if (page.length < pageSize) return null;
@@ -401,58 +417,6 @@ const removeApplied = async (
 // Removes the entries older than `keepFor` the database can no longer need.
 export const pruneAsApplied: PruneAsAppliedFunction = async (args) =>
   removeApplied(args.ledger, await appliedBefore(args));
-
-export interface RecordedFromFunction {
-  (
-    ledger: Pick<ForgetLedger, "read">,
-    readFrom: string,
-    pageSize?: number,
-  ): Promise<ReadonlySet<string>>;
-}
-
-// The ids of the entries the records of hand applications at or after `readFrom` name: what the
-// reconciliation applies from them, whatever the entries' own times.
-export const recordedFrom: RecordedFromFunction = async (
-  ledger,
-  readFrom,
-  pageSize = FORGET_LEDGER_PAGE,
-) => {
-  const ids = new Set<string>();
-  let after: ForgetLedgerPosition = { forgottenAt: readFrom, eventId: "" };
-  for (;;) {
-    const page = await ledger.read({ after, limit: pageSize });
-    for (const { appliedAgain } of page)
-      if (appliedAgain !== undefined) ids.add(appliedAgain.eventId);
-    if (page.length < pageSize) return ids;
-    after = page.at(-1) ?? after;
-  }
-};
-
-export interface HoldsFunction {
-  (
-    ledger: Pick<ForgetLedger, "read">,
-    entry: ForgetLedgerEntry,
-    pageSize?: number,
-  ): Promise<boolean>;
-}
-
-// Whether the ledger holds an entry at the time and of the id of `entry`.
-export const holds: HoldsFunction = async (
-  ledger,
-  { forgottenAt, eventId },
-  pageSize = FORGET_LEDGER_PAGE,
-) => {
-  let after: ForgetLedgerPosition = { forgottenAt, eventId: "" };
-  for (;;) {
-    const page = await ledger.read({ after, limit: pageSize });
-    for (const entry of page) {
-      if (entry.forgottenAt !== forgottenAt) return false;
-      if (entry.eventId === eventId) return true;
-    }
-    if (page.length < pageSize) return false;
-    after = page.at(-1) ?? after;
-  }
-};
 
 export interface PruneTenantForgetLedgerArgs {
   /**

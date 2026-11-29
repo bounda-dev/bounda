@@ -1,12 +1,15 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import {
   byForgetLedgerOrder,
+  byLanding,
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
   type ForgetLedgerPosition,
   fenceError,
   forgottenReasonOf,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
   type LedgerDisclosure,
   type LedgerReached,
   type LedgerRedaction,
@@ -35,6 +38,11 @@ const LIST_LIMIT = 1_000;
 const COMMITTED = ":";
 const INTENDED = "~";
 const KEY = /^(\d+)([:~])(.*)$/s;
+// Apart from the entries' keys, each entry again under where it landed, counting down too, so the
+// latest write lists first; its metadata and value are the entry's, so a read needs no other key.
+// Under the ledger's root, where its expiry lists it, beside every object's entries: no tenant's
+// name, as `encodeURIComponent` writes it, starts with `%l`.
+const LANDED_KEY = /^(\d+)([:~])(.*)$/s;
 // Below the thousand operations a Worker's invocation may make, with its lists.
 const KV_CLEAR_BATCH = 500;
 const MARKS_PREFIX = "bounda/forget-ledger-marks/";
@@ -68,6 +76,9 @@ interface EntryMetadata {
   readonly committed?: false;
   readonly reached?: LedgerReached;
   readonly appliedAgain?: ForgetLedgerPosition;
+  // When the object put the key, in milliseconds times `LANDED_PER_MS`; absent from a key written
+  // before entries kept it.
+  readonly landed?: number;
 }
 
 // What the value of an entry `inValue` holds: always where the entry records a change of
@@ -87,23 +98,30 @@ interface StoredEntry {
 
 const timeKey = (forgottenAt: string): string => String(LATEST_MS - Date.parse(forgottenAt));
 
+// As many digits for any landing up to the largest safe integer, which sort as numbers do.
+const landingKey = (landed: number): string =>
+  String(Number.MAX_SAFE_INTEGER - landed).padStart(16, "0");
+
 const sizeOf = (metadata: EntryMetadata): number =>
   new TextEncoder().encode(JSON.stringify(metadata)).length;
 
 // A list reads the metadata alone, so an entry is kept there, but for the categories and keys of
 // a person with too many to fit, which a read then fetches from the key's value.
-const storedOf = ({
-  personId,
-  forgottenAt,
-  categories,
-  reason,
-  fingerprints,
-  restriction,
-  redaction,
-  disclosure,
-  reached,
-  appliedAgain,
-}: ForgetLedgerEntry): StoredEntry => {
+const storedOf = (
+  {
+    personId,
+    forgottenAt,
+    categories,
+    reason,
+    fingerprints,
+    restriction,
+    redaction,
+    disclosure,
+    reached,
+    appliedAgain,
+  }: ForgetLedgerEntry,
+  landed: number,
+): StoredEntry => {
   const stood = {
     ...(reached === undefined ? {} : { reached }),
     ...(appliedAgain === undefined
@@ -111,6 +129,7 @@ const storedOf = ({
       : {
           appliedAgain: { eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt },
         }),
+    landed,
   };
   const full: EntryMetadata = {
     personId,
@@ -280,6 +299,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
 }) => {
   // Apart from the entries' keys, so no list of entries meets one.
   const markKey = (name: string): string => `${MARKS_PREFIX}${prefix}${name}`;
+  const landedPrefix = `${KV_FORGET_LEDGER_ROOT}%landed/${prefix}`;
   const markValueKey = (name: string, value: number): string =>
     `${markKey(name)}/${Number.MAX_SAFE_INTEGER - value}`;
   const markValueKeyAt = (name: string, { value, raisedAt }: ForgetLedgerMark): string =>
@@ -324,6 +344,10 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   let own: TenantFence | null = null;
   let running = 0;
   let drained: (() => void)[] = [];
+  // When each append under way put its keys: a read hands out no entry put after the earliest,
+  // since the reconciliation reads past the latest landing it was handed, and an append given up
+  // for the ledger's timeout may still land.
+  const underWay = new Map<number, number>();
   const storedFence = async (): Promise<TenantFence> => {
     const stored = await namespace.get(fenceKey);
     return stored === null ? { state: "open" } : (JSON.parse(stored) as TenantFence);
@@ -359,22 +383,41 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
     append: (entries) =>
       behindFence(async () => {
         const now = Date.now();
+        const landed = now * LANDED_PER_MS;
+        underWay.set(landed, (underWay.get(landed) ?? 0) + 1);
         const put = async (key: string, entry: ForgetLedgerEntry): Promise<void> => {
-          const { metadata, value } = storedOf(entry);
-          if (keepForMs === undefined) return namespace.put(key, value, { metadata });
+          const { metadata, value } = storedOf(entry, landed);
+          const landedKey = `${landedPrefix}${landingKey(landed)}${key.slice(prefix.length).replace(/^\d+/, "")}`;
+          if (keepForMs === undefined) {
+            await Promise.all([
+              namespace.put(key, value, { metadata }),
+              namespace.put(landedKey, value, { metadata }),
+            ]);
+            return;
+          }
           const expiration = expirationOf(entry.forgottenAt, keepForMs, now);
-          if (expiration !== null) await namespace.put(key, value, { metadata, expiration });
+          if (expiration === null) return;
+          await Promise.all([
+            namespace.put(key, value, { metadata, expiration }),
+            namespace.put(landedKey, value, { metadata, expiration }),
+          ]);
         };
         // An intention never writes the committed key, so it never lands over a committed copy,
         // whatever KV shows of it where it is written. The committed copy removes the intention
         // once it landed; one written again after that reads as committed all the same.
-        await Promise.all(
-          entries.map(async (entry) => {
-            if (entry.committed === false) return put(intentionKey(entry), entry);
-            await put(committedKey(entry), entry);
-            await namespace.delete(intentionKey(entry));
-          }),
-        );
+        try {
+          await Promise.all(
+            entries.map(async (entry) => {
+              if (entry.committed === false) return put(intentionKey(entry), entry);
+              await put(committedKey(entry), entry);
+              await namespace.delete(intentionKey(entry));
+            }),
+          );
+        } finally {
+          const left = (underWay.get(landed) ?? 1) - 1;
+          if (left === 0) underWay.delete(landed);
+          else underWay.set(landed, left);
+        }
       }),
     read: async ({ after, limit }) => {
       const oldest = after === undefined ? null : timeKey(after.forgottenAt);
@@ -441,6 +484,87 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
       }
       return entries;
     },
+    // Lists from the latest landing down to `after`, since KV lists from the first key alone. Of an
+    // entry's landings, its latest committed copy's stands, else its latest intention's: the
+    // others, a copy appended again or an intention it superseded, are left out and removed behind
+    // the fence, as a read removes an intention whose copy landed.
+    readLanded: async ({ after, limit }) => {
+      const oldest = after === undefined ? null : landingKey(after.landed);
+      const standing = new Map<string, { readonly entry: ListedEntry; readonly landed: number }>();
+      const stale: string[] = [];
+      for (let cursor: string | undefined; ; ) {
+        const page = await namespace.list<EntryMetadata>({
+          prefix: landedPrefix,
+          limit: LIST_LIMIT,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        let past = false;
+        for (const { name, metadata } of page.keys) {
+          const parsed = LANDED_KEY.exec(name.slice(landedPrefix.length));
+          if (parsed === null) continue;
+          const [, landing = "", separator, eventId = ""] = parsed;
+          if (oldest !== null && landing > oldest) {
+            past = true;
+            break;
+          }
+          if (!metadata || typeof metadata.landed !== "number") continue;
+          const intended = separator === INTENDED;
+          // Listed latest first: a landing that stands already was put after this one.
+          const kept = standing.get(eventId);
+          if (kept !== undefined && (intended || kept.entry.metadata.committed !== false)) {
+            stale.push(name);
+            continue;
+          }
+          if (kept !== undefined) stale.push(kept.entry.name);
+          standing.set(eventId, {
+            landed: metadata.landed,
+            entry: {
+              name,
+              metadata: intended ? { ...metadata, committed: false } : metadata,
+              forgottenAt: metadata.forgottenAt,
+              eventId,
+            },
+          });
+        }
+        if (past || page.list_complete) break;
+        cursor = page.cursor;
+      }
+      if (stale.length > 0) {
+        await behindFence(async () => {
+          await Promise.all(stale.slice(0, KV_CLEAR_BATCH).map((name) => namespace.delete(name)));
+        }).catch(() => undefined);
+      }
+      const listed = [...standing.values()];
+      const horizon = Math.min(...underWay.keys(), Number.POSITIVE_INFINITY);
+      const candidates = listed
+        .filter(
+          ({ entry, landed }) =>
+            landed < horizon &&
+            (after === undefined || byLanding({ landed, eventId: entry.eventId }, after) > 0),
+        )
+        .sort((a, b) =>
+          byLanding(
+            { landed: a.landed, eventId: a.entry.eventId },
+            { landed: b.landed, eventId: b.entry.eventId },
+          ),
+        );
+      const entries: LandedForgetLedgerEntry[] = [];
+      for (let start = 0; entries.length < limit && start < candidates.length; ) {
+        const batch = candidates.slice(start, start + limit - entries.length);
+        start += batch.length;
+        const values = await Promise.all(
+          batch.map(async ({ entry: { name, metadata, eventId }, landed }) => {
+            const spilled =
+              metadata.inValue === true ? spilledIn(await namespace.get(name)) : undefined;
+            if (spilled === null) return null;
+            const entry = entryOf(metadata, eventId, spilled);
+            return entry === null ? null : { ...entry, landed };
+          }),
+        );
+        for (const entry of values) if (entry !== null) entries.push(entry);
+      }
+      return entries;
+    },
     readMark: async (name) => (await marksOf(name)).map(([, mark]) => mark),
     // KV has no compare: each raise writes a key of its own, so of two instances raising at once,
     // from whatever reading, neither lands over the other and the mark never goes down.
@@ -457,7 +581,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
     // operations one invocation may make and the ledger's timeout.
     clear: async () => {
       const names: string[] = [];
-      for (const listed of [prefix, markKey("")]) {
+      for (const listed of [prefix, landedPrefix, markKey("")]) {
         for (let cursor: string | undefined; ; ) {
           const page = await namespace.list({
             prefix: listed,

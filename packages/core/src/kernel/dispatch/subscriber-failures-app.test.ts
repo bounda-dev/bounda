@@ -499,7 +499,7 @@ describe("the status of the app", () => {
       { database: "storage", scope: "storage", version: 13, latest: 13 },
       { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
       { database: "readModels.customers", scope: "checkpoints", version: 5, latest: 5 },
-      { database: "forgetLedger", scope: "forget-ledger", version: 14, latest: 14 },
+      { database: "forgetLedger", scope: "forget-ledger", version: 15, latest: 15 },
       { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(status).toMatchObject({

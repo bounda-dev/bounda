@@ -2,12 +2,12 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
-import { heldEntry, holds, readFromOf, recordedFrom } from "./ledger-prune.ts";
+import { heldEntry } from "./ledger-prune.ts";
+import { type ReadLedger, reconciledReadsOf } from "./reconciled-reads.ts";
 import {
   type AppliedEntryKind,
   type ApplyEntryAgainArgs,
   applyEntryAgain,
-  FORGET_LEDGER_CURSOR,
   type ForgetAgainArgs,
   type ForgetAgainEntry,
   forgetAgain,
@@ -54,7 +54,7 @@ export interface ApplyEntriesAgainArgs
   extends Omit<ApplyEntryAgainArgs, "entry" | "record" | "actor" | "storage"> {
   readonly storage: ApplyEntryAgainArgs["storage"] & Pick<Storage, "checkpointStore">;
   // The ledger the configuration names, `null` without one.
-  readonly ledger: Pick<ForgetLedger, "read" | "append"> | null;
+  readonly ledger: (ReadLedger & Pick<ForgetLedger, "append">) | null;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -87,16 +87,10 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
   const done: AppliedAgain[] = [];
   // Whether the reconciliation reads it, or a record of its application, in the ledger.
-  let recorded: { readonly readFrom: string; readonly ids: ReadonlySet<string> } | undefined;
-  const reconciled = async (listed: ForgetLedgerEntry, eventId: string): Promise<boolean> => {
-    if (ledger === null) return false;
-    const readFrom = readFromOf(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR));
-    if (listed.forgottenAt >= readFrom && (await holds(ledger, listed))) return true;
-    if (recorded?.readFrom !== readFrom) {
-      recorded = { readFrom, ids: await recordedFrom(ledger, readFrom) };
-    }
-    return recorded.ids.has(eventId);
-  };
+  const reads =
+    ledger === null
+      ? null
+      : await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore });
   for (const listed of entries) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
@@ -104,7 +98,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       done.push({ ...of, outcome: "held" });
       continue;
     }
-    if (await reconciled(listed, entry.eventId)) {
+    if (reads !== null && (await reads.reads(entry))) {
       done.push({ ...of, outcome: "reconciled" });
       continue;
     }

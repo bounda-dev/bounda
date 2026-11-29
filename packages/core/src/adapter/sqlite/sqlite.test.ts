@@ -910,6 +910,7 @@ describe("the SQLite forget ledger", () => {
     expect(tableNames(db, "app_")).toEqual([
       "app_forget_ledger",
       "app_forget_ledger_fence",
+      "app_forget_ledger_landing",
       "app_forget_ledger_marks",
       "app_migrations",
     ]);

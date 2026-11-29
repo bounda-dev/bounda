@@ -24,10 +24,14 @@ import {
   type PruneAsAppliedArgs,
   pruneAsApplied,
   type ReconciliationRules,
-  recordedFrom,
   strandedEntries,
 } from "./ledger-prune.ts";
-import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_REREAD_MS } from "./reconciliation.ts";
+import { readsByTime, recordedFrom } from "./reconciled-reads.ts";
+import {
+  FORGET_LEDGER_CURSOR,
+  FORGET_LEDGER_LANDED,
+  FORGET_LEDGER_REREAD_MS,
+} from "./reconciliation.ts";
 
 const DAY = 24 * 60 * 60_000;
 const NOW = new Date("2026-11-25T12:00:00.000Z");
@@ -104,6 +108,7 @@ interface DatabaseArgs {
   // The events of the persons' `bounda` aggregate it holds, by id.
   readonly held?: readonly string[];
   readonly cursor?: number;
+  readonly landed?: number;
   readonly fence?: TenantFence;
   readonly disclosures?: readonly StoredDisclosure[];
   readonly events?: readonly StoredEvent[];
@@ -127,6 +132,7 @@ interface Stream {
 const database = ({
   held = [],
   cursor = 0,
+  landed = 0,
   fence = OPEN,
   disclosures = [],
   events = [],
@@ -140,7 +146,13 @@ const database = ({
   ({
     checkpointStore: {
       get: async (name: string) =>
-        name === FORGET_LEDGER_CURSOR ? cursor : name === RESTORE_GENERATION ? generation : 0,
+        name === FORGET_LEDGER_CURSOR
+          ? cursor
+          : name === FORGET_LEDGER_LANDED
+            ? landed
+            : name === RESTORE_GENERATION
+              ? generation
+              : 0,
     },
     eventStore: {
       // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s.
@@ -185,9 +197,18 @@ const database = ({
     fence: { read: async () => fence, set: async (asked: TenantFence) => asked },
   }) as unknown as AppliedStorage;
 
+// Read by time, as a ledger of your own without `readLanded` is.
 const ledgerWith = async (entries: readonly ForgetLedgerEntry[], fence: TenantFence = OPEN) => {
+  const { readLanded: _, ...ledger } = await landedLedgerWith(entries, fence);
+  return ledger;
+};
+
+const landedLedgerWith = async (
+  entries: readonly ForgetLedgerEntry[],
+  fence: TenantFence = OPEN,
+) => {
   const ledger = createMemoryForgetLedgers().ledgerOf("acme");
-  await ledger.append(entries);
+  for (const each of entries) await ledger.append([each]);
   if (fence.state !== "open") await ledger.fence.set(fence);
   const { prune } = ledger;
   if (prune === undefined) throw new Error("the memory ledger prunes");
@@ -373,6 +394,80 @@ describe("pruning a forget ledger with no app running", () => {
       unapplied: true,
     });
     expect(await kept(ledger)).toEqual(["A-2"]);
+  });
+
+  it("removes, by landing, what landed by the database's cursor, and keeps from the oldest unapplied entry landed since, however old", async () => {
+    const ledger = await landedLedgerWith([entry("0", 5), entry("3", 3), entry("2", -5)]);
+    const [first] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    // e-0 landed before the cursor; e-3, younger than it, landed after.
+    const { withStorage } = opening(database({ landed: (first?.landed ?? 0) + 1 }));
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: at(3), unapplied: true });
+    expect(await kept(ledger)).toEqual(["e-3", "e-2"]);
+    // Once the cursor passed every one of them, up to keepFor.
+    const read = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const { withStorage: past } = opening(
+      database({ landed: Math.max(...read.map(({ landed }) => landed)) + 1 }),
+    );
+    expect(
+      await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage: past,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+      }),
+    ).toEqual({ before: CUTOFF, unapplied: false });
+    expect(await kept(ledger)).toEqual(["e-2"]);
+  });
+
+  it("keeps, by landing, from the oldest of the entries landed since the cursor the database lacks, whatever order they landed in, and skips the younger, those exactly keepFor old and those held", async () => {
+    const ledger = await landedLedgerWith([
+      entry("0", 9),
+      // Landed since: one exactly keepFor old, a younger one, one held, and two the database lacks.
+      entry("cut", 0),
+      entry("young", -2),
+      entry("held", 7),
+      entry("1", 2),
+      entry("3", 4),
+      entry("2", 3),
+    ]);
+    const [first] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const { withStorage } = opening(
+      database({ landed: (first?.landed ?? 0) + 1, held: ["e-held", "e-cut"] }),
+    );
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: at(4), unapplied: true });
+    expect(await kept(ledger)).toEqual(["e-3", "e-2", "e-1", "e-cut", "e-young"]);
+  });
+
+  it("removes, by landing, up to keepFor when only entries younger, or exactly keepFor old, landed since the cursor", async () => {
+    const ledger = await landedLedgerWith([entry("old", 5), entry("cut", 0), entry("young", -2)]);
+    const [first] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const { withStorage } = opening(database({ landed: (first?.landed ?? 0) + 1 }));
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: CUTOFF, unapplied: false });
+    expect(await kept(ledger)).toEqual(["e-cut", "e-young"]);
+  });
+
+  it("tells, by landing, an entry kept in a ledger the database does not follow of a database without Bounda's tables", async () => {
+    const ledger = await landedLedgerWith([entry("1", 3)]);
+    const named = await landedLedgerWith([entry("1", 3)]);
+    const { withStorage } = opening(null);
+    expect(
+      await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        followed: false,
+        named: (work) => work(named),
+      }),
+    ).toEqual({ before: at(3), unapplied: true });
   });
 
   it("removes up to keepFor when the cursor stands past it", async () => {
@@ -883,7 +978,7 @@ describe("entries kept in a ledger the database does not follow", () => {
         now: NOW,
         ledger: await ledgerWith(kept),
         named: await ledgerWith(named),
-        readFrom,
+        reads: readsByTime(await ledgerWith(named), readFrom, pageSize),
         after: { forgottenAt: before, eventId: "" },
         until: CUTOFF,
         limit: 1,
@@ -923,16 +1018,20 @@ describe("entries no app of the tenant applies", () => {
   const retained = entry("1", 4, { eventId: "e-1c", reason: "retention" });
   const storage = database({ keys: [key("f-1")] });
 
-  const stranded = async (
-    args: Partial<Parameters<typeof strandedEntries>[0]> &
-      Pick<Parameters<typeof strandedEntries>[0], "ledger" | "named" | "readFrom">,
-  ) =>
+  const stranded = async ({
+    readFrom,
+    ...args
+  }: Partial<Omit<Parameters<typeof strandedEntries>[0], "reads">> &
+    Pick<Parameters<typeof strandedEntries>[0], "ledger" | "named"> & {
+      readonly readFrom: string;
+    }) =>
     (
       await strandedEntries({
         storage,
         rules: () => RULES,
         now: NOW,
         limit: Number.POSITIVE_INFINITY,
+        reads: readsByTime(args.named ?? args.ledger, readFrom),
         ...args,
       })
     ).map(({ eventId }) => eventId);
@@ -1012,6 +1111,29 @@ describe("entries no app of the tenant applies", () => {
     expect(
       await stranded({ ledger: left, named: await ledgerWith([record]), readFrom: at(1) }),
     ).toEqual(["e-1"]);
+  });
+
+  it("stops walking the ledger the configuration names, read by time, where its reconciliation reads it", async () => {
+    const ledger = await ledgerWith([applies, nobody, retained, later]);
+    let reads = 0;
+    const counted = {
+      ...ledger,
+      read: (args: Parameters<typeof ledger.read>[0]) => {
+        reads += 1;
+        return ledger.read(args);
+      },
+    };
+    expect(await stranded({ ledger: counted, named: null, readFrom: at(4), pageSize: 1 })).toEqual([
+      "e-1",
+    ]);
+    // e-1, the records of hand applications from the time it reads from, which a page holds, then
+    // the entry at that time, which ends the walk.
+    expect(reads).toBe(3);
+    reads = 0;
+    expect(
+      await stranded({ ledger: counted, named: null, readFrom: at(4), until: at(3), pageSize: 1 }),
+    ).toEqual(["e-1"]);
+    expect(reads).toBe(3);
   });
 
   it("lists no disclosure the database holds", async () => {

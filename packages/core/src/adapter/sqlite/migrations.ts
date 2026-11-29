@@ -10,6 +10,7 @@ import {
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
+  forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
@@ -503,6 +504,15 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
     },
     {
       version: 14,
+      migrate: async (tx) => {
+        const landed = (await columnsOf(tx, table)).has("landed");
+        for (const statement of forgetLedgerLandedStatements(table, sqliteDialect, { landed })) {
+          await tx.run(statement, []);
+        }
+      },
+    },
+    {
+      version: 15,
       migrate: async (tx) => {
         if ((await columnsOf(tx, table)).has("applied_again")) return;
         await tx.run(forgetLedgerAppliedAgainStatement(table, sqliteDialect), []);

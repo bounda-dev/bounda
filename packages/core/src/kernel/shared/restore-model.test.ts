@@ -1,12 +1,18 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import {
   byForgetLedgerOrder,
+  byLanding,
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
   type PruneForgetLedgerArgs,
   type ReadForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
@@ -25,15 +31,16 @@ import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
 import {
   pruneAsApplied,
-  readFromOf,
   reconciliationRulesOf,
   strandedEntries,
 } from "../personal-data/ledger-prune.ts";
+import { reconciledReadsOf } from "../personal-data/reconciled-reads.ts";
 import {
-  FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_GRACE_MS,
+  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
   FORGET_LEDGER_REREAD_MS,
+  landedReadFrom,
 } from "../personal-data/reconciliation.ts";
 import { appRetentionDue } from "../personal-data/retention.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
@@ -44,6 +51,7 @@ import {
   RESTORE_GENERATION,
   RESTORE_MARK,
   RESTORE_RECOUNTED_MARK,
+  RESTORE_UNCLAIMED,
   RESTORES_FOUND,
 } from "./restores.ts";
 
@@ -65,8 +73,12 @@ const eventOf = (entry: ForgetLedgerEntry): string => appliedEntryOf(entry).even
 //     brings back as it held it, also a mark raised before a lower one, and no recount;
 //   - an entry written after the latest restore counted, committed and whose event the database
 //     lacks, or written where the database had gone further than it now stands, which a start
-//     reads, and a pass whose reconciliation reads the ledger through; one written by then is what
+//     reads, and a pass whose reconciliation reads the ledger through, if it landed in the ledger
+//     past the last write the database read, however old its time; one written by then is what
 //     that restore lost, however late the ledger shows or takes it;
+//   - a restore the adapter counted in place, putting a copy back as `bounda restore` does, which
+//     the database holds until a look takes it: the database counts each such restore, though one
+//     look handles it with another;
 //   - what an instance running when the copy came back read or committed past it, which its own
 //     next pass reads, or its stop leaves in the ledger as a mark: a generation past the copy's, a
 //     count past it, the same count counted later, or its newest event gone while the count stayed
@@ -190,6 +202,13 @@ type Action =
       readonly slot: number;
       readonly round: readonly [Round, Round];
     }
+  // A copy put back by the adapter, as `bounda restore` does, which counts the restore in the same
+  // transaction for the first instance that finds it to take.
+  | {
+      readonly kind: "restoreInPlace";
+      readonly slot: number;
+      readonly round: readonly [Round, Round];
+    }
   | { readonly kind: "ledger"; readonly mode: LedgerMode }
   | { readonly kind: "release" }
   | { readonly kind: "declare"; readonly instance: Instance }
@@ -226,6 +245,8 @@ interface Snapshot {
   readonly restores: number;
   // When the database says the latest restore was counted.
   readonly covered: number;
+  // The count of a restore the adapter made in place, until an instance takes it.
+  readonly unclaimed: number;
   // Who the database holds a key for, unforgotten.
   readonly holding: ReadonlySet<string>;
 }
@@ -248,6 +269,8 @@ interface Handled {
 
 interface Copy {
   readonly rows: Rows;
+  // The copy as a file, which the adapter restores in place.
+  readonly file: string;
   readonly snapshot: Snapshot;
   readonly lineage: Lineage;
 }
@@ -303,6 +326,7 @@ const snapshotOf = (db: DatabaseSync): Snapshot => ({
   generation: rowOf(db, RESTORE_GENERATION),
   restores: rowOf(db, RESTORES_FOUND),
   covered: rowOf(db, RESTORE_COVERED),
+  unclaimed: rowOf(db, RESTORE_UNCLAIMED),
   holding: new Set(
     (
       db
@@ -318,7 +342,7 @@ const snapshotOf = (db: DatabaseSync): Snapshot => ({
 const KV_DELAY_MS = 2 * GENERATION_INTERVAL_MS;
 
 type KvValue =
-  | { readonly kind: "entry"; readonly entry: ForgetLedgerEntry }
+  | { readonly kind: "entry"; readonly entry: LandedForgetLedgerEntry }
   | { readonly kind: "mark"; readonly name: string; readonly mark: ForgetLedgerMark };
 
 // A put, or a delete when `value` is `null`, as Workers KV takes it: a read shows it from some
@@ -371,9 +395,9 @@ const marksIn = (view: ReadonlyMap<string, KvValue>, name: string): ForgetLedger
     .sort(byMarkValue);
 
 // The entries a KV view holds, a committed copy winning over the intention of the same event, as
-// `kvForgetLedger` reads them.
-const entriesIn = (view: ReadonlyMap<string, KvValue>): ForgetLedgerEntry[] => {
-  const byEvent = new Map<string, ForgetLedgerEntry>();
+// `kvForgetLedger` reads them, each with when it was put.
+const entriesIn = (view: ReadonlyMap<string, KvValue>): LandedForgetLedgerEntry[] => {
+  const byEvent = new Map<string, LandedForgetLedgerEntry>();
   for (const held of view.values()) {
     if (held.kind !== "entry") continue;
     const kept = byEvent.get(held.entry.eventId);
@@ -408,14 +432,27 @@ const createModelLedger = (
   const committedAt = new Map<string, number>();
   let upSince = Number.NEGATIVE_INFINITY;
   let dropped: (() => Promise<void>)[] = [];
+  // On KV, when each write taken only later was put, which the object holds under way until it
+  // lands: a read hands out no entry put after it, as `kvForgetLedger` does.
+  const underWay = new Set<number>();
   const refuse = (): never => {
     throw new Error("the ledger is down");
   };
-  const write = async (work: () => Promise<void>): Promise<void> => {
+  const write = async (
+    work: () => Promise<void>,
+    landed = now() * LANDED_PER_MS,
+  ): Promise<void> => {
     await gate();
     if (mode === "down") refuse();
     if (mode === "dropping") {
-      dropped.push(work);
+      underWay.add(landed);
+      dropped.push(async () => {
+        try {
+          await work();
+        } finally {
+          underWay.delete(landed);
+        }
+      });
       refuse();
     }
     await work();
@@ -425,43 +462,64 @@ const createModelLedger = (
     if (mode === "down" || mode === "dropping") refuse();
   };
   // What a read shows now of the entries, or every one.
-  const entriesOf = (shownOnly: boolean): readonly ForgetLedgerEntry[] =>
+  const entriesOf = (shownOnly: boolean): readonly LandedForgetLedgerEntry[] =>
     kind === "sql" ? [] : entriesIn(kv.view(shownOnly));
+  // Every entry with where it landed, or, on KV, what a read shows of them now.
+  const landedOf = async (shownOnly: boolean): Promise<readonly LandedForgetLedgerEntry[]> =>
+    kind === "sql"
+      ? (inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER }) ?? [])
+      : [...entriesOf(shownOnly)].sort(byLanding);
   const ledger: ForgetLedger = {
     // Workers KV lists a key within the delay: the app reads the ledger once more after it.
     ...(kind === "kv" ? { visibilityDelayMs: KV_DELAY_MS } : {}),
-    append: (entries) =>
-      mode === "commitsDown" && entries.some(({ committed }) => committed !== false)
-        ? gate().then(refuse)
-        : write(async () => {
-            for (const { eventId, committed } of entries) {
-              if (committed !== false && !committedAt.has(eventId)) committedAt.set(eventId, now());
-            }
-            if (kind === "sql") return inner.append(entries);
-            // An intention and its committed copy each have a key, as `kvForgetLedger` writes them.
-            for (const entry of entries) {
-              if (entry.committed === false) {
-                kv.put(`intended/${entry.eventId}`, { kind: "entry", entry: { ...entry } });
-                continue;
-              }
-              const { committed: _, ...committed } = entry;
-              kv.put(`committed/${entry.eventId}`, { kind: "entry", entry: committed });
-              kv.delete(`intended/${entry.eventId}`);
-            }
-          }),
+    append: (entries) => {
+      if (mode === "commitsDown" && entries.some(({ committed }) => committed !== false)) {
+        return gate().then(refuse);
+      }
+      // On KV, when the object put them, however late they land.
+      const landed = now() * LANDED_PER_MS;
+      return write(async () => {
+        for (const { eventId, committed } of entries) {
+          if (committed !== false && !committedAt.has(eventId)) committedAt.set(eventId, now());
+        }
+        if (kind === "sql") return inner.append(entries);
+        // An intention and its committed copy each have a key, as `kvForgetLedger` writes them.
+        for (const entry of entries) {
+          if (entry.committed === false) {
+            kv.put(`intended/${entry.eventId}`, { kind: "entry", entry: { ...entry, landed } });
+            continue;
+          }
+          const { committed: _, ...committed } = entry;
+          kv.put(`committed/${entry.eventId}`, { kind: "entry", entry: { ...committed, landed } });
+          kv.delete(`intended/${entry.eventId}`);
+        }
+      }, landed);
+    },
     read: async (args: ReadForgetLedgerArgs) => {
       await reading();
       if (kind === "sql") return inner.read(args);
       const { after, limit } = args;
       return entriesOf(true)
         .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
+        .slice(0, limit)
+        .map(({ landed: _, ...entry }) => entry);
+    },
+    readLanded: async ({ after, limit }) => {
+      await reading();
+      if (kind === "sql")
+        return (
+          (await inner.readLanded?.({ ...(after === undefined ? {} : { after }), limit })) ?? []
+        );
+      const horizon = Math.min(...underWay, Number.POSITIVE_INFINITY);
+      return (await landedOf(true))
+        .filter(
+          (entry) => entry.landed < horizon && (after === undefined || byLanding(entry, after) > 0),
+        )
         .slice(0, limit);
     },
     readMark: async (name) => {
       await reading();
-      if (kind === "kv") return raisedUnder(name, true);
-      const [highest] = [...raisedUnder(name)].sort(byMarkValue);
-      return highest === undefined ? [] : [{ value: highest.value, raisedAt: highest.raisedAt }];
+      return kind === "kv" ? raisedUnder(name, true) : [...raisedUnder(name)];
     },
     raiseMark: (name, mark) =>
       write(async () => {
@@ -471,22 +529,33 @@ const createModelLedger = (
           }
           return;
         }
-        // A ledger that reads what was written keeps the highest value, raised first.
-        if (mark.value <= highestOf(name)) return;
-        marks.set(name, [{ value: mark.value, raisedAt: mark.raisedAt }]);
-      }),
-    ...(kind === "kv"
-      ? {
-          // As `kvForgetLedger` prunes: of what a read shows, the highest raised before stays.
-          pruneMarks: async (name: string, before: string) => {
-            await reading();
-            const pruned = raisedUnder(name, true)
-              .filter(({ raisedAt }) => raisedAt < before)
-              .slice(1);
-            for (const mark of pruned) kv.delete(markKey(name, mark));
-          },
+        // A ledger that reads what was written keeps every value with each time, as the SQL one.
+        const held = marks.get(name) ?? [];
+        if (
+          held.some(({ value, raisedAt }) => value === mark.value && raisedAt === mark.raisedAt)
+        ) {
+          return;
         }
-      : {}),
+        marks.set(
+          name,
+          [...held, { value: mark.value, raisedAt: mark.raisedAt }].sort(byMarkValue),
+        );
+      }),
+    // Of what a read shows, the highest raised before stays, at its earliest time.
+    pruneMarks: async (name: string, before: string) => {
+      await reading();
+      const pruned = raisedUnder(name, true)
+        .filter(({ raisedAt }) => raisedAt < before)
+        .slice(1);
+      if (kind === "kv") {
+        for (const mark of pruned) kv.delete(markKey(name, mark));
+        return;
+      }
+      marks.set(
+        name,
+        (marks.get(name) ?? []).filter((kept) => !pruned.includes(kept)),
+      );
+    },
     clear: async () => {
       kv.clear();
       return inner.clear();
@@ -541,7 +610,10 @@ const createModelLedger = (
       }),
     // Every entry the ledger holds, or, on KV, what a read shows of them now.
     entries: async (shownOnly = false): Promise<readonly ForgetLedgerEntry[]> =>
-      kind === "sql" ? inner.read({ limit: Number.MAX_SAFE_INTEGER }) : entriesOf(shownOnly),
+      kind === "sql"
+        ? inner.read({ limit: Number.MAX_SAFE_INTEGER })
+        : entriesOf(shownOnly).map(({ landed: _, ...entry }) => entry),
+    landed: landedOf,
     // Removes every entry, the marks left as they were: what a ledger moved without its entries
     // reads in the store it moved to. Workers KV moves with its entries.
     dropEntries: async (): Promise<void> => {
@@ -592,9 +664,6 @@ interface Live {
   // When it last read the ledger through for a start or a restore it found: what had landed by
   // then is applied once its reads show it.
   anchor: number;
-  // The database's cursor then: an entry timed before what its reconciliation reads again from
-  // there landed late, as the stream's copy of an entry applied again by hand does.
-  anchorCursor: number;
   memory: Memory;
 }
 
@@ -604,8 +673,12 @@ interface ModelRun {
   // How many restores the model says the instances must have handled first, and how many they did.
   readonly expected: number;
   readonly counted: number;
-  // The count the database holds at the end.
+  // The count the database holds at the end, and how many restores the adapter counted in place
+  // beside another no look handled yet, one it counted that no instance took, the database's or
+  // the copy's, or a going back nothing proved: one look handles both, and the database counts
+  // each, unless a copy put back later holds neither.
   readonly stored: number;
+  readonly inPlaceBeside: number;
   readonly answered: boolean;
   readonly violations: readonly string[];
   readonly trace: readonly string[];
@@ -634,6 +707,8 @@ const createWorld = (
     if (interleaving && scheduler !== undefined) await scheduler.schedule(Promise.resolve());
   };
   const { adapter, db } = createNodeSqliteAdapter(":memory:");
+  // Where the copies are kept as files, removed with the world.
+  const copies = mkdtempSync(join(tmpdir(), "bounda-restore-model-"));
   const keys = createEphemeralKeys();
   const ledger = createModelLedger(kind, gate, () => now, lagsOf(lags));
   const definition = defineForgetLedger(() => ledger.ledger);
@@ -654,6 +729,8 @@ const createWorld = (
   const rules = reconciliationRulesOf({ registry, config: resolveConfig(config) });
   const instances: (Live | null)[] = [null, null];
   const backups = new Map<number, Copy>();
+  let backed = 0;
+  let inPlaceBeside = 0;
   let now = START.getTime();
   let started = 0;
   let persons = 0;
@@ -695,7 +772,6 @@ const createWorld = (
         const live = instances[instance];
         if (message === RESTARTED && live != null) {
           live.anchor = now;
-          live.anchorCursor = rowOf(db, FORGET_LEDGER_CURSOR);
         }
         if (process.env.BOUNDA_MODEL_LOG === "1") {
           trace.push(
@@ -731,6 +807,10 @@ const createWorld = (
       live.memory = { ...live.memory, witness: own };
     }
   };
+
+  // A restore the adapter counted in place, which the next look takes.
+  const countedInPlace = ({ unclaimed, restores }: Snapshot): boolean =>
+    unclaimed > 0 && unclaimed === restores;
 
   // What a running instance read or committed that the copy lacks.
   // A count past what it read was moved by another instance, which counted a restore of a copy
@@ -795,21 +875,20 @@ const createWorld = (
     if (markProves(view, current)) return true;
     return (
       entries !== "none" &&
-      (await entriesProve(readFromCursor(await ledger.entries(entries === "shown"))))
+      (await entriesProve(readFromCursor(await ledger.landed(entries === "shown"))))
     );
   };
 
-  // What a reconciliation reads of the ledger: from a while before the time of the last entry the
-  // database applied, its cursor, which a copy brings back as it held it.
+  // What a reconciliation reads of the ledger: what landed since the last write the database read
+  // landed, its landed cursor, which a copy brings back as it held it, from a delay before on KV,
+  // whose reads may show a write that late; however old the entries' own time.
   const readFromCursor = (
-    entries: readonly ForgetLedgerEntry[],
-    cursor = rowOf(db, FORGET_LEDGER_CURSOR),
-  ): readonly ForgetLedgerEntry[] =>
-    cursor === 0
-      ? entries
-      : entries.filter(
-          ({ forgottenAt }) => Date.parse(forgottenAt) >= cursor - FORGET_LEDGER_REREAD_MS,
-        );
+    entries: readonly LandedForgetLedgerEntry[],
+    cursor = rowOf(db, FORGET_LEDGER_LANDED),
+  ): readonly LandedForgetLedgerEntry[] => {
+    const from = landedReadFrom(cursor, ledger.ledger);
+    return from === undefined ? entries : entries.filter((entry) => byLanding(entry, from) > 0);
+  };
 
   // What a look that reads these entries proves of the database as it now stands: of those
   // written after the latest restore counted, a committed one whose event the database lacks, or
@@ -899,6 +978,7 @@ const createWorld = (
     kindOfLook: "start" | "pass",
   ): Promise<string | null> => {
     if (open.length === 0) return null;
+    if (countedInPlace(snapshotOf(db))) return "the count the adapter made in place";
     const live = instances[instance];
     if (
       kindOfLook === "pass" &&
@@ -960,7 +1040,6 @@ const createWorld = (
     const owed =
       kind === "kv" && proof === null && open.length > 0 && (await ledgerProves("whole", "whole"));
     const clock = createFixedClock(new Date(now));
-    const anchorCursor = tablesOf(db).length === 0 ? 0 : rowOf(db, FORGET_LEDGER_CURSOR);
     const app = await createApp<Registry>({
       registry,
       config,
@@ -978,7 +1057,6 @@ const createWorld = (
       commits: new Set(),
       judged: kind === "sql",
       anchor: startedAt,
-      anchorCursor,
       memory: memoryOf(),
     };
     instances[instance] = live;
@@ -999,7 +1077,7 @@ const createWorld = (
     const readableBefore = readable();
     const before = snapshotOf(db);
     const coveredBefore = lineage.covered;
-    const cursorBefore = rowOf(db, FORGET_LEDGER_CURSOR);
+    const cursorBefore = rowOf(db, FORGET_LEDGER_LANDED);
     const committedBefore = new Set(
       (await ledger.entries(true))
         .filter(({ committed }) => committed !== false)
@@ -1014,7 +1092,7 @@ const createWorld = (
       (await entriesProve(
         readFromCursor(
           (
-            await ledger.entries(true)
+            await ledger.landed(true)
           )
             .filter(({ forgottenAt }) => Date.parse(forgottenAt) < now)
             // Committed by this pass's reconciliation, it read the intention.
@@ -1056,10 +1134,7 @@ const createWorld = (
     if (ledger.mode() !== "up" || ledger.upSince() >= anchor) return;
     if (restoredAt > anchor || now < anchor + (kind === "kv" ? KV_DELAY_MS : 0)) return;
     const held = new Set(snapshotOf(db).events.map(({ id }) => id));
-    const readFrom = live.anchorCursor - FORGET_LEDGER_REREAD_MS;
     for (const entry of await ledger.committedBy(anchor)) {
-      // What a record of its application covers, checked below, or what the database held.
-      if (live.anchorCursor !== 0 && Date.parse(entry.forgottenAt) < readFrom) continue;
       if (held.has(eventOf(entry)) || !(await pending(entry))) continue;
       violations.push(`${entry.eventId}, landed by ${anchor}, is not applied at ${now}`);
     }
@@ -1228,11 +1303,11 @@ const createWorld = (
   // A prune nothing runs beside: it changes nothing a look reads, and nothing a look that read the
   // store the ledger left would.
   const pruneAlone = async (): Promise<void> => {
-    const entries = await ledger.entries();
+    const entries = await ledger.landed(false);
     const left = await formerEntries();
     const proves = await ledgerProves("whole", "all");
     const leftProves = await entriesProve(left);
-    const cursor = rowOf(db, FORGET_LEDGER_CURSOR);
+    const unread = new Set(readFromCursor(entries).map(({ eventId }) => eventId));
     const held = new Set(snapshotOf(db).events.map(({ id }) => id));
     await prune();
     const kept = new Set((await ledger.entries()).map(({ eventId }) => eventId));
@@ -1240,7 +1315,7 @@ const createWorld = (
       if (kept.has(entry.eventId) || held.has(eventOf(entry)) || (await inapplicable(entry))) {
         continue;
       }
-      if (cursor === 0 || Date.parse(entry.forgottenAt) >= cursor - FORGET_LEDGER_REREAD_MS) {
+      if (unread.has(entry.eventId)) {
         violations.push(`the prune removed ${entry.eventId}, which the database has yet to apply`);
       }
     }
@@ -1381,7 +1456,10 @@ const createWorld = (
             now: new Date(now),
             ledger: former,
             named: ledger.ledger,
-            readFrom: readFromOf(rowOf(db, FORGET_LEDGER_CURSOR)),
+            reads: await reconciledReadsOf({
+              ledger: ledger.ledger,
+              checkpoints: storage.checkpointStore,
+            }),
             limit: Number.POSITIVE_INFINITY,
           });
         } catch {
@@ -1402,7 +1480,7 @@ const createWorld = (
           (await proofFor(action.instance, "pass")) ??
           (readable() &&
           open.length > 0 &&
-          (await entriesProve(readFromCursor(await ledger.entries(kind === "kv"))))
+          (await entriesProve(readFromCursor(await ledger.landed(kind === "kv"))))
             ? "the entries its reconciliation read before applying by hand"
             : null);
         const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
@@ -1531,25 +1609,41 @@ const createWorld = (
         await recordsLost(records);
         return;
       }
-      case "backUp":
+      case "backUp": {
         // Nothing to copy before the first start creates the tables.
         if (tablesOf(db).length === 0) return;
-        backups.set(action.slot, { rows: rowsOf(db), snapshot: snapshotOf(db), lineage });
+        backed += 1;
+        const file = join(copies, `copy-${backed}.db`);
+        db.exec(`VACUUM INTO '${file}'`);
+        backups.set(action.slot, { rows: rowsOf(db), file, snapshot: snapshotOf(db), lineage });
         return;
+      }
       case "backUpThenApply":
         await step({ kind: "backUp", slot: action.slot });
         elapse(1);
         await step({ kind: "applyStranded", instance: action.instance });
         return;
-      case "restore": {
+      case "restore":
+      case "restoreInPlace": {
         const copy = backups.get(action.slot);
-        if (copy === undefined) return;
+        // A Durable Object, the one app a KV ledger serves, puts no copy back in place.
+        if (copy === undefined || (action.kind === "restoreInPlace" && kind === "kv")) return;
         const replaced = unlooked?.replaced ?? snapshotOf(db);
         const replacedCounts = unlooked?.counts ?? lineage.counts;
-        putBack(db, copy.rows);
+        if (action.kind === "restore") putBack(db, copy.rows);
+        else {
+          if (open.length > 0 || countedInPlace(snapshotOf(db)) || countedInPlace(copy.snapshot)) {
+            inPlaceBeside += 1;
+          }
+          await adapter.restore?.({ copy: copy.file });
+        }
         lineage = copy.lineage;
         restoredAt = now;
-        const goes = wentBack(replaced, replacedCounts, copy.snapshot, copy.lineage.counts);
+        // A restore the adapter counted in place that no instance took is counted by whoever
+        // finds it, whatever the copy holds.
+        const goes =
+          countedInPlace(snapshotOf(db)) ||
+          wentBack(replaced, replacedCounts, copy.snapshot, copy.lineage.counts);
         // Restores nothing looked at in between are one going back, from what the first replaced.
         // What a stop in between left in the ledger tells this going back as well.
         const before = unlooked?.episode ?? undefined;
@@ -1710,6 +1804,7 @@ const createWorld = (
       expected,
       counted: firsts,
       stored: rowOf(db, RESTORES_FOUND),
+      inPlaceBeside,
       answered,
       violations,
       trace,
@@ -1721,6 +1816,7 @@ const createWorld = (
       await instances[instance]?.app.stop().catch(() => undefined);
       instances[instance] = null;
     }
+    rmSync(copies, { recursive: true, force: true });
   };
 
   // Everything a look could read: the database's events and rows, and the ledger.
@@ -1855,6 +1951,16 @@ const actionOf = (): fc.Arbitrary<Action> =>
     {
       weight: 2,
       arbitrary: fc
+        .record({ slot: fc.nat(1), round: fc.tuple(round, round) })
+        .map(({ slot, round: chosen }) => ({
+          kind: "restoreInPlace" as const,
+          slot,
+          round: chosen,
+        })),
+    },
+    {
+      weight: 2,
+      arbitrary: fc
         .constantFrom<LedgerMode>("up", "down", "dropping", "commitsDown")
         .map((mode) => ({ kind: "ledger" as const, mode })),
     },
@@ -1867,6 +1973,16 @@ const actionOf = (): fc.Arbitrary<Action> =>
         .map(([first, second]) => ({ kind: "together" as const, first, second })),
     },
   );
+
+// The database counts every restore an instance handled first, and every one the adapter counted in
+// place apart, though a look handled it with another.
+const storedAsCounted = ({ stored, counted, inPlaceBeside, trace }: ModelRun): void => {
+  if (inPlaceBeside === 0) expect(stored, trace.join("\n")).toBe(counted);
+  else {
+    expect(stored, trace.join("\n")).toBeGreaterThanOrEqual(counted);
+    expect(stored, trace.join("\n")).toBeLessThanOrEqual(counted + inPlaceBeside);
+  }
+};
 
 const runModel = async (
   kind: "sql" | "kv",
@@ -1907,8 +2023,7 @@ describe("restore counting, against its model", () => {
             const result = await runModel(kind, actions, scheduler, lags);
             expect(result.violations, result.trace.join("\n")).toEqual([]);
             expect(result.counted, result.trace.join("\n")).toBe(result.expected);
-            if (result.answered)
-              expect(result.stored, result.trace.join("\n")).toBe(result.counted);
+            if (result.answered) storedAsCounted(result);
           },
         ),
         {
@@ -1951,10 +2066,6 @@ const COUNTEREXAMPLES: readonly {
   // On KV, how long each write takes to show; the whole delay when left out.
   readonly lags?: readonly number[];
   readonly counted: number;
-  // The count the database holds, when it is not every restore counted: a ledger that keeps the
-  // highest count alone, which could not be read as an instance counted, let two restores take one
-  // number.
-  readonly stored?: number;
 }[] = [
   {
     name: "counts a restore under the running app whose only witness stops before it looks again",
@@ -2318,7 +2429,6 @@ const COUNTEREXAMPLES: readonly {
       },
     ] as Action[],
     counted: 2,
-    stored: 1,
   },
   {
     name: "counts a copy holding the count an instance read, counted earlier than the count it read",
@@ -2334,7 +2444,6 @@ const COUNTEREXAMPLES: readonly {
       { kind: "touch", instance: 0, person: 0 },
     ] as Action[],
     counted: 3,
-    stored: 2,
   },
   {
     name: "counts on KV a declaration on a copy of where handling a restore left the database, made before the reads show the restore counted since, once they show it",
@@ -2572,7 +2681,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 2,
   },
   {
-    name: "proves nothing by entries that land in the ledger later than a reconciliation reads again before its cursor",
+    name: "counts a restore told by entries that land in the ledger later than a reconciliation by time reads again before its cursor",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -2590,7 +2699,7 @@ const COUNTEREXAMPLES: readonly {
       },
       { kind: "write", instance: 0 },
     ] as Action[],
-    counted: 0,
+    counted: 1,
   },
   {
     name: "counts once a restore that a mark raised before it was counted, which the ledger took only after, tells again",
@@ -2699,7 +2808,6 @@ const COUNTEREXAMPLES: readonly {
       },
     ] as Action[],
     counted: 3,
-    stored: 1,
   },
   {
     name: "takes as read at a start what the database held when it began, beside another instance's commit",
@@ -2894,7 +3002,6 @@ const COUNTEREXAMPLES: readonly {
       { kind: "stop", instance: 1 },
     ] as Action[],
     counted: 2,
-    stored: 1,
   },
   {
     name: "counts a restore a stop told the ledger of after a count made while the ledger could not be read",
@@ -3308,17 +3415,78 @@ const COUNTEREXAMPLES: readonly {
     ] as readonly Action[],
     counted: 1,
   },
+  {
+    name: "counts once a copy the adapter put back in place under the running app, which a pass takes",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      by("write", 0),
+      by("start", 1),
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once two copies the adapter put back in place with no look between, the second over the first's count no instance took",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "restoreInPlace", slot: 1, round: ["crash", "pass"] },
+      { kind: "backUp", slot: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once copies put back in place, and by rows between, that leave the counts made in place no copy holds",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["crash", "pass"] },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles in one start a copy a stop's mark tells and a copy put back in place after it",
+    kind: "sql",
+    actions: [
+      by("write", 0),
+      { kind: "backUp", slot: 1 },
+      by("pass", 0),
+      restore(1, ["stop", "pass"]),
+      { kind: "restoreInPlace", slot: 1, round: ["pass", "pass"] },
+      by("start", 0),
+    ],
+    counted: 1,
+  },
+  {
+    name: "handles once a copy put back in place after a copy put back by rows that a crash left unlooked at",
+    kind: "sql",
+    actions: [
+      by("start", 1),
+      { kind: "backUp", slot: 1 },
+      { kind: "together", first: by("write", 1), second: by("pass", 1) },
+      restore(1, ["crash", "stop"]),
+      { kind: "restoreInPlace", slot: 1, round: ["pass", "pass"] },
+      { kind: "release" },
+    ],
+    counted: 1,
+  },
 ];
 
 describe("restore counting, the counterexamples its model found", () => {
-  for (const { name, kind, actions, lags, counted, stored = counted } of COUNTEREXAMPLES) {
+  for (const { name, kind, actions, lags, counted } of COUNTEREXAMPLES) {
     it(name, async () => {
       const result = await runModel(kind, actions, undefined, lags);
       const trace = result.trace.join("\n");
       expect(result.violations, trace).toEqual([]);
       expect(result.expected, trace).toBe(counted);
       expect(result.counted, trace).toBe(counted);
-      expect(result.stored, trace).toBe(stored);
+      // Every count the ledger took, two with one number among them: the database's is exact.
+      storedAsCounted(result);
     });
   }
 
@@ -3552,6 +3720,6 @@ describe.runIf(process.env.BOUNDA_MODEL_REPLAY !== undefined)("a counterexample 
     const result = await runModel(kind, actions, undefined, lags);
     expect(result.violations, result.trace.join("\n")).toEqual([]);
     expect(result.counted, result.trace.join("\n")).toBe(result.expected);
-    if (result.answered) expect(result.stored, result.trace.join("\n")).toBe(result.counted);
+    if (result.answered) storedAsCounted(result);
   });
 });

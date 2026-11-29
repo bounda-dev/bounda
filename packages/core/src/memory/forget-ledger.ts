@@ -1,9 +1,11 @@
 import {
   byCodeUnit,
   byForgetLedgerOrder,
+  byLanding,
   type ForgetLedger,
-  type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
 } from "../adapter/storage/forget-ledger.ts";
 import { createMemoryTenantFence, type MemoryTenantFence } from "./tenant-fence.ts";
 
@@ -15,6 +17,10 @@ export interface MemoryForgetLedgers {
   rows(): readonly Readonly<Record<string, unknown>>[];
 }
 
+// Highest first, each value's earliest time first, as a ledger hands its marks out.
+const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
+  b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
+
 export interface CreateMemoryForgetLedgersFunction {
   (): MemoryForgetLedgers;
 }
@@ -23,8 +29,11 @@ export interface CreateMemoryForgetLedgersFunction {
  * Every tenant's entries, by event id, kept as long as the adapter that holds them.
  */
 export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () => {
-  const byTenant = new Map<string, Map<string, ForgetLedgerEntry>>();
-  const marks = new Map<string, ForgetLedgerMark>();
+  const byTenant = new Map<string, Map<string, LandedForgetLedgerEntry>>();
+  // Every value raised under each tenant's mark, highest first, each value's earliest time first.
+  const marks = new Map<string, ForgetLedgerMark[]>();
+  // The last landing each tenant's ledger gave, kept past a prune or a clear.
+  const landings = new Map<string, number>();
   const fences = new Map<string, MemoryTenantFence>();
   return {
     rows: () =>
@@ -32,19 +41,24 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
         [...entries.values()].map((entry) => ({ tenant, ...entry })),
       ),
     ledgerOf: (tenant) => {
-      const entries = byTenant.get(tenant) ?? new Map<string, ForgetLedgerEntry>();
+      const entries = byTenant.get(tenant) ?? new Map<string, LandedForgetLedgerEntry>();
       byTenant.set(tenant, entries);
       const fence = fences.get(tenant) ?? createMemoryTenantFence();
       fences.set(tenant, fence);
       return {
         append: (appended) =>
           fence.write(async () => {
+            const land = (): number => {
+              const landed = Math.max((landings.get(tenant) ?? 0) + 1, Date.now() * LANDED_PER_MS);
+              landings.set(tenant, landed);
+              return landed;
+            };
             for (const entry of appended) {
               const kept = entries.get(entry.eventId);
-              if (kept === undefined) entries.set(entry.eventId, { ...entry });
-              else if (entry.committed !== false) {
+              if (kept === undefined) entries.set(entry.eventId, { ...entry, landed: land() });
+              else if (entry.committed !== false && kept.committed === false) {
                 const { committed: _, ...committed } = kept;
-                entries.set(entry.eventId, committed);
+                entries.set(entry.eventId, { ...committed, landed: land() });
               }
             }
           }),
@@ -52,6 +66,12 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
           [...entries.values()]
             .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
             .sort(byForgetLedgerOrder)
+            .slice(0, limit)
+            .map(({ landed: _, ...entry }) => entry),
+        readLanded: async ({ after, limit }) =>
+          [...entries.values()]
+            .filter((entry) => after === undefined || byLanding(entry, after) > 0)
+            .sort(byLanding)
             .slice(0, limit)
             .map((entry) => ({ ...entry })),
         prune: async ({ before }) => {
@@ -64,15 +84,30 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
             .filter(([, held]) => held.size > 0)
             .map(([held]) => held)
             .sort(byCodeUnit),
-        readMark: async (name) => {
-          const mark = marks.get(`${tenant}\u0000${name}`);
-          return mark === undefined ? [] : [{ ...mark }];
-        },
+        readMark: async (name) =>
+          (marks.get(`${tenant}\u0000${name}`) ?? []).map((mark) => ({ ...mark })),
         raiseMark: (name, raised) =>
           fence.write(async () => {
             const mark = `${tenant}\u0000${name}`;
-            if ((marks.get(mark)?.value ?? 0) < raised.value) marks.set(mark, { ...raised });
+            const held = marks.get(mark) ?? [];
+            if (
+              held.some(
+                ({ value, raisedAt }) => value === raised.value && raisedAt === raised.raisedAt,
+              )
+            ) {
+              return;
+            }
+            marks.set(mark, [...held, { ...raised }].sort(byMarkValue));
           }),
+        pruneMarks: async (name, before) => {
+          const mark = `${tenant}\u0000${name}`;
+          const held = marks.get(mark) ?? [];
+          const [highest] = held.filter(({ raisedAt }) => raisedAt < before);
+          marks.set(
+            mark,
+            held.filter((kept) => kept === highest || kept.raisedAt >= before),
+          );
+        },
         clear: async () => {
           entries.clear();
           for (const mark of marks.keys()) {

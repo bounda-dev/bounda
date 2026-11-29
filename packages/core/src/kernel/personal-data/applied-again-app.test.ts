@@ -16,7 +16,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
-import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
+import { FORGET_LEDGER_GRACE_MS, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -410,7 +410,11 @@ describe("applying a forget ledger's entries again by hand", () => {
     const recent = forgetting("c-1", "e-recent", read);
     const young = { ...forgetting("c-3", "e-young", START), committed: false as const };
     const before = forgetting("c-2", "e-before");
-    await ledger.append([recent, young, before]);
+    // Landed before the database's cursor, as a copy restored after its reconciliation read it.
+    await ledger.append([before]);
+    const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
+    await ledger.append([recent, young]);
     expect((await app.applyAgain([recent, young, before])).map(({ outcome }) => outcome)).toEqual([
       "held",
       "reconciled",
@@ -479,6 +483,10 @@ describe("applying a forget ledger's entries again by hand", () => {
         read: async (args) => {
           if (!reading) throw new Error("the ledger is down");
           return ledger.read(args);
+        },
+        readLanded: async (args) => {
+          if (!reading) throw new Error("the ledger is down");
+          return (await ledger.readLanded?.(args)) ?? [];
         },
       };
     });

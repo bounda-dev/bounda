@@ -27,7 +27,11 @@ import {
 } from "../../kernel/personal-data/tenant-key-source.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "../../kernel/personal-data/wrapped-keys.ts";
-import { GENERATION_INTERVAL_MS, RESTORE_GENERATION } from "../../kernel/shared/restores.ts";
+import {
+  GENERATION_INTERVAL_MS,
+  RESTORE_COUNT_MARK,
+  RESTORE_GENERATION,
+} from "../../kernel/shared/restores.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
@@ -44,9 +48,13 @@ import { type Adapter, isAdapter } from "../adapter.ts";
 import type { AdapterDefinition } from "../adapter-definition.ts";
 import {
   byForgetLedgerOrder,
+  byLanding,
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
+  type ReadLandedForgetLedgerArgs,
 } from "../storage/forget-ledger.ts";
 import type { InspectedStore } from "../storage/inspection.ts";
 import type { Table } from "../storage/table.ts";
@@ -560,6 +568,18 @@ const faultyLedger = (source: ForgetLedgerSource) => {
         if (state.entriesFailing) throw new Error("the ledger's entries are down");
         return inner.read(readArgs);
       },
+      ...(inner.readLanded === undefined
+        ? {}
+        : {
+            readLanded: async (readArgs: ReadLandedForgetLedgerArgs) => {
+              down();
+              if (state.entriesFailing) throw new Error("the ledger's entries are down");
+              return (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(
+                inner,
+                readArgs,
+              );
+            },
+          }),
       readMark: async (name) => {
         down();
         return inner.readMark(name);
@@ -629,6 +649,20 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
             return shown === null ? [] : [shown];
           })
           .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
+          .slice(0, limit),
+      // As Workers KV lands a write: at the time it was written, a read showing it that long after.
+      readLanded: async ({ after, limit }) =>
+        (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))
+          .flatMap((entry): LandedForgetLedgerEntry[] => {
+            const shown = shownAs(entry);
+            if (shown === null) return [];
+            const at =
+              landed.get(landingOf(entry.eventId, shown.committed !== false)) ??
+              Date.parse(entry.forgottenAt);
+            return [{ ...shown, landed: at * LANDED_PER_MS }];
+          })
+          .filter((entry) => after === undefined || byLanding(entry, after) > 0)
+          .sort(byLanding)
           .slice(0, limit),
       readMark: async (name) =>
         raised(name)
@@ -982,6 +1016,82 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       source.kind === "bounda-forget-ledger"
         ? source.create({ env, tenant: DEFAULT_TENANT })
         : source.createForgetLedger({ tenant: DEFAULT_TENANT });
+
+    it(
+      "applies at the next start an entry that lands in the ledger long after its time, once the database read past it",
+      async () => {
+        const target = await create();
+        const ledger = await ledgerOf(target.forgetLedger);
+        stops.push(async () => ledger.close?.());
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(first, person);
+        const lateAt = clock.now().toISOString();
+        clock.advance(60 * 60_000);
+        await first.app.forget("bob");
+        await first.app.runUntilIdle();
+        await first.app.stop();
+        // A start reads the ledger past bob's forgetting.
+        clock.advance(60_000);
+        const second = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        clock.advance(LAG_MS + 1);
+        await second.app.runUntilIdle();
+        await second.app.stop();
+        // Ana's, given up for the ledger's timeout an hour before, lands only now.
+        await ledger.append([
+          {
+            personId: "ana",
+            categories: null,
+            eventId: "ana-late",
+            forgottenAt: lateAt,
+            reason: "requested",
+            committed: false,
+          },
+        ]);
+        clock.advance(60_000);
+        const next = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        clock.advance(LAG_MS + 1);
+        await next.app.runUntilIdle();
+        expect(await forgettings(next.app, "ana")).toEqual(["ana-late"]);
+        await expectForgottenIn(next, "ana");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "counts one restore more where two were counted with one number, as by an instance that could not read the ledger's count",
+      async () => {
+        const target = await create();
+        const ledger = await ledgerOf(target.forgetLedger);
+        stops.push(async () => ledger.close?.());
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        expect((await first.app.restored()).counted).toBe(true);
+        await first.app.runUntilIdle();
+        expect((await first.app.status()).restoresFound).toBe(1);
+        await first.app.stop();
+        // The same number, counted a moment later.
+        clock.advance(1_000);
+        await ledger.raiseMark(RESTORE_COUNT_MARK, {
+          value: 1,
+          raisedAt: clock.now().toISOString(),
+        });
+        clock.advance(60_000);
+        const next = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        clock.advance(LAG_MS + 1);
+        await next.app.runUntilIdle();
+        expect((await next.app.status()).restoresFound).toBe(2);
+        // Counted once: a later start counts nothing more.
+        await next.app.stop();
+        clock.advance(LAG_MS + 1);
+        const again = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        clock.advance(LAG_MS + 1);
+        await again.app.runUntilIdle();
+        expect((await again.app.status()).restoresFound).toBe(2);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
 
     // A forgetting the copy lacks stays in the ledger, pruned with no app running, until an app
     // applies it again; then it goes. `hot` prunes beside the app the copy was restored under.

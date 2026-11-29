@@ -7,6 +7,7 @@ import {
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
+  forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
   forgetLedgerMarkTimeStatement,
@@ -523,6 +524,16 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     },
     {
       version: 14,
+      migrate: async (tx) => {
+        for (const statement of forgetLedgerLandedStatements(table, postgresqlDialect, {
+          landed: false,
+        })) {
+          await tx.run(statement, []);
+        }
+      },
+    },
+    {
+      version: 15,
       migrate: (tx) => tx.run(forgetLedgerAppliedAgainStatement(table, postgresqlDialect), []),
     },
   ],

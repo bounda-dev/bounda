@@ -14,13 +14,12 @@ import {
 } from "./forget-ledger.ts";
 import {
   type ReconciliationRules,
-  readFromOf,
   reconciliationRulesOf,
   refused,
   strandedEntries,
   withTenantStorage,
 } from "./ledger-prune.ts";
-import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
+import { reconciledReadsOf } from "./reconciled-reads.ts";
 import { reachTenants, type UnreachedTenant } from "./tenant-reach.ts";
 
 export interface ListStrandedForgetLedgerEntriesArgs {
@@ -145,9 +144,10 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       env,
       tenant,
       work: async (database) => {
-        const readFrom = readFromOf(
-          database === null ? 0 : await database.checkpointStore.get(FORGET_LEDGER_CURSOR),
-        );
+        const reads = await reconciledReadsOf({
+          ledger: named,
+          checkpoints: database?.checkpointStore ?? null,
+        });
         const listed = (ledger: ForgetLedger, followed: boolean) =>
           strandedEntries({
             storage: database,
@@ -158,7 +158,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             now,
             ledger,
             named: followed ? null : named,
-            readFrom,
+            reads,
             limit: Number.POSITIVE_INFINITY,
           });
         const found = [...(await listed(named, true))];

@@ -4,9 +4,11 @@ import type {
   ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerMark,
+  LandedForgetLedgerEntry,
   ListTenantKeysArgs,
   PruneForgetLedgerArgs,
   ReadForgetLedgerArgs,
+  ReadLandedForgetLedgerArgs,
   TenantFence,
   TenantKeyRecord,
   TenantKeyStore,
@@ -57,9 +59,14 @@ export interface BoundaKeeperMethods {
     tenant: string,
     args: ReadForgetLedgerArgs,
   ): Promise<RpcOutcome<readonly ForgetLedgerEntry[]>>;
+  readLedgerLanded(
+    tenant: string,
+    args: ReadLandedForgetLedgerArgs,
+  ): Promise<RpcOutcome<readonly LandedForgetLedgerEntry[]>>;
   pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<null>>;
   readLedgerMark(tenant: string, name: string): Promise<RpcOutcome<readonly ForgetLedgerMark[]>>;
   raiseLedgerMark(tenant: string, name: string, mark: ForgetLedgerMark): Promise<RpcOutcome<null>>;
+  pruneLedgerMarks(tenant: string, name: string, before: string): Promise<RpcOutcome<null>>;
   /**
    * Removes every entry and mark of the tenant's ledger, its alarm with them; how long it keeps an
    * entry stays as `retainLedger` set it.
@@ -303,6 +310,16 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
       return settle(async () => (await this.#forgetLedger(tenant)).read(args));
     }
 
+    readLedgerLanded(
+      tenant: string,
+      args: ReadLandedForgetLedgerArgs,
+    ): Promise<RpcOutcome<readonly LandedForgetLedgerEntry[]>> {
+      return settle(async () => {
+        const ledger = await this.#forgetLedger(tenant);
+        return (ledger.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(ledger, args);
+      });
+    }
+
     pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<null>> {
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
@@ -323,6 +340,14 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
     ): Promise<RpcOutcome<null>> {
       return settle(async () => {
         await (await this.#forgetLedger(tenant)).raiseMark(name, mark);
+        return null;
+      });
+    }
+
+    pruneLedgerMarks(tenant: string, name: string, before: string): Promise<RpcOutcome<null>> {
+      return settle(async () => {
+        const ledger = await this.#forgetLedger(tenant);
+        await ledger.pruneMarks?.(name, before);
         return null;
       });
     }

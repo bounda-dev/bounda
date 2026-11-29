@@ -1,9 +1,11 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type {
-  ForgetLedger,
-  ForgetLedgerEntry,
-  ForgetLedgerPosition,
-  LedgerReached,
+import {
+  type ForgetLedger,
+  type ForgetLedgerEntry,
+  type ForgetLedgerLanding,
+  type ForgetLedgerPosition,
+  LANDED_PER_MS,
+  type LedgerReached,
 } from "../../adapter/storage/forget-ledger.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
@@ -43,11 +45,31 @@ import { checkPersonId, transactRetrying } from "./transact.ts";
  */
 export const FORGET_LEDGER_CURSOR = "forget-ledger:applied";
 
-// How far before the cursor a reconciliation reads the ledger again: entries come in the order of
-// their time, which the clocks of several instances, and a forget committed a moment after it was
-// timed, may set slightly out of the order they were written in. Reading an entry the database
-// holds already changes nothing.
+// How far before the cursor a reconciliation of a ledger without `readLanded` reads it again:
+// entries come in the order of their time, which the clocks of several instances, and a forget
+// committed a moment after it was timed, may set slightly out of the order they were written in.
+// Reading an entry the database holds already changes nothing.
 export const FORGET_LEDGER_REREAD_MS: number = 15 * 60_000;
+
+/**
+ * The checkpoint row that keeps where the last ledger write the database has read landed, as the
+ * ledger's `readLanded` gives it: it goes back with a restored copy, to where that copy stood.
+ */
+export const FORGET_LEDGER_LANDED = "forget-ledger:landed";
+
+export interface LandedReadFromFunction {
+  (
+    cursor: number,
+    ledger: Pick<ForgetLedger, "visibilityDelayMs">,
+  ): ForgetLedgerLanding | undefined;
+}
+
+// From where a reconciliation of a database whose landed cursor is `cursor` reads a ledger with
+// `readLanded`: from the first for one that read nothing yet, and a delay before on a ledger whose
+// reads lag, where a write landed before may show only then. The cursor's own landing is read
+// again, as the young intention it may have stopped at.
+export const landedReadFrom: LandedReadFromFunction = (cursor, { visibilityDelayMs = 0 }) =>
+  cursor === 0 ? undefined : { landed: cursor - visibilityDelayMs * LANDED_PER_MS, eventId: "" };
 
 /**
  * The checkpoint rows that keep the hold of a reconciliation that failed, beside its cursor: when
@@ -696,27 +718,36 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return held === null;
   };
 
-  // Resolves how many it forgot, and when the youngest entry it left comes of age; the cursor
-  // moves past that entry, which the next read takes again, since the grace is shorter than the
-  // stretch read again.
+  // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
+  // takes that entry again: by landing, the cursor stays where the first one left landed, and by
+  // time, the grace is shorter than the stretch read again.
   const run = async (
     at: number,
     graced = !restoredSince,
   ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
-    const [cursor, covered] = await Promise.all([
+    const [cursor, landedCursor, covered] = await Promise.all([
       checkpointStore.get(FORGET_LEDGER_CURSOR),
+      checkpointStore.get(FORGET_LEDGER_LANDED),
       checkpointStore.get(RESTORE_COVERED),
     ]);
     startStand ??= await standOf(storage);
     const started = startStand;
-    let after: ForgetLedgerPosition | undefined =
-      cursor === 0
-        ? undefined
-        : { forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(), eventId: "" };
+    const { readLanded } = ledger;
+    // Read by landing when the ledger gives it, so a write that lands late is read however old its
+    // time; else by time, from a while before the cursor.
+    let after: ForgetLedgerPosition | ForgetLedgerLanding | undefined =
+      readLanded !== undefined
+        ? landedReadFrom(landedCursor, ledger)
+        : cursor === 0
+          ? undefined
+          : { forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(), eventId: "" };
     let forgotten = 0;
     // Of those, the intentions whose commit the ledger never saw, which may never have happened.
     let intended = 0;
     let youngest: number | null = null;
+    // Where the first young entry left landed: the landed cursor stays there, so the next read
+    // takes it again.
+    let leftAt: number | null = null;
     // Whether an entry was written where the database had gone further than it now stands, and the
     // highest generation of those.
     let wentBack = false;
@@ -753,10 +784,16 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       };
     };
     for (;;) {
-      const page: readonly ForgetLedgerEntry[] = await ledger.read({
-        ...(after === undefined ? {} : { after }),
-        limit: pageSize,
-      });
+      const page: readonly (ForgetLedgerEntry & { readonly landed?: number })[] =
+        readLanded !== undefined
+          ? await readLanded.call(ledger, {
+              ...(after === undefined ? {} : { after: after as ForgetLedgerLanding }),
+              limit: pageSize,
+            })
+          : await ledger.read({
+              ...(after === undefined ? {} : { after: after as ForgetLedgerPosition }),
+              limit: pageSize,
+            });
       const ahead = await behind(page, covered, started);
       if (ahead !== null) {
         wentBack = true;
@@ -767,8 +804,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         // A committed entry's event committed before the entry was written: only an intention may
         // be of a forgetting still committing.
         if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
-          // Entries come in the order of their time: the last one left is the youngest.
-          youngest = time;
+          youngest = Math.max(youngest ?? time, time);
+          leftAt ??= entry.landed ?? null;
           continue;
         }
         if (await appliedAgain(entry)) applied(entry);
@@ -780,11 +817,19 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
       const last = page.at(-1);
       if (last !== undefined) {
-        const time = Date.parse(last.forgottenAt);
-        if (Number.isFinite(time)) await advance(FORGET_LEDGER_CURSOR, time);
+        const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
+        if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
+        if (last.landed !== undefined) {
+          await advance(FORGET_LEDGER_LANDED, leftAt ?? last.landed);
+        }
       }
       if (page.length < pageSize) return ended();
-      after = last;
+      after =
+        last === undefined
+          ? after
+          : last.landed !== undefined
+            ? { landed: last.landed, eventId: last.eventId }
+            : { forgottenAt: last.forgottenAt, eventId: last.eventId };
     }
   };
 

@@ -25,10 +25,13 @@ import { discloseAgain } from "../recipients/again.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
+import { landedSince, type ReadLedger } from "./reconciled-reads.ts";
 import {
   FORGET_LEDGER_CURSOR,
+  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_PAGE,
   FORGET_LEDGER_REREAD_MS,
+  landedReadFrom,
 } from "./reconciliation.ts";
 import type { RemovedStaleTenantKeys } from "./tenant-key-stores.ts";
 import { transactRetrying } from "./transact.ts";
@@ -115,7 +118,7 @@ export interface ForgottenReadModel {
 
 interface DiscloseLostAgainArgs {
   readonly storage: Pick<Storage, "transact" | "checkpointStore">;
-  readonly ledger: Pick<ForgetLedger, "read">;
+  readonly ledger: ReadLedger;
   readonly concurrencyRetries: number;
 }
 
@@ -127,6 +130,30 @@ const discloseLostAgain = async ({
   ledger,
   concurrencyRetries,
 }: DiscloseLostAgainArgs): Promise<{ readonly failed: unknown } | null> => {
+  const disclose = async (page: readonly ForgetLedgerEntry[]): Promise<void> => {
+    for (const listed of page) {
+      const entry = appliedEntryOf(listed);
+      const { disclosure } = entry;
+      if (disclosure !== undefined) {
+        await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } });
+      }
+    }
+  };
+  const { readLanded } = ledger;
+  if (readLanded !== undefined) {
+    const from = landedReadFrom(await storage.checkpointStore.get(FORGET_LEDGER_LANDED), ledger);
+    const pages = landedSince({ readLanded: readLanded.bind(ledger) }, from);
+    for (;;) {
+      let next: IteratorResult<readonly ForgetLedgerEntry[]>;
+      try {
+        next = await pages.next();
+      } catch (failed) {
+        return { failed };
+      }
+      if (next.done === true) return null;
+      await disclose(next.value);
+    }
+  }
   const cursor = await storage.checkpointStore.get(FORGET_LEDGER_CURSOR);
   let after: ForgetLedgerPosition | undefined =
     cursor === 0
@@ -142,13 +169,7 @@ const discloseLostAgain = async ({
     } catch (failed) {
       return { failed };
     }
-    for (const listed of page) {
-      const entry = appliedEntryOf(listed);
-      const { disclosure } = entry;
-      if (disclosure !== undefined) {
-        await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } });
-      }
-    }
+    await disclose(page);
     if (page.length < FORGET_LEDGER_PAGE) return null;
     after = page.at(-1);
   }
