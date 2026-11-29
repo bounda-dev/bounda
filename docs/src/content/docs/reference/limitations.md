@@ -117,8 +117,9 @@ is what is not sealed:
   [recipient](/guides/personal-data/#recipients) has each disclosure recorded, as `disclosure`;
   one that declares none is, to Bounda, a port that sends no personal data out.
 - **A change whose process dies before its record.** A [forgetting, a restriction, a redaction,
-  a prune, a purge or keys destroyed](/guides/personal-data/#erasures-restrictions-and-redactions)
-  is recorded once it commits, so one whose process dies in between has none. A person's
+  a prune, a purge, keys destroyed, or an entry a ledger such as Workers KV will erase on its
+  own](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it commits,
+  so one whose process dies in between has none. A person's
   forgetting, restriction and redaction leave their event in the store, naming whoever acted, and
   the forget ledger's entry with it; a record taken first would claim changes that never
   committed. A prune, a purge, a retirement of the tenant's older keys and a reseal's destruction

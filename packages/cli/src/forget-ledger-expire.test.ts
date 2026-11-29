@@ -132,6 +132,31 @@ describe("expiring a KV forget ledger through wrangler", () => {
     ]);
   });
 
+  it("rejects with wrangler's error, not the record's, when both fail, the tenant recorded as failed", async () => {
+    const { wrangler: listing } = fakeWrangler([{ name: `${ROOT}t/1:e-1`, metadata: metadata(1) }]);
+    const down = new Error("wrangler: not authorized");
+    const wrangler: typeof listing = async (args) => {
+      if (args[1] === "bulk") throw down;
+      return listing(args);
+    };
+    const outcomes: string[] = [];
+    await expect(
+      expireKvLedger({
+        wrangler,
+        ledger,
+        binding: "FORGET_LEDGER",
+        keepForMs: 35 * DAY,
+        target: { local: false },
+        now: NOW,
+        record: async (_expiry, outcome) => {
+          outcomes.push(outcome);
+          throw new Error("sink down");
+        },
+      }),
+    ).rejects.toBe(down);
+    expect(outcomes).toEqual(["failed"]);
+  });
+
   it("writes again with its value a key whose value holds the entry, and leaves alone one gone", async () => {
     const valued = `${ROOT}t/1:e-1`;
     const held = JSON.stringify({ categories: null, fingerprints: ["k-1"] });

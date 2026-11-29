@@ -458,7 +458,8 @@ export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
  * and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` reach, as
  * whoever runs them, `removed` counting those already past `keepFor`, removed at once. `entries` is
  * how many were given an expiration, the first of them to go at `expiresFrom` and the last at
- * `expiresUntil`, `null` with none. `failed` when the write rejected once it may have landed, as
+ * `expiresUntil`, `null` with none, as the app asks it: Workers KV takes whole seconds, and a
+ * minute at the soonest, so it may erase one that much later. `failed` when the write rejected once it may have landed, as
  * one given up for the ledger's timeout goes on behind, with what it was writing; `detail` is
  * `null` for a call refused.
  */

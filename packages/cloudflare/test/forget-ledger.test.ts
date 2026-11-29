@@ -1109,6 +1109,25 @@ describe("expiring a KV forget ledger", () => {
       },
     ]);
     expect(kvExpiryByTenant({ expire: [], remove: [] })).toEqual([]);
+    // A key whose tenant does not decode is no ledger's, and more expirations than a call takes
+    // arguments are counted all the same.
+    const many = Array.from({ length: 200_000 }, (_, index) => ({
+      key: `${KV_FORGET_LEDGER_ROOT}m/${index}:e-${index}`,
+      value: "",
+      expiration: 1_000 + index,
+      metadata: {},
+    }));
+    expect(
+      kvExpiryByTenant({ expire: many, remove: [`${KV_FORGET_LEDGER_ROOT}%E0/1:e-1`] }),
+    ).toEqual([
+      {
+        tenant: "m",
+        entries: 200_000,
+        expiresFrom: new Date(1_000_000).toISOString(),
+        expiresUntil: new Date((1_000 + 199_999) * 1000).toISOString(),
+        removed: 0,
+      },
+    ]);
   });
 
   it("records a write that failed as failed, with what it was giving each tenant, and rejects with it", async () => {
@@ -1133,6 +1152,31 @@ describe("expiring a KV forget ledger", () => {
         detail: expect.objectContaining({ entries: 1, removed: 0 }),
       }),
     ]);
+  });
+
+  it("rejects with the write's error, not the hook's, when both fail", async () => {
+    const { namespace, keys } = countingNamespace();
+    keys.set(`${KV_FORGET_LEDGER_ROOT}t/1:e-1`, at(1));
+    const down = new Error("KV is down");
+    const failing = { ...namespace, put: () => Promise.reject(down) } as unknown as KVNamespace;
+    const registry = {
+      ...quietRegistry,
+      audit: {
+        onPersonalDataAccess: () => {
+          throw new Error("sink down");
+        },
+        onHostRejection: () => undefined,
+      },
+    } as unknown as Registry;
+    await expect(
+      expireKvForgetLedger({
+        ...audited,
+        registry,
+        namespace: failing,
+        keepForMs: 35 * DAY,
+        now: NOW,
+      }),
+    ).rejects.toBe(down);
   });
 
   it("rejects with what the hook throws once every tenant's record is tried, and refuses a registry without it", async () => {

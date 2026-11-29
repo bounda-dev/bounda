@@ -770,11 +770,16 @@ export interface KvExpiryByTenantFunction {
 }
 
 // The tenant whose entry a key is, `null` for the copy of an entry under where it landed, which
-// counts once with the entry.
+// counts once with the entry, and for a key whose tenant does not decode, which no ledger wrote.
 const entryTenantOf = (key: string): string | null => {
   // A split gives one part at least.
   const encoded = key.slice(KV_FORGET_LEDGER_ROOT.length).split("/")[0] as string;
-  return encoded === "%landed" ? null : decodeURIComponent(encoded);
+  if (encoded === "%landed") return null;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -782,15 +787,28 @@ const entryTenantOf = (key: string): string | null => {
  * though it has a second key under where it landed.
  */
 export const kvExpiryByTenant: KvExpiryByTenantFunction = ({ expire, remove }) => {
-  const tenants = new Map<string, { expirations: number[]; removed: number }>();
+  const tenants = new Map<
+    string,
+    { entries: number; from: number; until: number; removed: number }
+  >();
   const of = (tenant: string) => {
-    const found = tenants.get(tenant) ?? { expirations: [], removed: 0 };
+    const found = tenants.get(tenant) ?? {
+      entries: 0,
+      from: Number.POSITIVE_INFINITY,
+      until: Number.NEGATIVE_INFINITY,
+      removed: 0,
+    };
     tenants.set(tenant, found);
     return found;
   };
+  // Counted one by one: a namespace may hold more expirations than a call takes arguments.
   for (const { key, expiration } of expire) {
     const tenant = entryTenantOf(key);
-    if (tenant !== null) of(tenant).expirations.push(expiration * 1000);
+    if (tenant === null) continue;
+    const counted = of(tenant);
+    counted.entries += 1;
+    counted.from = Math.min(counted.from, expiration * 1000);
+    counted.until = Math.max(counted.until, expiration * 1000);
   }
   for (const key of remove) {
     const tenant = entryTenantOf(key);
@@ -798,17 +816,12 @@ export const kvExpiryByTenant: KvExpiryByTenantFunction = ({ expire, remove }) =
   }
   // In code-unit order, as `sort` orders strings by default.
   return [...tenants.keys()].sort().map((tenant) => {
-    const { expirations, removed } = tenants.get(tenant) as {
-      expirations: number[];
-      removed: number;
-    };
+    const { entries, from, until, removed } = tenants.get(tenant) as ReturnType<typeof of>;
     return {
       tenant,
-      entries: expirations.length,
-      expiresFrom:
-        expirations.length === 0 ? null : new Date(Math.min(...expirations)).toISOString(),
-      expiresUntil:
-        expirations.length === 0 ? null : new Date(Math.max(...expirations)).toISOString(),
+      entries,
+      expiresFrom: entries === 0 ? null : new Date(from).toISOString(),
+      expiresUntil: entries === 0 ? null : new Date(until).toISOString(),
       removed,
     };
   });
@@ -894,7 +907,8 @@ export const expireKvForgetLedger: ExpireKvForgetLedgerFunction = async ({
       ...expiry.remove.map((key) => namespace.delete(key)),
     ]);
   } catch (error) {
-    await recordEach("failed", error);
+    // The write's error, not a record's, which the access log logged already.
+    await recordEach("failed", error).catch(() => undefined);
     throw error;
   }
   await recordEach("ok", undefined);

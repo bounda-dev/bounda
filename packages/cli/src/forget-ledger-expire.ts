@@ -178,7 +178,8 @@ export const expireKvLedger: ExpireKvLedgerFunction = async ({
   try {
     await written(wrangler, binding, where, expire, remove);
   } catch (error) {
-    await recordEach("failed", error);
+    // The write's error, not a record's, which the access log logged already.
+    await recordEach("failed", error).catch(() => undefined);
     throw error;
   }
   await recordEach("ok", undefined);
