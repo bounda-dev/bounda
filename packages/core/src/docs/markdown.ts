@@ -218,9 +218,10 @@ const QUOTE = /^ {0,3}>[ \t]?/;
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(?=\S)/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-// A line that starts a block of its own, so no setext heading's text: a table, HTML, or code
-// indented four spaces.
-const BLOCK = /^(?: {0,3}(?:\||<)| {4}|\t)/;
+// A line that starts a block of its own, so no setext heading's text: a table or HTML.
+const BLOCK = /^ {0,3}[|<]/;
+// Code indented four spaces, which cannot interrupt a paragraph, and ends at a line indented less.
+const INDENTED = /^(?: {4}|\t)/;
 const CONTAINER = /^ *:::/;
 
 // What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
@@ -239,9 +240,24 @@ const headingText = (heading: string): string =>
     .join("");
 
 interface ListItem {
-  readonly quotes: number;
+  // The markers of the blockquotes it is in.
+  readonly quotes: string;
+  // How far its content is indented.
   readonly indent: number;
 }
+
+interface Paragraph {
+  // The blockquotes and list item it started in, where its underline has to be; `null` for a block
+  // of another kind, whose lines that follow continue it and which no underline makes a heading.
+  readonly container: string | null;
+  readonly lines: string[];
+}
+
+// A line that can only go on with a paragraph's text.
+const prose = (content: string): boolean =>
+  ![LIST_ITEM, THEMATIC_BREAK, SETEXT, HEADING, BLOCK, CONTAINER, INDENTED].some((block) =>
+    block.test(content),
+  );
 
 // The anchors the site gives a page's headings, as Astro names them: `github-slugger` over each
 // heading's text. Two headings of one anchor throw: Astro numbers the second, and every link written
@@ -256,62 +272,52 @@ export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
     anchors.add(anchor);
   };
   outsideCode(body, (text) => {
-    // The list item the lines are in, by how deep in quotes and how far its content is indented.
-    let item = null as ListItem | null;
-    // The lines of the paragraph a setext underline would make a heading of, `null` in a block of
-    // another kind, whose lines that follow continue it; where it started, and whether a line of it
-    // came lazily from outside, which no underline then makes a heading of.
-    let paragraph: string[] | null = [];
-    let started = "";
-    let lazy = false;
+    let item: ListItem | null = null;
+    let open: Paragraph | null = null;
     for (const line of text.split("\n")) {
       let content = line;
-      let quotes = 0;
+      let quotes = "";
       for (let quote = QUOTE.exec(content); quote !== null; quote = QUOTE.exec(content)) {
         content = content.slice(quote[0].length);
-        quotes += 1;
+        quotes += ">";
       }
       const blank = content.trim() === "";
       const indent = content.length - content.trimStart().length;
-      if (item !== null && (item.quotes !== quotes || (!blank && indent < item.indent))) {
-        item = null;
+      const outside = item !== null && (item.quotes !== quotes || (!blank && indent < item.indent));
+      // A paragraph's text may go on lazily outside the blockquotes and the list item it is in.
+      if (outside && open?.container != null && prose(content)) {
+        open.lines.push(content.trim());
+        continue;
       }
+      if (outside) item = null;
       const base: number = item?.indent ?? 0;
-      content = blank ? "" : content.slice(base);
+      content = content.slice(base);
       const marker = THEMATIC_BREAK.test(content) ? null : LIST_ITEM.exec(content);
       if (marker !== null) {
         item = { quotes, indent: base + marker[0].length };
         content = content.slice(marker[0].length);
-        paragraph = [];
+        open = null;
       }
-      const container = `${quotes}:${item?.indent ?? 0}`;
+      const container = JSON.stringify([quotes, item?.indent]);
       const heading = HEADING.exec(content)?.[1];
       if (heading !== undefined) {
         add(heading);
-        paragraph = [];
+        open = null;
       } else if (blank || CONTAINER.test(content)) {
-        paragraph = [];
-      } else if (
-        SETEXT.test(content) &&
-        paragraph !== null &&
-        paragraph.length > 0 &&
-        container === started &&
-        !lazy
-      ) {
-        add(paragraph.join("\n"));
-        paragraph = [];
+        open = null;
+      } else if (SETEXT.test(content) && open !== null && open.container === container) {
+        add(open.lines.join("\n"));
+        open = null;
       } else if (THEMATIC_BREAK.test(content)) {
-        paragraph = [];
+        open = null;
       } else if (BLOCK.test(content)) {
-        paragraph = null;
-      } else if (paragraph !== null) {
-        if (paragraph.length === 0) {
-          started = container;
-          lazy = false;
-        } else if (container !== started) {
-          lazy = true;
-        }
-        paragraph.push(content.trim());
+        open = { container: null, lines: [] };
+      } else if (INDENTED.test(content) && open?.container == null) {
+        open = null;
+      } else if (open === null) {
+        open = { container, lines: [content.trim()] };
+      } else {
+        open.lines.push(content.trim());
       }
     }
     return text;
