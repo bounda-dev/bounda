@@ -6,12 +6,13 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
   RESTRICTION_GROUNDS,
 } from "@bounda-dev/core";
-import type {
-  ForgetLedgerEntry,
-  ForgetLedgerPosition,
-  LedgerDisclosure,
-  LedgerRedaction,
-  LedgerRestriction,
+import {
+  type ForgetLedgerEntry,
+  type ForgetLedgerPosition,
+  type LedgerDisclosure,
+  type LedgerRedaction,
+  type LedgerRestriction,
+  ledgerDisclosureOf,
 } from "@bounda-dev/core/adapter";
 
 /**
@@ -104,14 +105,14 @@ const isRedaction = (value: unknown): value is LedgerRedaction => {
   );
 };
 
-const isDisclosure = (value: unknown): value is LedgerDisclosure => {
-  const safeguard = fieldOf(value, "safeguard");
-  return (
-    ["port", "recipient", "kind", "country", "category"].every((name) =>
-      isName(fieldOf(value, name)),
-    ) &&
-    (safeguard === null || isName(safeguard))
+// As the ledger keeps it, its transfer as kept, or as one written before disclosures kept their
+// transfer, with the safeguard alone, whose transfer it derives; `null` for anything else.
+const disclosureOf = (value: unknown): LedgerDisclosure | null => {
+  const named = ["port", "recipient", "kind", "country", "category"].every((name) =>
+    isName(fieldOf(value, name)),
   );
+  const transferred = ["transfer", "safeguard"].some((name) => fieldOf(value, name) !== undefined);
+  return named && transferred ? ledgerDisclosureOf(value) : null;
 };
 
 const isReached = (value: unknown): boolean =>
@@ -157,12 +158,13 @@ const lineOf = (line: string, number: number): LedgerLine => {
   );
   const restriction = fieldOf(parsed, "restriction");
   const redaction = fieldOf(parsed, "redaction");
-  const disclosure = fieldOf(parsed, "disclosure");
+  const given = fieldOf(parsed, "disclosure");
+  const disclosure = given === undefined ? undefined : disclosureOf(given);
   if (
     kinds.length > 1 ||
     (restriction !== undefined && !isRestriction(restriction, personId)) ||
     (redaction !== undefined && !isRedaction(redaction)) ||
-    (disclosure !== undefined && !isDisclosure(disclosure))
+    disclosure === null
   ) {
     throw new Error(
       `line ${number} records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it`,

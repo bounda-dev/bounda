@@ -17,7 +17,6 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { disclosureOfLedger } from "../recipients/transfer.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import {
@@ -553,11 +552,10 @@ describe("pruning a forget ledger with no app running", () => {
   });
 
   it("removes a disclosure the database holds as it was recorded, and keeps one it lacks", async () => {
-    const { transfer: _, ...identity } = DISCLOSURE;
     const stored: StoredDisclosure = {
       person: "p-1",
-      ...identity,
-      safeguard: null,
+      ...DISCLOSURE,
+      transfer: null,
       firstAt: at(3),
       lastAt: at(3),
     };
@@ -567,7 +565,17 @@ describe("pruning a forget ledger with no app running", () => {
       [{ recipient: "Other Mail" }, { before: at(3), unapplied: true }],
       [{ kind: "controller" }, { before: at(3), unapplied: true }],
       [{ country: "FR" }, { before: at(3), unapplied: true }],
-      [{ safeguard: "scc" }, { before: at(3), unapplied: true }],
+      [
+        {
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
+        { before: at(3), unapplied: true },
+      ],
       [{ category: "billing" }, { before: at(3), unapplied: true }],
     ] as const) {
       const ledger = await ledgerWith([
@@ -992,9 +1000,7 @@ describe("entries no app of the tenant applies", () => {
         named: await ledgerWith([]),
         readFrom: at(6),
         storage: database({
-          disclosures: [
-            { ...disclosureOfLedger("p-1", DISCLOSURE), firstAt: at(5), lastAt: at(5) },
-          ],
+          disclosures: [{ ...{ person: "p-1", ...DISCLOSURE }, firstAt: at(5), lastAt: at(5) }],
         }),
       }),
     ).toEqual([]);

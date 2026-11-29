@@ -210,7 +210,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect((await app.exportPersonalData("c-3")).events[0]?.data).toEqual({ name: null });
     expect(await disclosuresOf(storage, "c-2")).toEqual([
       expect.objectContaining({
-        ...disclosureOfLedger("c-2", DISCLOSURE),
+        ...{ person: "c-2", ...DISCLOSURE },
         firstAt: LOST.toISOString(),
       }),
     ]);

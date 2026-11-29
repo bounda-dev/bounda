@@ -48,8 +48,15 @@ const disclosure = {
   recipient: "Acme Mail",
   kind: "processor",
   country: "DE",
-  safeguard: null,
+  transfer: null,
   category: "contact",
+};
+
+const scc = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
 };
 
 // Each entry as `bounda forget-ledger stranded` prints it, with the tenant whose it is.
@@ -81,7 +88,12 @@ describe("parseLedgerEntries", () => {
       { ...base, eventId: "e-4", restriction: lifted },
       { ...base, eventId: "e-5", redaction },
       { ...base, eventId: "e-6", disclosure, committed: false },
-      { ...base, eventId: "e-7", disclosure: { ...disclosure, safeguard: "scc" } },
+      // Kept with what the lists would not derive now: read as kept.
+      {
+        ...base,
+        eventId: "e-7",
+        disclosure: { ...disclosure, transfer: { ...scc, regime: "CA" } },
+      },
       { ...base, eventId: "e-8", appliedAgain: { eventId: "e-0", forgottenAt: AT } },
     ];
     expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(
@@ -93,6 +105,21 @@ describe("parseLedgerEntries", () => {
     const entry = { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT } };
     expect(parseLedgerEntries(formatLedgerLine("globex", entry))).toStrictEqual([
       { line: 1, tenant: "globex", entry },
+    ]);
+  });
+
+  it("reads a disclosure written before disclosures kept their transfer, deriving it from its country and safeguard", () => {
+    const { transfer: _, ...identity } = disclosure;
+    expect(
+      parseLedgerEntries(
+        lines(
+          { ...base, disclosure: { ...identity, country: "US", safeguard: scc.safeguard } },
+          { ...base, eventId: "e-2", disclosure: { ...identity, safeguard: null } },
+        ),
+      ),
+    ).toStrictEqual([
+      { ...base, disclosure: { ...identity, country: "US", transfer: scc } },
+      { ...base, eventId: "e-2", disclosure: { ...identity, transfer: null } },
     ]);
   });
 
@@ -207,8 +234,11 @@ describe("parseLedgerEntries", () => {
       { ...base, redaction: { events: [{ ...redaction.events[0], id: "" }] } },
       { ...base, redaction: { events: [redaction.events[0], { ...redaction.events[0], id: "" }] } },
       { ...base, disclosure: { ...disclosure, port: "" } },
-      { ...base, disclosure: { ...disclosure, safeguard: 1 } },
-      { ...base, disclosure: { ...disclosure, safeguard: undefined } },
+      { ...base, disclosure: { ...disclosure, transfer: undefined } },
+      { ...base, disclosure: { ...disclosure, transfer: { ...scc, article: 46 } } },
+      { ...base, disclosure: { ...disclosure, transfer: { ...scc, partialAdequacy: undefined } } },
+      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: 1 } },
+      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: "scc" } },
     ]) {
       expect(() => parseLedgerEntries(lines(base, entry))).toThrow(NOT_ONE_KIND);
     }

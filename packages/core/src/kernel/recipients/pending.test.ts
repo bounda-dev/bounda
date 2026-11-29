@@ -35,7 +35,7 @@ const disclosure = (
   recipient,
   kind: "processor",
   country: "US",
-  safeguard: null,
+  transfer: null,
   category,
 });
 
@@ -44,7 +44,7 @@ const forgotten = (port: string, category: string | null, persons: number): Forg
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: null,
+  transfer: null,
   status: "disclosed",
   category,
   persons,

@@ -3,19 +3,22 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { memory } from "../../memory/index.ts";
-import { discloseAgain } from "./again.ts";
+import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
+import { discloseAgain, disclosureHeld } from "./again.ts";
+
+const SCC: RecipientTransfer = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
+};
 
 const disclosure: LedgerDisclosure = {
   port: "customer.mailer",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
-  },
+  transfer: SCC,
   category: "contact",
 };
 
@@ -70,6 +73,38 @@ beforeEach(async () => {
   storage = await memory().createStorage();
 });
 
+describe("disclosureHeld", () => {
+  const adequacy: RecipientTransfer = {
+    safeguard: "adequacy",
+    article: "45",
+    regime: "US",
+    partialAdequacy: PARTIAL_ADEQUACY.US,
+  };
+  const held = (transfer: RecipientTransfer | null) => [{ person: "c-1", ...disclosure, transfer }];
+
+  it("holds a disclosure kept under the same safeguard, whatever else its transfer kept", () => {
+    for (const transfer of [
+      adequacy,
+      { ...adequacy, article: "45(1)" },
+      { ...adequacy, regime: "EEA" },
+      { ...adequacy, partialAdequacy: null },
+    ] as const) {
+      expect(disclosureHeld(held(transfer), { ...disclosure, transfer: adequacy })).toBe(true);
+    }
+    expect(disclosureHeld(held(null), { ...disclosure, transfer: null })).toBe(true);
+  });
+
+  it("holds none kept under another safeguard, or with none", () => {
+    for (const transfer of [
+      { ...adequacy, safeguard: "standard-contractual-clauses" },
+      null,
+    ] as const) {
+      expect(disclosureHeld(held(transfer), { ...disclosure, transfer: adequacy })).toBe(false);
+    }
+    expect(disclosureHeld(held(adequacy), { ...disclosure, transfer: null })).toBe(false);
+  });
+});
+
 describe("discloseAgain", () => {
   it("records a disclosure the store lost, at its first time, and resolves whether it did", async () => {
     const at = "2026-02-01T00:00:00.000Z";
@@ -83,7 +118,7 @@ describe("discloseAgain", () => {
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
-        safeguard: "standard-contractual-clauses",
+        transfer: disclosure.transfer,
         category: "contact",
         firstAt: at,
         lastAt: at,
@@ -102,7 +137,22 @@ describe("discloseAgain", () => {
     };
     expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: inEea })).toBe(true);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
-      expect.objectContaining({ country: "FR", safeguard: null }),
+      expect.objectContaining({ country: "FR", transfer: null }),
+    ]);
+  });
+
+  it("records the transfer the ledger kept, though the lists would derive another now", async () => {
+    const at = "2026-02-01T00:00:00.000Z";
+    const kept = { ...disclosure, transfer: { ...SCC, regime: "EEA" } } as const;
+    expect(
+      await discloseAgain({
+        storage,
+        concurrencyRetries: 0,
+        entry: { ...entry("c-1", at), disclosure: kept },
+      }),
+    ).toBe(true);
+    expect(await storage.recipients.disclosures("c-1")).toEqual([
+      expect.objectContaining({ transfer: kept.transfer }),
     ]);
   });
 

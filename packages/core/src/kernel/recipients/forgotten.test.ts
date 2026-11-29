@@ -25,12 +25,26 @@ const listed = (recipient: Partial<PersonRecipient> = {}): PersonRecipient => ({
   ...recipient,
 });
 
+const SCC_TRANSFER = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
+} as const;
+
+const BCR_TRANSFER = {
+  safeguard: "binding-corporate-rules",
+  article: "47",
+  regime: "US",
+  partialAdequacy: null,
+} as const;
+
 const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: "standard-contractual-clauses",
+  transfer: SCC_TRANSFER,
   status: "disclosed",
   category: null,
   persons: 1,
@@ -109,9 +123,9 @@ describe("forgottenFrom", () => {
       counted({ status: "presumed", category: "contact" }),
       counted({ status: "presumed", category: "invoices" }),
       counted({ status: "presumed" }),
-      counted({ safeguard: "binding-corporate-rules", category: "contact" }),
-      counted({ safeguard: "binding-corporate-rules", category: "invoices" }),
-      counted({ safeguard: "binding-corporate-rules" }),
+      counted({ transfer: BCR_TRANSFER, category: "contact" }),
+      counted({ transfer: BCR_TRANSFER, category: "invoices" }),
+      counted({ transfer: BCR_TRANSFER }),
     ]);
   });
 
@@ -126,12 +140,12 @@ describe("forgottenFrom", () => {
     });
     const inEurope = listed({ country: "FR", transfer: null });
     expect(forgottenFrom({ before: [listed(), elsewhere, inEurope], after: [listed()] })).toEqual([
-      counted({ safeguard: "binding-corporate-rules", category: "contact" }),
-      counted({ safeguard: "binding-corporate-rules", category: "invoices" }),
-      counted({ safeguard: "binding-corporate-rules" }),
-      counted({ country: "FR", safeguard: null, category: "contact" }),
-      counted({ country: "FR", safeguard: null, category: "invoices" }),
-      counted({ country: "FR", safeguard: null }),
+      counted({ transfer: BCR_TRANSFER, category: "contact" }),
+      counted({ transfer: BCR_TRANSFER, category: "invoices" }),
+      counted({ transfer: BCR_TRANSFER }),
+      counted({ country: "FR", transfer: null, category: "contact" }),
+      counted({ country: "FR", transfer: null, category: "invoices" }),
+      counted({ country: "FR", transfer: null }),
     ]);
   });
 
@@ -148,8 +162,8 @@ describe("forgottenFrom", () => {
         after: [],
       }),
     ).toEqual([
-      counted({ country: "FR", safeguard: null, category: "contact" }),
-      counted({ country: "FR", safeguard: null }),
+      counted({ country: "FR", transfer: null, category: "contact" }),
+      counted({ country: "FR", transfer: null }),
     ]);
   });
 });

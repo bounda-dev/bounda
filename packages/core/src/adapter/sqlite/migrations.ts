@@ -33,8 +33,10 @@ import {
 } from "../sql/migrations.ts";
 import { supersededKeysTableStatements } from "../sql/personal-key-store.ts";
 import {
+  disclosuresTableStatement,
   forgottenRecipientsTableStatement,
   recipientTablesStatements,
+  safeguardTransfers,
 } from "../sql/recipient-store.ts";
 import type { SqlExecutor } from "../sql/sql-table.ts";
 import { tenancyTableStatement } from "../sql/tenancy-store.ts";
@@ -194,6 +196,55 @@ const adoptCategories = async (tx: SqlTransaction, tables: StorageTables): Promi
   await tx.run(forgettings, []);
 };
 
+interface KeptTransferTable {
+  readonly table: string;
+  readonly statement: (table: string) => string;
+  // Every column but the transfer, in the order of `statement`.
+  readonly columns: string;
+  readonly none: null | "";
+}
+
+/**
+ * The thirteenth migration: disclosures and the counts of forgotten persons keep the transfer each
+ * rested on, in place of the safeguard alone. SQLite changes neither a column of a primary key nor
+ * the text of a table in place, so each table is built again with what it held.
+ */
+const keepTransfers = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  const kept: readonly KeptTransferTable[] = [
+    {
+      table: tables.disclosures,
+      statement: disclosuresTableStatement,
+      columns: `"person", "port", "recipient", "kind", "country", "category", "first_at", "last_at"`,
+      none: null,
+    },
+    {
+      table: tables.forgottenRecipients,
+      statement: forgottenRecipientsTableStatement,
+      columns: `"port", "recipient", "kind", "country", "status", "category", "persons"`,
+      none: "",
+    },
+  ];
+  for (const { table, statement, columns, none } of kept) {
+    // A table created by this version's sixth or twelfth migration holds the transfer already.
+    if (!(await columnsOf(tx, table)).has("safeguard")) continue;
+    const transfers = await safeguardTransfers(tx, table, none);
+    const next = quoteIdentifier(`${table.slice(1, -1)}_next`);
+    await tx.run(statement(next), []);
+    await tx.run(
+      `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, ? FROM ${table} WHERE "safeguard" IS ?`,
+      [none, none],
+    );
+    for (const { country, safeguard, text } of transfers) {
+      await tx.run(
+        `INSERT INTO ${next} (${columns}, "transfer") SELECT ${columns}, ? FROM ${table} WHERE "country" = ? AND "safeguard" = ?`,
+        [text, country, safeguard],
+      );
+    }
+    await tx.run(`DROP TABLE ${table}`, []);
+    await tx.run(`ALTER TABLE ${next} RENAME TO ${table}`, []);
+  }
+};
+
 export interface SqliteStorageScopeFunction {
   (tables: StorageTables): SchemaScope;
 }
@@ -308,6 +359,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       version: 12,
       migrate: (tx) => tx.run(forgottenRecipientsTableStatement(tables.forgottenRecipients), []),
     },
+    { version: 13, migrate: (tx) => keepTransfers(tx, tables) },
   ],
 });
 

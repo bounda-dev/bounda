@@ -189,7 +189,12 @@ const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipien
   recipient: "Postmark",
   kind: "processor",
   country: "US",
-  safeguard: "standard-contractual-clauses",
+  transfer: {
+    safeguard: "standard-contractual-clauses",
+    article: "46(2)(c)",
+    regime: "US",
+    partialAdequacy: null,
+  },
   status: "disclosed",
   category: null,
   persons: 1,
@@ -273,9 +278,16 @@ describe("forgottenRecipients", () => {
 
   it("orders them by port, status, name and identity, each identity apart", () => {
     const listed = forgottenOf([
-      counted({ country: "FR", safeguard: null }),
+      counted({ country: "FR", transfer: null }),
       counted({ status: "presumed" }),
-      counted({ safeguard: "binding-corporate-rules" }),
+      counted({
+        transfer: {
+          safeguard: "binding-corporate-rules",
+          article: "47",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      }),
       counted({ recipient: "Brevo" }),
       counted({ port: "customer.crm" }),
       counted(),
