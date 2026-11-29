@@ -33,7 +33,8 @@ const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
   byText(a.firstAt, b.firstAt) ||
   byText(a.kind, b.kind) ||
   byText(a.country, b.country) ||
-  byText(transferText(a.transfer) ?? "", transferText(b.transfer) ?? "");
+  // No transfer reads `null`, before any transfer's text, as SQL's `''` does.
+  byText(String(transferText(a.transfer)), String(transferText(b.transfer)));
 
 export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => {
   let disclosures = new Map<string, StoredDisclosure>();

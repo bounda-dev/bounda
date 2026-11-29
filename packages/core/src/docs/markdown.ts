@@ -220,7 +220,7 @@ const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 // A line that starts a block of its own, so no setext heading's text: a table or HTML.
 const BLOCK = /^ {0,3}[|<]/;
-// Code indented four spaces, which cannot interrupt a paragraph, and ends at a line indented less.
+// Code indented four spaces, which cannot interrupt a paragraph nor another block.
 const INDENTED = /^(?: {4}|\t)/;
 const CONTAINER = /^ *:::/;
 
@@ -312,10 +312,8 @@ export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
         open = null;
       } else if (BLOCK.test(content)) {
         open = { container: null, lines: [] };
-      } else if (INDENTED.test(content) && open?.container == null) {
-        open = null;
       } else if (open === null) {
-        open = { container, lines: [content.trim()] };
+        if (!INDENTED.test(content)) open = { container, lines: [content.trim()] };
       } else {
         open.lines.push(content.trim());
       }
