@@ -2789,3 +2789,54 @@ describe("createRestoreWatch, two instances counting one restore at once", () =>
     ]);
   });
 });
+
+describe("createRestoreWatch, joining a count another instance made a moment before", () => {
+  // Another instance takes the count first, as this one's compare sees, and covers it or not; once
+  // this one reads the time, a third may count another restore past it.
+  const joining = async ({ covers, countsOn }: { covers: boolean; countsOn: boolean }) => {
+    const { checkpointStore } = await memory().createStorage();
+    const store = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const checkpoints: CheckpointStore = {
+      ...checkpointStore,
+      get: async (name) => {
+        const value = await checkpointStore.get(name);
+        if (
+          name === RESTORE_COVERED &&
+          countsOn &&
+          (await checkpointStore.get(RESTORES_FOUND)) === 1
+        ) {
+          await checkpointStore.set(RESTORES_FOUND, 2);
+          await checkpointStore.set(RESTORE_COVERED, value + 1);
+        }
+        return value;
+      },
+      compareAndSet: async (name, from, to) => {
+        if (name === RESTORES_FOUND && to === 1) {
+          await checkpointStore.set(RESTORES_FOUND, 1);
+          if (covers) await checkpointStore.set(RESTORE_COVERED, Date.parse(at(50).toISOString()));
+          return false;
+        }
+        return checkpointStore.compareAndSet(name, from, to);
+      },
+    };
+    const watch = createRestoreWatch({
+      checkpoints,
+      events: { lastPosition: async () => 0, readAll: async () => [] },
+      marks: store,
+      clock: { now: () => at(100), after: never },
+      logger: silentLogger,
+    });
+    await watch.start();
+    watch.saw({ id: "gone", position: 1 });
+    expect(await watch.check(at(100))).toEqual({ first: false });
+    return store.readMark(RESTORE_COUNT_MARK);
+  };
+
+  it("raises the count at the time it was covered by, and nothing before the first covered it or once another count went past it", async () => {
+    expect(await joining({ covers: true, countsOn: false })).toEqual([
+      { value: 1, raisedAt: at(50).toISOString() },
+    ]);
+    expect(await joining({ covers: false, countsOn: false })).toEqual([]);
+    expect(await joining({ covers: true, countsOn: true })).toEqual([]);
+  });
+});
