@@ -1648,12 +1648,17 @@ const createWorld = (
           await instanceAction(second);
           return;
         }
-        // A start reads the database once: beside another instance's commit, what it read is
-        // either, so it goes first.
-        if (first.kind === "start" || second.kind === "start") {
+        // A start reads the database once, and so does a hand application, at the look it makes
+        // first: beside another instance's commit, what it read is either, so it goes first, a
+        // start before it.
+        const readsOnce = (each: Beside): number =>
+          each.kind === "start" ? 2 : each.kind === "applyStranded" ? 1 : 0;
+        if (readsOnce(first) > 0 || readsOnce(second) > 0) {
           together = true;
           try {
-            for (const each of second.kind === "start" ? [second, first] : [first, second]) {
+            for (const each of readsOnce(second) >= readsOnce(first)
+              ? [second, first]
+              : [first, second]) {
               await beside(each);
             }
           } finally {
@@ -3282,6 +3287,24 @@ const COUNTEREXAMPLES: readonly {
         second: { kind: "pass", instance: 0 },
       },
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
+    ] as readonly Action[],
+    counted: 1,
+  },
+  {
+    name: "proves nothing by a commit beside a hand application that its look did not read",
+    kind: "sql",
+    actions: [
+      { kind: "write", instance: 0 },
+      { kind: "ledger", mode: "dropping" },
+      { kind: "start", instance: 1 },
+      { kind: "backUp", slot: 0 },
+      {
+        kind: "together",
+        first: { kind: "forget", instance: 1, person: 0 },
+        second: { kind: "applyStranded", instance: 0 },
+      },
+      { kind: "restore", slot: 0, round: ["pass", "stop"] },
+      { kind: "prune" },
     ] as readonly Action[],
     counted: 1,
   },
