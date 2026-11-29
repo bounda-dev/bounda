@@ -95,12 +95,17 @@ describe("the forget ledgers' stores left behind", () => {
     });
     const byId = () =>
       defineForgetLedger(({ tenant }) => ({ ...held.ledgerOf(tenant), storeId: "kept" }));
+    let openedById = 0;
+    const countedById = defineForgetLedger(({ tenant }) => {
+      openedById += 1;
+      return { ...held.ledgerOf(tenant), storeId: "counted" };
+    });
     const config = resolveConfig({
       storage: memory(),
       runtime: {
         personalData: {
           forgetLedger: { store: memory(), keepFor: "30d" },
-          formerForgetLedgers: [counted, counted, byId(), byId()],
+          formerForgetLedgers: [counted, counted, byId(), byId(), countedById, countedById],
         },
       },
     });
@@ -112,7 +117,9 @@ describe("the forget ledgers' stores left behind", () => {
       named: null,
     });
     expect(opened).toEqual([30 * 86_400_000]);
+    expect(openedById).toBe(1);
     expect(left.stores.map(({ namedBy, former }) => [namedBy, former])).toEqual([
+      ["acme", true],
       ["acme", true],
       ["acme", true],
     ]);
@@ -146,6 +153,8 @@ describe("the forget ledgers' stores left behind", () => {
     const own = storeHolding("acme");
     const globex = storeHolding("acme", "globex");
     const formerOfGlobex = storeHolding("acme");
+    // A store that lists its tenants, none of them acme.
+    const hooli = storeHolding("hooli");
     // A store that cannot list its tenants may hold any of them.
     const unlisted = createMemoryForgetLedgers();
     void unlisted.ledgerOf("acme").append([entry("u-p", "u-e")]);
@@ -161,10 +170,12 @@ describe("the forget ledgers' stores left behind", () => {
         ? ledgerConfig(own.source, [])
         : tenant === "globex"
           ? ledgerConfig(globex.source, [formerOfGlobex.source])
-          : ledgerConfig(null, [unlistedSource]);
+          : tenant === "hooli"
+            ? ledgerConfig(hooli.source, [])
+            : ledgerConfig(null, [unlistedSource]);
     };
     const left = await reachLedgersLeft({
-      project: { config, tenants: async () => ["initech", "globex"] },
+      project: { config, tenants: async () => ["initech", "globex", "hooli"] },
       config: resolveConfig(config({ tenant: "acme" })),
       env: {},
       tenant: "acme",
@@ -177,13 +188,15 @@ describe("the forget ledgers' stores left behind", () => {
       { namedBy: "globex", former: true, entries: [entry("acme-p", "acme-e")] },
     ]);
     // No tenant but those named and listed, each once.
-    expect([...resolved].sort()).toEqual(["acme", "acme", "globex", "initech"]);
+    expect([...resolved].sort()).toEqual(["acme", "acme", "globex", "hooli", "initech"]);
   });
 
   it("name, with the project, the tenants whose stores could not be listed", async () => {
     const own = storeHolding("acme", "broken");
     const failure = new Error("configuration down");
+    const resolved: string[] = [];
     const config = ({ tenant }: TenantConfigArgs): Config => {
+      resolved.push(tenant);
       if (tenant === "broken") throw failure;
       return ledgerConfig(own.source, []);
     };
@@ -195,6 +208,8 @@ describe("the forget ledgers' stores left behind", () => {
       named: null,
     });
     expect(left).toEqual({ stores: [], unreached: [{ tenant: "broken", error: failure }] });
+    // A project without tenants reaches those its stores list alone.
+    expect(resolved).toEqual(["acme", "acme", "broken"]);
   });
 });
 
