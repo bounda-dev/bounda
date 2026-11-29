@@ -478,13 +478,15 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
       const exported = await app.exportPersonalData("ana");
       expect(exported.redactions).toHaveLength(1);
       expect(exported.events[0]?.redacted).toEqual(["note"]);
-      expect(accesses.map(({ outcome }) => outcome)).toEqual([
-        "started",
-        "started",
-        "ok",
-        "failed",
-        "started",
-        "ok",
+      // The redaction that overtook it is recorded between the two readings.
+      expect(accesses.map(({ operation, outcome }) => [operation, outcome])).toEqual([
+        ["exportPersonalData", "started"],
+        ["exportPersonalData", "started"],
+        ["exportPersonalData", "ok"],
+        ["redact", "ok"],
+        ["exportPersonalData", "failed"],
+        ["exportPersonalData", "started"],
+        ["exportPersonalData", "ok"],
       ]);
     });
 

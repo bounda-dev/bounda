@@ -3,7 +3,14 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { NotFoundError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { OnPersonalDataAccessArgs } from "../../modules/audit.ts";
-import { checked, createAccessLog, recorded } from "./access.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import {
+  checked,
+  createAccessLog,
+  PERSONAL_DATA_ACCESS_UNRECORDED,
+  recorded,
+  recordedChange,
+} from "./access.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 describe("createAccessLog", () => {
@@ -100,6 +107,160 @@ describe("createAccessLog", () => {
         logger: silentLogger,
       },
     ]);
+  });
+});
+
+describe("createAccessLog's records of changes", () => {
+  const change = {
+    operation: "restrict",
+    detail: { eventId: "e-1", ground: "legal-claims", categories: null },
+    actor: "ops-1",
+    persons: [],
+    personCount: 1,
+    error: undefined,
+  } as const;
+
+  it("logs at error the record of a change the hook fails to take, then rejects with the hook's error", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const down = new NotFoundError("sink gone");
+    const record = createAccessLog({
+      hook: () => {
+        throw down;
+      },
+      env: {},
+      tenant: DEFAULT_TENANT,
+      logger,
+      clock: createFixedClock(new Date("2026-03-01T10:00:00.000Z")),
+    });
+    await expect(record({ ...change, outcome: "ok" })).rejects.toBe(down);
+    await expect(record({ ...change, outcome: "failed", error: new Error("x") })).rejects.toBe(
+      down,
+    );
+    // Neither a refused change, which changed nothing, nor a read.
+    await expect(record({ ...change, outcome: "refused", detail: null })).rejects.toBe(down);
+    await expect(
+      record({
+        operation: "recipientsOf",
+        detail: null,
+        actor: undefined,
+        persons: ["ana"],
+        outcome: "failed",
+        error: undefined,
+      }),
+    ).rejects.toBe(down);
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: PERSONAL_DATA_ACCESS_UNRECORDED,
+        fields: {
+          access: {
+            operation: "restrict",
+            actor: "ops-1",
+            persons: [],
+            personCount: 1,
+            at: "2026-03-01T10:00:00.000Z",
+            outcome: "ok",
+            errorName: null,
+            errorCode: null,
+            restricted: null,
+            detail: change.detail,
+          },
+          // What the hook threw, named as the app's logger names an error, never quoted here.
+          errorName: "NotFoundError",
+          errorCode: "NOT_FOUND",
+        },
+      },
+      expect.objectContaining({
+        level: "error",
+        message: PERSONAL_DATA_ACCESS_UNRECORDED,
+        fields: {
+          access: expect.objectContaining({ outcome: "failed", errorName: "Error" }),
+          errorName: "NotFoundError",
+          errorCode: "NOT_FOUND",
+        },
+      }),
+    ]);
+  });
+
+  it("logs nothing more without a hook than the record at info", async () => {
+    const { logger, entries } = createRecordingLogger();
+    const record = createAccessLog({
+      hook: undefined,
+      env: {},
+      tenant: DEFAULT_TENANT,
+      logger,
+      clock: createFixedClock(),
+    });
+    await record({ ...change, outcome: "ok" });
+    expect(entries.map(({ level }) => level)).toEqual(["info"]);
+  });
+});
+
+describe("recordedChange", () => {
+  it("records ok with what the call said it changed, and hands its result out", async () => {
+    const outcomes: unknown[] = [];
+    const result = await recordedChange(
+      async (outcome, error, detail) => {
+        outcomes.push(outcome, error, detail);
+      },
+      async (report: { changing: () => void; changed: (detail: string) => void }) => {
+        report.changing();
+        report.changed("e-1");
+        return 42;
+      },
+    );
+    expect(result).toBe(42);
+    expect(outcomes).toEqual(["ok", undefined, "e-1"]);
+  });
+
+  it("records ok with nothing when the call said nothing it changed", async () => {
+    const outcomes: unknown[] = [];
+    await recordedChange(
+      async (outcome, error, detail) => {
+        outcomes.push(outcome, error, detail);
+      },
+      async () => undefined,
+    );
+    expect(outcomes).toEqual(["ok", undefined, null]);
+  });
+
+  it("records refused before it said it was changing, failed after, with no detail, and throws the error on", async () => {
+    const outcomes: unknown[] = [];
+    const invalid = new Error("invalid");
+    const record = async (outcome: unknown, error: unknown, detail: unknown) => {
+      outcomes.push(outcome, error, detail);
+    };
+    await expect(
+      recordedChange(record, async () => {
+        throw invalid;
+      }),
+    ).rejects.toBe(invalid);
+    await expect(
+      recordedChange(
+        record,
+        async (report: { changing: () => void; changed: (d: string) => void }) => {
+          report.changing();
+          report.changed("e-1");
+          throw invalid;
+        },
+      ),
+    ).rejects.toBe(invalid);
+    expect(outcomes).toEqual(["refused", invalid, null, "failed", invalid, null]);
+    const down = new Error("audit down");
+    await expect(
+      recordedChange(
+        () => Promise.reject(down),
+        async () => {
+          throw invalid;
+        },
+      ),
+    ).rejects.toBe(down);
+    await expect(
+      recordedChange(
+        () => Promise.reject(down),
+        async () => 1,
+      ),
+    ).rejects.toBe(down);
   });
 });
 

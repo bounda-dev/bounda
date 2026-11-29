@@ -819,6 +819,34 @@ describe("a Bounda Durable Object", () => {
     expect(Reflect.get(invalid, "issues")).toEqual(expect.arrayContaining([expect.any(Object)]));
   });
 
+  it("records over RPC each call that changes personal data, as whoever called, naming no one", async () => {
+    const stub = sliced();
+    const store = connect<typeof registry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "no bell" });
+    logs.info.length = 0;
+    const dpo = store.as("dpo-1");
+    await dpo.restrict("ada", { ground: "accuracy-contested" });
+    await dpo.unrestrict("ada", { notice: "given" });
+    expect(await rejection(dpo.forget(""))).toMatchObject({ code: "VALIDATION_FAILED" });
+    await dpo.forget("ada");
+    await dpo.forgetTenant(stub.id.toString(), { despiteLegalObligations: true });
+    const records = logs.info.flatMap(([message, fields]) =>
+      message === "personal data accessed" &&
+      (fields as { operation: string }).operation !== "recipientNotice"
+        ? [fields as { operation: string; actor: string; persons: unknown; outcome: string }]
+        : [],
+    );
+    expect(
+      records.map(({ operation, actor, persons, outcome }) => [operation, actor, persons, outcome]),
+    ).toEqual([
+      ["restrict", "dpo-1", [], "ok"],
+      ["unrestrict", "dpo-1", [], "ok"],
+      ["forget", "dpo-1", [], "refused"],
+      ["forget", "dpo-1", [], "ok"],
+      ["forgetTenant", "dpo-1", [], "ok"],
+    ]);
+  });
+
   it("acts as the actor connect(...).as() sends, on the events of its commands and of forget", async () => {
     const { stub, store } = open();
     const user = store.as("user-1");

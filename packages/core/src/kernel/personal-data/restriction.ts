@@ -9,6 +9,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
+import type { RestrictAccess, UnrestrictAccess } from "../../modules/audit.ts";
 import {
   BOUNDA_AGGREGATE,
   PROCESSING_RESTRICTED_EVENT,
@@ -28,6 +29,7 @@ import { RETRY_RESTRICTED_COMMAND, retryRestrictedKey } from "../command/pipelin
 import { addressed } from "../recipients/addressing.ts";
 import { actedBy, causedBy, startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
+import type { ChangeReport } from "./access.ts";
 import {
   type CategoryNames,
   checkCategoryNames,
@@ -137,6 +139,7 @@ interface RestrictionArgsBase {
 export interface RestrictProcessingArgs extends RestrictionArgsBase {
   readonly categories: Pick<PersonalCategories, "of" | "declared">;
   readonly options: RestrictOptions;
+  readonly report?: ChangeReport<NonNullable<RestrictAccess["detail"]>>;
 }
 
 export interface RestrictProcessingFunction {
@@ -145,6 +148,7 @@ export interface RestrictProcessingFunction {
 
 export interface UnrestrictProcessingArgs extends RestrictionArgsBase {
   readonly options: UnrestrictOptions;
+  readonly report?: ChangeReport<NonNullable<UnrestrictAccess["detail"]>>;
 }
 
 export interface UnrestrictProcessingFunction {
@@ -157,6 +161,7 @@ export interface LiftAnnouncedArgs extends Omit<RestrictionArgsBase, "categories
    * The context the lift was scheduled with: whoever announced it lifts it.
    */
   readonly context: CausationContext;
+  readonly report?: ChangeReport<NonNullable<UnrestrictAccess["detail"]>>;
 }
 
 export interface LiftAnnouncedFunction {
@@ -209,6 +214,23 @@ interface Changed {
   readonly event: StoredEvent | null;
   readonly version: number;
 }
+
+// What the access log records of a lift or its announcement: ids, ground and categories alone.
+const unrestrictionDetail = (
+  event: StoredEvent | null,
+  ground: RestrictionGround | null,
+  categories: readonly string[] | null,
+): NonNullable<UnrestrictAccess["detail"]> => ({
+  event:
+    event === null
+      ? null
+      : (event.type as
+          | typeof PROCESSING_RESTRICTION_LIFTED_EVENT
+          | typeof PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT),
+  eventId: event?.id ?? null,
+  ground,
+  categories,
+});
 
 // A change that does nothing still answers with the stream's version, as a command without
 // events does, so a caller waits on nothing.
@@ -329,6 +351,7 @@ interface ChangeArgs {
   readonly intentions: RestrictionArgsBase["intentions"];
   readonly personId: string;
   readonly context: CausationContext;
+  readonly changing: (() => void) | undefined;
   /**
    * What the change does to the rows read, at the intention's time; `null` when it does nothing.
    */
@@ -403,6 +426,7 @@ const change = async ({
   intentions,
   personId,
   context,
+  changing,
   plan,
 }: ChangeArgs): Promise<Changed> => {
   for (;;) {
@@ -411,6 +435,7 @@ const change = async ({
     const [rows, pending] = await stateOf(storage, personId);
     const planned = plan(rows, at, pending);
     if (planned !== null) {
+      changing?.();
       await intentions.record({
         personId,
         categories: null,
@@ -481,6 +506,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
   categories: known,
   intentions,
   options,
+  report,
 }) => {
   checkPersonId(personId, "restrict");
   const ground = checkGround(options?.ground, "restrict");
@@ -514,6 +540,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
     intentions,
     personId,
     context: startedBy(ids.next(), actor),
+    changing: report?.changing,
     // A restriction that adds nothing is still appended while a lift of its ground is announced,
     // since it is what calls that lift off.
     plan: (rows, at, pending) => {
@@ -545,6 +572,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
       };
     },
   });
+  report?.changed({ eventId: changed.event?.id ?? null, ground, categories });
   logger.info("processing restricted", {
     personId,
     ground,
@@ -597,6 +625,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   categories: known,
   intentions,
   options,
+  report,
 }) => {
   checkPersonId(personId, "unrestrict");
   const notice = noticeMs(options?.notice);
@@ -619,6 +648,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
     intentions,
     personId,
     context: startedBy(ids.next(), actor),
+    changing: report?.changing,
     plan: (rows, at) => {
       const whole = rows.find(
         (row) => (ground === undefined || row.ground === ground) && row.category === null,
@@ -649,6 +679,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
       };
     },
   });
+  report?.changed(unrestrictionDetail(changed.event, ground ?? null, categories));
   logger.info(
     notice === "given" ? "processing restriction lifted" : "processing restriction lift announced",
     { personId, changed: changed.event !== null, ...actedBy(actor) },
@@ -670,6 +701,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   personId,
   payload,
   context,
+  report,
 }) => {
   const changed = await change({
     storage,
@@ -679,8 +711,10 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     intentions,
     personId,
     context,
+    changing: report?.changing,
     plan: liftPlan(personId, payload.ground, payload.categories),
   });
+  report?.changed(unrestrictionDetail(changed.event, payload.ground, payload.categories));
   logger.info("processing restriction lifted", {
     personId,
     ground: payload.ground,

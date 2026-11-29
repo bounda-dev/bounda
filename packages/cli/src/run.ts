@@ -1153,14 +1153,16 @@ interface TenantKeyProject {
   readonly tenant: string | undefined;
   readonly tenants: readonly string[];
   readonly errorText: ErrorText;
+  readonly registry: Registry;
 }
 
-// The whole project, as every command over every tenant key store reads it; `undefined` once the
-// failure is printed.
+// The whole project, as every command over every tenant key store reads it, with its registry
+// when the command writes the access log; `undefined` once the failure is printed.
 const loadKeyProject = async (
   options: ProjectOptions,
   cwd: string,
   stderr: Output,
+  { audited = false }: { readonly audited?: boolean } = {},
 ): Promise<TenantKeyProject | undefined> => {
   // A Cloudflare project's configuration loads, so its store says where it is read.
   standInWorkersRuntime();
@@ -1168,7 +1170,8 @@ const loadKeyProject = async (
     const project = await loadProject({
       root: rootOf(options, cwd),
       configPath: options.config,
-      registry: NO_REGISTRY,
+      registryPath: options.registry,
+      ...(audited ? {} : { registry: NO_REGISTRY }),
       logger: logTo(stderr),
       ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
     });
@@ -1177,6 +1180,7 @@ const loadKeyProject = async (
       tenant: project.tenant,
       tenants: await project.tenants(),
       errorText: resolveErrorText(errorTextArgs(options, project.config)),
+      registry: project.registry,
     };
   } catch (error) {
     line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
@@ -1260,7 +1264,7 @@ const runTenantKeyStatus = async (
   }
 };
 
-interface RemoveStaleOptions extends ProjectOptions {
+interface RemoveStaleOptions extends ActingOptions {
   readonly despiteLostKeys: boolean;
 }
 
@@ -1271,13 +1275,17 @@ const runRemoveStale = async (
   stdout: Output,
   stderr: Output,
 ): Promise<number> => {
-  const project = await loadKeyProject(options, cwd, stderr);
+  const project = await loadKeyProject(options, cwd, stderr, { audited: true });
   if (project === undefined) return EXIT_FAILURE;
   try {
     const removal = await removeStaleTenantKeys({
       ...walkOf(project),
       ...(tenants.length === 0 ? {} : { only: tenants }),
       despiteLostKeys: options.despiteLostKeys,
+      registry: project.registry,
+      logger: logTo(stderr),
+      errorText: project.errorText,
+      actor: options.actor,
     });
     for (const copy of removal.removed) line(stdout, formatRemovedCopy(copy));
     const left = formatKeyCopiesLeft(removal, project.errorText);
@@ -1984,7 +1992,7 @@ export const runCli: RunCliFunction = async ({
   ).action(async (options: ProjectOptions) => {
     exitCode = await runTenantKeyStatus(options, cwd, stdout, stderr);
   });
-  projectOptions(
+  actingOptions(
     tenantKey
       .command("remove-stale")
       .description(

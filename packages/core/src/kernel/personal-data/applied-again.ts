@@ -49,6 +49,8 @@ export interface ApplyEntriesAgainArgs
   readonly actor: string | undefined;
   // Told each person forgotten again.
   readonly forgotten: (personId: string) => void;
+  // Told what each entry did, once it did it.
+  readonly each?: (entry: ForgetLedgerEntry, applied: AppliedAgain) => void;
 }
 
 export interface ApplyEntriesAgainFunction {
@@ -70,11 +72,16 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   entries,
   actor,
   forgotten,
+  each,
   ...applying
 }) => {
   for (const { personId } of entries) checkPersonId(personId, "applyAgain");
   const { storage } = applying;
   const done: AppliedAgain[] = [];
+  const told = (entry: ForgetLedgerEntry, applied: AppliedAgain): void => {
+    done.push(applied);
+    each?.(entry, applied);
+  };
   const reads =
     ledger === null
       ? null
@@ -82,16 +89,17 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   for (const entry of entries) {
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
     if (await heldEntry(storage, entry)) {
-      done.push({ ...of, outcome: "held" });
+      told(entry, { ...of, outcome: "held" });
       continue;
     }
     if (reads !== null && (await reads.reads(entry))) {
-      done.push({ ...of, outcome: "reconciled" });
+      told(entry, { ...of, outcome: "reconciled" });
       continue;
     }
     const applied = await applyEntryAgain({ ...applying, entry, record: true, actor });
     if (applied === "forgetting") forgotten(entry.personId);
-    done.push(
+    told(
+      entry,
       applied === null
         ? { ...of, outcome: "inapplicable" }
         : { ...of, kind: applied, outcome: "applied" },

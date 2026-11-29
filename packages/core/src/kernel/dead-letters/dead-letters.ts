@@ -8,7 +8,7 @@ import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { DeadLetterSettledError, NotFoundError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import type { ReadOutcome } from "../../modules/audit.ts";
+import type { CallOutcome } from "../../modules/audit.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "../personal-data/commands.ts";
@@ -202,7 +202,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
       asked?: unknown,
       letThrough: ReadonlySet<string> = new Set(),
     ) =>
-    (outcome: ReadOutcome, error: unknown) =>
+    (outcome: CallOutcome, error: unknown) =>
       recordAccess({
         operation,
         detail: { letter: id },
@@ -218,7 +218,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
       const asked = options?.includeRestricted;
       const letThrough = new Set<string>();
       const record =
-        (letters: readonly StoredDeadLetter[]) => (outcome: ReadOutcome, error: unknown) =>
+        (letters: readonly StoredDeadLetter[]) => (outcome: CallOutcome, error: unknown) =>
           recordAccess({
             operation: "deadLetters.list",
             detail: { letters: letters.length },

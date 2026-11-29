@@ -14,6 +14,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type {
   PersonalDataForgottenEvent,
   PersonalDataForgottenPayload,
@@ -23,6 +24,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
@@ -268,6 +270,22 @@ describe("the forget ledger", () => {
       "warn",
       "committed again forgettings the database did not hold",
       { forgotten: 1, intentions: 0 },
+    ]);
+    // The pass recorded once, with what it applied of each kind, naming no one.
+    expect(
+      logs
+        .filter(([, message]) => message === PERSONAL_DATA_ACCESSED)
+        .map(([, , fields]) => fields)
+        .filter((fields) => (fields as PersonalDataAccess).operation === "reconciliation"),
+    ).toEqual([
+      expect.objectContaining({
+        operation: "reconciliation",
+        actor: null,
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        detail: { forgettings: 1, restrictions: 0, redactions: 0, disclosures: 0, intended: 0 },
+      }),
     ]);
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
     await app.runUntilIdle();
@@ -1285,10 +1303,12 @@ describe("the intention a forgetting records first", () => {
         },
       };
     });
+    const { logs, logger } = recording();
     const { app, register, forgotten, customer } = await start({
       storage,
       forgetLedger: flaky,
       options: { strict: true },
+      logger,
     });
     await register("c-1");
     const refused = app.forget("c-1");
@@ -1306,6 +1326,41 @@ describe("the intention a forgetting records first", () => {
     down = false;
     await app.forget("c-1");
     expect(await forgotten()).toEqual([["c-1", "requested"]]);
+    // Rejected once its intention was due in the ledger: failed, as it may have been taken there.
+    expect(
+      logs
+        .filter(([, message]) => message === PERSONAL_DATA_ACCESSED)
+        .map(([, , fields]) => fields as PersonalDataAccess)
+        .map(({ operation, outcome, errorCode, personCount, detail }) => ({
+          operation,
+          outcome,
+          errorCode,
+          personCount,
+          eventId: detail === null ? null : "eventId" in detail ? detail.eventId : detail,
+        })),
+    ).toEqual([
+      {
+        operation: "forget",
+        outcome: "failed",
+        errorCode: "FORGET_LEDGER_UNAVAILABLE",
+        personCount: 0,
+        eventId: null,
+      },
+      {
+        operation: "forgetAgain",
+        outcome: "failed",
+        errorCode: "FORGET_LEDGER_UNAVAILABLE",
+        personCount: 0,
+        eventId: { entries: 1, forgotten: 0 },
+      },
+      {
+        operation: "forget",
+        outcome: "ok",
+        errorCode: null,
+        personCount: 1,
+        eventId: expect.any(String),
+      },
+    ]);
     expect(await (await opened(ledgerAdapter)).read({ limit: 10 })).toHaveLength(1);
   });
 

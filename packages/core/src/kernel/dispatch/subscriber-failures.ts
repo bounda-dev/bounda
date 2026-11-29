@@ -4,7 +4,7 @@ import type {
   SubscriberFailureStore,
 } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { ErrorText } from "../../config/types.ts";
-import type { ReadOutcome } from "../../modules/audit.ts";
+import type { CallOutcome } from "../../modules/audit.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
@@ -138,7 +138,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
     const asked = options?.includeRestricted;
     const letThrough: string[] = [];
     const record =
-      (failures: readonly StoredSubscriberFailure[]) => (outcome: ReadOutcome, error: unknown) =>
+      (failures: readonly StoredSubscriberFailure[]) => (outcome: CallOutcome, error: unknown) =>
         recordAccess({
           operation: "subscriberFailures.list",
           detail: { failures: failures.length },
@@ -166,7 +166,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
     const asked = options?.includeRestricted;
     const letThrough: string[] = [];
     const record =
-      (failures: readonly StoredSubscriberFailure[]) => (outcome: ReadOutcome, error: unknown) =>
+      (failures: readonly StoredSubscriberFailure[]) => (outcome: CallOutcome, error: unknown) =>
         recordAccess({
           operation: "subscriberFailures.get",
           detail: { subscriber },

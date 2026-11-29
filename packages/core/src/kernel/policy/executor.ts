@@ -135,6 +135,8 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
       intentions,
       maxChainDepth: config.forAggregate(policy.aggregate).policies.maxChainDepth,
       restricted: policy.restricted,
+      handler: policy.name,
+      recordAccess,
     });
     const handled = traced({
       tracer,

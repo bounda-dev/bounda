@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import { toBase64 } from "../../kernel/personal-data/crypto.ts";
 import { buildKeyWrapper } from "../../kernel/personal-data/key-wrapper.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
@@ -218,7 +219,11 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             },
           },
         });
-        const { removed, refused, unreached } = await removeStaleTenantKeys({ config, env: {} });
+        const { removed, refused, unreached } = await removeStaleTenantKeys({
+          logger: silentLogger,
+          config,
+          env: {},
+        });
         expect(unreached).toEqual([]);
         expect(refused.map(({ tenant, namedBy }) => [tenant, namedBy])).toEqual(
           one.oneWriterPerTenant === true
@@ -269,6 +274,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           },
         });
         const { removed, refused } = await removeStaleTenantKeys({
+          logger: silentLogger,
           config,
           env: {},
           tenant: "globex",
@@ -356,7 +362,11 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             },
           },
         });
-        const { removed, refused } = await removeStaleTenantKeys({ config, env: {} });
+        const { removed, refused } = await removeStaleTenantKeys({
+          logger: silentLogger,
+          config,
+          env: {},
+        });
         if (one.oneWriterPerTenant === true) {
           expect(removed).toEqual([]);
           expect(refused.map(({ tenant }) => tenant)).toEqual(["acme", "globex"]);
@@ -399,7 +409,13 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           },
         });
         expect(
-          await removeKeyCopiesOf({ project: undefined, config, env: {}, tenant: "acme" }),
+          await removeKeyCopiesOf({
+            recordAccess: null,
+            project: undefined,
+            config,
+            env: {},
+            tenant: "acme",
+          }),
         ).toEqual({
           removed: [
             {
