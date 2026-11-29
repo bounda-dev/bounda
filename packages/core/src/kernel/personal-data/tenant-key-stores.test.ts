@@ -1077,8 +1077,10 @@ describe("listTenantsWithKeyCopies", () => {
 });
 
 describe("removeKeyCopiesOf without the project", () => {
-  const own = (personalData: NonNullable<Config["runtime"]>["personalData"], storage = memory()) =>
-    resolveConfig({ storage, runtime: { personalData } });
+  const own = (
+    personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>,
+    storage: Adapter = memory(),
+  ) => resolveConfig({ storage, runtime: { personalData } });
 
   it("judges a copy in a former store against the store in force, and passes over the store in force named again", async () => {
     const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];

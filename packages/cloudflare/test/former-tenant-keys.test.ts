@@ -107,14 +107,15 @@ describe("the copies of a tenant's key in the stores its configuration names amo
     expect(await (await formerKeeper()).get(swept)).toBeNull();
     expect(await kv.get(differs)).not.toBeNull();
     expect(await (await formerKeeper()).get(differs)).toBeNull();
-    expect(entries).toContainEqual(
+    expect(
+      entries.filter(({ message }) => message === "bounda worker left copies of a tenant's key"),
+    ).toEqual([
       expect.objectContaining({
-        message: "bounda worker left copies of a tenant's key",
         tenant: differs,
         refused: 1,
         unreached: 0,
       }),
-    );
+    ]);
     expect(entries).toContainEqual(
       expect.objectContaining({
         message: "bounda worker swept the former tenant key stores",
@@ -159,6 +160,31 @@ describe("the stores of tenant keys on Cloudflare", () => {
     expect(await keeper("FORMER_KEEPER")).not.toBe(await kv());
   });
 
+  it("spell each storeId from the kind of store, the binding and the prefix or jurisdiction", async () => {
+    expect((await formerKv()).storeId).toBe(
+      `bounda-kv-tenant-keys:TENANT_KEYS:${FORMER_KEYS_PREFIX}`,
+    );
+    expect((await formerKeeper()).storeId).toBe("bounda-keeper-tenant-keys:FORMER_KEEPER:");
+    const euKeeper = await durableObjectTenantKeys({
+      storage: movedConfig.storage,
+      binding: "EU_KEEPER",
+      jurisdiction: "eu",
+    }).create({ env });
+    expect(euKeeper.storeId).toBe("bounda-keeper-tenant-keys:EU_KEEPER:eu");
+    const ledgerOf = async (store: ForgetLedgerSource) =>
+      store.kind === "bounda-forget-ledger"
+        ? (await store.create({ env, tenant: "acme" })).storeId
+        : undefined;
+    expect(await ledgerOf(kvForgetLedger({ binding: "FORGET_LEDGER" }))).toMatch(
+      /^bounda-kv-forget-ledger:FORGET_LEDGER:/,
+    );
+    expect(
+      await ledgerOf(
+        durableObjectForgetLedger({ storage: movedConfig.storage, binding: "FORMER_KEEPER" }),
+      ),
+    ).toBe("bounda-keeper-forget-ledger:FORMER_KEEPER:");
+  });
+
   it("give every tenant's forget ledger in one namespace, or one keeper binding, one storeId", async () => {
     const ledgerOf = async (store: ForgetLedgerSource, tenant: string) =>
       store.kind === "bounda-forget-ledger"
@@ -183,13 +209,16 @@ describe("the stores of tenant keys on Cloudflare", () => {
 });
 
 describe("the Worker's schedule over former stores", () => {
-  const scheduled = async (config: Parameters<typeof createWorker>[0]["config"]) => {
+  const scheduled = async (
+    config: Parameters<typeof createWorker>[0]["config"],
+    bound: Cloudflare.Env = env,
+  ) => {
     const failed = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const logged = vi.spyOn(console, "info").mockImplementation(() => undefined);
     try {
       const run = createWorker({ config, tenantOf: () => "default" }).scheduled?.(
         {} as ScheduledController,
-        env,
+        bound,
         createExecutionContext(),
       );
       const outcome = await Promise.resolve(run).then(
@@ -207,6 +236,149 @@ describe("the Worker's schedule over former stores", () => {
       logged.mockRestore();
     }
   };
+
+  // A store of the records given, listed a page at a time.
+  const holding = (records: Readonly<Record<string, TenantKeyRecord>>) =>
+    defineTenantKeyStore(() => {
+      const tenants = Object.keys(records);
+      return {
+        get: async (tenant) => {
+          const record = records[tenant];
+          return record === undefined ? null : { ...record, revision: 1 };
+        },
+        put: async () => false,
+        remove: async () => false,
+        list: async ({ cursor, limit }) => {
+          const start = cursor === null ? 0 : Number(cursor);
+          const end = start + limit;
+          return {
+            tenants: tenants.slice(start, end),
+            cursor: end < tenants.length ? String(end) : null,
+          };
+        },
+      };
+    });
+  const recordOf = (wrappedBy: string): TenantKeyRecord =>
+    ({
+      store: "s-1",
+      keys: [{ kid: "k-1", wrappedBy, fingerprint: "f-1", wrapped: "w-1" }],
+      forgotten: null,
+    }) as unknown as TenantKeyRecord;
+  // The objects of `MOVED_STORE`, each answering as `answer` says, the calls kept in `called`.
+  const objects = (answer: (tenant: string) => RemovedStaleTenantKeys) => {
+    const called: string[] = [];
+    const namespace = {
+      idFromName: (name: string) => name,
+      get: (tenant: string) => ({
+        wake: async () => {
+          called.push(tenant);
+          return { ok: true, value: undefined };
+        },
+        removeKeyCopies: async () => {
+          called.push(tenant);
+          return { ok: true, value: answer(tenant) };
+        },
+      }),
+    };
+    return {
+      called,
+      // A view of env: writing a binding onto env, even through a prototype, would reach later
+      // tests.
+      bound: new Proxy(env, {
+        get: (target, key) => (key === "MOVED_STORE" ? namespace : Reflect.get(target, key)),
+      }),
+    };
+  };
+  const none: RemovedStaleTenantKeys = { removed: [], refused: [], unreached: [] };
+
+  it("does nothing for an app that keeps no personal data", async () => {
+    for (const config of [
+      { storage: movedConfig.storage },
+      { storage: movedConfig.storage, runtime: {} },
+    ]) {
+      const { outcome, entries } = await scheduled(config);
+      expect(outcome).toBeNull();
+      expect(entries).toEqual([]);
+    }
+  });
+
+  it("logs how many tenants it woke under a previous master key, or that it found none, and sweeps nothing without former stores", async () => {
+    const run = async (records: Readonly<Record<string, TenantKeyRecord>>) => {
+      const { called, bound } = objects(() => none);
+      const { entries } = await scheduled(
+        {
+          storage: movedConfig.storage,
+          runtime: {
+            personalData: {
+              keyWrapper: movedConfig.runtime.personalData.keyWrapper,
+              tenantKeys: holding(records),
+            },
+          },
+        },
+        bound,
+      );
+      return { called, entries };
+    };
+    expect((await run({})).entries).toEqual([
+      expect.objectContaining({
+        message: "bounda worker found no tenant left under a previous master key",
+        tenants: 0,
+        failed: 0,
+      }),
+    ]);
+    const woken = await run({ "rewrap-a": recordOf("previous-master") });
+    expect(woken.called).toEqual(["rewrap-a"]);
+    expect(woken.entries).toEqual([
+      expect.objectContaining({
+        message: "bounda worker woke the tenants still under a previous master key",
+        tenants: 1,
+        failed: 0,
+      }),
+    ]);
+  });
+
+  it("calls every listed tenant's object once, however many, and counts as left the copies an object could not reach", async () => {
+    const tenants = Array.from(
+      { length: 51 },
+      (_, index) => `sweep-${String(index).padStart(2, "0")}`,
+    );
+    const records = Object.fromEntries(
+      tenants.map((tenant) => [tenant, recordOf("previous-master")]),
+    );
+    const unreachedOne = {
+      ...none,
+      unreached: [{ tenant: "sweep-00" }],
+    } as unknown as RemovedStaleTenantKeys;
+    const { called, bound } = objects((tenant) => (tenant === "sweep-00" ? unreachedOne : none));
+    const { outcome, entries } = await scheduled(
+      {
+        storage: movedConfig.storage,
+        runtime: {
+          personalData: {
+            keyWrapper: movedConfig.runtime.personalData.keyWrapper,
+            tenantKeys: holding(records),
+            formerTenantKeys: [holding(records)],
+          },
+        },
+      },
+      bound,
+    );
+    expect(outcome).toBeNull();
+    // Woken once for the rewrap, called once for the sweep.
+    expect([...called].sort()).toEqual([...tenants, ...tenants].sort());
+    expect(
+      entries.filter(({ message }) => message === "bounda worker left copies of a tenant's key"),
+    ).toEqual([expect.objectContaining({ tenant: "sweep-00", refused: 0, unreached: 1 })]);
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        message: "bounda worker swept the former tenant key stores",
+        tenants: 51,
+        removed: 0,
+        left: 1,
+        failed: 0,
+      }),
+    );
+  });
 
   it("sweeps former stores without a store in force, and logs one it cannot list", async () => {
     const { outcome, entries } = await scheduled({
@@ -319,6 +491,7 @@ describe("the Worker's schedule over former stores", () => {
       expect.objectContaining({
         message: "bounda worker could not remove the copies of a tenant's key",
         tenant: broken,
+        errorName: "Error",
       }),
     );
     expect(entries).toContainEqual(
