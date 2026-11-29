@@ -75,7 +75,28 @@ describe("the copies of a tenant's key in the stores its configuration names amo
       forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-0" },
     };
     expect(await kv.put(tenant, forgetting, (await kv.get(tenant))?.revision ?? null)).toBe(true);
+    // The Worker's schedule leaves it, naming what the store in force holds against it.
+    const failed = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    let lines: unknown[][] = [];
+    try {
+      await movedWorker.scheduled?.({} as ScheduledController, env, createExecutionContext());
+      lines = [...failed.mock.calls];
+    } finally {
+      failed.mockRestore();
+      logged.mockRestore();
+    }
+    expect(
+      lines
+        .map(([line]) => JSON.parse(String(line)) as { message: string; tenant?: string })
+        .filter(
+          ({ message, tenant: each }) =>
+            message === "bounda worker left copies of a tenant's key" && each === tenant,
+        ),
+    ).toEqual([expect.objectContaining({ refused: 1, named: ["anew"] })]);
+    expect(await kv.get(tenant)).not.toBeNull();
     const kept = await unwrap<RemovedStaleTenantKeys>(stubOf(tenant).removeKeyCopies());
+    expect(kept.refused.map(({ named }) => named)).toEqual(["anew"]);
     expect(kept.removed).toEqual([]);
     expect(String(kept.refused[0]?.error)).toContain("holds its forgetting");
     const removed = await unwrap<RemovedStaleTenantKeys>(
@@ -136,6 +157,7 @@ describe("the copies of a tenant's key in the stores its configuration names amo
         tenant: differs,
         refused: 1,
         unreached: 0,
+        named: ["differs"],
       }),
     ]);
     expect(entries).toContainEqual(

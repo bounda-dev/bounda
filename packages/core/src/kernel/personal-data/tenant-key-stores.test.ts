@@ -375,12 +375,19 @@ describe("removeStaleTenantKeys", () => {
       },
     ]);
     expect(
-      refused.map(({ tenant, namedBy, moved, error }) => [tenant, namedBy, moved, String(error)]),
+      refused.map(({ tenant, namedBy, moved, named, error }) => [
+        tenant,
+        namedBy,
+        moved,
+        named,
+        String(error),
+      ]),
     ).toEqual([
       [
         "globex",
         "hooli",
         false,
+        "differs",
         "ConfigurationError: The copy of tenant globex's key in the tenant key store hooli's configuration names holds versions g-0, which the store globex's own configuration names neither holds nor retired: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them",
       ],
     ]);
@@ -849,8 +856,8 @@ describe("removeStaleTenantKeys", () => {
       env,
     });
     expect(removed).toEqual([]);
-    expect(refused.map(({ tenant, error }) => [tenant, String(error)])).toEqual([
-      ["globex", "Error: named store gone"],
+    expect(refused.map(({ tenant, named, error }) => [tenant, named, String(error)])).toEqual([
+      ["globex", null, "Error: named store gone"],
     ]);
 
     const currentKeys = sourceOf(current);
@@ -1628,9 +1635,11 @@ describe("the only record of a tenant, in stores its configuration does not name
     expect(kept).toEqual([]);
     const different =
       "ConfigurationError: The copies of tenant acme's key in the tenant key store default's configuration names and the tenant key store default's configuration names among its former ones hold different keys, none every key the others hold, and the store acme's own configuration names holds no record of it: name among formerTenantKeys only the store whose copy belongs to its database until that copy has moved, then the others again";
-    expect(refused.map(({ former, moved, error }) => [former, moved, String(error)])).toEqual([
-      [false, false, different],
-      [true, false, different],
+    expect(
+      refused.map(({ former, moved, named, error }) => [former, moved, named, String(error)]),
+    ).toEqual([
+      [false, false, "lacks", different],
+      [true, false, "lacks", different],
     ]);
     expect(outcomes.map(([outcome]) => outcome)).toEqual(["refused", "refused"]);
     expect(await apart.current.get("acme")).toBeNull();
@@ -1678,6 +1687,7 @@ describe("the only record of a tenant, in stores its configuration does not name
         "ConfigurationError: The store acme's own configuration names holds no record of its key, and the stores ghost's configuration names could not be listed, which may hold its forgetting: no copy of it moves until they are",
       ],
     ]);
+    expect(refused.map(({ named }) => named)).toEqual(["lacks"]);
     expect(await current.get("acme")).toBeNull();
   });
 
@@ -2011,6 +2021,7 @@ describe("a copy of a tenant's forgetting while the store its configuration name
       registry,
     });
     expect(removed).toEqual([]);
+    expect(refused.map(({ named }) => named)).toEqual(["anew"]);
     expect(refused.map(({ error }) => String(error))).toEqual([
       "ConfigurationError: The copy of tenant acme's key in the tenant key store default's configuration names holds its forgetting, and the store acme's own configuration names holds a live record of it, made anew since: forget acme if it is not meant to live again, after which the copy goes, or remove the copy despite its forgetting",
     ]);

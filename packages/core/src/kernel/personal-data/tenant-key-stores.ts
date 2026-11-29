@@ -203,6 +203,11 @@ export interface RefusedStaleTenantKey {
    * Whether the copy was moved into the store the tenant's configuration names before it was left.
    */
   readonly moved: boolean;
+  /**
+   * What the store the tenant's configuration names held of it as the copy was judged, `anew` for
+   * a copy of its forgetting against a live record; `null` when it was left before it was judged.
+   */
+  readonly named: NamedTenantKeys | null;
   readonly error: unknown;
 }
 
@@ -561,6 +566,7 @@ const removeCopy = async (
   despite: Despite,
   ownWriter: boolean,
   removing: () => void,
+  judging: (named: NamedTenantKeys) => void,
 ): Promise<StaleTenantKey | null> => {
   const { tenant } = at;
   if (store.oneWriterPerTenant === true && !ownWriter) {
@@ -574,6 +580,7 @@ const removeCopy = async (
     if (copy === null) return null;
     const named = other === null ? null : { store: other, record: await other.get(tenant) };
     const judged = judge(at, copy, named?.record ?? null);
+    judging(judged.named);
     if (named === null || named.record === null) {
       throw refusal(
         `The copy of tenant ${tenant}'s key in the tenant key store ${storeText(at)} is the only one: the store ${tenant}'s own configuration names holds no record of it, so removing it would leave its data nothing to open with`,
@@ -645,8 +652,8 @@ const copyToMove = (tenant: string, copies: readonly Copy[]): Copy => {
 interface Moves {
   // The store, as `physicalStoreOf` tells it, each tenant's moved copy was in.
   readonly from: ReadonlyMap<string, unknown>;
-  // Why each tenant's copies could not move.
-  readonly refused: ReadonlyMap<string, unknown>;
+  // Why each tenant's copies could not move, and whether the named store was read to hold none.
+  readonly refused: ReadonlyMap<string, { readonly error: unknown; readonly lacks: boolean }>;
 }
 
 // Moves each wanted tenant's whole record, while the store its configuration names holds none, from
@@ -667,14 +674,16 @@ const moveOnlyCopies = async (
     }
   }
   const from = new Map<string, unknown>();
-  const refused = new Map<string, unknown>();
+  const refused = new Map<string, { readonly error: unknown; readonly lacks: boolean }>();
   const [unread] = walked.unreached;
   for (const { owned, reached } of stale.values()) {
     const { tenant, resolved, named } = owned;
     if (named === null) continue;
+    let lacks = false;
     try {
       const target = await walked.open(named, resolved.storage);
       if ((await target.get(tenant)) !== null) continue;
+      lacks = true;
       if (unread !== undefined) {
         throw refusal(
           `The store ${tenant}'s own configuration names holds no record of its key, and the stores ${unread.tenant}'s configuration names could not be listed, which may hold its forgetting: no copy of it moves until they are`,
@@ -696,7 +705,7 @@ const moveOnlyCopies = async (
       // Lost to a record written meanwhile, the copies are judged against that one.
       if (await target.put(tenant, held, null)) from.set(tenant, moving.reached.store);
     } catch (error) {
-      refused.set(tenant, error);
+      refused.set(tenant, { error, lacks });
     }
   }
   return { from, refused };
@@ -731,12 +740,12 @@ const removeFrom = async (
   };
   const left = async (
     where: Where,
-    moved: boolean,
+    { moved, named }: Pick<RefusedStaleTenantKey, "moved" | "named">,
     error: unknown,
     outcome: CallOutcome,
   ): Promise<void> => {
     const { tenant, namedBy, former } = where;
-    refused.push({ tenant, namedBy, former, moved, error });
+    refused.push({ tenant, namedBy, former, moved, named, error });
     await recorded(tenant, outcome, error, { namedBy, former, moved, ...NOT_JUDGED });
   };
   try {
@@ -751,18 +760,26 @@ const removeFrom = async (
         store = await walked.open(reached.source, reached.storage);
       } catch (error) {
         for (const { tenant } of owned) {
-          await left({ tenant, namedBy, former }, false, error, "refused");
+          await left({ tenant, namedBy, former }, { moved: false, named: null }, error, "refused");
         }
         continue;
       }
       for (const each of owned) {
         const { tenant, resolved, named } = each;
-        if (moves.refused.has(tenant)) {
-          await left({ tenant, namedBy, former }, false, moves.refused.get(tenant), "refused");
+        const unmoved = moves.refused.get(tenant);
+        if (unmoved !== undefined) {
+          const named = unmoved.lacks ? "lacks" : null;
+          await left(
+            { tenant, namedBy, former },
+            { moved: false, named },
+            unmoved.error,
+            "refused",
+          );
           continue;
         }
         const moved = moves.from.get(tenant) === reached.store;
         let removing = false;
+        let judged: NamedTenantKeys | null = null;
         let done: StaleTenantKey | null;
         try {
           done = await removeCopy(
@@ -774,10 +791,13 @@ const removeFrom = async (
             () => {
               removing = true;
             },
+            (state) => {
+              judged = state;
+            },
           );
         } catch (error) {
           const outcome = removing || moved ? "failed" : "refused";
-          await left({ tenant, namedBy, former }, moved, error, outcome);
+          await left({ tenant, namedBy, former }, { moved, named: judged }, error, outcome);
           continue;
         }
         if (done === null) {

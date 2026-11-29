@@ -652,6 +652,7 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly namedBy: string;
       readonly former: boolean;
       readonly moved: boolean;
+      readonly named: NamedTenantKeys | null;
       readonly error: unknown;
     }>();
   });

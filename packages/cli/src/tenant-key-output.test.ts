@@ -144,8 +144,15 @@ describe("formatKeyCopiesLeft and formatRemovedCopy", () => {
       formatKeyCopiesLeft(
         {
           refused: [
-            { tenant: "acme", namedBy: "hooli", former: false, moved: false, error },
-            { tenant: "globex", namedBy: "hooli", former: true, moved: true, error },
+            { tenant: "acme", namedBy: "hooli", former: false, moved: false, named: null, error },
+            {
+              tenant: "globex",
+              namedBy: "hooli",
+              former: true,
+              moved: true,
+              named: "holds",
+              error,
+            },
           ],
           unreached: [{ tenant: "globex", error }],
         },

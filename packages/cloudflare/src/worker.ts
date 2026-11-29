@@ -323,6 +323,8 @@ export const createWorker: CreateWorkerFunction = ({
                 tenant,
                 refused: copies.refused.length,
                 unreached: copies.unreached.length,
+                // What the store in force held against each copy left: `anew` for a forgetting.
+                named: copies.refused.map(({ named }) => named),
               });
             }
           },

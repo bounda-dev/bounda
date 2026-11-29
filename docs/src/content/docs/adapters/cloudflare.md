@@ -352,7 +352,9 @@ database is not that record's refuses to start, as it would with the record copi
 the run logs it as an object that failed. Each run logs `bounda worker swept the former tenant key
 stores`, with how many tenants it reached, how many of them `only` a former store held a record
 of, copies removed and left, objects that failed and stores it could not list, and an error line
-for each tenant whose copies stay; keep the cron trigger and the former store until a run removes
+for each tenant whose copies stay, its `named` saying what the store in force held against each
+copy left: `differs` for keys it neither holds nor retired, `anew` for the tenant's forgetting
+against a live record, `null` for a copy left before it was judged; keep the cron trigger and the former store until a run removes
 and leaves none. A copy holding the tenant's forgetting while the store in force holds a live
 record of it, a tenant [forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store),
 stays on every run: forget the tenant if it is not meant to live again, or, from a Worker of your
