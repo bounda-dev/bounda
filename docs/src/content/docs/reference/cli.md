@@ -733,10 +733,12 @@ database before it is restored, or regularly next to the backups.
 `bounda forget --from <file>` commits again each forgetting listed, of the categories it asked for
 or of the person as a whole, under its own id, time and reason, unless the database holds it, and
 only while the person holds a key in force the line covers and names, as a reconciliation would;
-with a forget ledger configured, it records each in the ledger first. A line may also be a bare
-person's id, forgotten as a whole, as a request, whenever they hold a key; blank lines are skipped.
-A line that records a change of restrictions, a redaction or a disclosure, as a forget ledger
-keeps one, is refused: [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
+with a forget ledger configured, it reconciles the ledger first, as `bounda forget-ledger apply`
+does, and records each in the ledger first, as the record of its application, made now, which the reconciliation of a copy taken before then reads and commits again,
+and forgets no one the ledger does not record, strict or not. A line may also be a bare person's id,
+forgotten as a whole, as a request, whenever they hold a key; blank lines are skipped. A line that
+records a change of restrictions, a redaction, a disclosure or an application by hand, as a forget
+ledger keeps one, is refused: [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
 applies those. It prints each person it forgot and how many of those listed:
 
 ```
@@ -1058,7 +1060,10 @@ goes only once the database holds what it records or nothing can apply it, whate
 reconciliation read of its own ledger. It visits each store once and prunes there every tenant it
 holds: two adapters of one kind with the same options are one store, and so are ledgers that give
 one `storeId`, as an adapter's do, so a configuration that defines its ledger anew for each tenant
-over one database is visited once, not once per tenant. It prints one line per tenant and store:
+over one database is visited once, not once per tenant. A tenant's entries in a store its own
+definition does not open for it, as one that picks a store by tenant holds after the tenant moved,
+are reached through the ledger of the tenant whose configuration opened that store, by its
+`forTenant`, and pruned there, never another tenant's. It prints one line per tenant and store:
 
 ```
 acme: removed the entries before 2026-10-26T03:00:00.000Z
@@ -1084,7 +1089,8 @@ that expires its entries on its own, as Workers KV and the keeper do (for KV key
 only its host opens, as a Durable Object's, and, for `--all-tenants`, a ledger of your own without
 `tenants` and a `tenants` export that is not a list of tenant names. With `--all-tenants`, a tenant
 whose configuration or stores cannot be read is named on standard error, as a tenant that could
-not be pruned is, and the others are pruned all the same. Exit codes: `0` done, `1` bad
+not be pruned is, and so is one whose entries sit in a store whose ledger cannot open it for them,
+a ledger of your own without `forTenant`; the others are pruned all the same. Exit codes: `0` done, `1` bad
 arguments, `2` refused, a tenant could not be listed or pruned, or a store its configuration no
 longer names keeps an entry no app applies.
 
@@ -1099,12 +1105,15 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` prints, one line of JSON each, the entry as a forget ledger keeps
-it, every entry of the tenant its database lacks, that something would still apply, decided as the
-reconciliation decides it with the registry, and that no reconciliation reads: in a store reached
-as `--all-tenants` reaches them, from the tenant, the default tenant and those the `tenants`
-export names, that its configuration no longer names, unless the ledger it names holds it where
-its reconciliation reads; or in that ledger, from before there. A forgetting for inactivity is left
-to the retention. The count goes to standard error, so standard output is the list alone:
+it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, every entry of the
+tenant its database lacks, that something would still apply, decided as the reconciliation decides
+it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
+reaches them, from the tenant, the default tenant and those the `tenants` export names, that its
+configuration no longer names, unless the ledger it names holds it, or the record of its
+application by hand, where its reconciliation reads; or in that ledger, from before there, unless a
+record of its application sits where the reconciliation reads. A store a definition opens only for another tenant is read
+through that tenant's ledger, as `--all-tenants` prunes it. A forgetting for inactivity is left to
+the retention. The count goes to standard error, so standard output is the list alone:
 
 ```
 2 entries of acme no app applies
@@ -1113,9 +1122,14 @@ to the retention. The count goes to standard error, so standard output is the li
 `bounda forget-ledger apply --from <file>` boots the tenant's app and applies each line again, in
 the order given, as the reconciliation applies it: a forgetting, a change of restrictions, a
 redaction or a disclosure, under its own id and time, decided by the same checks in the
-transaction that applies it, and recorded first in the forget ledger the configuration names. One
-command takes every kind because their order matters: a change of restrictions applies only while
-no later one is held. It prints a line per entry and a count:
+transaction that applies it. The app first reconciles the ledger the configuration names, as it
+does at its start, so what the reconciliation applies, and the restore that tells, is its own: on a
+ledger whose reads lag, as Workers KV's, once they show what was written before it started. Each
+one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
+that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
+because their order matters: a change of restrictions applies only while no later one is held. It
+refuses a file with a line of another tenant than `--tenant`, applying nothing. It prints a line per
+entry and a count:
 
 ```
 applied again: the forgetting 019a3f2c-… of c-42
@@ -1129,9 +1143,12 @@ An entry the database holds is held already, so the same list applies again safe
 the configuration names holds where its reconciliation reads is left to the reconciliation, which
 counts the restore its loss tells; one nothing applies any more, a forgetting of a person who holds
 no key it names, a change of restrictions a later one followed, a redaction whose fields open for
-no one, a disclosure whose category was forgotten since, is refused. A copy taken between an
-entry's time and when it was applied again lacks it, and its cursor read past it: after restoring
-such a copy, apply the same list again.
+no one, a disclosure whose category was forgotten since, is refused. A copy of the database taken
+between an entry's time and when it was applied again lacks it, and its cursor read past the
+entry's time, but not past the record's: restored, its reconciliation reads the record and applies
+the entry again, as it applies any entry a restore lost, with nothing to run by hand. The prune keeps
+the record `keepFor` from when it was made, so `keepFor` at least as long as the oldest backup kept
+covers every copy taken before it.
 
 | Option | Applies to | Meaning |
 | --- | --- | --- |
@@ -1142,10 +1159,13 @@ such a copy, apply the same list again.
 
 `stranded` refuses a configuration without `runtime.personalData.forgetLedger`, and both a storage
 only its host opens, as a Durable Object's; without a ledger, `apply` applies each entry with
-nothing to record it in, as `bounda forget --from` does. Exit codes: `0` done, `1` bad arguments, `2` the project could not be
-loaded, the listing or the apply failed, a tenant's stores could not be listed, so a store only it
-names may hold more, or the file could not be read or has a line that is not a forget ledger's
-entry, in which case nothing is applied.
+nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
+record fails the command, strict or not, once the entries before it are applied: run it again when
+the ledger is back, as what is applied is held already. Exit codes: `0` done, `1` bad arguments,
+`2` the project could not be loaded, the listing or the apply failed, a tenant's stores could not
+be listed, or a store could not be opened for the tenant, so a store only it names may hold more,
+or the file could not be read, has a line that is not a forget ledger's entry or names another
+tenant, in which case nothing is applied.
 
 ## Programmatic use
 
@@ -1183,8 +1203,8 @@ and `despiteLostKeys` besides, for `remove-stale`. `bounda forget-ledger prune` 
 `pruneTenantForgetLedger({ config, registry, env, tenant })` from `@bounda-dev/core`, on the
 configuration and registry `loadProject` resolves for the tenant, and `--all-tenants` runs it for
 each tenant `listForgetLedgerTenants({ config: projectConfig, env, tenants: await tenants() })`
-lists, in each of the `stores` that hold its entries, given as `store` unless the store's `named`
-holds the tenant, with `projectConfig` and `tenants` from `loadProject`. `bounda forget-ledger
+lists, in each of the `stores` that hold its entries, given as `store`, with its `through`, unless
+the store's `named` holds the tenant, with `projectConfig` and `tenants` from `loadProject`. `bounda forget-ledger
 stranded` is `listStrandedForgetLedgerEntries({ config: projectConfig, registry, env, tenant,
 tenants })`, and `bounda forget-ledger apply` is `app.applyAgain(entries, { actor })`. The
 commands boot the app with `createConsoleLogger({ stream: process.stderr })` from

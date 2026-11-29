@@ -15,6 +15,8 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
@@ -361,6 +363,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       stores: [
         {
           store: config.runtime?.personalData?.forgetLedger?.store,
+          through: DEFAULT_TENANT,
           tenants: [DEFAULT_TENANT],
           named: [DEFAULT_TENANT],
         },
@@ -746,6 +749,34 @@ describe("the entries of a tenant no app applies", () => {
     ).toEqual([lostCy]);
   });
 
+  it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    // As a ledger of your own without `readLanded` is.
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await now.createForgetLedger({ tenant });
+      return ledger;
+    });
+    const app = await start(configOf(storage, byTime, "30d"));
+    await register(app, "bob");
+    await app.stop();
+    const lostBob = entry("bob", "lost-bob", new Date(START.getTime() + 60_000));
+    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostBob]);
+    const project: ProjectConfig = ({ tenant }) =>
+      tenant === "holder" ? configOf(memory(), before) : configOf(storage, byTime, "30d");
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: project,
+          registry,
+          tenants: ["holder"],
+          now: LATER,
+        })
+      ).entries,
+    ).toEqual([lostBob]);
+  });
+
   it("lists every entry a database without Bounda's tables lacks that the ledger it names does not hold, and names a tenant it could not reach", async () => {
     const left = memory();
     const lost = entry("bob", "lost-bob", START);
@@ -825,5 +856,205 @@ describe("the entries of a tenant no app applies", () => {
     await expect(
       listStrandedForgetLedgerEntries({ config: configOf(hosted, memory()), registry }),
     ).rejects.toThrow(/opened only by its host/);
+  });
+});
+
+describe("a tenant's entries in a store its definition opens only for another tenant", () => {
+  // Two stores a definition picks between by tenant: beta's entries were in the first before it
+  // moved to the second, where alpha's still are.
+  const setUp = async ({
+    forTenant = "same",
+  }: {
+    readonly forTenant?: "same" | "none" | "other";
+  } = {}) => {
+    const first = memory();
+    const second = memory();
+    const route = new Map<string, Adapter>([
+      ["alpha", first],
+      ["beta", second],
+    ]);
+    const sharded = defineForgetLedger(async ({ tenant }) => {
+      const shard = route.get(tenant) ?? first;
+      const ledger = await shard.createForgetLedger({ tenant });
+      if (forTenant === "none") return ledger;
+      const given = forTenant === "same" ? shard : second;
+      return {
+        ...ledger,
+        forTenant: (other: string) => given.createForgetLedger({ tenant: other }),
+      };
+    });
+    const storages = new Map<string, Adapter>([
+      ["alpha", memory()],
+      ["beta", memory()],
+    ]);
+    const project: ProjectConfig = ({ tenant }) =>
+      configOf(storages.get(tenant) ?? memory(), sharded, "30d");
+    const configFor = (tenant: string): Config =>
+      configOf(storages.get(tenant) ?? memory(), sharded, "30d");
+    for (const [tenant, person] of [
+      ["alpha", "ana"],
+      ["beta", "bob"],
+    ] as const) {
+      const app = await createApp({
+        registry,
+        config: configFor(tenant),
+        tenant,
+        ids: createSequentialIdGenerator({ prefix: `${tenant}-` }),
+        clock: createFixedClock(START),
+      });
+      const commands = app.commands as unknown as Record<
+        string,
+        (payload: { customerId: string; name: string }) => Promise<unknown>
+      >;
+      await commands.registerCustomer?.({ customerId: person, name: person });
+      await app.stop();
+    }
+    const lost = (person: string) =>
+      entry(person, `lost-${person}`, new Date(START.getTime() - DAY));
+    const betaInFirst = await first.createForgetLedger({ tenant: "beta" });
+    await betaInFirst.append([lost("bob")]);
+    const alphaInFirst = await first.createForgetLedger({ tenant: "alpha" });
+    await alphaInFirst.append([lost("ana")]);
+    return { sharded, project, configFor, betaInFirst, alphaInFirst, lost };
+  };
+
+  const listed = (project: ProjectConfig) =>
+    listStrandedForgetLedgerEntries({
+      config: project,
+      registry,
+      tenant: "beta",
+      tenants: ["alpha"],
+      now: LATER,
+    });
+
+  it("lists them through that tenant's ledger, applies them, and prunes them there, never another tenant's", async () => {
+    const { sharded, project, configFor, betaInFirst, alphaInFirst, lost } = await setUp();
+    expect(await listed(project)).toEqual({
+      tenant: "beta",
+      entries: [lost("bob")],
+      unreached: [],
+    });
+    const { stores } = await listForgetLedgerTenants({
+      config: project,
+      tenant: "alpha",
+      tenants: ["beta"],
+    });
+    expect(stores).toContainEqual({
+      store: sharded,
+      through: "alpha",
+      tenants: ["alpha", "beta"],
+      named: ["alpha"],
+    });
+    const prune = () =>
+      pruneTenantForgetLedger({
+        config: configFor("beta"),
+        registry,
+        tenant: "beta",
+        store: sharded,
+        through: "alpha",
+        now: LATER,
+      });
+    expect(await prune()).toEqual({
+      tenant: "beta",
+      before: lost("bob").forgottenAt,
+      unapplied: true,
+      named: false,
+      stranded: true,
+    });
+
+    const { logger, entries: logged } = createRecordingLogger();
+    const app = await createApp({
+      registry,
+      config: configFor("beta"),
+      tenant: "beta",
+      ids: createSequentialIdGenerator({ prefix: "beta-again-" }),
+      clock: createFixedClock(START),
+      logger,
+    });
+    stops.push(() => app.stop());
+    expect(
+      (await app.applyAgain((await listed(project)).entries)).map(({ outcome }) => outcome),
+    ).toEqual(["applied"]);
+    await app.stop();
+    // Recorded in the access log as any hand application is, naming no one.
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "applyAgain"),
+    ).toEqual([
+      expect.objectContaining({
+        persons: [],
+        personCount: 1,
+        outcome: "ok",
+        detail: expect.objectContaining({ entries: 1, forgettings: 1 }),
+      }),
+    ]);
+    expect((await listed(project)).entries).toEqual([]);
+    expect(await prune()).toEqual({
+      tenant: "beta",
+      before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      unapplied: false,
+      named: false,
+      stranded: false,
+    });
+    expect(await entriesOf(betaInFirst)).toEqual([]);
+    // Alpha's entries there, left as they were.
+    expect(await entriesOf(alphaInFirst)).toEqual(["ana"]);
+  });
+
+  it("names, without listing it, a store whose ledger cannot open it for the tenant, or opens another", async () => {
+    for (const [forTenant, message] of [
+      [
+        "none",
+        "A forget ledger's store holds entries of beta that its configuration does not open for it: give that store's ledger forTenant()",
+      ],
+      [
+        "other",
+        "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
+      ],
+    ] as const) {
+      const { project, configFor, sharded } = await setUp({ forTenant });
+      const { entries, unreached } = await listed(project);
+      expect(entries).toEqual([]);
+      expect(unreached).toEqual([
+        {
+          tenant: "alpha",
+          error: expect.objectContaining({ name: "ConfigurationError", message }),
+        },
+      ]);
+      await expect(
+        pruneTenantForgetLedger({
+          config: configFor("beta"),
+          registry,
+          tenant: "beta",
+          store: sharded,
+          through: "alpha",
+          now: LATER,
+        }),
+      ).rejects.toThrow(message);
+    }
+  });
+
+  it("prunes the store the tenant's own definition opens for it as the one its configuration names, through itself unless told, and through no one without a store", async () => {
+    const { sharded, configFor, betaInFirst } = await setUp();
+    for (const args of [
+      { store: sharded, through: "beta" },
+      { store: sharded },
+      // Without a store, the one the configuration names, whatever `through` says.
+      { through: "alpha" },
+    ]) {
+      expect(
+        await pruneTenantForgetLedger({
+          config: configFor("beta"),
+          registry,
+          tenant: "beta",
+          ...args,
+          now: LATER,
+        }),
+      ).toMatchObject({ named: true, stranded: false });
+    }
+    // The store it moved from, untouched.
+    expect(await entriesOf(betaInFirst)).toEqual(["bob"]);
   });
 });

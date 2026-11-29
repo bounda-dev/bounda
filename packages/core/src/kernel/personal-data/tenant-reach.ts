@@ -55,12 +55,13 @@ export interface ReachTenantsArgs {
   // Whether each reached tenant's ledger is opened to tell its store by what the ledger says, as
   // by default; otherwise a definition is one store by object, opened once.
   readonly physical?: boolean;
-  // The tenants a forget ledger's store lists, `store` as `physicalStoreOf` tells it: the caller
-  // decides what one that cannot list means.
+  // The tenants a forget ledger's store lists, `store` as `physicalStoreOf` tells it, opened from
+  // `source` for `through`: the caller decides what one that cannot list means.
   readonly listLedger: (
     ledger: ForgetLedger,
     source: ForgetLedgerSource,
     store: unknown,
+    through: string,
   ) => Promise<readonly string[]>;
 }
 
@@ -137,7 +138,7 @@ export const reachTenants: ReachTenantsFunction = async ({
       ledgers.set(tenant, store);
       if (ledgersRead.has(store)) return;
       ledgersRead.add(store);
-      for (const each of await listLedger(ledger, source, store)) {
+      for (const each of await listLedger(ledger, source, store, tenant)) {
         inLedgers.add(each);
         reach(each);
       }

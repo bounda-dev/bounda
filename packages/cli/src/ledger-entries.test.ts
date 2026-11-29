@@ -1,6 +1,11 @@
 import type { ForgetLedgerEntry } from "@bounda-dev/core/adapter";
 import { describe, expect, it } from "vitest";
-import { formatApplied, formatAppliedCount, parseLedgerEntries } from "./ledger-entries.ts";
+import {
+  formatApplied,
+  formatAppliedCount,
+  formatLedgerLine,
+  parseLedgerEntries,
+} from "./ledger-entries.ts";
 
 const AT = "2026-11-01T00:00:00.000Z";
 
@@ -54,11 +59,22 @@ const scc = {
   partialAdequacy: null,
 };
 
+// Each entry as `bounda forget-ledger stranded` prints it, with the tenant whose it is.
 const lines = (...entries: readonly unknown[]): string =>
-  entries.map((entry) => JSON.stringify(entry)).join("\n");
+  entries
+    .map((entry) =>
+      JSON.stringify(
+        typeof entry === "object" && entry !== null && !Array.isArray(entry)
+          ? { tenant: "acme", ...entry }
+          : entry,
+      ),
+    )
+    .join("\n");
+
+const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false and "reached" only as a position and a generation';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -78,14 +94,24 @@ describe("parseLedgerEntries", () => {
         eventId: "e-7",
         disclosure: { ...disclosure, transfer: { ...scc, regime: "CA" } },
       },
+      { ...base, eventId: "e-8", appliedAgain: { eventId: "e-0", forgottenAt: AT } },
     ];
-    expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(entries);
+    expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(
+      entries.map((entry, index) => ({ line: index + 2, tenant: "acme", entry })),
+    );
+  });
+
+  it("reads back each line bounda forget-ledger stranded prints, with whose entry it is", () => {
+    const entry = { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT } };
+    expect(parseLedgerEntries(formatLedgerLine("globex", entry))).toStrictEqual([
+      { line: 1, tenant: "globex", entry },
+    ]);
   });
 
   it("reads a disclosure written before disclosures kept their transfer, deriving it from its country and safeguard", () => {
     const { transfer: _, ...identity } = disclosure;
     expect(
-      parseLedgerEntries(
+      parsed(
         lines(
           { ...base, disclosure: { ...identity, country: "US", safeguard: scc.safeguard } },
           { ...base, eventId: "e-2", disclosure: { ...identity, safeguard: null } },
@@ -98,7 +124,21 @@ describe("parseLedgerEntries", () => {
   });
 
   it("leaves out what is not an entry's", () => {
-    expect(parseLedgerEntries(lines({ ...base, extra: "x" }))).toStrictEqual([base]);
+    expect(
+      parsed(
+        lines({ ...base, extra: "x", appliedAgain: { eventId: "e-0", forgottenAt: AT, x: 1 } }),
+      ),
+    ).toStrictEqual([{ ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT } }]);
+  });
+
+  it("refuses a line that names no tenant, naming it", () => {
+    for (const tenant of [undefined, "", 3]) {
+      expect(() =>
+        parseLedgerEntries(`${lines(base)}\n${JSON.stringify({ ...base, tenant })}`),
+      ).toThrow(
+        'line 2 names no "tenant": apply what bounda forget-ledger stranded printed, which names whose entry each line is',
+      );
+    }
   });
 
   it("refuses a line that is not a forget ledger's entry, naming it and never what it holds", () => {
@@ -123,6 +163,10 @@ describe("parseLedgerEntries", () => {
       { ...base, committed: true },
       { ...base, reached: { position: 1 } },
       { ...base, reached: { position: 1.5, generation: 0 } },
+      { ...base, appliedAgain: "e-0" },
+      { ...base, appliedAgain: { eventId: "", forgottenAt: AT } },
+      { ...base, appliedAgain: { eventId: "e-0", forgottenAt: "yesterday" } },
+      { ...base, appliedAgain: { forgottenAt: AT } },
     ]) {
       expect(() => parseLedgerEntries(lines(base, entry))).toThrow(NOT_AN_ENTRY);
     }

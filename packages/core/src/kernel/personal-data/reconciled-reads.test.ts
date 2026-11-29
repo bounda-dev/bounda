@@ -116,4 +116,27 @@ describe("what the reconciliation of a database reads", () => {
     expect(await reads.reads(entry("late"))).toBe(true);
     expect(await reads.reads(entry("read"))).toBe(false);
   });
+  it("reads an entry a record of its hand application names where it reads, by time or by landing, whatever the entry's own time", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const lost = entry("e-old", "2025-06-01T00:00:00.000Z");
+    const record: ForgetLedgerEntry = {
+      ...entry("r-1", at),
+      appliedAgain: { eventId: lost.eventId, forgottenAt: lost.forgottenAt },
+    };
+    const { landed, byTime } = await ledgerWith([record]);
+    const timed = readsByTime(byTime, at, 1);
+    expect(await timed.reads(lost)).toBe(true);
+    expect(await timed.reads(entry("e-other", lost.forgottenAt))).toBe(false);
+    // A record before where it reads tells it nothing.
+    expect(await readsByTime(byTime, "2026-01-01T00:00:00.001Z", 1).reads(lost)).toBe(false);
+    expect(await (await reconciledReadsOf({ ledger: landed, checkpoints: null })).reads(lost)).toBe(
+      true,
+    );
+    const [{ landed: recorded } = { landed: 0 }] = await landed.readLanded({ limit: 1 });
+    const past = await reconciledReadsOf({
+      ledger: landed,
+      checkpoints: { get: async (name) => (name === FORGET_LEDGER_LANDED ? recorded + 1 : 0) },
+    });
+    expect(await past.reads(lost)).toBe(false);
+  });
 });

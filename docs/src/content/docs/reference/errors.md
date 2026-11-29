@@ -107,8 +107,12 @@ dead letter with `errorType: "retriable_exhausted"`.
   by `forget`, `forgetAgain`, `bounda forget` and a policy's or process's `forget` when
   `runtime.personalData.forgetLedger.strict` is set and the
   [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it) did not take the
-  forgetting's intention: nothing was forgotten, so trying again is safe. `cause` is the ledger's
-  error, a `ForgetLedgerTimeoutError` when it did not answer in time.
+  forgetting's intention: nothing was forgotten, so trying again is safe. Thrown too, strict or not,
+  by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) when the
+  ledger could not be reconciled first or did not take the record of an entry applied again by
+  hand, with a message that says so: what was applied before is held, so applying the same list
+  again is safe. `cause` is the ledger's error, a `ForgetLedgerTimeoutError` when it did not answer
+  in time.
 - **`FORGET_LEDGER_TIMEOUT`** (`ForgetLedgerTimeoutError`, with `operation` and `timeoutMs`). A call
   to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`: the
   `cause` of `FORGET_LEDGER_UNAVAILABLE` and `FORGET_LEDGER_UNRECONCILED`, and what an app that is

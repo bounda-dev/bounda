@@ -418,6 +418,61 @@ describe("the KV forget ledger's listing", () => {
     for (const entry of read.slice(1)) expect(entry).not.toHaveProperty("reached");
   });
 
+  it("keeps the entry a record of a hand application applied in its metadata, spilled or not, and leaves out one it cannot read", async () => {
+    const namespace = env.FORGET_LEDGER;
+    const ledger = createKvForgetLedger({ namespace, prefix: "applied/" });
+    const appliedAgain = { eventId: "e-0", forgottenAt: minute(-60) };
+    const record = {
+      personId: "c-1",
+      categories: null,
+      eventId: "r-1",
+      forgottenAt: minute(0),
+      reason: "requested" as const,
+      appliedAgain,
+    };
+    const redacting = {
+      ...record,
+      eventId: "r-2",
+      redaction: {
+        events: [{ id: "e-9", aggregateType: "c", aggregateId: "c-1", type: "T", fields: ["a"] }],
+      },
+    };
+    await ledger.append([record, redacting]);
+    const { keys } = await namespace.list({ prefix: "applied/" });
+    expect(keys.map(({ metadata }) => Reflect.get(Object(metadata), "appliedAgain"))).toEqual([
+      appliedAgain,
+      appliedAgain,
+    ]);
+    expect(await ledger.read({ limit: 10 })).toEqual([record, redacting]);
+    expect(
+      (await ledger.readLanded?.({ limit: 10 }))?.map(({ landed: _, ...entry }) => entry),
+    ).toEqual([record, redacting]);
+
+    const counting = countingNamespace();
+    const unreadable = createKvForgetLedger({ namespace: counting.namespace, prefix: "p/" });
+    const kept = { personId: "c-1", forgottenAt: minute(1), reason: "requested" };
+    counting.keys.set("p/1:e-1", { ...kept, appliedAgain });
+    counting.keys.set("p/2:e-2", { ...kept, appliedAgain: { eventId: 7, forgottenAt: minute(0) } });
+    counting.keys.set("p/3:e-3", { ...kept, appliedAgain: "e-0" });
+    expect((await unreadable.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual(["e-1"]);
+    // Read by landing, alike, spilled or not.
+    const landings = `${KV_FORGET_LEDGER_ROOT}%landed/p/`;
+    const landing = (landed: number) =>
+      `${landings}${String(Number.MAX_SAFE_INTEGER - landed).padStart(16, "0")}`;
+    await counting.namespace.put(`${landing(1)}:e-1`, "", {
+      metadata: { ...kept, appliedAgain, landed: 1 },
+    });
+    await counting.namespace.put(`${landing(2)}:e-2`, "", {
+      metadata: { ...kept, appliedAgain: "e-0", landed: 2 },
+    });
+    await counting.namespace.put(`${landing(3)}:e-3`, JSON.stringify({ categories: null }), {
+      metadata: { ...kept, inValue: true, appliedAgain: "e-0", landed: 3 },
+    });
+    expect((await unreadable.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
+      "e-1",
+    ]);
+  });
+
   it("keeps an entry's categories and keys in its value when they do not fit KV's metadata", async () => {
     const namespace = env.FORGET_LEDGER;
     const ledger = createKvForgetLedger({ namespace, prefix: "overflow/" });

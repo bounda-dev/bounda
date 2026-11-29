@@ -1367,7 +1367,7 @@ describe("bounda forget-ledger prune", () => {
 
     const listed = await cli(["forget-ledger", "stranded", ...tenantArgs], fixture);
     expect(listed.code).toBe(EXIT_OK);
-    expect(listed.stdout).toBe(`${JSON.stringify(lost)}\n`);
+    expect(listed.stdout).toBe(`${JSON.stringify({ tenant, ...lost })}\n`);
     expect(besidesLogs(listed.stderr)).toBe(`1 entry of ${tenant} no app applies\n`);
 
     const directory = await mkdtemp(join(tmpdir(), "bounda-stranded-"));
@@ -1396,13 +1396,16 @@ describe("bounda forget-ledger prune", () => {
           detail: expect.objectContaining({ entries: 1, forgettings: 1, held: 0 }),
         }),
       ]);
-      // Recorded in the ledger the configuration names, under its own id and time.
-      expect(
-        (await (await ledgerOf(tenant)).read({ limit: 10 })).map(({ eventId, forgottenAt }) => ({
-          eventId,
-          forgottenAt,
-        })),
-      ).toEqual([{ eventId: "e-lost", forgottenAt: old }]);
+      // In the ledger the configuration names, the record of its application, made now, which a
+      // copy taken before reads: the stream copies nothing older than keepFor.
+      const named = await (await ledgerOf(tenant)).read({ limit: 10 });
+      expect(named).toEqual([
+        expect.objectContaining({
+          personId: "m-1",
+          appliedAgain: { eventId: "e-lost", forgottenAt: old },
+        }),
+      ]);
+      expect(Date.parse(named[0]?.forgottenAt ?? "")).toBeGreaterThan(Date.parse(old));
 
       const again = await cli(["forget-ledger", "apply", "--from", file, ...tenantArgs], fixture);
       expect(again.code).toBe(EXIT_OK);
@@ -1463,7 +1466,7 @@ describe("bounda forget-ledger prune", () => {
       const listed = await cli(["forget-ledger", "stranded", ...tenantArgs], fixture);
       expect(listed.code).toBe(EXIT_FAILURE);
       expect(besidesLogs(listed.stderr)).toContain(
-        `error: the stores ${unloadable}'s configuration names could not be listed, and may hold more: Error\n`,
+        `error: the stores ${unloadable}'s configuration names could not be read for the tenant, and may hold more: Error\n`,
       );
       const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
       expect(
@@ -1508,13 +1511,57 @@ describe("bounda forget-ledger prune", () => {
     const directory = await mkdtemp(join(tmpdir(), "bounda-stranded-"));
     try {
       const file = join(directory, "stranded.jsonl");
-      await writeFile(file, `${JSON.stringify(ledgerEntry("m-1", "e-1"))}\n\n{"personId":"m-1"}\n`);
+      await writeFile(
+        file,
+        `${JSON.stringify({ tenant: "default", ...ledgerEntry("m-1", "e-1") })}\n\n{"personId":"m-1"}\n`,
+      );
       const refused = await cli(["forget-ledger", "apply", "--from", file, ...config], fixture);
       expect(refused.code).toBe(EXIT_FAILURE);
       expect(refused.stdout).toBe("");
       expect(besidesLogs(refused.stderr)).toBe(
-        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false and "reached" only as a position and a generation\n`,
+        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"\n`,
       );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("applies no line of a file that holds another tenant's, whose entry is not this database's", async () => {
+    const tenant = tenantOf("isolated");
+    const app = await createApp({ ...(await projectOf(tenant)), logger: silentLogger });
+    await app.commands.join({ memberId: "m-1", name: "Ana" });
+    await app.stop();
+    const directory = await mkdtemp(join(tmpdir(), "bounda-stranded-"));
+    try {
+      const file = join(directory, "stranded.jsonl");
+      const other = tenantOf("other");
+      await writeFile(
+        file,
+        [
+          JSON.stringify({ tenant, ...ledgerEntry("m-1", "e-own") }),
+          JSON.stringify({ tenant: other, ...ledgerEntry("m-1", "e-other") }),
+          JSON.stringify({ tenant: other, ...ledgerEntry("m-1", "e-third") }),
+        ].join("\n"),
+      );
+      const refused = await cli(
+        ["forget-ledger", "apply", "--from", file, ...config, "--tenant", tenant],
+        fixture,
+      );
+      expect(refused.code).toBe(EXIT_FAILURE);
+      expect(refused.stdout).toBe("");
+      expect(besidesLogs(refused.stderr)).toBe(
+        `error: ${file}: line(s) 2, 3 name another tenant than ${tenant}, the one the app serves: apply each tenant's list with its --tenant\n`,
+      );
+      const after = await createApp({ ...(await projectOf(tenant)), logger: silentLogger });
+      try {
+        expect(
+          (await after.events.read({ limit: 100 })).filter(
+            ({ type }) => type === "PersonalDataForgotten",
+          ),
+        ).toEqual([]);
+      } finally {
+        await after.stop();
+      }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

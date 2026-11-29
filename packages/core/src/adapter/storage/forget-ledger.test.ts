@@ -1,6 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
-import { forgottenReasonOf, ledgerDisclosureOf } from "./forget-ledger.ts";
+import { forgottenReasonOf, ledgerAppliedAgainOf, ledgerDisclosureOf } from "./forget-ledger.ts";
+
+describe("ledgerAppliedAgainOf", () => {
+  it("reads back the id and time of the entry a record applied, and nothing else", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    expect(ledgerAppliedAgainOf({ eventId: "e-1", forgottenAt: at, extra: 1 })).toStrictEqual({
+      eventId: "e-1",
+      forgottenAt: at,
+    });
+    for (const stored of [
+      null,
+      undefined,
+      "e-1",
+      7,
+      { forgottenAt: at },
+      { eventId: "e-1" },
+      { eventId: 1, forgottenAt: at },
+      { eventId: "e-1", forgottenAt: 1 },
+    ]) {
+      expect(ledgerAppliedAgainOf(stored)).toBeNull();
+    }
+  });
+});
 
 describe("forgottenReasonOf", () => {
   it("reads back every reason Bounda knows, and anything else as requested", () => {

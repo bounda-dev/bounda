@@ -5,6 +5,7 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  type ForgetLedgerPosition,
   fenceError,
   forgottenReasonOf,
   LANDED_PER_MS,
@@ -13,6 +14,7 @@ import {
   type LedgerReached,
   type LedgerRedaction,
   type LedgerRestriction,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
   nextFence,
   runtimeText,
@@ -73,6 +75,7 @@ interface EntryMetadata {
   // of their own.
   readonly committed?: false;
   readonly reached?: LedgerReached;
+  readonly appliedAgain?: ForgetLedgerPosition;
   // When the object put the key, in milliseconds times `LANDED_PER_MS`; absent from a key written
   // before entries kept it.
   readonly landed?: number;
@@ -115,10 +118,19 @@ const storedOf = (
     redaction,
     disclosure,
     reached,
+    appliedAgain,
   }: ForgetLedgerEntry,
   landed: number,
 ): StoredEntry => {
-  const stood = reached === undefined ? { landed } : { reached, landed };
+  const stood = {
+    ...(reached === undefined ? {} : { reached }),
+    ...(appliedAgain === undefined
+      ? {}
+      : {
+          appliedAgain: { eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt },
+        }),
+    landed,
+  };
   const full: EntryMetadata = {
     personId,
     forgottenAt,
@@ -212,7 +224,11 @@ const entryOf = (
     redaction,
     disclosure,
   }: Partial<SpilledEntry> = metadata,
-): ForgetLedgerEntry => {
+): ForgetLedgerEntry | null => {
+  // One whose application cannot be read is left out, rather than read as the entry it applied.
+  const appliedAgain =
+    metadata.appliedAgain === undefined ? undefined : ledgerAppliedAgainOf(metadata.appliedAgain);
+  if (appliedAgain === null) return null;
   const entry: ForgetLedgerEntry = {
     personId: metadata.personId,
     categories: isTextList(categories) ? [...categories] : null,
@@ -228,6 +244,7 @@ const entryOf = (
     ...(disclosure === undefined ? {} : { disclosure }),
     ...(metadata.committed === false ? { committed: false as const } : {}),
     ...(isReached(metadata.reached) ? { reached: metadata.reached } : {}),
+    ...(appliedAgain === undefined ? {} : { appliedAgain }),
   };
 };
 
@@ -537,9 +554,11 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
         start += batch.length;
         const values = await Promise.all(
           batch.map(async ({ entry: { name, metadata, eventId }, landed }) => {
-            if (metadata.inValue !== true) return { ...entryOf(metadata, eventId), landed };
-            const spilled = spilledIn(await namespace.get(name));
-            return spilled === null ? null : { ...entryOf(metadata, eventId, spilled), landed };
+            const spilled =
+              metadata.inValue === true ? spilledIn(await namespace.get(name)) : undefined;
+            if (spilled === null) return null;
+            const entry = entryOf(metadata, eventId, spilled);
+            return entry === null ? null : { ...entry, landed };
           }),
         );
         for (const entry of values) if (entry !== null) entries.push(entry);

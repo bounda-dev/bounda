@@ -58,7 +58,12 @@ import { generateProject } from "./generate/generate.ts";
 import { ConventionError } from "./generate/problems.ts";
 import { watchFromFirstRun } from "./generate/watch.ts";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
-import { formatApplied, formatAppliedCount, parseLedgerEntries } from "./ledger-entries.ts";
+import {
+  formatApplied,
+  formatAppliedCount,
+  formatLedgerLine,
+  parseLedgerEntries,
+} from "./ledger-entries.ts";
 import { parseRedactionList } from "./redaction-list.ts";
 import { formatConventionError, formatReport, formatWarnings } from "./reporter.ts";
 import {
@@ -1405,7 +1410,7 @@ const runPruneLedger = async (
       return projects.get(each) ?? null;
     };
     // Each store once, and every tenant it holds pruned in that visit.
-    for (const { store, tenants: held, named } of stores) {
+    for (const { store, through, tenants: held, named } of stores) {
       for (const each of held) {
         const own = await projectOf(each);
         if (own === null) continue;
@@ -1416,7 +1421,7 @@ const runPruneLedger = async (
             env: process.env,
             tenant: each,
             // The store the tenant's configuration names, as it resolves it now.
-            ...(named.includes(each) ? {} : { store }),
+            ...(named.includes(each) ? {} : { store, through }),
           });
           line(stdout, prunedLine(pruned));
           if (pruned.stranded) {
@@ -1488,7 +1493,7 @@ const runStranded = async (
       tenants: [DEFAULT_TENANT, ...listed],
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
     });
-    for (const entry of entries) line(stdout, JSON.stringify(entry));
+    for (const entry of entries) line(stdout, formatLedgerLine(tenant, entry));
     line(
       stderr,
       `${entries.length} entr${entries.length === 1 ? "y" : "ies"} of ${tenant} no app applies`,
@@ -1497,7 +1502,7 @@ const runStranded = async (
       const { errorName, errorMessage } = errorFields({ error, errorText });
       line(
         stderr,
-        `error: the stores ${each}'s configuration names could not be listed, and may hold more: ${errorMessage ?? errorName}`,
+        `error: the stores ${each}'s configuration names could not be read for the tenant, and may hold more: ${errorMessage ?? errorName}`,
       );
     }
     return unreached.length === 0 ? EXIT_OK : EXIT_FAILURE;
@@ -1517,21 +1522,30 @@ const runApplyLedger = async (
   stderr: Output,
 ): Promise<number> => {
   const { from } = options;
-  let entries: ReturnType<typeof parseLedgerEntries>;
+  let lines: ReturnType<typeof parseLedgerEntries>;
   try {
-    entries = parseLedgerEntries(await readFile(resolve(cwd, from), "utf8"));
+    lines = parseLedgerEntries(await readFile(resolve(cwd, from), "utf8"));
   } catch (error) {
     // Its own file, read and parsed here: what fails names the path or the line, never a value.
     line(stderr, `error: ${from}: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT_FAILURE;
   }
   return withApp(options, cwd, stderr, async (app) => {
+    // Nothing is applied while a line is another tenant's: its entry is not this database's.
+    const others = lines.filter(({ tenant }) => tenant !== app.tenant);
+    if (others.length > 0) {
+      line(
+        stderr,
+        `error: ${from}: line(s) ${others.map(({ line: number }) => number).join(", ")} name another tenant than ${app.tenant}, the one the app serves: apply each tenant's list with its --tenant`,
+      );
+      return EXIT_FAILURE;
+    }
     const applied = await app.applyAgain(
-      entries,
+      lines.map(({ entry }) => entry),
       options.actor === undefined ? {} : { actor: options.actor },
     );
     for (const each of applied) line(stdout, formatApplied(each));
-    line(stdout, formatAppliedCount(applied, entries.length));
+    line(stdout, formatAppliedCount(applied, lines.length));
     return EXIT_OK;
   });
 };

@@ -19,7 +19,8 @@ export type ReadLedger = Pick<ForgetLedger, "read" | "readLanded" | "visibilityD
 // What the reconciliation of a database reads of the ledger its configuration names, from where
 // its cursors say.
 export interface ReconciledReads {
-  // Whether it reads the entry there: the ledger holds the entry's event where it reads.
+  // Whether it reads the entry there, as `appliedEntryOf` gives it: the ledger holds the entry's
+  // event, or a record of a hand application of it, where it reads.
   reads(entry: ForgetLedgerEntry): Promise<boolean>;
   // The time before which it reads nothing there, `undefined` when it reads by landing, which
   // reaches an entry of any time.
@@ -88,19 +89,49 @@ export const holds: HoldsFunction = async (
   }
 };
 
+export interface RecordedFromFunction {
+  (
+    ledger: Pick<ForgetLedger, "read">,
+    readFrom: string,
+    pageSize?: number,
+  ): Promise<ReadonlySet<string>>;
+}
+
+// The ids of the entries the records of hand applications at or after `readFrom` name: what the
+// reconciliation applies from them, whatever the entries' own times.
+export const recordedFrom: RecordedFromFunction = async (
+  ledger,
+  readFrom,
+  pageSize = FORGET_LEDGER_PAGE,
+) => {
+  const ids = new Set<string>();
+  let after: ForgetLedgerPosition = { forgottenAt: readFrom, eventId: "" };
+  for (;;) {
+    const page = await ledger.read({ after, limit: pageSize });
+    for (const { appliedAgain } of page) {
+      if (appliedAgain !== undefined) ids.add(appliedAgain.eventId);
+    }
+    if (page.length < pageSize) return ids;
+    after = page.at(-1) ?? after;
+  }
+};
+
 export interface ReadsByTimeFunction {
   (ledger: Pick<ForgetLedger, "read">, before: string, pageSize?: number): ReconciledReads;
 }
 
 // What a reconciliation reads of a ledger without `readLanded`, from `before` on.
-export const readsByTime: ReadsByTimeFunction = (
-  ledger,
-  before,
-  pageSize = FORGET_LEDGER_PAGE,
-) => ({
-  reads: async (entry) => entry.forgottenAt >= before && (await holds(ledger, entry, pageSize)),
-  before,
-});
+export const readsByTime: ReadsByTimeFunction = (ledger, before, pageSize = FORGET_LEDGER_PAGE) => {
+  let recorded: Promise<ReadonlySet<string>> | undefined;
+  return {
+    reads: async (entry) => {
+      if (entry.forgottenAt >= before && (await holds(ledger, entry, pageSize))) return true;
+      recorded ??= recordedFrom(ledger, before, pageSize);
+      return (await recorded).has(entry.eventId);
+    },
+    before,
+  };
+};
 
 export interface ReconciledReadsOfArgs {
   // The ledger the configuration names.
@@ -114,9 +145,10 @@ export interface ReconciledReadsOfFunction {
   (args: ReconciledReadsOfArgs): Promise<ReconciledReads>;
 }
 
-// By landing, whether the event landed past the database's landed cursor: what a database has yet
-// to read is what landed since it last read, walked a page at a time for each entry asked, so
-// nothing held grows with the ledger. By time, from a while before its cursor.
+// By landing, whether the event, or a record of its application, landed past the database's
+// landed cursor: what a database has yet to read is what landed since it last read, walked a page
+// at a time for each entry asked, so nothing held grows with the ledger. By time, from a while
+// before its cursor.
 export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
   ledger,
   checkpoints,
@@ -130,7 +162,13 @@ export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
     return {
       reads: async ({ eventId }) => {
         for await (const page of landedSince(landed, from, pageSize)) {
-          if (page.some((entry) => entry.eventId === eventId)) return true;
+          if (
+            page.some(
+              (entry) => entry.eventId === eventId || entry.appliedAgain?.eventId === eventId,
+            )
+          ) {
+            return true;
+          }
         }
         return false;
       },

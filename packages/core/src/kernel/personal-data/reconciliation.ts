@@ -19,6 +19,7 @@ import type { RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import type { RecordAccess } from "./access.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
@@ -685,8 +686,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
   };
 
-  // Commits the entry again when the database lacks it and it is due, as each kind says, and
-  // resolves what it committed, `null` for nothing.
+  // Commits again what the entry records when the database lacks it and it is due, as each kind
+  // says, and resolves what it committed, `null` for nothing.
   const appliedAgain = async (entry: ForgetLedgerEntry): Promise<AppliedEntryKind | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -700,7 +701,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       batchSize,
       retentionDue,
       redactions,
-      entry,
+      entry: appliedEntryOf(entry),
       record: false,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
@@ -714,13 +715,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // A committed entry whose event the database lacks, though nothing is left to commit again,
   // written since the latest restore counted: an earlier forgetting of the person, applied again,
-  // may have left nothing for it.
+  // may have left nothing for it. A record of a hand application is written when it was applied,
+  // and its event is that of the entry it applied.
   const lost = async (entry: ForgetLedgerEntry, covered: number): Promise<boolean> => {
     if (entry.committed === false || !since(entry, covered)) return false;
     const held = await storage.eventStore.readOne({
       aggregateType: BOUNDA_AGGREGATE,
       aggregateId: entry.personId,
-      eventId: entry.eventId,
+      eventId: appliedEntryOf(entry).eventId,
     });
     return held === null;
   };
@@ -794,10 +796,25 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // highest generation of those.
     let wentBack = false;
     let reachedPast = 0;
+    // Of each event committed again in this run, whether an entry told the restore that lost it:
+    // a later one written since the latest restore counted, a record of a hand application read
+    // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
+    const told = new Map<string, boolean>();
+    const tells = (entry: ForgetLedgerEntry): boolean =>
+      entry.committed !== false && since(entry, covered);
     const applied = (entry: ForgetLedgerEntry): void => {
       forgotten += 1;
       if (entry.committed === false) intended += 1;
-      else if (since(entry, covered)) undone += 1;
+      else if (tells(entry)) undone += 1;
+      // Committed again once in a run: the database holds it for every later entry naming it.
+      told.set(appliedEntryOf(entry).eventId, tells(entry));
+    };
+    const toldLate = (entry: ForgetLedgerEntry): boolean => {
+      const { eventId } = appliedEntryOf(entry);
+      if (told.get(eventId) !== false || !tells(entry)) return false;
+      told.set(eventId, true);
+      undone += 1;
+      return true;
     };
     const ended = () => {
       if (wentBack) {
@@ -838,6 +855,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         const kind = await appliedAgain(entry);
         if (kind !== null) tally.add(entry, kind);
         if (kind !== null && kind !== "disclosure") applied(entry);
+        else if (toldLate(entry)) continue;
         else if (await lost(entry, covered)) {
           wentBack = true;
           reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);

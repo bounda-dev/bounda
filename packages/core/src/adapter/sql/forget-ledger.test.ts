@@ -5,6 +5,7 @@ import type { SqlDatabase, SqlTransaction } from "./database.ts";
 import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
 import {
   createSqlForgetLedger,
+  forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
   forgetLedgerDisclosureStatement,
@@ -43,6 +44,15 @@ const entry = (index: number): ForgetLedgerEntry => ({
 });
 
 describe("the SQL forget ledger", () => {
+  it("adds the column of what a hand application applied, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(forgetLedgerAppliedAgainStatement(`"t"`, postgresqlDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "applied_again" TEXT`,
+    );
+    expect(forgetLedgerAppliedAgainStatement(`"t"`, sqliteDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN "applied_again" TEXT`,
+    );
+  });
+
   it("adds the redaction column, if missing on PostgreSQL, which SQLite checks before", () => {
     expect(forgetLedgerRedactionStatement(`"t"`, postgresqlDialect)).toBe(
       `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "redaction" TEXT`,
@@ -231,7 +241,13 @@ describe("the SQL forget ledger", () => {
         },
       },
       { ...entry(11), redaction },
-      { ...entry(12), disclosure, committed: false, reached: { position: 7, generation: 1 } },
+      {
+        ...entry(12),
+        disclosure,
+        committed: false,
+        reached: { position: 7, generation: 1 },
+        appliedAgain: { eventId: "e-2", forgottenAt: "2025-12-01T00:00:00.000Z" },
+      },
     ]);
     // The fence of the tenant first, in the same transaction, then the landings it reserves.
     expect(statements[0]?.[0]).toContain('FROM "t_fence" WHERE "scope" = $1');
@@ -247,13 +263,13 @@ describe("the SQL forget ledger", () => {
       11,
     ]);
     expect(first?.[0]).toContain(
-      `INSERT INTO "t" ("tenant", "event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached", "landed") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13), ($14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
+      `INSERT INTO "t" ("tenant", "event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached", "applied_again", "landed") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14), ($15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
     );
     expect(first?.[0]).toContain(
-      `($79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89, $90, $91) ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed" WHERE "t"."committed" = 0 AND EXCLUDED."committed" = 1`,
+      `($85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98) ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed" WHERE "t"."committed" = 0 AND EXCLUDED."committed" = 1`,
     );
-    expect(first?.[1]).toHaveLength(91);
-    expect(first?.[1].slice(0, 26)).toEqual([
+    expect(first?.[1]).toHaveLength(98);
+    expect(first?.[1].slice(0, 28)).toEqual([
       DEFAULT_TENANT,
       "e-0",
       "c-0",
@@ -265,6 +281,7 @@ describe("the SQL forget ledger", () => {
       null,
       null,
       1,
+      null,
       null,
       990,
       DEFAULT_TENANT,
@@ -279,10 +296,11 @@ describe("the SQL forget ledger", () => {
       null,
       1,
       null,
+      null,
       991,
     ]);
     expect(second?.[0]).toContain(
-      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13), ($14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26), ($27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39), ($40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52) ON CONFLICT`,
+      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14), ($15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28), ($29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42), ($43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56) ON CONFLICT`,
     );
     expect(second?.[1]).toEqual([
       DEFAULT_TENANT,
@@ -296,6 +314,7 @@ describe("the SQL forget ledger", () => {
       null,
       null,
       1,
+      null,
       null,
       997,
       DEFAULT_TENANT,
@@ -318,6 +337,7 @@ describe("the SQL forget ledger", () => {
       null,
       1,
       null,
+      null,
       998,
       DEFAULT_TENANT,
       "e-11",
@@ -330,6 +350,7 @@ describe("the SQL forget ledger", () => {
       JSON.stringify(redaction),
       null,
       1,
+      null,
       null,
       999,
       DEFAULT_TENANT,
@@ -344,6 +365,7 @@ describe("the SQL forget ledger", () => {
       JSON.stringify(disclosure),
       0,
       JSON.stringify({ position: 7, generation: 1 }),
+      JSON.stringify({ eventId: "e-2", forgottenAt: "2025-12-01T00:00:00.000Z" }),
       1_000,
     ]);
   });
@@ -367,10 +389,10 @@ describe("the SQL forget ledger", () => {
       { ...entry(2), committed: false },
     ]);
     const [, , insert] = statements;
-    expect(insert?.[1]).toHaveLength(39);
+    expect(insert?.[1]).toHaveLength(42);
     expect([insert?.[1][1], insert?.[1][10]]).toEqual(["e-0", 1]);
-    expect([insert?.[1][14], insert?.[1][23]]).toEqual(["e-1", 1]);
-    expect([insert?.[1][27], insert?.[1][36]]).toEqual(["e-2", 0]);
+    expect([insert?.[1][15], insert?.[1][24]]).toEqual(["e-1", 1]);
+    expect([insert?.[1][29], insert?.[1][38]]).toEqual(["e-2", 0]);
   });
 
   it("adds the disclosure column, if missing on PostgreSQL, which SQLite checks before", () => {

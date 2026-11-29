@@ -119,6 +119,12 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
       `line ${number} records a change of restrictions, a redaction or a disclosure, not a forgetting: apply it with bounda forget-ledger apply`,
     );
   }
+  // Its id and time are those of an application, not of the forgetting it applied.
+  if (fieldOf(parsed, "appliedAgain") !== undefined) {
+    throw new Error(
+      `line ${number} records a forgetting applied again by hand, not the forgetting: apply it with bounda forget-ledger apply`,
+    );
+  }
   const personId = fieldOf(parsed, "personId");
   const eventId = fieldOf(parsed, "eventId");
   const forgottenAt = fieldOf(parsed, "forgottenAt");

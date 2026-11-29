@@ -25,6 +25,7 @@ import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { appliedEntryOf } from "../personal-data/applied-record.ts";
 import { isSealed } from "../personal-data/crypto.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
@@ -38,6 +39,7 @@ import {
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
+  FORGET_LEDGER_REREAD_MS,
   landedReadFrom,
 } from "../personal-data/reconciliation.ts";
 import { appRetentionDue } from "../personal-data/retention.ts";
@@ -52,6 +54,10 @@ import {
   RESTORE_UNCLAIMED,
   RESTORES_FOUND,
 } from "./restores.ts";
+
+// The event in the database an entry stands for: for a record of a hand application, that of the
+// entry it applied.
+const eventOf = (entry: ForgetLedgerEntry): string => appliedEntryOf(entry).eventId;
 
 // The model of restore counting, and a property that walks interleavings of what can happen to a
 // database, its forget ledger, backups and two instances, comparing what the runtime counts with
@@ -96,9 +102,12 @@ import {
 // no app reads, and the prune removes there only what the database holds or nothing applies,
 // whatever its cursor read, so what that store would prove of the database, read again, stays.
 // It also moves without its entries, its marks alone, and the operator then applies again, through
-// an instance, what the store it left keeps that no app applies (`bounda forget-ledger apply`):
-// what it applies the database holds after, and nothing a look reads is among it, so what the
-// reconciliation counts of a restore stays the reconciliation's.
+// an instance, what the store it left keeps that no app applies (`bounda forget-ledger apply`),
+// or what was written there that the database never held: what it applies the database holds
+// after, and the ledger a record of the application, made then, whose event is the entry's, which
+// a look reads as any other entry. A copy taken before the application, restored, lacks it: the
+// look that follows applies it again from that record, once its reads show it, as it applies a
+// committed entry, unless a prune or a move took the record first.
 
 const registry = {
   aggregates: {
@@ -135,6 +144,8 @@ const registry = {
 const START = new Date("2026-04-01T00:00:00.000Z");
 const RECONCILE_EVERY_MS = 24 * 60 * 60_000;
 const RETENTION_MS = 24 * 60 * 60_000;
+// How long before it lands a stranded forgetting was made: past what a reconciliation reads again.
+const STRANDED_AGO_MS = 2 * FORGET_LEDGER_REREAD_MS;
 
 type Instance = 0 | 1;
 const INSTANCES: readonly Instance[] = [0, 1];
@@ -162,6 +173,10 @@ type InstanceAction =
   // The operator applies again by hand, through the instance, what the store the ledger left keeps
   // that no app applies (`bounda forget-ledger apply`).
   | { readonly kind: "applyStranded"; readonly instance: Instance }
+  // A forgetting of a person the database holds lands in the store the ledger left, made a while
+  // ago, as one written there by an app the database went back from: stranded, until applied
+  // again by hand.
+  | { readonly kind: "strand"; readonly instance: Instance; readonly person: number }
   | { readonly kind: "pass"; readonly instance: Instance };
 
 // What happens beside the instances, as the operator's prune does.
@@ -179,6 +194,9 @@ type Action =
   // them there.
   | { readonly kind: "moveBare" }
   | { readonly kind: "backUp"; readonly slot: number }
+  // A copy taken, then what the store the ledger left keeps that no app applies applied again by
+  // hand: the copy lacks it, its cursor past the time it was made.
+  | { readonly kind: "backUpThenApply"; readonly slot: number; readonly instance: Instance }
   | {
       readonly kind: "restore";
       readonly slot: number;
@@ -716,6 +734,8 @@ const createWorld = (
   let now = START.getTime();
   let started = 0;
   let persons = 0;
+  // The forgettings stranded in the store the ledger left, each by an id of its own.
+  let strands = 0;
   let firsts = 0;
   const trace: string[] = [];
   // What the runtime answered that the model says it must not.
@@ -750,7 +770,9 @@ const createWorld = (
           lineage = { ...lineage, counts: [...lineage.counts, firsts], covered: now };
         }
         const live = instances[instance];
-        if (message === RESTARTED && live != null) live.anchor = now;
+        if (message === RESTARTED && live != null) {
+          live.anchor = now;
+        }
         if (process.env.BOUNDA_MODEL_LOG === "1") {
           trace.push(
             `  ! ${level} ${message} ${JSON.stringify(fields, (key, value) => (key === "error" ? String(value) : value))}`,
@@ -773,8 +795,11 @@ const createWorld = (
 
   // The newest event an instance committed is what it watches from then on, unless it watches a
   // newer one; one that committed nothing watches what it read.
-  const committedBy = (live: Live): void => {
-    const owns = snapshotOf(db).events.filter(({ id }) => id.startsWith(live.prefix));
+  // `applied` names the events it committed under the ids of the entries it applied again by hand.
+  const committedBy = (live: Live, applied: ReadonlySet<string> = new Set()): void => {
+    const owns = snapshotOf(db).events.filter(
+      ({ id }) => id.startsWith(live.prefix) || applied.has(id),
+    );
     for (const { id } of owns) live.commits.add(id);
     const own = owns.at(-1);
     const { witness } = live.memory;
@@ -880,9 +905,10 @@ const createWorld = (
   ): Promise<boolean> => {
     const held = new Set(current.events.map(({ id }) => id));
     const last = current.events.at(-1)?.position ?? 0;
-    return entries.some(({ forgottenAt, committed, eventId, reached }) => {
+    return entries.some((entry) => {
+      const { forgottenAt, committed, reached } = entry;
       if (Date.parse(forgottenAt) <= covered) return false;
-      if (committed !== false && !held.has(eventId)) return true;
+      if (committed !== false && !held.has(eventOf(entry))) return true;
       return (
         reached !== undefined &&
         (reached.generation > current.generation || reached.position > last)
@@ -1109,10 +1135,33 @@ const createWorld = (
     if (restoredAt > anchor || now < anchor + (kind === "kv" ? KV_DELAY_MS : 0)) return;
     const held = new Set(snapshotOf(db).events.map(({ id }) => id));
     for (const entry of await ledger.committedBy(anchor)) {
-      if (held.has(entry.eventId) || !(await pending(entry))) continue;
+      if (held.has(eventOf(entry)) || !(await pending(entry))) continue;
       violations.push(`${entry.eventId}, landed by ${anchor}, is not applied at ${now}`);
     }
+    // What was applied again by hand before then, which a copy restored since may lack, as the
+    // model knows it apart from what the ledger holds.
+    for (const [eventId, { entry, at }] of handApplied) {
+      if (at > anchor || ledger.upSince() >= at) continue;
+      if (held.has(eventId) || !(await pending(entry))) continue;
+      violations.push(`${eventId}, applied again by hand at ${at}, is not applied at ${now}`);
+    }
   };
+
+  // What the operator applied again by hand while the ledger answered, by its event: whatever
+  // copy the database goes back to, a look applies it again, until the ledger loses the record.
+  const handApplied = new Map<string, { readonly entry: ForgetLedgerEntry; readonly at: number }>();
+  // Forgets what the ledger held a record of before and holds none of now, as a prune or a move
+  // leaves it.
+  const recordsLost = async (before: ReadonlySet<string>): Promise<void> => {
+    const now = new Set((await ledger.entries()).map(eventOf));
+    for (const eventId of before) if (!now.has(eventId)) handApplied.delete(eventId);
+  };
+  const recordsHeld = async (): Promise<ReadonlySet<string>> =>
+    new Set(
+      (await ledger.entries()).flatMap((entry) =>
+        entry.appliedAgain === undefined ? [] : [entry.appliedAgain.eventId],
+      ),
+    );
 
   // Whether a reconciliation would still apply the entry: a redaction while it would seal a value,
   // a forgetting while the person holds a key it names, and, for one the retention made, while the
@@ -1161,6 +1210,7 @@ const createWorld = (
   // The operator's prune, with no app, at the model's time: of the ledger, and of the store it
   // left, which the database does not follow.
   const prune = async (): Promise<void> => {
+    const records = await recordsHeld().catch(() => new Set<string>());
     const storage = await adapter.createStorage();
     try {
       for (const [target, followed] of [
@@ -1184,6 +1234,7 @@ const createWorld = (
     } finally {
       await storage.close();
     }
+    await recordsLost(records);
   };
 
   // Whether the retention would forget the person now, as it decides: the model has no category.
@@ -1261,7 +1312,7 @@ const createWorld = (
     await prune();
     const kept = new Set((await ledger.entries()).map(({ eventId }) => eventId));
     for (const entry of entries) {
-      if (kept.has(entry.eventId) || held.has(entry.eventId) || (await inapplicable(entry))) {
+      if (kept.has(entry.eventId) || held.has(eventOf(entry)) || (await inapplicable(entry))) {
         continue;
       }
       if (unread.has(entry.eventId)) {
@@ -1270,7 +1321,7 @@ const createWorld = (
     }
     const keptThere = new Set((await formerEntries()).map(({ eventId }) => eventId));
     for (const entry of left) {
-      if (keptThere.has(entry.eventId) || held.has(entry.eventId) || (await inapplicable(entry))) {
+      if (keptThere.has(entry.eventId) || held.has(eventOf(entry)) || (await inapplicable(entry))) {
         continue;
       }
       violations.push(
@@ -1291,8 +1342,13 @@ const createWorld = (
   const instanceAction = async (action: InstanceAction): Promise<void> => {
     const live = instances[action.instance];
     // What an instance writes in between makes a restore after it another going back.
-    // A crash writes nothing.
-    if ((live != null && action.kind !== "crash") || action.kind === "start") unlooked = null;
+    // A crash writes nothing, nor does a forgetting stranded in another store.
+    if (
+      (live != null && action.kind !== "crash" && action.kind !== "strand") ||
+      action.kind === "start"
+    ) {
+      unlooked = null;
+    }
     switch (action.kind) {
       case "start":
         return startInstance(action.instance);
@@ -1412,17 +1468,74 @@ const createWorld = (
         } finally {
           await storage.close();
         }
-        const applied = await live.app.applyAgain(listed).catch(() => null);
+        // The app reconciles before it applies anything by hand, a look that reads the entries
+        // from its cursor, and on KV once its reads show every write made before it started,
+        // which the operator waits for, the instance's own checks running meanwhile, as a pass's.
+        if (kind === "kv" && live.startedAt + KV_DELAY_MS > now) {
+          elapse(live.startedAt + KV_DELAY_MS - now);
+        }
+        const answered = ledger.mode() === "up";
+        const readableBefore = readable();
+        const proof =
+          (await proofFor(action.instance, "pass")) ??
+          (readable() &&
+          open.length > 0 &&
+          (await entriesProve(readFromCursor(await ledger.landed(kind === "kv"))))
+            ? "the entries its reconciliation read before applying by hand"
+            : null);
+        const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
+        const at = now;
+        const appliedIds = new Set(
+          (applied ?? []).flatMap(({ eventId, outcome }) =>
+            outcome === "applied" ? [eventId] : [],
+          ),
+        );
+        // It looked for a restore whether or not what followed failed, as a pass does.
+        looked(proof);
+        // Handling it left the database as the reconciliation did, before anything by hand.
+        if (settledAfter) {
+          const handling = snapshotOf(db).events.filter(({ id }) => !appliedIds.has(id));
+          lineage = {
+            ...lineage,
+            handled: { head: handling.at(-1) ?? null, counts: lineage.counts },
+          };
+        }
+        settledAfter = false;
+        live.memory = memoryOf();
+        if (readableBefore && now >= live.startedAt + KV_DELAY_MS) live.judged = true;
         const held = new Set(snapshotOf(db).events.map(({ id }) => id));
-        for (const { eventId, outcome } of applied ?? []) {
+        for (const [index, { eventId, outcome }] of (applied ?? []).entries()) {
           if (outcome === "applied" && !held.has(eventId)) {
             violations.push(`${eventId} was applied again by hand, but the database lacks it`);
           }
-          if (outcome === "reconciled") {
+          // On KV, an entry the reads did not show when it was listed may show once the app
+          // reconciled first.
+          if (outcome === "reconciled" && kind === "sql") {
             violations.push(`${eventId} was listed though the reconciliation reads it`);
           }
+          const entry = listed[index];
+          if (outcome === "applied" && entry !== undefined && answered) {
+            handApplied.set(eventId, { entry: appliedEntryOf(entry), at });
+          }
         }
-        committedBy(live);
+        committedBy(live, appliedIds);
+        return;
+      }
+      case "strand": {
+        if (live === null || live === undefined) return;
+        const holding = holdingNow();
+        const person = holding[action.person % Math.max(1, holding.length)];
+        if (person === undefined) return;
+        strands += 1;
+        await former.append([
+          {
+            personId: person,
+            categories: null,
+            eventId: `strand-${strands}`,
+            forgottenAt: new Date(now - STRANDED_AGO_MS).toISOString(),
+            reason: "requested",
+          },
+        ]);
         return;
       }
       case "retainUncommitted": {
@@ -1488,11 +1601,14 @@ const createWorld = (
         elapse(RETENTION_MS);
         return;
       case "move":
-      case "moveBare":
+      case "moveBare": {
+        const records = await recordsHeld();
         await former.clear();
         await former.append(await ledger.entries());
         if (action.kind === "moveBare") await ledger.dropEntries();
+        await recordsLost(records);
         return;
+      }
       case "backUp": {
         // Nothing to copy before the first start creates the tables.
         if (tablesOf(db).length === 0) return;
@@ -1502,6 +1618,11 @@ const createWorld = (
         backups.set(action.slot, { rows: rowsOf(db), file, snapshot: snapshotOf(db), lineage });
         return;
       }
+      case "backUpThenApply":
+        await step({ kind: "backUp", slot: action.slot });
+        elapse(1);
+        await step({ kind: "applyStranded", instance: action.instance });
+        return;
       case "restore":
       case "restoreInPlace": {
         const copy = backups.get(action.slot);
@@ -1621,12 +1742,17 @@ const createWorld = (
           await instanceAction(second);
           return;
         }
-        // A start reads the database once: beside another instance's commit, what it read is
-        // either, so it goes first.
-        if (first.kind === "start" || second.kind === "start") {
+        // A start reads the database once, and so does a hand application, at the look it makes
+        // first: beside another instance's commit, what it read is either, so it goes first, a
+        // start before it.
+        const readsOnce = (each: Beside): number =>
+          each.kind === "start" ? 2 : each.kind === "applyStranded" ? 1 : 0;
+        if (readsOnce(first) > 0 || readsOnce(second) > 0) {
           together = true;
           try {
-            for (const each of second.kind === "start" ? [second, first] : [first, second]) {
+            for (const each of readsOnce(second) >= readsOnce(first)
+              ? [second, first]
+              : [first, second]) {
               await beside(each);
             }
           } finally {
@@ -1780,6 +1906,12 @@ const instanceAction: fc.Arbitrary<InstanceAction> = fc.oneof(
     weight: 1,
     arbitrary: instance.map((at) => ({ kind: "applyStranded" as const, instance: at })),
   },
+  {
+    weight: 2,
+    arbitrary: fc
+      .record({ instance, person: fc.nat(8) })
+      .map(({ instance: at, person }) => ({ kind: "strand" as const, instance: at, person })),
+  },
   { weight: 4, arbitrary: instance.map((at) => ({ kind: "pass" as const, instance: at })) },
 );
 
@@ -1801,6 +1933,14 @@ const actionOf = (): fc.Arbitrary<Action> =>
     {
       weight: 4,
       arbitrary: fc.nat(1).map((slot) => ({ kind: "backUp" as const, slot })),
+    },
+    {
+      weight: 2,
+      arbitrary: fc.record({ slot: fc.nat(1), instance }).map(({ slot, instance: at }) => ({
+        kind: "backUpThenApply" as const,
+        slot,
+        instance: at,
+      })),
     },
     {
       weight: 4,
@@ -1914,7 +2054,8 @@ const by = <Kind extends InstanceAction["kind"]>(
   kind === "forgetRetried" ||
   kind === "redactUncommitted" ||
   kind === "redactRetried" ||
-  kind === "touch"
+  kind === "touch" ||
+  kind === "strand"
     ? { kind, instance, person }
     : { kind, instance }) as InstanceAction;
 
@@ -2948,6 +3089,330 @@ const COUNTEREXAMPLES: readonly {
       { kind: "declare", instance: 0 },
       { kind: "backUp", slot: 0 },
     ] as Action[],
+    counted: 1,
+  },
+  // A forgetting stranded in the store the ledger left, applied again by hand after a copy taken
+  // past the time it was made, which the cursor has read past: the record of the application,
+  // made then, is what applies it again on the copy restored.
+  ...(["sql", "kv"] as const).map((kind) => ({
+    name: `applies again on a copy taken before it a stranded forgetting applied again by hand, its cursor read past the forgetting's time (${kind} ledger)`,
+    kind,
+    actions: [
+      by("write", 0),
+      by("write", 0),
+      by("strand", 0, 0),
+      { kind: "age" as const },
+      by("touch", 0, 0),
+      by("touch", 0, 1),
+      by("forget", 0, 1),
+      by("pass", 0),
+      ...(kind === "kv"
+        ? [{ kind: "tick" as const }, { kind: "tick" as const }, by("pass", 0)]
+        : []),
+      { kind: "backUp" as const, slot: 0 },
+      by("applyStranded", 0),
+      restore(0, ["pass", "crash"]),
+      ...(kind === "kv"
+        ? [{ kind: "tick" as const }, { kind: "tick" as const }, by("pass", 0)]
+        : []),
+    ],
+    counted: 1,
+  })),
+  {
+    name: "applies again at the next start, on a copy taken before it, a stranded forgetting applied again by hand",
+    kind: "sql",
+    actions: [
+      by("write", 0),
+      by("write", 0),
+      by("strand", 0, 0),
+      { kind: "age" },
+      by("touch", 0, 0),
+      by("touch", 0, 1),
+      by("forget", 0, 1),
+      by("pass", 0),
+      { kind: "backUp", slot: 0 },
+      by("applyStranded", 0),
+      restore(0, ["crash", "crash"]),
+      by("start", 1),
+      by("pass", 1),
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts a restore that lost a stranded forgetting applied again by hand, which the record of the application tells though the stream's copy of the forgetting, read first, applies it",
+    kind: "sql",
+    actions: [
+      by("write", 0),
+      { kind: "declare", instance: 0 },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      by("strand", 0, 0),
+      by("applyStranded", 0),
+      restore(0, ["crash", "pass"]),
+      { kind: "tick" },
+    ],
+    counted: 2,
+  },
+  {
+    name: "counts on KV a restore that lost a stranded forgetting applied again by hand, told by the record once the reads show it",
+    kind: "kv",
+    actions: [
+      by("write", 0),
+      { kind: "declare", instance: 0 },
+      by("strand", 0, 0),
+      { kind: "backUpThenApply", slot: 1, instance: 0 },
+      { kind: "age" },
+      { kind: "together", first: by("start", 0), second: by("stop", 0) },
+      restore(1, ["pass", "pass"]),
+      { kind: "declare", instance: 0 },
+    ],
+    counted: 2,
+  },
+  {
+    name: "counts on KV a restore whose record of a hand application the reads did not show at the start, the reconciliation reading it before anything is applied again by hand",
+    kind: "kv",
+    actions: [
+      by("write", 0),
+      { kind: "together", first: by("strand", 0, 0), second: by("crash", 1) },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      restore(0, ["crash", "pass"]),
+      { kind: "together", first: by("write", 0), second: by("start", 0) },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "tick" },
+      { kind: "tick" },
+      { kind: "ledger", mode: "up" },
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts the restore the app's reconciliation finds before a hand application, and the next one a pass finds",
+    kind: "sql",
+    actions: [
+      { kind: "backUpThenApply", slot: 1, instance: 0 },
+      { kind: "together", first: { kind: "prune" }, second: { kind: "start", instance: 1 } },
+      {
+        kind: "together",
+        first: { kind: "strand", instance: 0, person: 0 },
+        second: { kind: "write", instance: 1 },
+      },
+      { kind: "forgetUncommitted", instance: 0, person: 0 },
+      { kind: "restore", slot: 1, round: ["pass", "stop"] },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+    ] as readonly Action[],
+    counted: 2,
+  },
+  {
+    name: "counts on KV the restores a hand application's reconciliation finds, the database handled as it left it, before what was applied by hand",
+    kind: "kv",
+    actions: [
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "declare", instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "restore", slot: 0, round: ["stop", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "start", instance: 0 },
+        second: { kind: "write", instance: 1 },
+      },
+      { kind: "applyStranded", instance: 0 },
+      { kind: "backUp", slot: 1 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "pass", instance: 0 },
+      },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "redactUncommitted", instance: 0, person: 0 },
+      },
+    ] as readonly Action[],
+    counted: 3,
+  },
+  {
+    name: "counts once on KV a copy restored before a start, a hand application after it finding nothing more",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      {
+        kind: "together",
+        first: { kind: "forgetUncommitted", instance: 0, person: 0 },
+        second: { kind: "write", instance: 0 },
+      },
+      {
+        kind: "together",
+        first: { kind: "forget", instance: 0, person: 0 },
+        second: { kind: "write", instance: 0 },
+      },
+      { kind: "restore", slot: 0, round: ["stop", "pass"] },
+      { kind: "together", first: { kind: "start", instance: 0 }, second: { kind: "prune" } },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "strand", instance: 1, person: 0 },
+        second: { kind: "write", instance: 0 },
+      },
+      { kind: "backUp", slot: 0 },
+    ] as readonly Action[],
+    counted: 1,
+  },
+  {
+    name: "leaves on KV to the reconciliation an intention listed before the reads showed it, the hand application reconciling first, and counts the copy it was applied on",
+    kind: "kv",
+    actions: [
+      { kind: "write", instance: 0 },
+      { kind: "forgetUncommitted", instance: 0, person: 0 },
+      { kind: "moveBare" },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+    ] as readonly Action[],
+    counted: 1,
+  },
+  {
+    name: "counts on KV a copy a hand application's look finds behind the marks, with the delay each write takes",
+    kind: "kv",
+    actions: [
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "declare", instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "restore", slot: 0, round: ["stop", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "start", instance: 0 },
+        second: { kind: "write", instance: 1 },
+      },
+      { kind: "applyStranded", instance: 0 },
+      { kind: "backUp", slot: 1 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "pass", instance: 0 },
+      },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "redactUncommitted", instance: 0, person: 0 },
+      },
+    ] as readonly Action[],
+    lags: [3],
+    counted: 3,
+  },
+  {
+    name: "counts on KV what was written before a start, once a hand application's look reads it",
+    kind: "kv",
+    actions: [
+      { kind: "together", first: { kind: "write", instance: 0 }, second: { kind: "prune" } },
+      { kind: "backUp", slot: 1 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "forgetUncommitted", instance: 0, person: 0 },
+      },
+      { kind: "restore", slot: 1, round: ["stop", "pass"] },
+      { kind: "start", instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "pass", instance: 0 },
+        second: { kind: "start", instance: 0 },
+      },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "prune" },
+    ] as readonly Action[],
+
+    counted: 1,
+  },
+  {
+    name: "counts on KV, at a hand application's look, what was written before the start of the instance that applies",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      { kind: "write", instance: 0 },
+      { kind: "declare", instance: 0 },
+      { kind: "restore", slot: 1, round: ["stop", "pass"] },
+      { kind: "start", instance: 1 },
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      { kind: "together", first: { kind: "prune" }, second: { kind: "pass", instance: 1 } },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      { kind: "release" },
+    ] as readonly Action[],
+
+    counted: 4,
+  },
+  {
+    name: "counts a restore a hand application's look found though the ledger was down for its reconciliation, once",
+    kind: "sql",
+    actions: [
+      { kind: "declare", instance: 1 },
+      { kind: "backUp", slot: 1 },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "start", instance: 1 },
+        second: { kind: "stop", instance: 0 },
+      },
+      { kind: "ledger", mode: "down" },
+      { kind: "backUpThenApply", slot: 0, instance: 1 },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      { kind: "declare", instance: 0 },
+    ] as readonly Action[],
+    counted: 2,
+  },
+  {
+    name: "counts a copy a hand application's look found while the ledger dropped its writes, once",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "declare", instance: 1 },
+      { kind: "ledger", mode: "dropping" },
+      { kind: "applyStranded", instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "backUp", slot: 0 },
+    ] as readonly Action[],
+    counted: 2,
+  },
+  {
+    name: "applies nothing of a hand application's stream copy a copy read past, its record pruned with keepFor of nothing",
+    kind: "sql",
+    actions: [
+      { kind: "together", first: { kind: "prune" }, second: { kind: "write", instance: 0 } },
+      { kind: "redactRetried", instance: 0, person: 0 },
+      { kind: "together", first: { kind: "start", instance: 1 }, second: { kind: "prune" } },
+      { kind: "strand", instance: 0, person: 0 },
+      { kind: "backUp", slot: 0 },
+      { kind: "applyStranded", instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "forget", instance: 0, person: 0 },
+        second: { kind: "prune" },
+      },
+      {
+        kind: "together",
+        first: { kind: "write", instance: 0 },
+        second: { kind: "pass", instance: 0 },
+      },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+    ] as readonly Action[],
+    counted: 1,
+  },
+  {
+    name: "proves nothing by a commit beside a hand application that its look did not read",
+    kind: "sql",
+    actions: [
+      { kind: "write", instance: 0 },
+      { kind: "ledger", mode: "dropping" },
+      { kind: "start", instance: 1 },
+      { kind: "backUp", slot: 0 },
+      {
+        kind: "together",
+        first: { kind: "forget", instance: 1, person: 0 },
+        second: { kind: "applyStranded", instance: 0 },
+      },
+      { kind: "restore", slot: 0, round: ["pass", "stop"] },
+      { kind: "prune" },
+    ] as readonly Action[],
     counted: 1,
   },
   {

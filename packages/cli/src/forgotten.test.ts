@@ -192,4 +192,14 @@ describe("parseForgetList", () => {
       );
     }
   });
+
+  it("refuses the record of a forgetting applied again by hand, whose id and time are not the forgetting's", () => {
+    expect(() =>
+      parseForgetList(
+        `c-0\n{"personId":"c-1","eventId":"r-1","appliedAgain":{"eventId":"e-1","forgottenAt":"2026-01-01T00:00:00.000Z"}}`,
+      ),
+    ).toThrow(
+      "line 2 records a forgetting applied again by hand, not the forgetting: apply it with bounda forget-ledger apply",
+    );
+  });
 });

@@ -37,6 +37,12 @@ export interface ForgetLedgerStore {
    */
   readonly store: ForgetLedgerSource;
   /**
+   * The tenant whose configuration opened the store from `store`: what
+   * `pruneTenantForgetLedger` takes as `through`, to reach there the entries of a tenant `store`
+   * opens another store for.
+   */
+  readonly through: string;
+  /**
    * The tenants whose entries it holds, in code-unit order.
    */
   readonly tenants: readonly string[];
@@ -97,6 +103,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
   const held: {
     readonly store: ForgetLedgerSource;
     readonly physical: unknown;
+    readonly through: string;
     readonly tenants: readonly string[];
   }[] = [];
   const { inLedgers, ledgers, unreached } = await reachTenants({
@@ -106,7 +113,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
     firstConfig,
     firstLedger: { ledger, source },
     tenants: listed,
-    listLedger: async (each, store, physical) => {
+    listLedger: async (each, store, physical, through) => {
       // A ledger that expires its entries on its own has nothing to prune.
       if (each.tenants === undefined && each.prune !== undefined) {
         throw refused(
@@ -115,7 +122,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       }
       const tenants = (await each.tenants?.()) ?? [];
       if (tenants.length > 0) {
-        held.push({ store, physical, tenants: [...tenants].sort(byCodeUnit) });
+        held.push({ store, physical, through, tenants: [...tenants].sort(byCodeUnit) });
       }
       return tenants;
     },
@@ -128,8 +135,9 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       .sort(byCodeUnit);
   return {
     tenants: [...inLedgers].sort(byCodeUnit),
-    stores: held.map(({ store, physical, tenants }) => ({
+    stores: held.map(({ store, physical, through, tenants }) => ({
       store,
+      through,
       tenants,
       named: namedBy(physical),
     })),

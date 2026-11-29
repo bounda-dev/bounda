@@ -75,7 +75,12 @@ describe("the tenants of a forget ledger's store", () => {
     expect(await listForgetLedgerTenants({ config: configOf(ledgerAdapter) })).toEqual({
       tenants: ["B", "a", "b"],
       stores: [
-        { store: ledgerAdapter, tenants: ["B", "a", "b"], named: ["B", "a", "b", DEFAULT_TENANT] },
+        {
+          store: ledgerAdapter,
+          through: DEFAULT_TENANT,
+          tenants: ["B", "a", "b"],
+          named: ["B", "a", "b", DEFAULT_TENANT],
+        },
       ],
       unreached: [],
     });
@@ -85,7 +90,12 @@ describe("the tenants of a forget ledger's store", () => {
     const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
     const store = defineForgetLedger(() => ({ ...ledger, tenants: async () => ["b", "B", "a"] }));
     expect((await listForgetLedgerTenants({ config: configOf(store) })).stores).toEqual([
-      { store, tenants: ["B", "a", "b"], named: ["B", "a", "b", DEFAULT_TENANT] },
+      {
+        store,
+        through: DEFAULT_TENANT,
+        tenants: ["B", "a", "b"],
+        named: ["B", "a", "b", DEFAULT_TENANT],
+      },
     ]);
   });
 
@@ -131,10 +141,10 @@ describe("the tenants of a forget ledger's store", () => {
       config: () => configOf(definition),
     });
     expect(tenants).toEqual(["a", "b", DEFAULT_TENANT]);
-    expect(stores.map(({ tenants: held, named }) => ({ held, named }))).toEqual([
-      { held: ["a", DEFAULT_TENANT], named: [DEFAULT_TENANT] },
-      { held: ["a", "b"], named: ["a"] },
-      { held: ["b"], named: ["b"] },
+    expect(stores.map(({ tenants: held, named, through }) => ({ held, named, through }))).toEqual([
+      { held: ["a", DEFAULT_TENANT], named: [DEFAULT_TENANT], through: DEFAULT_TENANT },
+      { held: ["a", "b"], named: ["a"], through: "a" },
+      { held: ["b"], named: ["b"], through: "b" },
     ]);
   });
 
@@ -143,7 +153,7 @@ describe("the tenants of a forget ledger's store", () => {
     const config: ProjectConfig = ({ tenant }) =>
       tenant === "none" ? { storage: memory() } : configOf(holding);
     expect((await listForgetLedgerTenants({ config })).stores).toEqual([
-      { store: holding, tenants: ["none"], named: [DEFAULT_TENANT] },
+      { store: holding, through: DEFAULT_TENANT, tenants: ["none"], named: [DEFAULT_TENANT] },
     ]);
   });
 
@@ -181,8 +191,13 @@ describe("the tenants of every forget ledger's store the configuration names", (
     expect(await listForgetLedgerTenants({ config })).toEqual({
       tenants: ["acme", "globex", "stray"],
       stores: [
-        { store: ledgers.get("acme"), tenants: ["acme"], named: ["acme"] },
-        { store: ledgers.get("globex"), tenants: ["globex", "stray"], named: ["globex"] },
+        { store: ledgers.get("acme"), through: "acme", tenants: ["acme"], named: ["acme"] },
+        {
+          store: ledgers.get("globex"),
+          through: "globex",
+          tenants: ["globex", "stray"],
+          named: ["globex"],
+        },
       ],
       unreached: [],
     });
@@ -216,9 +231,24 @@ describe("the tenants of every forget ledger's store the configuration names", (
     expect(await listForgetLedgerTenants({ config })).toEqual({
       tenants: ["acme", "globex", "initech"],
       stores: [
-        { store: ledgers.get(DEFAULT_TENANT), tenants: ["acme"], named: [DEFAULT_TENANT] },
-        { store: ledgers.get("acme"), tenants: ["acme", "globex"], named: ["acme"] },
-        { store: ledgers.get("globex"), tenants: ["initech"], named: ["globex"] },
+        {
+          store: ledgers.get(DEFAULT_TENANT),
+          through: DEFAULT_TENANT,
+          tenants: ["acme"],
+          named: [DEFAULT_TENANT],
+        },
+        {
+          store: ledgers.get("acme"),
+          through: "acme",
+          tenants: ["acme", "globex"],
+          named: ["acme"],
+        },
+        {
+          store: ledgers.get("globex"),
+          through: "globex",
+          tenants: ["initech"],
+          named: ["globex"],
+        },
       ],
       unreached: [],
     });
@@ -237,7 +267,7 @@ describe("the tenants of every forget ledger's store the configuration names", (
     });
     expect(await listForgetLedgerTenants({ config, tenants: ["acme"] })).toEqual({
       tenants: ["acme"],
-      stores: [{ store: ledgers.get("acme"), tenants: ["acme"], named: ["acme"] }],
+      stores: [{ store: ledgers.get("acme"), through: "acme", tenants: ["acme"], named: ["acme"] }],
       unreached: [],
     });
   });
@@ -382,10 +412,16 @@ describe("the tenants of every forget ledger's store the configuration names", (
       stores: [
         {
           store: ledgers.get(DEFAULT_TENANT),
+          through: DEFAULT_TENANT,
           tenants: [DEFAULT_TENANT, "zeta"],
           named: [DEFAULT_TENANT],
         },
-        { store: ledgers.get("zeta"), tenants: ["alpha", DEFAULT_TENANT], named: ["zeta"] },
+        {
+          store: ledgers.get("zeta"),
+          through: "zeta",
+          tenants: ["alpha", DEFAULT_TENANT],
+          named: ["zeta"],
+        },
       ],
       unreached: [],
     });
@@ -408,7 +444,9 @@ describe("the tenants of every forget ledger's store the configuration names", (
     };
     expect(await listForgetLedgerTenants({ config, tenants: ["broken"] })).toEqual({
       tenants: ["broken"],
-      stores: [{ store: listing, tenants: ["broken"], named: [DEFAULT_TENANT] }],
+      stores: [
+        { store: listing, through: DEFAULT_TENANT, tenants: ["broken"], named: [DEFAULT_TENANT] },
+      ],
       unreached: [{ tenant: "broken", error: broken }],
     });
   });

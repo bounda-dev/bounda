@@ -18,6 +18,7 @@ import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
 import {
   ConfigurationError,
+  ForgetLedgerUnavailableError,
   ForgetLedgerUnreconciledError,
   RebuildSupersededError,
   RestoreUnreconciledError,
@@ -80,6 +81,7 @@ import {
   type AppliedAgain,
   type ApplyAgainOptions,
   applyEntriesAgain,
+  forgetEntriesAgain,
 } from "./personal-data/applied-again.ts";
 import { appliedTally } from "./personal-data/applied-tally.ts";
 import { createPersonalDataBackfill } from "./personal-data/backfill.ts";
@@ -99,7 +101,7 @@ import {
 } from "./personal-data/export.ts";
 import { recordedExport, streamPersonalData } from "./personal-data/export-stream.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
-import { forgetPersonalData, logForgotten } from "./personal-data/forget.ts";
+import { forgetPersonalData } from "./personal-data/forget.ts";
 import {
   type BoundedForgetLedger,
   boundForgetLedger,
@@ -122,7 +124,6 @@ import {
   createForgetLedgerReconciliation,
   type ForgetAgainEntry,
   type ForgetLedgerReconciliation,
-  forgetAgain,
 } from "./personal-data/reconciliation.ts";
 import { type Redactions, redactPersonalData, settleRedaction } from "./personal-data/redact.ts";
 import { createPersonalDataReseal } from "./personal-data/reseal.ts";
@@ -600,10 +601,14 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `eventId`, and only while the person holds a key in force it covers and names, any such key
    * when it names none; a whole entry under its own id, time and reason, a bare
    * person's id as a request. What `bounda forget --from` runs, for a backup restored without
-   * `runtime.personalData.forgetLedger`; with one, each is recorded in it first, as `forget` does.
-   * Resolves to the ids of the persons it forgot, in order. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before forgetting anyone. Recorded
-   * in the access log as `forget` is, with how many it forgot.
+   * `runtime.personalData.forgetLedger`; with one, the ledger is reconciled first, as `applyAgain`
+   * does, and each is recorded in it first: a bare id as
+   * `forget` records it, a whole entry as the record of its application, made now and naming it,
+   * which the reconciliation of a copy taken before then reads and commits again. Resolves to the
+   * ids of the persons it forgot, in order. Rejects with `ValidationError` an entry without a
+   * person's id, or an `actor` that `as` would refuse, before forgetting anyone; with
+   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take one, having
+   * forgotten those before it. Recorded in the access log as `forget` is, with how many it forgot.
    */
   forgetAgain(
     entries: readonly ForgetAgainEntry[],
@@ -614,12 +619,18 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * reconciliation applies it, decided by the same checks in the transaction that applies it: a
    * forgetting, a change of restrictions, a redaction, or a disclosure, each under its own id and
    * time. What `bounda forget-ledger apply` runs, for entries no app of the tenant reads, as those
-   * `bounda forget-ledger stranded` lists. Each is recorded in
-   * `runtime.personalData.forgetLedger` first, once found due. One that ledger holds where the
+   * `bounda forget-ledger stranded` lists. It reconciles the forget ledger first, as a start does,
+   * on a ledger whose reads lag once they show what was written before this instance started.
+   * Each found due is applied only once
+   * `runtime.personalData.forgetLedger` holds the record of its application, made now and naming
+   * it, whose `appliedAgain` the reconciliation of a copy of the database taken before then reads
+   * and applies again, and which is pruned `keepFor` after it. One that ledger holds where the
    * reconciliation reads it is left to the reconciliation. Safe to run again: what the database
    * holds is `held`. Resolves to what each one did. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before applying any. Recorded in
-   * the access log as `forget` is, with what it did of each kind.
+   * without a person's id, or an `actor` that `as` would refuse, before applying any; with
+   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take a record, having
+   * applied those before it. Recorded in the access log as `forget` is, with what it did of each
+   * kind.
    */
   applyAgain(
     entries: readonly ForgetLedgerEntry[],
@@ -1017,17 +1028,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         store: boundForgetLedger({ ledger, timeoutMs: ledgerConfig.timeoutMs, clock }),
       };
     }
-    const intentions = createForgetIntentions({
-      ledger:
-        forgetLedger === null
-          ? null
-          : { store: forgetLedger.store, strict: forgetLedger.config.strict },
-      ids,
-      clock,
-      logger,
-      // Read when an intention is written, by then the watch below exists.
-      reached: () => restores.reached(),
-    });
+    const intentionsOf = (strict: boolean) =>
+      createForgetIntentions({
+        ledger:
+          forgetLedger === null
+            ? null
+            : { store: forgetLedger.store, strict: strict || forgetLedger.config.strict },
+        ids,
+        clock,
+        logger,
+        // Read when an intention is written, by then the watch below exists.
+        reached: () => restores.reached(),
+      });
+    const intentions = intentionsOf(false);
+    // What is applied again by hand is applied only once the ledger holds its record.
+    const handIntentions = intentionsOf(true);
     // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
     let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
     const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
@@ -1690,6 +1705,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             }),
           };
     const reconciliation = reconciling?.reconciliation;
+    // From when the ledger's reads show every write made before this instance.
+    const ledgerShownAt = clock.now().getTime() + (forgetLedger?.store.visibilityDelayMs ?? 0);
     const reseal =
       hierarchy === null
         ? undefined
@@ -1768,6 +1785,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
       reconciliation.declared(undone);
       await restores.settled();
+    };
+    // What the reconciliation applies of the ledger, and the restore that tells, comes before what
+    // is applied by hand, which would leave it nothing to apply: a look as a pass makes, on a
+    // ledger whose reads lag once they show every write made before this instance started.
+    const reconcileFirst = async (): Promise<void> => {
+      if (reconciliation === undefined) return;
+      const left = ledgerShownAt - clock.now().getTime();
+      if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
+      await copies?.retry();
+      const found = await restores.check(clock.now());
+      if (found !== null) await restartFound(found);
+      const result = await reconciliation.reconcile(clock.now());
+      if (typeof result !== "number") {
+        throw new ForgetLedgerUnavailableError(result.failed, "by hand");
+      }
+      await declareUndone();
     };
     // The databases that hold read models and not the stream, each restored apart from it.
     const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
@@ -2955,34 +2988,35 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             outcome,
             error,
           });
-        await checked(record, () => {
+        // What the reconciliation applies first, it records itself: nothing is applied by hand
+        // while the ledger cannot be reconciled.
+        await checked(record, async () => {
           if (actor !== undefined) checkActor(actor);
           by = actor;
           for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
+          await reconcileFirst();
         });
-        return recorded(record, async () => {
-          for (const entry of entries) {
-            const again = await forgetAgain({
-              storage: written,
-              intentions,
-              ids,
-              clock,
-              concurrencyRetries,
-              categories: personalCategories,
-              recipients,
-              batchSize: config.runtime.dispatcher.batchSize,
-              entry,
-              retentionDue,
-              record: true,
-              actor,
-            });
-            if (again === null) continue;
-            logForgotten(logger, again);
-            wrapping.drop(entry.personId);
-            forgotten.push(entry.personId);
-          }
-          return forgotten;
-        });
+        return recorded(record, () =>
+          forgetEntriesAgain({
+            storage: written,
+            ledger: forgetLedger?.store ?? null,
+            intentions: handIntentions,
+            ids,
+            clock,
+            logger,
+            concurrencyRetries,
+            categories: personalCategories,
+            recipients,
+            batchSize: config.runtime.dispatcher.batchSize,
+            retentionDue,
+            entries,
+            actor,
+            forgotten: (personId) => {
+              wrapping.drop(personId);
+              forgotten.push(personId);
+            },
+          }),
+        );
       },
       applyAgain: async (
         entries: readonly ForgetLedgerEntry[],
@@ -3001,16 +3035,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             outcome,
             error,
           });
-        await checked(record, () => {
+        // What the reconciliation applies first, it records itself: nothing is applied by hand
+        // while the ledger cannot be reconciled.
+        await checked(record, async () => {
           if (actor !== undefined) checkActor(actor);
           by = actor;
           for (const { personId } of entries) checkPersonId(personId, "applyAgain");
+          await reconcileFirst();
         });
         return recorded(record, () =>
           applyEntriesAgain({
             storage: written,
             ledger: forgetLedger?.store ?? null,
-            intentions,
+            intentions: handIntentions,
             ids,
             clock,
             logger,

@@ -567,7 +567,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
           ),
         }),
       ),
-    ).toBeLessThanOrEqual(82);
+    ).toBeLessThanOrEqual(83);
   });
 
   it("leaves nothing of a scope whose last migration fails part-way, and replays it whole next time", async () => {

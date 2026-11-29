@@ -8,15 +8,36 @@ import {
 } from "@bounda-dev/core";
 import {
   type ForgetLedgerEntry,
+  type ForgetLedgerPosition,
   type LedgerDisclosure,
   type LedgerRedaction,
   type LedgerRestriction,
   ledgerDisclosureOf,
 } from "@bounda-dev/core/adapter";
 
-export interface ParseLedgerEntriesFunction {
-  (text: string): readonly ForgetLedgerEntry[];
+/**
+ * A line `bounda forget-ledger stranded` printed: the tenant whose entry it is, and the entry.
+ */
+export interface LedgerLine {
+  readonly line: number;
+  readonly tenant: string;
+  readonly entry: ForgetLedgerEntry;
 }
+
+export interface ParseLedgerEntriesFunction {
+  (text: string): readonly LedgerLine[];
+}
+
+export interface FormatLedgerLineFunction {
+  (tenant: string, entry: ForgetLedgerEntry): string;
+}
+
+/**
+ * The line `bounda forget-ledger stranded` prints for a tenant's entry: the entry, as JSON, with
+ * the tenant whose it is, which `bounda forget-ledger apply` checks against the one it serves.
+ */
+export const formatLedgerLine: FormatLedgerLineFunction = (tenant, entry) =>
+  JSON.stringify({ tenant, ...entry });
 
 const fieldOf = (value: unknown, name: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
@@ -97,8 +118,11 @@ const disclosureOf = (value: unknown): LedgerDisclosure | null => {
 const isReached = (value: unknown): boolean =>
   ["position", "generation"].every((name) => Number.isSafeInteger(fieldOf(value, name)));
 
+const isPosition = (value: unknown): value is ForgetLedgerPosition =>
+  isName(fieldOf(value, "eventId")) && isTime(fieldOf(value, "forgottenAt"));
+
 // What fails names the line, never what it holds.
-const entryOf = (line: string, number: number): ForgetLedgerEntry => {
+const lineOf = (line: string, number: number): LedgerLine => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -113,6 +137,7 @@ const entryOf = (line: string, number: number): ForgetLedgerEntry => {
   const fingerprints = fieldOf(parsed, "fingerprints");
   const committed = fieldOf(parsed, "committed");
   const reached = fieldOf(parsed, "reached");
+  const appliedAgain = fieldOf(parsed, "appliedAgain");
   if (
     !isName(personId) ||
     !isName(eventId) ||
@@ -121,10 +146,11 @@ const entryOf = (line: string, number: number): ForgetLedgerEntry => {
     !isCategories(categories) ||
     (fingerprints !== undefined && !isNames(fingerprints)) ||
     (committed !== undefined && committed !== false) ||
-    (reached !== undefined && !isReached(reached))
+    (reached !== undefined && !isReached(reached)) ||
+    (appliedAgain !== undefined && !isPosition(appliedAgain))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false and "reached" only as a position and a generation`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -144,7 +170,13 @@ const entryOf = (line: string, number: number): ForgetLedgerEntry => {
       `line ${number} records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it`,
     );
   }
-  return {
+  const tenant = fieldOf(parsed, "tenant");
+  if (!isName(tenant)) {
+    throw new Error(
+      `line ${number} names no "tenant": apply what bounda forget-ledger stranded printed, which names whose entry each line is`,
+    );
+  }
+  const entry: ForgetLedgerEntry = {
     personId,
     eventId,
     forgottenAt,
@@ -158,20 +190,26 @@ const entryOf = (line: string, number: number): ForgetLedgerEntry => {
     ...(reached === undefined
       ? {}
       : { reached: reached as NonNullable<ForgetLedgerEntry["reached"]> }),
+    ...(appliedAgain === undefined
+      ? {}
+      : {
+          appliedAgain: { eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt },
+        }),
   };
+  return { line: number, tenant, entry };
 };
 
 /**
- * The entries `bounda forget-ledger apply --from` reads, one a line, as JSON: each as
- * `bounda forget-ledger stranded` prints it, the entry a forget ledger keeps. Blank lines are
- * skipped; throws an `Error` naming the first line that is not one.
+ * The lines `bounda forget-ledger apply --from` reads, one entry a line, as JSON: each as
+ * `bounda forget-ledger stranded` prints it, the entry a forget ledger keeps with the tenant whose
+ * it is. Blank lines are skipped; throws an `Error` naming the first line that is not one.
  */
 export const parseLedgerEntries: ParseLedgerEntriesFunction = (text) =>
   text
     .split(/\r?\n/)
     .map((line, index) => [line.trim(), index + 1] as const)
     .filter(([line]) => line !== "")
-    .map(([line, number]) => entryOf(line, number));
+    .map(([line, number]) => lineOf(line, number));
 
 export interface FormatAppliedFunction {
   (applied: AppliedAgain): string;

@@ -397,6 +397,40 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(others.map(({ storeId }) => storeId)).toEqual([ledger.storeId, ledger.storeId]);
     });
 
+    it("opens by forTenant the same store for another tenant, whose entries it keeps apart", async (context) => {
+      const { forTenant } = ledger;
+      if (forTenant === undefined) context.skip("the ledger opens no other tenant's");
+      if (forTenant === undefined) return;
+      const given = await forTenant.call(ledger, "tenant-b");
+      const other = await ledgerFor("tenant-b");
+      try {
+        expect(given.storeId).toBe(ledger.storeId);
+        await ledger.append([entry("c-1", "e-1", 1)]);
+        await given.append([entry("c-2", "e-2", 2)]);
+        expect(await ledger.read({ limit: 10 })).toEqual([entry("c-1", "e-1", 1)]);
+        expect(await given.read({ limit: 10 })).toEqual([entry("c-2", "e-2", 2)]);
+        if (other.storeId === ledger.storeId) {
+          expect(await other.read({ limit: 10 })).toEqual([entry("c-2", "e-2", 2)]);
+        }
+      } finally {
+        await given.close?.();
+        await other.close?.();
+      }
+    });
+
+    it("keeps the entry a record of a hand application applied, as it was appended", async () => {
+      const record: ForgetLedgerEntry = {
+        ...entry("c-1", "r-1", 2),
+        appliedAgain: { eventId: "e-1", forgottenAt: entry("c-1", "e-1", 1).forgottenAt },
+      };
+      await ledger.append([record, { ...record, eventId: "r-2", committed: false }]);
+      await ledger.append([record]);
+      expect(await ledger.read({ limit: 10 })).toEqual([
+        record,
+        { ...record, eventId: "r-2", committed: false },
+      ]);
+    });
+
     it("keeps each tenant's entries apart", async () => {
       const other = await ledgerFor("tenant-b");
       const third = await ledgerFor("tenant-c");

@@ -318,14 +318,21 @@ export class RestoreUnreconciledError extends BoundaError {
 /**
  * Thrown by `forget`, and by every other forgetting, when `runtime.personalData.forgetLedger.strict`
  * is set and the forget ledger did not take the forgetting's intention: nothing was forgotten, and
- * calling again tries again. `cause` is why the ledger failed, a `ForgetLedgerTimeoutError` when
- * it did not answer in time.
+ * calling again tries again. Thrown too, strict or not, by `applyAgain` and `forgetAgain`, which
+ * apply nothing by hand the ledger could not be reconciled first for, or does not record: what
+ * they applied before is held, so applying the same list again is safe. `cause` is why the ledger
+ * failed, a `ForgetLedgerTimeoutError` when it did not answer in time.
  */
 export class ForgetLedgerUnavailableError extends BoundaError {
-  constructor(cause: unknown) {
+  /**
+   * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, whose message says so.
+   */
+  constructor(cause: unknown, refused: "forgetting" | "by hand" = "forgetting") {
     super(
       "FORGET_LEDGER_UNAVAILABLE",
-      "The forget ledger did not take the forgetting, and runtime.personalData.forgetLedger.strict forgets nobody it has not recorded: nothing was forgotten, try again",
+      refused === "by hand"
+        ? "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again"
+        : "The forget ledger did not take the forgetting, and runtime.personalData.forgetLedger.strict forgets nobody it has not recorded: nothing was forgotten, try again",
       { cause },
     );
   }

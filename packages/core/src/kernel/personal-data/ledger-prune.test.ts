@@ -26,7 +26,7 @@ import {
   type ReconciliationRules,
   strandedEntries,
 } from "./ledger-prune.ts";
-import { readsByTime } from "./reconciled-reads.ts";
+import { readsByTime, recordedFrom } from "./reconciled-reads.ts";
 import {
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_LANDED,
@@ -249,6 +249,36 @@ describe("pruning a forget ledger with no app running", () => {
       unapplied: false,
     });
     expect(await kept(ledger)).toEqual(["e-3"]);
+  });
+
+  it("keeps a record of a hand application keepFor from when it was made, then removes it once the database holds what it applied", async () => {
+    // Each applies an entry long older than keepFor, `e-` of the same suffix.
+    const record = (id: string, days: number, appliedDays: number): ForgetLedgerEntry => ({
+      ...entry(id, days),
+      eventId: `r-${id}`,
+      appliedAgain: { eventId: `e-${id}`, forgottenAt: at(appliedDays) },
+    });
+    const pruned = async (held: readonly string[]) => {
+      const ledger = await ledgerWith([record("1", 2, 50), record("2", -1, 60)]);
+      const { withStorage } = opening(database({ held }));
+      const result = await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+      });
+      return { result, kept: await kept(ledger) };
+    };
+    // The database lacks what the older applied: kept, as a copy taken before it lacks it.
+    expect(await pruned(["e-2"])).toEqual({
+      result: { before: at(2), unapplied: true },
+      kept: ["r-1", "r-2"],
+    });
+    expect(await pruned(["e-1"])).toEqual({
+      result: { before: CUTOFF, unapplied: false },
+      kept: ["r-2"],
+    });
   });
 
   it("keeps, from the oldest entry the database lacks on, what its reconciliation has yet to read", async () => {
@@ -959,6 +989,28 @@ describe("entries kept in a ledger the database does not follow", () => {
   });
 });
 
+describe("the entries the records of hand applications name", () => {
+  it("are those of every record from readFrom on, that one included, over every page", async () => {
+    const record = (id: string, days: number): ForgetLedgerEntry => ({
+      ...entry(id, days),
+      eventId: `0-${id}`,
+      appliedAgain: { eventId: `e-${id}`, forgottenAt: at(40) },
+    });
+    const ledger = await ledgerWith([
+      record("1", 3),
+      // At readFrom itself, under an id that sorts before any other.
+      record("2", 2),
+      entry("3", 1),
+      record("4", 1),
+      record("5", 0),
+    ]);
+    for (const pageSize of [1, 2, 10]) {
+      expect(await recordedFrom(ledger, at(2), pageSize)).toEqual(new Set(["e-2", "e-4", "e-5"]));
+    }
+    expect(await recordedFrom(ledger, at(2))).toEqual(new Set(["e-2", "e-4", "e-5"]));
+  });
+});
+
 describe("entries no app of the tenant applies", () => {
   const applies = entry("1", 5, { fingerprints: ["f-1"] });
   const later = entry("1", 3, { eventId: "e-1b", fingerprints: ["f-1"] });
@@ -1005,6 +1057,62 @@ describe("entries no app of the tenant applies", () => {
     ).toEqual(["e-1b"]);
   });
 
+  it("lists a record of a hand application by what it applied, as it sits in the ledger", async () => {
+    const record: ForgetLedgerEntry = {
+      ...applies,
+      eventId: "r-1",
+      forgottenAt: at(2),
+      appliedAgain: { eventId: applies.eventId, forgottenAt: at(40) },
+    };
+    const ledger = await ledgerWith([record]);
+    expect(await stranded({ ledger, named: await ledgerWith([]), readFrom: at(6) })).toEqual([
+      "r-1",
+    ]);
+    expect(
+      await stranded({
+        ledger,
+        named: await ledgerWith([]),
+        readFrom: at(6),
+        storage: database({ keys: [key("f-1")], held: ["e-1"] }),
+      }),
+    ).toEqual([]);
+    // Nothing applies it: the person holds no key it names.
+    expect(
+      await stranded({
+        ledger,
+        named: await ledgerWith([]),
+        readFrom: at(6),
+        storage: database(),
+      }),
+    ).toEqual([]);
+    // Where the reconciliation reads the ledger the configuration names, by where the record sits.
+    expect(await stranded({ ledger, named: await ledgerWith([record]), readFrom: at(3) })).toEqual(
+      [],
+    );
+  });
+
+  it("lists no entry a record of its application names where the reconciliation reads, whatever the entry's time", async () => {
+    const record: ForgetLedgerEntry = {
+      ...applies,
+      eventId: "r-1",
+      forgottenAt: at(2),
+      appliedAgain: { eventId: applies.eventId, forgottenAt: applies.forgottenAt },
+    };
+    // In the ledger the configuration names, its record read from readFrom on.
+    const own = await ledgerWith([applies, record]);
+    expect(await stranded({ ledger: own, named: null, readFrom: at(3) })).toEqual([]);
+    // Read past the record too, both are stranded.
+    expect(await stranded({ ledger: own, named: null, readFrom: at(1) })).toEqual(["e-1", "r-1"]);
+    // In another store, the ledger the configuration names holding the record.
+    const left = await ledgerWith([applies]);
+    expect(
+      await stranded({ ledger: left, named: await ledgerWith([record]), readFrom: at(3) }),
+    ).toEqual([]);
+    expect(
+      await stranded({ ledger: left, named: await ledgerWith([record]), readFrom: at(1) }),
+    ).toEqual(["e-1"]);
+  });
+
   it("stops walking the ledger the configuration names, read by time, where its reconciliation reads it", async () => {
     const ledger = await ledgerWith([applies, nobody, retained, later]);
     let reads = 0;
@@ -1018,13 +1126,14 @@ describe("entries no app of the tenant applies", () => {
     expect(await stranded({ ledger: counted, named: null, readFrom: at(4), pageSize: 1 })).toEqual([
       "e-1",
     ]);
-    // e-1, then the entry at the time it reads from, which ends the walk.
-    expect(reads).toBe(2);
+    // e-1, the records of hand applications from the time it reads from, which a page holds, then
+    // the entry at that time, which ends the walk.
+    expect(reads).toBe(3);
     reads = 0;
     expect(
       await stranded({ ledger: counted, named: null, readFrom: at(4), until: at(3), pageSize: 1 }),
     ).toEqual(["e-1"]);
-    expect(reads).toBe(2);
+    expect(reads).toBe(3);
   });
 
   it("lists no disclosure the database holds", async () => {

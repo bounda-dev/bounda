@@ -14,6 +14,7 @@ import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
+import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
@@ -97,6 +98,10 @@ const start = async (
   return { app, register, eventOf };
 };
 
+// What refuses an application by hand, strict or not.
+const BY_HAND =
+  "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again";
+
 // Old enough for a reconciliation to commit it again, and far before what it reads again.
 const LOST = new Date(START.getTime() - DAY);
 
@@ -155,7 +160,7 @@ const disclosuresOf = async (storage: Adapter, personId: string) => {
 };
 
 describe("applying a forget ledger's entries again by hand", () => {
-  it("applies each kind as the reconciliation does, under its own id and time, records it in the ledger first, and names who did it", async () => {
+  it("applies each kind as the reconciliation does, under its own id and time, records its application in the ledger first, and names who did it", async () => {
     const storage = memory();
     const ledger = memory();
     const { app, register, eventOf } = await start(storage, ledger);
@@ -214,34 +219,40 @@ describe("applying a forget ledger's entries again by hand", () => {
         firstAt: LOST.toISOString(),
       }),
     ]);
-    // Each recorded in the ledger the configuration names, under its own id and time.
-    expect(
-      (await (await ledgerOf(ledger)).read({ limit: 10 })).map(({ eventId, forgottenAt }) => ({
-        eventId,
-        forgottenAt,
-      })),
-    ).toEqual(
+    // Each application recorded in the ledger the configuration names, now, under an id of its
+    // own, naming the entry it applied: committed, but the disclosure's, which stays an intention.
+    const records = (await (await ledgerOf(ledger)).read({ limit: 20 })).filter(
+      ({ appliedAgain }) => appliedAgain !== undefined,
+    );
+    expect(records).toHaveLength(4);
+    expect(records).toEqual(
       expect.arrayContaining(
-        ["e-forget", "e-restrict", "e-redact"].map((eventId) => ({
-          eventId,
-          forgottenAt: LOST.toISOString(),
-        })),
+        [
+          { ...forgetting("c-1", "e-forget"), committed: undefined },
+          restricting("c-2", "e-restrict"),
+          redacting,
+          // Named by the id what tells the disclosure apart gives it.
+          {
+            ...disclosing("c-2"),
+            eventId: disclosureEntryId({ person: "c-2", ...DISCLOSURE }),
+            committed: false,
+          },
+        ].map(({ eventId, forgottenAt, committed, ...applied }) =>
+          expect.objectContaining({
+            ...applied,
+            eventId: expect.not.stringMatching(eventId),
+            forgottenAt: START.toISOString(),
+            appliedAgain: { eventId, forgottenAt },
+            ...(committed === false ? { committed } : {}),
+          }),
+        ),
       ),
     );
-
-    const recorded = (await (await ledgerOf(ledger)).read({ limit: 10 })).find(
-      ({ eventId }) => eventId === "e-restrict",
-    );
-    expect(recorded?.reached).not.toEqual({ position: 99, generation: 9 });
-
-    // The disclosure is recorded there too, under the id what tells it apart gives it.
-    expect(
-      (await (await ledgerOf(ledger)).read({ limit: 10 })).filter(
-        ({ personId, disclosure }) => personId === "c-2" && disclosure !== undefined,
-      ),
-    ).toEqual([
-      expect.objectContaining({ disclosure: DISCLOSURE, forgottenAt: LOST.toISOString() }),
-    ]);
+    expect(records.filter(({ committed }) => committed === false)).toHaveLength(1);
+    // Where the database stood when the restriction was applied, not where its entry was written.
+    const restricted = records.find(({ appliedAgain }) => appliedAgain?.eventId === "e-restrict");
+    expect(restricted?.reached).not.toEqual({ position: 99, generation: 9 });
+    expect(restricted?.reached).toEqual({ generation: 1, position: 4 });
 
     // Run again, it applies nothing more.
     expect(await app.applyAgain(entries)).toEqual([
@@ -277,16 +288,87 @@ describe("applying a forget ledger's entries again by hand", () => {
     ]);
     await app.runUntilIdle();
     expect(
-      (await (await ledgerOf(kept)).read({ limit: 10 })).map(({ eventId, committed }) => ({
-        eventId,
-        committed,
-      })),
+      (await (await ledgerOf(kept)).read({ limit: 10 })).map(
+        ({ eventId, committed, appliedAgain }) => ({ eventId, committed, appliedAgain }),
+      ),
     ).toEqual(
-      expect.arrayContaining([
-        { eventId: "e-forget", committed: false },
-        { eventId: "e-restrict", committed: false },
-      ]),
+      expect.arrayContaining(
+        ["e-forget", "e-restrict"].map((eventId) => ({
+          eventId: expect.any(String),
+          committed: false,
+          appliedAgain: { eventId, forgottenAt: LOST.toISOString() },
+        })),
+      ),
     );
+  });
+
+  it("applies nothing a ledger that is not strict does not record, and applies what is before it", async () => {
+    const storage = memory();
+    const kept = memory();
+    let refusing = false;
+    const flaky = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await kept.createForgetLedger({ tenant });
+      return {
+        ...ledger,
+        append: async (entries) => {
+          if (refusing) throw new Error("the ledger is down");
+          await ledger.append(entries);
+        },
+      };
+    });
+    const { app, register, eventOf } = await start(storage, flaky);
+    await register("c-1", "c-2");
+    refusing = true;
+    await expect(
+      app.applyAgain([forgetting("c-1", "e-forget"), forgetting("c-2", "e-other")]),
+    ).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
+    expect(await eventOf("e-forget")).toBeUndefined();
+    expect(await eventOf("e-other")).toBeUndefined();
+    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
+    expect(await eventOf("e-forget")).toBeUndefined();
+    refusing = false;
+    expect(await app.forgetAgain([forgetting("c-1", "e-forget")])).toEqual(["c-1"]);
+    expect(
+      (await (await ledgerOf(kept)).read({ limit: 10 })).filter(
+        ({ appliedAgain }) => appliedAgain?.eventId === "e-forget",
+      ),
+    ).toEqual([expect.objectContaining({ forgottenAt: START.toISOString(), personId: "c-1" })]);
+  });
+
+  it("keeps committed what it applied though the ledger refuses the committed record, which stays an intention", async () => {
+    const storage = memory();
+    const kept = memory();
+    let committing = true;
+    const intentionsLater = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await kept.createForgetLedger({ tenant });
+      return {
+        ...ledger,
+        append: async (entries) => {
+          if (!committing && entries.some(({ committed }) => committed !== false)) {
+            throw new Error("the ledger takes no committed copy now");
+          }
+          await ledger.append(entries);
+        },
+      };
+    });
+    const { app, register, eventOf } = await start(storage, intentionsLater);
+    await register("c-1");
+    committing = false;
+    expect(await app.applyAgain([forgetting("c-1", "e-forget")])).toEqual([
+      { personId: "c-1", eventId: "e-forget", kind: "forgetting", outcome: "applied" },
+    ]);
+    expect(await eventOf("e-forget")).toMatchObject({ type: "PersonalDataForgotten" });
+    expect(
+      (await (await ledgerOf(kept)).read({ limit: 10 })).filter(
+        ({ appliedAgain }) => appliedAgain !== undefined,
+      ),
+    ).toEqual([expect.objectContaining({ committed: false })]);
   });
 
   it("applies them without a forget ledger too", async () => {
@@ -298,26 +380,165 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(await eventOf("e-forget")).toMatchObject({ timestamp: LOST.toISOString() });
   });
 
-  it("leaves to the reconciliation an entry the ledger holds where it reads it, and applies one it holds from before", async () => {
+  it("leaves to the reconciliation an entry a record of its application names where it reads, though too young for it to apply yet", async () => {
+    const storage = memory();
+    const ledger = memory();
+    const { app, register } = await start(storage, ledger);
+    await register("c-1");
+    const lost = forgetting("c-1", "e-forget");
+    await (await ledgerOf(ledger)).append([
+      {
+        ...lost,
+        eventId: "r-forget",
+        forgottenAt: START.toISOString(),
+        committed: false,
+        appliedAgain: { eventId: lost.eventId, forgottenAt: lost.forgottenAt },
+      },
+    ]);
+    expect(await app.applyAgain([lost])).toEqual([
+      { personId: "c-1", eventId: "e-forget", kind: "forgetting", outcome: "reconciled" },
+    ]);
+  });
+
+  it("reconciles first, which applies what the ledger holds where it reads, and leaves it an intention too young to apply yet", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const ledger = await ledgerOf(ledgerAdapter);
     // Read by the reconciliation at start, which moves the cursor to it.
     const read = new Date(START.getTime() - FORGET_LEDGER_GRACE_MS - 60_000);
     await ledger.append([forgetting("c-0", "e-read", read)]);
-    const { app, register } = await start(storage, ledgerAdapter);
-    await register("c-1", "c-2");
+    const { logger, entries: logged } = createRecordingLogger();
+    const { app, register, eventOf } = await start(storage, ledgerAdapter, logger);
+    await register("c-1", "c-2", "c-3");
     const recent = forgetting("c-1", "e-recent", read);
+    const young = { ...forgetting("c-3", "e-young", START), committed: false as const };
     const before = forgetting("c-2", "e-before");
     // Landed before the database's cursor, as a copy restored after its reconciliation read it.
     await ledger.append([before]);
     const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
     await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
-    await ledger.append([recent]);
-    expect((await app.applyAgain([recent, before])).map(({ outcome }) => outcome)).toEqual([
+    await ledger.append([recent, young]);
+    expect((await app.applyAgain([recent, young, before])).map(({ outcome }) => outcome)).toEqual([
+      "held",
       "reconciled",
       "applied",
     ]);
+    // Applied by the reconciliation, with no record of a hand application.
+    expect(await eventOf("e-recent")).toMatchObject({
+      metadata: expect.not.objectContaining({ actor: expect.anything() }),
+    });
+    expect(
+      (await ledger.read({ limit: 20 })).filter(
+        ({ appliedAgain }) => appliedAgain?.eventId === "e-recent",
+      ),
+    ).toEqual([]);
+    // Each recorded as its own: the reconciliation's of what it applied, then the call's.
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields),
+    ).toEqual([
+      expect.objectContaining({
+        operation: "reconciliation",
+        personCount: 1,
+        detail: expect.objectContaining({ forgettings: 1 }),
+      }),
+      expect.objectContaining({
+        operation: "applyAgain",
+        personCount: 1,
+        outcome: "ok",
+        detail: expect.objectContaining({ entries: 3, forgettings: 1, held: 1, reconciled: 1 }),
+      }),
+    ]);
+  });
+
+  it("refuses an entry without a person's id before it reconciles or applies anything", async () => {
+    const { app } = await start(memory(), memory());
+    await expect(
+      app.applyAgain([forgetting("c-1", "e-1"), forgetting("", "e-2")]),
+    ).rejects.toMatchObject({ message: "applyAgain needs the id of the person" });
+  });
+
+  it("waits, on a ledger whose reads lag, until they show what was written before the app started", async () => {
+    const kept = memory();
+    const lagging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await kept.createForgetLedger({ tenant })),
+      visibilityDelayMs: 5_000,
+    }));
+    const clock = createFixedClock(START);
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: { personalData: { forgetLedger: { store: lagging } } },
+      },
+      ids: createSequentialIdGenerator({ prefix: "lagging-" }),
+      clock,
+    });
+    stops.push(() => app.stop());
+    let settled = false;
+    const applying = app.applyAgain([]).then((done) => {
+      settled = true;
+      return done;
+    });
+    const turns = async () => {
+      for (let turn = 0; turn < 20; turn += 1)
+        await new Promise((resolve) => setImmediate(resolve));
+    };
+    await turns();
+    clock.advance(4_999);
+    await turns();
+    expect(settled).toBe(false);
+    clock.advance(1);
+    expect(await applying).toEqual([]);
+  });
+
+  it("refuses, applying nothing, while the ledger cannot be reconciled first", async () => {
+    const storage = memory();
+    const kept = memory();
+    let reading = true;
+    const flaky = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await kept.createForgetLedger({ tenant });
+      return {
+        ...ledger,
+        read: async (args) => {
+          if (!reading) throw new Error("the ledger is down");
+          return ledger.read(args);
+        },
+        readLanded: async (args) => {
+          if (!reading) throw new Error("the ledger is down");
+          return (await ledger.readLanded?.(args)) ?? [];
+        },
+      };
+    });
+    const { logger, entries: logged } = createRecordingLogger();
+    const { app, register, eventOf } = await start(storage, flaky, logger);
+    await register("c-1");
+    reading = false;
+    await expect(app.applyAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
+    await expect(app.forgetAgain([forgetting("c-1", "e-forget")])).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      message: BY_HAND,
+    });
+    expect(await eventOf("e-forget")).toBeUndefined();
+    // Refused, as nothing was applied by hand.
+    expect(
+      logged
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields),
+    ).toEqual(
+      ["applyAgain", "forgetAgain"].map((operation) =>
+        expect.objectContaining({
+          operation,
+          personCount: 0,
+          outcome: "refused",
+          errorCode: "FORGET_LEDGER_UNAVAILABLE",
+        }),
+      ),
+    );
   });
 
   it("refuses what nothing applies to the database as it stands, as the reconciliation decides", async () => {

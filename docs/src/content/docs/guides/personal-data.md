@@ -2923,7 +2923,7 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`8`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `app/personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`9`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `app/personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
@@ -2933,7 +2933,7 @@ then hands out, in this order:
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
-| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data |
+| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain` |
 | `end` | how many parts of each kind came before it |
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the
@@ -3260,12 +3260,21 @@ time; its optional `tenants` lists, in code-unit order, every tenant whose entri
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew
-for each tenant share that store; its `readMark` and `raiseMark` keep marks, numbers whose highest only goes up, each value with
-the time the runtime raised it at, which the runtime uses to tell a copy [restored while the app
-was stopped](#restores): it keeps every value with each time it was raised, highest first and each
-value at its earliest time first, until its `pruneMarks` removes those raised before a time but the
-highest of them; one without `pruneMarks` may keep the highest value alone, with the time it was
-first raised, and then counts one restore fewer after two instances count with one number; its `clear` removes every entry and mark of
+for each tenant share that store, and is required of one whose definition opens another store
+depending on the tenant; its optional `forTenant(tenant)` gives a ledger over its own store for
+another tenant, keeping that tenant's entries apart and telling the same `storeId`, which a
+definition that opens another store depending on the tenant gives, so a tenant's entries in a
+store its definition no longer opens for it are [listed, pruned and applied again](#keeping-the-ledger-short)
+there; an entry's `appliedAgain`, on the record of an entry applied again by hand, is kept as
+appended, and `ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null` for one it
+cannot read, which must never be read as the entry it applied: a ledger in a database fails the
+read, one in Workers KV leaves it out; its `readMark` and `raiseMark` keep marks, numbers whose
+highest only goes up, each value with the time the runtime raised it at, which the runtime uses to
+tell a copy [restored while the app was stopped](#restores): it keeps every value with each time it
+was raised, highest first and each value at its earliest time first, until its `pruneMarks` removes
+those raised before a time but the highest of them; one without `pruneMarks` may keep the highest
+value alone, with the time it was first raised, and then counts one restore fewer after two
+instances count with one number; its `clear` removes every entry and mark of
 its tenant, which the runtime calls once the tenant is [forgotten](#forgetting-a-tenant) and every
 recipient told, and resolves `false` when it removed part only, so the runtime calls it again at
 its next pass, and leaves its fence as it is; its `fence`, a `TenantFenceStore`, is the tenant's
@@ -3463,9 +3472,13 @@ Two adapters of one kind with the same options are one store, and so are ledgers
 defines its ledger anew for each tenant, over an adapter or a database it names, is one store,
 visited once, every tenant it holds pruned in that visit. A ledger of your own without `storeId` is
 a store per definition, so define it outside the function, or give it a `storeId`, or each
-tenant's resolution makes another store of it, pruned for every tenant it holds. Each store is
+tenant's resolution makes another store of it, pruned for every tenant it holds. A definition that
+opens another store depending on the tenant gives its ledgers a `storeId` and a `forTenant`: a
+tenant that moved leaves its entries in a store its definition opens for another tenant now, which
+the prune reaches through that tenant's ledger, and prunes for that tenant alone. Each store is
 opened as an app opens it, which creates its table where it is missing. A tenant whose
-configuration or stores cannot be read is named on stderr, and the others are pruned. `pruneTenantForgetLedger` and `listForgetLedgerTenants` from `@bounda-dev/core`, with
+configuration or stores cannot be read is named on stderr, as is one whose entries sit in a store
+whose ledger gives no `forTenant`, and the others are pruned. `pruneTenantForgetLedger` and `listForgetLedgerTenants` from `@bounda-dev/core`, with
 `projectConfig`, `registry` and `tenants()` from `loadProject`, do the same in code (see the
 [CLI](/reference/cli/#bounda-forget-ledger-prune)).
 
@@ -3490,21 +3503,30 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` reads every store reached, as `--all-tenants` reaches them, for
-the tenant's entries, and prints, one line of JSON each, those its database lacks, that something
+the tenant's entries, through another tenant's ledger where its own definition does not open the
+store for it, and prints, one line of JSON each with the tenant whose entry it is, those its
+database lacks, that something
 would still apply, and that no reconciliation reads: in a store its configuration no longer names,
-unless the ledger it names holds them where its reconciliation reads; or in that ledger, from
-before there. A forgetting for inactivity is left to the retention, which decides it again on its
+unless the ledger it names holds them, or the record of their application by hand, where its
+reconciliation reads; or in that ledger, from before there, unless such a record sits where it
+reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
-checks in the transaction that applies it, under its own id and time, recorded in the ledger the
-configuration names first. One command takes every kind because the order matters: a change of
+checks in the transaction that applies it, under its own id and time, after the app reconciled
+the ledger the configuration names first, so the restore what the reconciliation applies tells is
+counted, and only once that ledger takes the record of its application: an entry of its own, made now, whose
+`appliedAgain` names the one applied. It applies no line of another tenant than the one it serves.
+One command takes every kind because the order matters: a change of
 restrictions is applied only while no later change is held, and a store left behind holds them
 interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore; one
 nothing applies any more is refused. `--actor` names who does it in each event appended and its
-log line. A copy taken between an entry's time and when it was applied again lacks it, and its
-cursor read past it: after restoring one, apply the same list again. `listStrandedForgetLedgerEntries`
+log line. A backup taken between an entry's time and when it was applied again lacks it, and its
+cursor read past the entry's time: restored, its reconciliation reads the record of the application,
+made after, and applies the entry again, counting the restore its loss tells as it counts any
+entry's, with nothing to run by hand. The record is pruned `keepFor` after it was made, so a
+`keepFor` as long as the backups kept covers every one taken before it. `listStrandedForgetLedgerEntries`
 and `app.applyAgain(entries, { actor })` do the same in code.
 
 A KV key gets its expiration when it is written, so the keys written before `keepFor` was set, or
@@ -3541,7 +3563,9 @@ bounda forget --from forgotten.jsonl
 the event store without starting the app; `bounda forget --from` commits again each forgetting
 listed, of the categories it asked for or of the person as a whole, under its own id, time and
 reason, as a reconciliation would: unless the database holds it, and only while the person holds a
-key in force it covers and names. With a ledger configured, it records each in the ledger first. A
+key in force it covers and names. With a ledger configured, it records each in the ledger first,
+as the record of its application, made now, so a backup taken before then, restored, forgets the
+person again at its next reconciliation, and forgets no one the ledger does not take. A
 line may also be a bare person's id, for a list kept some other way, which is forgotten as a whole,
 as a request, whenever the person holds a key: list only those forgotten after the copy was taken.
 `--actor <id>` names who does it on each `PersonalDataForgotten` it appends.

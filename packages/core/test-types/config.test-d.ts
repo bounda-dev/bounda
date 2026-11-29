@@ -39,6 +39,7 @@ import {
   ERROR_TEXT_VARIABLE,
   type ErrorFields,
   errorFields,
+  ForgetLedgerUnavailableError,
   type InventoryFindingKind,
   type InventoryRecordName,
   isAdequate,
@@ -61,6 +62,7 @@ import type {
   ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerMark,
+  ForgetLedgerPosition,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerReached,
@@ -74,6 +76,7 @@ import type {
 } from "@bounda-dev/core/adapter";
 import {
   checkPlacement,
+  ledgerAppliedAgainOf,
   ledgerDisclosureOf,
   placementOf,
   runtimeText,
@@ -565,7 +568,16 @@ describe("defineConfig", () => {
       readonly disclosure?: LedgerDisclosure;
       readonly committed?: false;
       readonly reached?: LedgerReached;
+      readonly appliedAgain?: ForgetLedgerPosition;
     }>();
+    // A record of a hand application names the entry it applied by where it sits in a ledger.
+    expectTypeOf<ForgetLedgerPosition>().toEqualTypeOf<{
+      readonly forgottenAt: string;
+      readonly eventId: string;
+    }>();
+    expectTypeOf(ledgerAppliedAgainOf).toEqualTypeOf<
+      (stored: unknown) => ForgetLedgerPosition | null
+    >();
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
       readonly generation: number;
@@ -633,6 +645,11 @@ describe("runtimeText", () => {
   it("vouches for an error's message and hands the same error back, typed as it was", () => {
     const refusal = runtimeText(new ConfigurationError("The Worker has no binding KEEPER"));
     expectTypeOf(refusal).toEqualTypeOf<ConfigurationError>();
+    // What a forget ledger refused: a forgetting, by default, or what is applied by hand.
+    expectTypeOf<ConstructorParameters<typeof ForgetLedgerUnavailableError>[1]>().toEqualTypeOf<
+      "forgetting" | "by hand" | undefined
+    >();
+    expectTypeOf(new ForgetLedgerUnavailableError(new Error("down"))).toExtend<Error>();
     expectTypeOf(runtimeText).toEqualTypeOf<RuntimeTextFunction>();
     // @ts-expect-error only an error is vouched for
     runtimeText("The Worker has no binding KEEPER");

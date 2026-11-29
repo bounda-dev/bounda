@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
+import { forgetLedgerContract } from "../../adapter/testing/forget-ledger.contract.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { boundForgetLedger } from "./forget-ledger.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import { memory } from "../../memory/index.ts";
+import { boundForgetLedger, defineForgetLedger, openForgetLedgerThrough } from "./forget-ledger.ts";
 
 describe("a forget ledger bounded in time", () => {
   it("names the fence's read or set, or the read by landing, that did not answer in time", async () => {
@@ -49,5 +54,192 @@ describe("a forget ledger bounded in time", () => {
     expect("storeId" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
     // Read by time, as the ledger it bounds is.
     expect("readLanded" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
+  });
+});
+
+describe("a tenant's ledger in a store another tenant's configuration opened", () => {
+  // A definition that picks a store by tenant, `alpha`'s and a default one, which logs what it
+  // opens and closes.
+  const setUp = ({
+    forTenant = "same",
+    failClose,
+    refuses,
+  }: {
+    readonly forTenant?: "same" | "none" | "other" | "throws";
+    readonly failClose?: string;
+    // A tenant the definition opens no store for.
+    readonly refuses?: string;
+  } = {}) => {
+    const log: string[] = [];
+    const ledgerIn = (store: string, tenant: string): ForgetLedger => ({
+      storeId: store,
+      append: async () => undefined,
+      read: async () => [],
+      readMark: async () => [],
+      raiseMark: async () => undefined,
+      clear: async () => true,
+      fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+      close: async () => {
+        log.push(`close ${store}/${tenant}`);
+        if (failClose === `${store}/${tenant}`) throw new Error(`${store}/${tenant} did not close`);
+      },
+      ...(forTenant === "none" || store === "default"
+        ? {}
+        : {
+            forTenant: async (other: string) => {
+              if (forTenant === "throws") throw new Error("no ledger for it");
+              log.push(`give ${store}/${other}`);
+              return ledgerIn(forTenant === "other" ? "default" : store, other);
+            },
+          }),
+    });
+    const source = defineForgetLedger(({ tenant }) => {
+      if (tenant === refuses) throw new Error(`no store for ${tenant}`);
+      const store = tenant === "alpha" ? "alpha-store" : "default";
+      log.push(`open ${store}/${tenant}`);
+      return ledgerIn(store, tenant);
+    });
+    const through = (tenant: string, via: string, store?: unknown) =>
+      openForgetLedgerThrough({
+        source,
+        storage: memory(),
+        env: {},
+        tenant,
+        through: via,
+        ...(store === undefined ? {} : { store }),
+      });
+    return { log, through };
+  };
+
+  it("opens the tenant's own when it is through itself", async () => {
+    const { log, through } = setUp();
+    const opened = await through("alpha", "alpha");
+    expect(opened.given).toBe(false);
+    await opened.close();
+    expect(log).toEqual(["open alpha-store/alpha", "close alpha-store/alpha"]);
+  });
+
+  it("opens the tenant's own when it keeps its entries in that store, closing the other tenant's", async () => {
+    const { log, through } = setUp();
+    const opened = await through("beta", "gamma");
+    expect(opened.ledger.storeId).toBe("default");
+    expect(opened.given).toBe(false);
+    await opened.close();
+    expect(log).toEqual([
+      "open default/beta",
+      "open default/gamma",
+      "close default/gamma",
+      "close default/beta",
+    ]);
+    // Told the store, it opens the other tenant's only when needed.
+    log.length = 0;
+    await (await through("beta", "gamma", "default")).close();
+    expect(log).toEqual(["open default/beta", "close default/beta"]);
+  });
+
+  it("asks the other tenant's ledger for the tenant's in its store, and closes both", async () => {
+    for (const store of [undefined, "alpha-store"]) {
+      const { log, through } = setUp();
+      const opened = await through("beta", "alpha", store);
+      expect(opened.ledger.storeId).toBe("alpha-store");
+      expect(opened.given).toBe(true);
+      await opened.close();
+      expect(log).toEqual([
+        "open default/beta",
+        ...(store === undefined ? ["open alpha-store/alpha", "close default/beta"] : []),
+        ...(store === undefined ? [] : ["close default/beta", "open alpha-store/alpha"]),
+        "give alpha-store/beta",
+        "close alpha-store/beta",
+        "close alpha-store/alpha",
+      ]);
+    }
+  });
+
+  it("refuses, closing all it opened, a store it cannot reach for the tenant, or one forTenant opens elsewhere", async () => {
+    for (const [forTenant, message, given] of [
+      [
+        "none",
+        "A forget ledger's store holds entries of beta that its configuration does not open for it: give that store's ledger forTenant()",
+        [],
+      ],
+      [
+        "other",
+        "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
+        ["give alpha-store/beta", "close default/beta"],
+      ],
+      ["throws", "no ledger for it", []],
+    ] as const) {
+      const { log, through } = setUp({ forTenant });
+      await expect(through("beta", "alpha")).rejects.toThrow(message);
+      expect(log).toEqual([
+        "open default/beta",
+        "open alpha-store/alpha",
+        "close default/beta",
+        ...given,
+        "close alpha-store/alpha",
+      ]);
+    }
+    const { through } = setUp({ forTenant: "none" });
+    await expect(through("beta", "alpha")).rejects.toBeInstanceOf(ConfigurationError);
+  });
+
+  it("asks the other tenant's ledger though the definition opens nothing for the tenant, and rejects with why it did not when nothing reaches it", async () => {
+    const { log, through } = setUp({ refuses: "beta" });
+    const opened = await through("beta", "alpha");
+    expect(opened.ledger.storeId).toBe("alpha-store");
+    await opened.close();
+    expect(log).toEqual([
+      "open alpha-store/alpha",
+      "give alpha-store/beta",
+      "close alpha-store/beta",
+      "close alpha-store/alpha",
+    ]);
+    const unreached = setUp({ refuses: "beta", forTenant: "none" });
+    await expect(unreached.through("beta", "alpha")).rejects.toMatchObject({
+      message: "no store for beta",
+    });
+    expect(unreached.log).toEqual(["open alpha-store/alpha", "close alpha-store/alpha"]);
+    // Through itself, what the definition refuses rejects.
+    await expect(setUp({ refuses: "beta" }).through("beta", "beta")).rejects.toThrow(
+      "no store for beta",
+    );
+  });
+
+  it("closes the tenant's own, and rejects, when the other tenant's cannot be opened", async () => {
+    const { log, through } = setUp({ refuses: "alpha" });
+    await expect(through("beta", "alpha")).rejects.toMatchObject({ message: "no store for alpha" });
+    expect(log).toEqual(["open default/beta", "close default/beta"]);
+  });
+
+  it("closes the tenant's own, and rejects, when the other tenant's does not close", async () => {
+    const { log, through } = setUp({ failClose: "default/gamma" });
+    await expect(through("beta", "gamma")).rejects.toThrow("default/gamma did not close");
+    expect(log).toEqual([
+      "open default/beta",
+      "open default/gamma",
+      "close default/gamma",
+      "close default/beta",
+    ]);
+  });
+
+  it("closes the other tenant's though the one given does not close", async () => {
+    const { log, through } = setUp({ failClose: "alpha-store/beta" });
+    const opened = await through("beta", "alpha");
+    await expect(opened.close()).rejects.toThrow("alpha-store/beta did not close");
+    expect(log.slice(-2)).toEqual(["close alpha-store/beta", "close alpha-store/alpha"]);
+  });
+});
+
+describe("a forget ledger that opens another tenant's by forTenant", () => {
+  forgetLedgerContract({
+    create: async () => {
+      const ledgers = createMemoryForgetLedgers();
+      const open = (tenant: string): ForgetLedger => ({
+        ...ledgers.ledgerOf(tenant),
+        storeId: ledgers,
+        forTenant: async (other) => open(other),
+      });
+      return async (tenant) => open(tenant);
+    },
   });
 });
