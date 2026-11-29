@@ -14,7 +14,6 @@ import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
-import { disclosureOfLedger } from "../recipients/transfer.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
