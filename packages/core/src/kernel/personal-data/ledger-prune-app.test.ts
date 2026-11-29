@@ -967,17 +967,25 @@ describe("a tenant's entries in a store its definition opens only for another te
     }
   });
 
-  it("prunes the store the tenant's own definition opens for it as the one its configuration names", async () => {
-    const { sharded, configFor } = await setUp();
-    expect(
-      await pruneTenantForgetLedger({
-        config: configFor("beta"),
-        registry,
-        tenant: "beta",
-        store: sharded,
-        through: "beta",
-        now: LATER,
-      }),
-    ).toMatchObject({ named: true, stranded: false });
+  it("prunes the store the tenant's own definition opens for it as the one its configuration names, through itself unless told, and through no one without a store", async () => {
+    const { sharded, configFor, betaInFirst } = await setUp();
+    for (const args of [
+      { store: sharded, through: "beta" },
+      { store: sharded },
+      // Without a store, the one the configuration names, whatever `through` says.
+      { through: "alpha" },
+    ]) {
+      expect(
+        await pruneTenantForgetLedger({
+          config: configFor("beta"),
+          registry,
+          tenant: "beta",
+          ...args,
+          now: LATER,
+        }),
+      ).toMatchObject({ named: true, stranded: false });
+    }
+    // The store it moved from, untouched.
+    expect(await entriesOf(betaInFirst)).toEqual(["bob"]);
   });
 });

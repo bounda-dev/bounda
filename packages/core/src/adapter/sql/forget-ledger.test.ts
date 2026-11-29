@@ -5,6 +5,7 @@ import type { SqlDatabase, SqlTransaction } from "./database.ts";
 import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
 import {
   createSqlForgetLedger,
+  forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
   forgetLedgerDisclosureStatement,
@@ -41,6 +42,15 @@ const entry = (index: number): ForgetLedgerEntry => ({
 });
 
 describe("the SQL forget ledger", () => {
+  it("adds the column of what a hand application applied, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(forgetLedgerAppliedAgainStatement(`"t"`, postgresqlDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "applied_again" TEXT`,
+    );
+    expect(forgetLedgerAppliedAgainStatement(`"t"`, sqliteDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN "applied_again" TEXT`,
+    );
+  });
+
   it("adds the redaction column, if missing on PostgreSQL, which SQLite checks before", () => {
     expect(forgetLedgerRedactionStatement(`"t"`, postgresqlDialect)).toBe(
       `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "redaction" TEXT`,

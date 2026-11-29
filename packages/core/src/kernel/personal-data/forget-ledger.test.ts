@@ -190,12 +190,20 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
       "close alpha-store/alpha",
     ]);
     const unreached = setUp({ refuses: "beta", forTenant: "none" });
-    await expect(unreached.through("beta", "alpha")).rejects.toThrow("no store for beta");
+    await expect(unreached.through("beta", "alpha")).rejects.toMatchObject({
+      message: "no store for beta",
+    });
     expect(unreached.log).toEqual(["open alpha-store/alpha", "close alpha-store/alpha"]);
     // Through itself, what the definition refuses rejects.
     await expect(setUp({ refuses: "beta" }).through("beta", "beta")).rejects.toThrow(
       "no store for beta",
     );
+  });
+
+  it("closes the tenant's own, and rejects, when the other tenant's cannot be opened", async () => {
+    const { log, through } = setUp({ refuses: "alpha" });
+    await expect(through("beta", "alpha")).rejects.toMatchObject({ message: "no store for alpha" });
+    expect(log).toEqual(["open default/beta", "close default/beta"]);
   });
 
   it("closes the tenant's own, and rejects, when the other tenant's does not close", async () => {

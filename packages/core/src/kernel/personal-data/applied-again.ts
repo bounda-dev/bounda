@@ -1,12 +1,16 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
+import { logForgotten } from "./forget.ts";
 import { heldEntry, holds, readFromOf, recordedFrom } from "./ledger-prune.ts";
 import {
   type AppliedEntryKind,
   type ApplyEntryAgainArgs,
   applyEntryAgain,
   FORGET_LEDGER_CURSOR,
+  type ForgetAgainArgs,
+  type ForgetAgainEntry,
+  forgetAgain,
 } from "./reconciliation.ts";
 import { checkPersonId } from "./transact.ts";
 
@@ -120,6 +124,54 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
         ? { ...of, outcome: "inapplicable" }
         : { ...of, kind: applied, outcome: "applied" },
     );
+  }
+  return done;
+};
+
+export interface ForgetEntriesAgainArgs
+  extends Omit<ForgetAgainArgs, "entry" | "record" | "actor" | "intentions"> {
+  // The ledger the configuration names, `null` without one.
+  readonly ledger: Pick<ForgetLedger, "append"> | null;
+  // Strict, as `ApplicationRecords` takes them.
+  readonly intentions: ApplyEntryAgainArgs["intentions"];
+  readonly logger: ApplyEntryAgainArgs["logger"];
+  readonly entries: readonly ForgetAgainEntry[];
+  readonly actor: string | undefined;
+  // Told each person forgotten again.
+  readonly forgotten: (personId: string) => void;
+}
+
+export interface ForgetEntriesAgainFunction {
+  (args: ForgetEntriesAgainArgs): Promise<readonly string[]>;
+}
+
+// Each forgetting in turn, as `forgetAgain` commits it from elsewhere than the ledger, a whole
+// entry's application recorded first; resolves to the persons forgotten, in order.
+export const forgetEntriesAgain: ForgetEntriesAgainFunction = async ({
+  ledger,
+  intentions,
+  logger,
+  entries,
+  actor,
+  forgotten,
+  ...forgetting
+}) => {
+  const { ids, clock } = forgetting;
+  const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
+  const done: string[] = [];
+  for (const entry of entries) {
+    const again = await forgetAgain({
+      ...forgetting,
+      intentions: records.intentions,
+      entry,
+      record: true,
+      actor,
+    });
+    await records.settle(again !== null);
+    if (again === null) continue;
+    logForgotten(logger, again);
+    forgotten(entry.personId);
+    done.push(entry.personId);
   }
   return done;
 };

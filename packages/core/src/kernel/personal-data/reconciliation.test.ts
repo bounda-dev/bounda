@@ -1034,6 +1034,37 @@ describe("what the reconciliation commits again", () => {
     }
   });
 
+  it("tells as undone, once, a record written since the latest restore counted whose entry the stream's copy, read first, applied without telling", async () => {
+    const lost = "2025-01-01T00:00:00.000Z";
+    const applied = entry("c-1", "e-1", lost);
+    const record = (eventId: string, minute: number, committed = true): ForgetLedgerEntry => ({
+      ...entry("c-1", eventId, at(minute)),
+      appliedAgain: { eventId: "e-1", forgottenAt: lost },
+      ...(committed ? {} : { committed: false as const }),
+    });
+    for (const [name, entries, covered, undone] of [
+      ["after a copy that told nothing", [applied, record("r-1", 2)], at(1), 1],
+      ["an intention tells nothing", [applied, record("r-1", 2, false)], at(1), 0],
+      ["written by the time it was counted", [applied, record("r-1", 2)], at(3), 0],
+      ["two records, one restore", [applied, record("r-1", 2), record("r-2", 3)], at(1), 1],
+      // The copy itself told it: the record tells it no more.
+      [
+        "after a copy that told it",
+        [{ ...applied, forgottenAt: at(1) }, record("r-1", 2)],
+        at(0),
+        1,
+      ],
+    ] as const) {
+      const { reconciliation, storage } = await setUp({
+        entries,
+        persons: ["c-1"],
+      });
+      await storage.checkpointStore.set(RESTORE_COVERED, Date.parse(covered));
+      expect(await reconciliation.reconcile(NOW), name).toBe(1);
+      expect(reconciliation.undone(), name).toBe(undone);
+    }
+  });
+
   it("records a disclosure again without counting anyone forgotten or undone", async () => {
     const disclosure = {
       port: "customer.mailer",

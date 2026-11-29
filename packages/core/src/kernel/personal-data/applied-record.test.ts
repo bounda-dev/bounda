@@ -32,9 +32,11 @@ const DISCLOSURE: LedgerDisclosure = {
 
 const setUp = (refuse: (entries: readonly ForgetLedgerEntry[]) => boolean = () => false) => {
   const appended: ForgetLedgerEntry[] = [];
+  const calls = { append: 0 };
   const ledger = boundForgetLedger({
     ledger: {
       append: async (entries) => {
+        calls.append += 1;
         if (refuse(entries)) throw new Error("the ledger is down");
         appended.push(...entries);
       },
@@ -58,7 +60,7 @@ const setUp = (refuse: (entries: readonly ForgetLedgerEntry[]) => boolean = () =
     reached: async () => ({ position: 7, generation: 2 }),
   });
   const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
-  return { appended, records, logs };
+  return { appended, records, logs, calls };
 };
 
 describe("the entry a record of a hand application applied", () => {
@@ -168,12 +170,13 @@ describe("the records of hand applications", () => {
         level: "warn",
         message:
           "forget ledger did not take the record of what was applied again committed; it stays an intention",
+        fields: expect.objectContaining({ errorMessage: "the ledger is down" }),
       }),
     );
   });
 
   it("intend a forgetting of their own as the intentions do, not as a record", async () => {
-    const { appended, records } = setUp();
+    const { appended, records, calls } = setUp();
     await records.intentions.intend({
       personId: "c-1",
       reason: "requested",
@@ -183,13 +186,14 @@ describe("the records of hand applications", () => {
     expect(appended).toHaveLength(1);
     expect(appended[0]?.appliedAgain).toBeUndefined();
     await records.settle(true);
-    expect(appended).toHaveLength(1);
+    // Nothing recorded: nothing appended, not even an empty list.
+    expect(calls.append).toBe(1);
   });
 
   it("record nothing without a ledger, and settle nothing", async () => {
     const ids = createSequentialIdGenerator();
     const clock = createFixedClock(NOW);
-    const { logger } = createRecordingLogger();
+    const { logger, entries: logs } = createRecordingLogger();
     const records = createApplicationRecords({
       intentions: createForgetIntentions({ ledger: null, ids, clock, logger }),
       ledger: null,
@@ -199,5 +203,6 @@ describe("the records of hand applications", () => {
     });
     await records.intentions.record(forgetting);
     await expect(records.settle(true)).resolves.toBeUndefined();
+    expect(logs).toEqual([]);
   });
 });

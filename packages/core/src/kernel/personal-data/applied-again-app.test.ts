@@ -419,6 +419,47 @@ describe("applying a forget ledger's entries again by hand", () => {
     ).toEqual([]);
   });
 
+  it("refuses an entry without a person's id before it reconciles or applies anything", async () => {
+    const { app } = await start(memory(), memory());
+    await expect(
+      app.applyAgain([forgetting("c-1", "e-1"), forgetting("", "e-2")]),
+    ).rejects.toMatchObject({ message: "applyAgain needs the id of the person" });
+  });
+
+  it("waits, on a ledger whose reads lag, until they show what was written before the app started", async () => {
+    const kept = memory();
+    const lagging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await kept.createForgetLedger({ tenant })),
+      visibilityDelayMs: 5_000,
+    }));
+    const clock = createFixedClock(START);
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: { personalData: { forgetLedger: { store: lagging } } },
+      },
+      ids: createSequentialIdGenerator({ prefix: "lagging-" }),
+      clock,
+    });
+    stops.push(() => app.stop());
+    let settled = false;
+    const applying = app.applyAgain([]).then((done) => {
+      settled = true;
+      return done;
+    });
+    const turns = async () => {
+      for (let turn = 0; turn < 20; turn += 1)
+        await new Promise((resolve) => setImmediate(resolve));
+    };
+    await turns();
+    clock.advance(4_999);
+    await turns();
+    expect(settled).toBe(false);
+    clock.advance(1);
+    expect(await applying).toEqual([]);
+  });
+
   it("refuses, applying nothing, while the ledger cannot be reconciled first", async () => {
     const storage = memory();
     const kept = memory();

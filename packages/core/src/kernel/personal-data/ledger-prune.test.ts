@@ -24,6 +24,7 @@ import {
   type PruneAsAppliedArgs,
   pruneAsApplied,
   type ReconciliationRules,
+  recordedFrom,
   strandedEntries,
 } from "./ledger-prune.ts";
 import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_REREAD_MS } from "./reconciliation.ts";
@@ -890,6 +891,28 @@ describe("entries kept in a ledger the database does not follow", () => {
       });
       expect(stranded.length === 0).toBe(expected);
     }
+  });
+});
+
+describe("the entries the records of hand applications name", () => {
+  it("are those of every record from readFrom on, that one included, over every page", async () => {
+    const record = (id: string, days: number): ForgetLedgerEntry => ({
+      ...entry(id, days),
+      eventId: `0-${id}`,
+      appliedAgain: { eventId: `e-${id}`, forgottenAt: at(40) },
+    });
+    const ledger = await ledgerWith([
+      record("1", 3),
+      // At readFrom itself, under an id that sorts before any other.
+      record("2", 2),
+      entry("3", 1),
+      record("4", 1),
+      record("5", 0),
+    ]);
+    for (const pageSize of [1, 2, 10]) {
+      expect(await recordedFrom(ledger, at(2), pageSize)).toEqual(new Set(["e-2", "e-4", "e-5"]));
+    }
+    expect(await recordedFrom(ledger, at(2))).toEqual(new Set(["e-2", "e-4", "e-5"]));
   });
 });
 

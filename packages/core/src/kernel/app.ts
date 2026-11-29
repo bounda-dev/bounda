@@ -75,8 +75,8 @@ import {
   type AppliedAgain,
   type ApplyAgainOptions,
   applyEntriesAgain,
+  forgetEntriesAgain,
 } from "./personal-data/applied-again.ts";
-import { createApplicationRecords } from "./personal-data/applied-record.ts";
 import { createPersonalDataBackfill } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import { buildPersonalCategories, checkMarkedCategories } from "./personal-data/categories.ts";
@@ -2878,36 +2878,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         if (actor !== undefined) checkActor(actor);
         for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
         await reconcileFirst();
-        const forgotten: string[] = [];
-        const records = createApplicationRecords({
-          intentions: handIntentions,
+        return forgetEntriesAgain({
+          storage: written,
           ledger: forgetLedger?.store ?? null,
+          intentions: handIntentions,
           ids,
           clock,
           logger,
+          concurrencyRetries,
+          categories: personalCategories,
+          recipients,
+          batchSize: config.runtime.dispatcher.batchSize,
+          retentionDue,
+          entries,
+          actor,
+          forgotten: wrapping.drop,
         });
-        for (const entry of entries) {
-          const again = await forgetAgain({
-            storage: written,
-            intentions: records.intentions,
-            ids,
-            clock,
-            concurrencyRetries,
-            categories: personalCategories,
-            recipients,
-            batchSize: config.runtime.dispatcher.batchSize,
-            entry,
-            retentionDue,
-            record: true,
-            actor,
-          });
-          await records.settle(again !== null);
-          if (again === null) continue;
-          logForgotten(logger, again);
-          wrapping.drop(entry.personId);
-          forgotten.push(entry.personId);
-        }
-        return forgotten;
       },
       applyAgain: async (
         entries: readonly ForgetLedgerEntry[],
