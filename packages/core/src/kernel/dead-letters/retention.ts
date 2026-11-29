@@ -7,6 +7,8 @@ import type {
 import type { PersonStore } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AccessOutcome } from "../../modules/audit.ts";
+import type { RecordAccess } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
 import { openTextWith, textPersons } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS, stillOpens } from "../personal-data/held-text.ts";
@@ -83,6 +85,7 @@ export interface CreateDeadLetterRetentionArgs {
   readonly retentionMs: number;
   readonly clock: Clock;
   readonly logger: Logger;
+  readonly recordAccess: RecordAccess;
 }
 
 export interface CreateDeadLetterRetentionFunction {
@@ -133,9 +136,24 @@ export const createDeadLetterRetention: CreateDeadLetterRetentionFunction = ({
   retentionMs,
   clock,
   logger,
+  recordAccess,
 }) => {
   const pause = createPause();
   const lease = createLease({ checkpoints, row: DEAD_LETTER_PURGE_LEASE, clock, logger });
+  // Work of the runtime, recorded once it removed a letter: a record the hook fails to take is
+  // logged, and the retention goes on.
+  const recordPurge = (letters: number, outcome: AccessOutcome, error: unknown): Promise<void> =>
+    letters === 0
+      ? Promise.resolve()
+      : recordAccess({
+          operation: "purgeDeadLetters",
+          detail: { letters },
+          actor: undefined,
+          persons: [],
+          personCount: 0,
+          outcome,
+          error,
+        }).catch(() => undefined);
   const dueAt = (resolvedAt: Date | null): number | null =>
     resolvedAt === null ? null : resolvedAt.getTime() + retentionMs;
   let unreadUntil = Number.NEGATIVE_INFINITY;
@@ -174,20 +192,19 @@ export const createDeadLetterRetention: CreateDeadLetterRetentionFunction = ({
       limit: DEAD_LETTER_PURGE_LIMIT,
     });
 
-  // Removes the letters of a page of held ones that no restriction keeps any longer.
-  const release = async (at: number): Promise<number> => {
+  // Removes the letters of a page of held ones that no restriction keeps any longer, each counted
+  // in `removed` as it goes.
+  const release = async (at: number, removed: { count: number }): Promise<void> => {
     const restricted = restrictedAmong(persons);
     const open = openTextWith(sealedKeys(keys));
     const page = await heldPage(at, heldAfter);
-    let released = 0;
     for (const letter of page) {
       const { holders, holds } = await holdOf(letter, restricted, open);
-      if (!holds && (await store.removeHeld(letter, holders))) released += 1;
+      if (!holds && (await store.removeHeld(letter, holders))) removed.count += 1;
     }
     // A letter restricted or written again since the read is read again with the others.
     heldAfter = page.length < DEAD_LETTER_PURGE_LIMIT ? undefined : page.at(-1)?.id;
     if (heldAfter === undefined) heldReadAt = at + HELD_RECHECK_MS;
-    return released;
   };
 
   const nextDueAt = async (): Promise<Date | null> => {
@@ -210,6 +227,7 @@ export const createDeadLetterRetention: CreateDeadLetterRetentionFunction = ({
     sweep: async (now) => {
       const at = now.getTime();
       if (pause.isPaused(at) || at < unreadUntil) return 0;
+      const removed = { count: 0 };
       try {
         const found = await due();
         const purging = found.resolved !== null && found.resolved <= at;
@@ -226,23 +244,25 @@ export const createDeadLetterRetention: CreateDeadLetterRetentionFunction = ({
           return 0;
         }
         if (!(await lease.take(at))) return 0;
-        const purged = purging
-          ? await store.purge({
-              resolvedBy: new Date(at - retentionMs),
-              limit: DEAD_LETTER_PURGE_LIMIT,
-            })
-          : 0;
-        const released = releasing ? await release(at) : 0;
-        pause.resume();
-        if (purged + released > 0) {
-          logger.debug("resolved dead letters purged", { purged: purged + released });
+        if (purging) {
+          removed.count += await store.purge({
+            resolvedBy: new Date(at - retentionMs),
+            limit: DEAD_LETTER_PURGE_LIMIT,
+          });
         }
-        return purged + released;
+        if (releasing) await release(at, removed);
+        pause.resume();
+        if (removed.count > 0) {
+          logger.debug("resolved dead letters purged", { purged: removed.count });
+        }
       } catch (error) {
         pause.pause(at);
         logger.error("resolved dead letters could not be purged", { error });
+        await recordPurge(removed.count, "failed", error);
         return 0;
       }
+      await recordPurge(removed.count, "ok", undefined);
+      return removed.count;
     },
     nextDueAt,
     status: async () => {

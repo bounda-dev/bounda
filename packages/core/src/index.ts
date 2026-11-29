@@ -134,11 +134,18 @@ export {
   personalDataInventory,
 } from "./kernel/personal-data/inventory.ts";
 export type {
+  ForgetLedgerPruneLogOfArgs,
+  ForgetLedgerPruneLogOfFunction,
+  ForgetLedgerPruneRecord,
   PrunedTenantForgetLedger,
   PruneTenantForgetLedgerArgs,
   PruneTenantForgetLedgerFunction,
+  RecordForgetLedgerPrune,
 } from "./kernel/personal-data/ledger-prune.ts";
-export { pruneTenantForgetLedger } from "./kernel/personal-data/ledger-prune.ts";
+export {
+  forgetLedgerPruneLogOf,
+  pruneTenantForgetLedger,
+} from "./kernel/personal-data/ledger-prune.ts";
 export type {
   ForgetLedgerStore,
   ForgetLedgerTenants,

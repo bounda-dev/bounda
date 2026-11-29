@@ -19,6 +19,7 @@ import {
 import type { SchemaScopeName, Storage } from "@bounda-dev/core/adapter";
 import { type SqlExecutor, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  accessLogContract,
   checkpointStoreContract,
   contractFields,
   deadLetterRetentionContract,
@@ -210,6 +211,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
   tenantExportContract({ create: async () => fresh() });
   deadLetterRetentionContract({ create: async () => fresh() });
   subscriberFailureRetentionContract({ create: async () => fresh() });
+  accessLogContract({ create: async () => fresh() });
   checkpointStoreContract({ create: async () => (await openStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });

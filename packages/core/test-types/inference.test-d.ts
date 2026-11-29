@@ -36,6 +36,7 @@ import type {
   DeadLetterAccess,
   DeadLetterKind,
   DeadLetterRetentionStatus,
+  DeadLettersPurgeAccess,
   DecidedDispatch,
   DeclaredErasureExemption,
   DispatchOptions,
@@ -73,6 +74,7 @@ import type {
   ForgetAccess,
   ForgetAgainAccess,
   ForgetLedgerLag,
+  ForgetLedgerPruneAccess,
   ForgetLedgerReconciliationStatus,
   ForgetOptions,
   ForgetsPersonalData,
@@ -157,6 +159,7 @@ import type {
   RejectionCodeOf,
   RemovedDeadLetter,
   RemoveStaleTenantKeysArgs,
+  ResealAccess,
   ResealStatus,
   ResealStep,
   RestoreDeclaration,
@@ -169,6 +172,7 @@ import type {
   RestrictOptions,
   RetentionInput,
   RetentionStatus,
+  RetireTenantKeysAccess,
   RowOf,
   ScheduledDispatch,
   SchemaStatus,
@@ -185,6 +189,7 @@ import type {
   SubscriberFailureRetentionStatus,
   SubscriberFailureStatus,
   SubscriberFailures,
+  SubscriberFailuresPurgeAccess,
   SubscriberLag,
   Table,
   TenantKeyCopyAccess,
@@ -879,6 +884,11 @@ describe("personal data", () => {
       | "reconciliation"
       | "removeStaleTenantKeys"
       | "removeKeyCopies"
+      | "pruneForgetLedger"
+      | "purgeDeadLetters"
+      | "purgeSubscriberFailures"
+      | "retireTenantKeys"
+      | "reseal"
     >();
     expectTypeOf<PersonalDataAccess["actor"]>().toEqualTypeOf<string | null>();
     expectTypeOf<PersonalDataAccess["persons"]>().toEqualTypeOf<readonly string[]>();
@@ -1032,8 +1042,32 @@ describe("personal data", () => {
       readonly removedDeadLetters: number;
       readonly recipients: number;
     } | null>();
+    expectTypeOf<ForgetLedgerPruneAccess["detail"]>().toEqualTypeOf<{
+      readonly before: string;
+      readonly entries: number;
+      readonly named: boolean;
+    } | null>();
+    expectTypeOf<ForgetLedgerPruneAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<DeadLettersPurgeAccess["detail"]>().toEqualTypeOf<{
+      readonly letters: number;
+    }>();
+    expectTypeOf<DeadLettersPurgeAccess["outcome"]>().toEqualTypeOf<AccessOutcome>();
+    expectTypeOf<SubscriberFailuresPurgeAccess["detail"]>().toEqualTypeOf<{
+      readonly failures: number;
+    }>();
+    expectTypeOf<RetireTenantKeysAccess["detail"]>().toEqualTypeOf<{
+      readonly versions: number;
+      readonly files: number;
+    } | null>();
+    expectTypeOf<RetireTenantKeysAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<ResealAccess["detail"]>().toEqualTypeOf<{
+      readonly personKeys: number;
+      readonly databaseKeys: number;
+    }>();
+    expectTypeOf<ResealAccess["outcome"]>().toEqualTypeOf<AccessOutcome>();
     expectTypeOf<ForgetTenantAccess["detail"]>().toEqualTypeOf<{
       readonly eventId: string;
+      readonly takenOver: boolean;
       readonly keyCopies: {
         readonly removed: number;
         readonly refused: number;

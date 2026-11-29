@@ -18,7 +18,7 @@ import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/aga
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
-import type { RecordAccess } from "./access.ts";
+import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
@@ -974,13 +974,21 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return forgotten;
   };
 
+  // Recorded once it removed an entry; a prune that rejects may have removed some, as one given up
+  // on goes on behind.
+  const recordPrune = ledgerPruneRecorder(recordAccess);
   const prune = async (at: number): Promise<void> => {
     if (keepForMs === null || ledger.prune === undefined) return;
+    const before = new Date(at - keepForMs).toISOString();
+    let entries: number;
     try {
-      await ledger.prune({ before: new Date(at - keepForMs).toISOString() });
+      entries = await ledger.prune({ before });
     } catch (error) {
       logger.error("forget ledger could not be pruned", { error });
+      await recordPrune({ outcome: "failed", error, before, entries: 0 });
+      return;
     }
+    await recordPrune({ outcome: "ok", error: undefined, before, entries });
   };
 
   // Resolves whether this instance takes the periodic reconciliation: none took it within

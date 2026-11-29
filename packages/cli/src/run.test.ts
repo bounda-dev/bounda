@@ -1246,10 +1246,34 @@ describe("bounda forget-ledger prune", () => {
     expect(besidesLogs(pruned.stderr)).toBe("");
     expect(pruned.code).toBe(EXIT_OK);
     expect(pruned.stdout).toBe(
-      `${tenant}: removed the entries before ${old}; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts\n`,
+      `${tenant}: removed 0 entries before ${old}; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts\n`,
     );
     expect((await ledger.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual(["e-ghost"]);
     expect(await other.read({ limit: 10 })).toHaveLength(1);
+  });
+
+  it("records each prune in the access log as --actor, with how many entries it removed", async () => {
+    const tenant = tenantOf("audited");
+    const ledger = await ledgerOf(tenant);
+    await ledger.append([ledgerEntry("p-1", "e-1"), ledgerEntry("p-2", "e-2")]);
+    // Forgotten, so its database is never opened, and its entries go past keepFor.
+    await ledger.fence.set({ state: "forgotten", tenant, since: old });
+    const pruned = await cli(
+      ["forget-ledger", "prune", ...config, "--tenant", tenant, "--actor", "ops-1"],
+      fixture,
+    );
+    expect(pruned.code).toBe(EXIT_OK);
+    expect(pruned.stdout).toMatch(new RegExp(`^${tenant}: removed 2 entries before \\S+Z$`, "m"));
+    expect(logged(pruned.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        actor: "ops-1",
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        detail: { before: expect.any(String), entries: 2, named: true },
+      }),
+    ]);
   });
 
   it("prunes every tenant the ledger holds through its own configuration, and goes on past one that fails", async () => {
@@ -1277,7 +1301,7 @@ describe("bounda forget-ledger prune", () => {
 
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.code).toBe(EXIT_FAILURE);
-    expect(pruned.stdout).toMatch(new RegExp(`^${gone}: removed the entries before \\S+Z$`, "m"));
+    expect(pruned.stdout).toMatch(new RegExp(`^${gone}: removed 1 entry before \\S+Z$`, "m"));
     expect(besidesLogs(pruned.stderr)).toMatch(
       new RegExp(
         `^error: the stores ${unloadable}'s configuration names could not be listed: Error\\nerror: ${unkept} could not be pruned: Pruning the forget ledger needs runtime\\.personalData\\.forgetLedger\\.keepFor: without it, entries are kept until their tenant is forgotten\\nerror: ${unloadable} could not be pruned: ${unloadable} has no database\\n2 tenant\\(s\\) not pruned or listed: run again once what failed is fixed\\n$`,
@@ -1293,7 +1317,9 @@ describe("bounda forget-ledger prune", () => {
     expect(besidesLogs(again.stderr)).toBe("");
     expect(again.code).toBe(EXIT_OK);
     expect(again.stdout).not.toContain(gone);
-    expect(again.stdout).toMatch(new RegExp(`^${young}: removed the entries before \\S+Z$`, "m"));
+    expect(again.stdout).toMatch(
+      new RegExp(`^${young}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+    );
     expect(await youngLedger.read({ limit: 10 })).toHaveLength(1);
     for (const tenant of (await goneLedger.tenants?.()) ?? []) {
       await (await ledgerOf(gone, tenant)).clear();
@@ -1321,7 +1347,7 @@ describe("bounda forget-ledger prune", () => {
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.code).toBe(EXIT_FAILURE);
     expect(pruned.stdout).toContain(
-      `${tenant}: removed the entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied\n`,
+      `${tenant}: removed 0 entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied\n`,
     );
     expect(besidesLogs(pruned.stderr)).toContain(
       `error: ${tenant}'s database has not applied entries that no app of the tenant reads: list them with bounda forget-ledger stranded --tenant ${tenant}, and apply them again with bounda forget-ledger apply\n`,
@@ -1338,7 +1364,7 @@ describe("bounda forget-ledger prune", () => {
     await (await named.store.createForgetLedger({ tenant })).append([ledgerEntry("m-1", "e-lost")]);
     const kept = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(kept.stdout).toContain(
-      `${tenant}: removed the entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts, from the ledger its configuration names\n`,
+      `${tenant}: removed 0 entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts, from the ledger its configuration names\n`,
     );
     expect(besidesLogs(kept.stderr)).not.toContain(tenant);
 
@@ -1348,7 +1374,7 @@ describe("bounda forget-ledger prune", () => {
     const again = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(again.stdout).toMatch(
       new RegExp(
-        `^${tenant}: removed the entries before \\S+Z from a store its configuration no longer names$`,
+        `^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z from a store its configuration no longer names$`,
         "m",
       ),
     );
@@ -1430,7 +1456,7 @@ describe("bounda forget-ledger prune", () => {
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.stdout).toMatch(
       new RegExp(
-        `^${tenant}: removed the entries before \\S+Z from a store its configuration no longer names$`,
+        `^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z from a store its configuration no longer names$`,
         "m",
       ),
     );
@@ -1586,7 +1612,9 @@ describe("bounda forget-ledger prune", () => {
       fixture,
     );
     expect(besidesLogs(pruned.stderr)).toBe("");
-    expect(pruned.stdout).toMatch(new RegExp(`^${tenant}: removed the entries before \\S+Z$`, "m"));
+    expect(pruned.stdout).toMatch(
+      new RegExp(`^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+    );
   });
 
   it("visits a store the configuration defines anew for every tenant once, pruning there every tenant it holds", async () => {
@@ -1620,7 +1648,7 @@ describe("bounda forget-ledger prune", () => {
     expect(new Set(lines.map((row) => row.split(":")[0])).size).toBe(lines.length);
     for (const tenant of tenants) {
       expect(lines.filter((row) => row.startsWith(`${tenant}:`))).toEqual([
-        expect.stringMatching(new RegExp(`^${tenant}: removed the entries before \\S+Z$`)),
+        expect.stringMatching(new RegExp(`^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z$`)),
       ]);
       // Once to tell which store it is, once to prune it there.
       expect(opens.filter((each) => each === tenant)).toHaveLength(2);
@@ -1668,8 +1696,12 @@ describe("bounda forget-ledger prune", () => {
     try {
       const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...ledgers], fixture);
       expect(pruned.code).toBe(EXIT_FAILURE);
-      expect(pruned.stdout).toMatch(new RegExp(`^${a}: removed the entries before \\S+Z$`, "m"));
-      expect(pruned.stdout).toMatch(new RegExp(`^${b}: removed the entries before \\S+Z$`, "m"));
+      expect(pruned.stdout).toMatch(
+        new RegExp(`^${a}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+      );
+      expect(pruned.stdout).toMatch(
+        new RegExp(`^${b}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+      );
       // Each in its own store alone, which holds no other's entries.
       expect(pruned.stdout).not.toContain("no longer names");
       expect(besidesLogs(pruned.stderr)).toBe(

@@ -1309,7 +1309,7 @@ const runRemoveStale = async (
   }
 };
 
-interface PruneLedgerOptions extends ProjectOptions {
+interface PruneLedgerOptions extends ActingOptions {
   readonly allTenants: boolean;
 }
 
@@ -1317,12 +1317,13 @@ const KEPT = "kept from then on those older than keepFor its database has not ap
 
 const prunedLine = ({
   tenant,
+  entries,
   before,
   unapplied,
   named,
   stranded,
 }: PrunedTenantForgetLedger): string => {
-  const removed = `${tenant}: removed the entries before ${before}${named ? "" : " from a store its configuration no longer names"}`;
+  const removed = `${tenant}: removed ${entries} entr${entries === 1 ? "y" : "ies"} before ${before}${named ? "" : " from a store its configuration no longer names"}`;
   if (!unapplied) return removed;
   if (stranded) return `${removed}; ${KEPT}`;
   return `${removed}; ${KEPT}: an app of the tenant applies them when it starts${named ? "" : ", from the ledger its configuration names"}`;
@@ -1363,11 +1364,21 @@ const runPruneLedger = async (
   const errorText = resolveErrorText(errorTextArgs(options, config));
   const named = tenant === undefined ? {} : { tenant };
   const { registry } = project;
+  // Each prune recorded in the access log, as whoever runs the command.
+  const recorded = { logger, errorText, actor: options.actor };
   try {
     if (!options.allTenants) {
       line(
         stdout,
-        prunedLine(await pruneTenantForgetLedger({ config, registry, env: process.env, ...named })),
+        prunedLine(
+          await pruneTenantForgetLedger({
+            config,
+            registry,
+            env: process.env,
+            ...named,
+            ...recorded,
+          }),
+        ),
       );
       return EXIT_OK;
     }
@@ -1422,6 +1433,7 @@ const runPruneLedger = async (
             tenant: each,
             // The store the tenant's configuration names, as it resolves it now.
             ...(named.includes(each) ? {} : { store, through }),
+            ...recorded,
           });
           line(stdout, prunedLine(pruned));
           if (pruned.stranded) {
@@ -1853,7 +1865,7 @@ export const runCli: RunCliFunction = async ({
     .action(async (options: ExpireOptions) => {
       exitCode = await runExpire(options, cwd, stdout, stderr, wrangler);
     });
-  projectOptions(
+  actingOptions(
     forgetLedger
       .command("prune")
       .description(

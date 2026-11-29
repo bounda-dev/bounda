@@ -203,12 +203,15 @@ export const UnboundEuStore = createBoundaObject({
  * The keeper of the EU objects' keys and ledgers, which starts where workerd has no jurisdictions
  * as they do.
  */
-export const EuKeeper = createBoundaKeeper({ config: { storage: eu } });
+export const EuKeeper = createBoundaKeeper({ config: { storage: eu }, registry: quietRegistry });
 
 /**
  * A keeper with no binding of the app in its `env`, which refuses every call outside the EU.
  */
-export const UnboundEuKeeper = createBoundaKeeper({ config: { storage: unboundEu } });
+export const UnboundEuKeeper = createBoundaKeeper({
+  config: { storage: unboundEu },
+  registry: quietRegistry,
+});
 
 /**
  * A keeper with no binding of the app in its `env` whose tenant keys are kept in the US under a
@@ -216,6 +219,7 @@ export const UnboundEuKeeper = createBoundaKeeper({ config: { storage: unboundEu
  * outside that store's jurisdiction.
  */
 export const UnboundSplitKeeper = createBoundaKeeper({
+  registry: quietRegistry,
   config: {
     storage: unboundEu,
     runtime: {
@@ -238,7 +242,11 @@ export const UnboundSplitKeeper = createBoundaKeeper({
 /**
  * The keeper of every tenant's key and ledger kept in no jurisdiction.
  */
-export const Keeper = createBoundaKeeper({ config: { storage: cloudflare() } });
+export const Keeper = createBoundaKeeper({
+  config: { storage: cloudflare() },
+  registry: quietRegistry,
+  logger: recordingLogger,
+});
 
 const kept = cloudflare({ binding: "KEPT_STORE" });
 
@@ -246,7 +254,10 @@ const kept = cloudflare({ binding: "KEPT_STORE" });
  * The keeper of the keys and ledgers of `KeptStore`'s objects alone, so the Worker's schedule
  * wakes none of the tenants other tests keep.
  */
-export const KeptKeeper = createBoundaKeeper({ config: { storage: kept } });
+export const KeptKeeper = createBoundaKeeper({
+  config: { storage: kept },
+  registry: quietRegistry,
+});
 
 /**
  * The configuration of an app whose tenant keys and ledger the keeper holds.
@@ -284,7 +295,10 @@ export const MOVED_KEYS_PREFIX = "bounda/moved-tenant-keys/";
  */
 export const FORMER_KEYS_PREFIX = "bounda/former-tenant-keys/";
 
-export const FormerKeeper = createBoundaKeeper({ config: { storage: moved } });
+export const FormerKeeper = createBoundaKeeper({
+  config: { storage: moved },
+  registry: quietRegistry,
+});
 
 /**
  * An app whose tenants' keys moved to another prefix of `TENANT_KEYS`, from the one before and

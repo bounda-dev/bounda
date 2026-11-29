@@ -8,6 +8,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { createLease, LEASE_MS } from "../shared/lease.ts";
+import type { RecordAccess } from "./access.ts";
 import { isSealedAtRest } from "./at-rest.ts";
 import { type DatabaseKey, epochNumber } from "./blind-index.ts";
 import { isSealed } from "./crypto.ts";
@@ -148,6 +149,7 @@ export interface CreatePersonalDataResealArgs {
   readonly batchSize: number;
   readonly clock: Clock;
   readonly logger: Logger;
+  readonly recordAccess: RecordAccess;
 }
 
 export interface CreatePersonalDataResealFunction {
@@ -194,8 +196,21 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
   batchSize,
   clock,
   logger,
+  recordAccess,
 }) => {
   const { checkpointStore: checkpoints } = storage;
+  // Work of the runtime, recorded once the keys are destroyed: a record the hook fails to take is
+  // logged, and the reseal goes on.
+  const recordDestroyed = (personKeys: number, databaseKeys: number): Promise<void> =>
+    recordAccess({
+      operation: "reseal",
+      detail: { personKeys, databaseKeys },
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome: "ok",
+      error: undefined,
+    }).catch(() => undefined);
   const lease = createLease({ checkpoints, row: ROWS.lease, clock, logger });
   const pause = createPause();
   const outside = wrapping.over(storage.personalKeys);
@@ -545,6 +560,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
       return wrapping.over(transaction.personalKeys).destroySuperseded();
     });
     logger.info("every person's key is replaced, and the old ones destroyed", { destroyed });
+    if (destroyed > 0) await recordDestroyed(destroyed, 0);
     await enter("expiring");
     return destroyed + 1;
   };
@@ -562,7 +578,8 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     const previous = await storage.indexKeys.previous();
     if (previous !== null) {
       if (at < (await checkpoints.get(ROWS.answersUntil))) return 0;
-      await storage.indexKeys.dropPrevious(previous);
+      // Recorded by whichever instance destroyed it.
+      if (await storage.indexKeys.dropPrevious(previous)) await recordDestroyed(0, 1);
       await databaseKey?.refresh();
     }
     await finish(at);

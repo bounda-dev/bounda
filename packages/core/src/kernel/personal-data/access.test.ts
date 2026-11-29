@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { NotFoundError } from "../../contracts/errors.ts";
+import { ConfigurationError, NotFoundError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { OnPersonalDataAccessArgs } from "../../modules/audit.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
+  accessLogOf,
   checked,
   createAccessLog,
+  ledgerPruneRecorder,
   PERSONAL_DATA_ACCESS_UNRECORDED,
+  PERSONAL_DATA_ACCESSED,
+  type RecordAccessArgs,
   recorded,
   recordedChange,
 } from "./access.ts";
@@ -340,5 +344,135 @@ describe("checked", () => {
         () => Promise.reject(invalid),
       ),
     ).rejects.toBe(down);
+  });
+});
+
+describe("the records of what goes without a person asking", () => {
+  const failingLog = () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const down = new Error("sink gone");
+    const record = createAccessLog({
+      hook: () => {
+        throw down;
+      },
+      env: {},
+      tenant: DEFAULT_TENANT,
+      logger,
+      clock: createFixedClock(new Date("2026-03-01T10:00:00.000Z")),
+    });
+    return { record, entries, down };
+  };
+
+  it("logs at error each one the hook fails to take, as a change it is", async () => {
+    const { record, entries, down } = failingLog();
+    const changes = [
+      ["pruneForgetLedger", { before: "2026-02-01T00:00:00.000Z", entries: 2, named: true }],
+      ["purgeDeadLetters", { letters: 2 }],
+      ["purgeSubscriberFailures", { failures: 2 }],
+      ["retireTenantKeys", { versions: 1, files: 0 }],
+      ["reseal", { personKeys: 2, databaseKeys: 0 }],
+    ] as const;
+    for (const [operation, detail] of changes) {
+      await expect(
+        record({
+          operation,
+          detail,
+          actor: undefined,
+          persons: [],
+          personCount: 0,
+          outcome: "ok",
+          error: undefined,
+        } as RecordAccessArgs<typeof operation>),
+      ).rejects.toBe(down);
+    }
+    expect(
+      entries.map(({ message, fields }) => [
+        message,
+        (fields as { access: { operation: string } }).access.operation,
+      ]),
+    ).toEqual(changes.map(([operation]) => [PERSONAL_DATA_ACCESS_UNRECORDED, operation]));
+  });
+
+  it("records the runtime's prune of the forget ledger once it removed an entry, or rejected, and never rejects", async () => {
+    const received: OnPersonalDataAccessArgs[] = [];
+    const recordAccess = createAccessLog({
+      hook: (args) => {
+        received.push(args);
+      },
+      env: {},
+      tenant: DEFAULT_TENANT,
+      logger: silentLogger,
+      clock: createFixedClock(new Date("2026-03-01T10:00:00.000Z")),
+    });
+    const recordPrune = ledgerPruneRecorder(recordAccess);
+    const before = "2026-02-01T00:00:00.000Z";
+    await recordPrune({ outcome: "ok", error: undefined, before, entries: 0 });
+    expect(received).toEqual([]);
+    await recordPrune({ outcome: "ok", error: undefined, before, entries: 3 });
+    const down = new Error("given up on");
+    await recordPrune({ outcome: "failed", error: down, before, entries: 0 });
+    expect(received.map(({ access }) => access)).toEqual([
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        actor: null,
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        detail: { before, entries: 3, named: true },
+      }),
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        outcome: "failed",
+        errorName: "Error",
+        detail: null,
+      }),
+    ]);
+    const { record } = failingLog();
+    await expect(
+      ledgerPruneRecorder(record)({ outcome: "ok", error: undefined, before, entries: 1 }),
+    ).resolves.toBeUndefined();
+    await expect(
+      ledgerPruneRecorder(undefined)({ outcome: "ok", error: undefined, before, entries: 1 }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("sends the records of work with no app to the registry's app/audit.ts, or the logger without it, and refuses one without the hook", async () => {
+    const received: OnPersonalDataAccessArgs[] = [];
+    const audit = {
+      onPersonalDataAccess: (args: OnPersonalDataAccessArgs) => {
+        received.push(args);
+      },
+      onHostRejection: () => undefined,
+    };
+    const change = {
+      operation: "purgeDeadLetters",
+      detail: { letters: 1 },
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome: "ok",
+      error: undefined,
+    } as const;
+    await accessLogOf({ registry: { audit }, logger: silentLogger })({ ENV: "1" }, "acme")(change);
+    expect(received).toEqual([
+      expect.objectContaining({ env: { ENV: "1" }, tenant: "acme", access: expect.any(Object) }),
+    ]);
+    const { logger, entries } = createRecordingLogger();
+    await accessLogOf({ registry: undefined, logger })({}, "acme")(change);
+    await accessLogOf({ registry: {}, logger })({}, "acme")(change);
+    expect(entries.map(({ level, message }) => [level, message])).toEqual([
+      ["info", PERSONAL_DATA_ACCESSED],
+      ["info", PERSONAL_DATA_ACCESSED],
+    ]);
+    expect(() =>
+      accessLogOf({
+        registry: { audit: { onHostRejection: () => undefined } as never },
+        logger: silentLogger,
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+      ),
+    );
   });
 });

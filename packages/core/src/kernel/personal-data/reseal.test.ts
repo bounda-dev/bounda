@@ -10,6 +10,7 @@ import type { LogFields, Logger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import { openTestTenantKeys, testMaster } from "../test-support.ts";
+import type { RecordAccessArgs } from "./access.ts";
 import { epochNumber, openDatabaseKey } from "./blind-index.ts";
 import { seal, unseal } from "./crypto.ts";
 import { sealUnderAll } from "./errors.ts";
@@ -49,6 +50,8 @@ const setUp = async (readModels: ResealReadModels = { advance: async () => "read
   const keys = wrapping.over(storage.personalKeys);
   const databaseKey = await openDatabaseKey({ store: storage.indexKeys, wrapping, clock });
   const logger = recording();
+  const accesses: RecordAccessArgs<"reseal">[] = [];
+  const hook = { fails: false };
   const reseal = createPersonalDataReseal({
     storage,
     wrapping,
@@ -58,6 +61,10 @@ const setUp = async (readModels: ResealReadModels = { advance: async () => "read
     batchSize: 2,
     clock,
     logger,
+    recordAccess: async (args) => {
+      if (hook.fails) throw new Error("sink down");
+      accesses.push(args as unknown as RecordAccessArgs<"reseal">);
+    },
   });
   // What the rotation does while a reseal replaces: every key under an older version, replaced.
   const replaceAll = async (): Promise<number> => {
@@ -98,6 +105,8 @@ const setUp = async (readModels: ResealReadModels = { advance: async () => "read
     keys,
     databaseKey,
     logger,
+    accesses,
+    hook,
     reseal,
     replaceAll,
     sealed,
@@ -264,6 +273,7 @@ describe("createPersonalDataReseal", () => {
       sweepUntil,
       row,
       logger,
+      accesses,
       databaseKey,
     } = await setUp({ advance });
     const email = await sealed("ana", "ana@x");
@@ -395,6 +405,17 @@ describe("createPersonalDataReseal", () => {
       message: "every person's key is replaced, and the old ones destroyed",
       fields: { destroyed: 2 },
     });
+    // Recorded in the access log as work of the runtime, naming no one.
+    const destroyed = (personKeys: number, databaseKeys: number) => ({
+      operation: "reseal",
+      detail: { personKeys, databaseKeys },
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome: "ok",
+      error: undefined,
+    });
+    expect(accesses).toEqual([destroyed(2, 0)]);
     const text = JSON.stringify([
       await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }),
       await storage.scheduler.list(),
@@ -441,9 +462,11 @@ describe("createPersonalDataReseal", () => {
     expect(await reseal.nextDueAt()).toEqual(new Date(START.getTime() + 3 * DAY));
     expect(await reseal.sweep(clock.now())).toBe(0);
     expect(await storage.indexKeys.previous()).not.toBeNull();
+    expect(accesses).toHaveLength(1);
     clock.set(new Date(START.getTime() + 3 * DAY));
     expect(await reseal.sweep(clock.now())).toBe(1);
     expect(await storage.indexKeys.previous()).toBeNull();
+    expect(accesses).toEqual([destroyed(2, 0), destroyed(0, 1)]);
     expect(await reseal.status()).toEqual({
       step: "complete",
       startedAt: null,
@@ -765,6 +788,25 @@ describe("createPersonalDataReseal", () => {
     expect(await reseal.sweep(clock.now())).toBe(1);
   });
 
+  it("goes on when the hook fails to take the record of keys destroyed, and records a key another instance destroyed nowhere", async () => {
+    const { storage, clock, sealed, begun, sweepUntil, accesses, hook } = await setUp();
+    await sealed("ana", "ana@x");
+    await begun();
+    hook.fails = true;
+    await sweepUntil("expiring");
+    expect(await storage.personalKeys.countSuperseded()).toBe(0);
+    hook.fails = false;
+    // Another instance destroyed the database's previous key first.
+    const previous = await storage.indexKeys.previous();
+    expect(previous).not.toBeNull();
+    expect(await storage.indexKeys.dropPrevious(previous as NonNullable<typeof previous>)).toBe(
+      true,
+    );
+    clock.advance(DAY);
+    await sweepUntil("complete");
+    expect(accesses).toEqual([]);
+  });
+
   it("reseals without a database key of its own, and leaves an answer sealed at rest as it is", async () => {
     const { storage, clock, wrapping, tenantKeys, databaseKey, replaceAll } = await setUp();
     const atRest = await databaseKey.atRest.seal("at rest");
@@ -785,6 +827,7 @@ describe("createPersonalDataReseal", () => {
       batchSize: 2,
       clock,
       logger: recording(),
+      recordAccess: async () => undefined,
     });
     clock.advance(1);
     await reseal.begin();
@@ -807,6 +850,8 @@ describe("createPersonalDataReseal", () => {
   });
 
   it("reseals a store that holds no database key, and waits for no answer to expire", async () => {
+    // What it records of keys destroyed: none, with no person's key and no database key.
+    const destroyed: string[] = [];
     const clock = createFixedClock(START);
     const storage = await memory().createStorage();
     const tenantKeys = await openTestTenantKeys({ clock });
@@ -820,6 +865,9 @@ describe("createPersonalDataReseal", () => {
       batchSize: 2,
       clock,
       logger: recording(),
+      recordAccess: async (args) => {
+        destroyed.push(args.operation);
+      },
     });
     await storage.idempotencyStore.put({
       key: "a-1",
@@ -845,6 +893,7 @@ describe("createPersonalDataReseal", () => {
     expect(await reseal.nextDueAt()).toEqual(clock.now());
     expect(await reseal.sweep(clock.now())).toBe(1);
     expect((await reseal.status())?.step).toBe("complete");
+    expect(destroyed).toEqual([]);
   });
 
   it("skips what its transaction no longer finds", async () => {

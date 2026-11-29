@@ -14,21 +14,16 @@ import type {
   ProjectTenants,
   ResolvedConfig,
 } from "../../config/types.ts";
-import { systemClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
-import type {
-  CallOutcome,
-  OnPersonalDataAccess,
-  TenantKeyCopyAccess,
-} from "../../modules/audit.ts";
+import type { CallOutcome, TenantKeyCopyAccess } from "../../modules/audit.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
-import { checked, createAccessLog, type RecordAccess } from "./access.ts";
+import { accessLogOf, checked, type RecordAccess } from "./access.ts";
 import { physicalStoreOf, storeOf } from "./forget-ledger.ts";
 import { mastersIn, underPrevious, wrappingMasters } from "./master-rotation.ts";
 import { openTenantKeyStore, type TenantKeySource } from "./tenant-key-source.ts";
@@ -673,25 +668,14 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   ...args
 }) => {
   const first = tenantIdOf(args.tenant);
-  const audit = registry?.audit;
-  const hook: unknown =
-    audit === undefined ? undefined : Reflect.get(audit, "onPersonalDataAccess");
-  if (audit !== undefined && typeof hook !== "function") {
-    throw new ConfigurationError(
-      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
-    );
-  }
-  const guarded = guardedLogger(logger, errorText);
+  const accessLog = accessLogOf({ registry, logger: guardedLogger(logger, errorText) });
   // An actor `as` would refuse is named nowhere, as what it refuses may be an email.
   let by: string | undefined;
   const record: RecordCopy = (tenant, outcome, error, detail) =>
-    createAccessLog({
-      hook: hook as OnPersonalDataAccess | undefined,
-      env: args.env,
+    accessLog(
+      args.env,
       tenant,
-      logger: guarded,
-      clock: systemClock,
-    })({
+    )({
       operation: "removeStaleTenantKeys",
       detail: { despiteLostKeys, ...detail },
       actor: by,

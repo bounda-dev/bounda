@@ -896,12 +896,15 @@ retired Wn3eT1aaK8sL0dXy: a backup with keys wrapped under them opens nothing pe
 ```
 
 `retire` refuses while a key is still wrapped under an older version, and until twice the key
-cache's time after the version in force was created.
+cache's time after the version in force was created. Each call is recorded in the [access
+log](/guides/personal-data/#erasures-restrictions-and-redactions) as `retireTenantKeys`, as
+`--actor`, with how many versions and file keys it destroyed.
 
 `rotate --reseal` [recovers from a full compromise](/guides/personal-data/#recovering-from-a-full-compromise)
 of the database, the tenant key store and the master key: besides the new version, the worker
 replaces every key that seals personal data and the database's key, seals everything again under
-the new ones and destroys the old. `bounda status` names the step under way on its `reseal` line;
+the new ones and destroys the old, each destruction recorded in the access log as `reseal`.
+`bounda status` names the step under way on its `reseal` line;
 `rotate` and `retire` are refused until the old keys are destroyed, and `rotate --reseal` until it
 is complete.
 
@@ -1063,12 +1066,15 @@ one `storeId`, as an adapter's do, so a configuration that defines its ledger an
 over one database is visited once, not once per tenant. A tenant's entries in a store its own
 definition does not open for it, as one that picks a store by tenant holds after the tenant moved,
 are reached through the ledger of the tenant whose configuration opened that store, by its
-`forTenant`, and pruned there, never another tenant's. It prints one line per tenant and store:
+`forTenant`, and pruned there, never another tenant's. Each prune of a tenant in a store is
+recorded in the [access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
+`pruneForgetLedger`, with how many entries it removed, as `--actor`, refused or failed ones
+included. It prints one line per tenant and store:
 
 ```
-acme: removed the entries before 2026-10-26T03:00:00.000Z
-globex: removed the entries before 2026-09-14T08:12:40.511Z; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts
-initech: removed the entries before 2026-10-26T03:00:00.000Z from a store its configuration no longer names
+acme: removed 12 entries before 2026-10-26T03:00:00.000Z
+globex: removed 0 entries before 2026-09-14T08:12:40.511Z; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts
+initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its configuration no longer names
 ```
 
 An entry kept in a store the configuration no longer names that something would still apply, and
@@ -1080,6 +1086,7 @@ again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bou
 | --- | --- |
 | `--all-tenants` | Every tenant whose entries a ledger's store the configuration names holds, each through its own configuration, in every store that holds them: from `--tenant`, or `default`, the tenants each reached tenant's ledger and tenant key store list, and those the `tenants` export of `bounda.config.ts` names, until none is new |
 | `--tenant <name>` | The tenant to prune, as [which tenant](#which-tenant) says |
+| `--actor <id>` | Who prunes, named in the access log record of each prune |
 | `--root <dir>`, `--config <file>`, `--registry <file>` | As every command that loads the project takes them |
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
 
@@ -1200,7 +1207,7 @@ and `app.retireTenantKeys()`, each on an app booted with `boot({ tenant })`, and
 `rewrapTenantKeys({ config: projectConfig, env, tenants: await tenants() })` for `rewrap-master`,
 `inspectTenantKeys` with the same arguments for `status`, and `removeStaleTenantKeys`, with `only`
 and `despiteLostKeys` besides, for `remove-stale`. `bounda forget-ledger prune` is
-`pruneTenantForgetLedger({ config, registry, env, tenant })` from `@bounda-dev/core`, on the
+`pruneTenantForgetLedger({ config, registry, env, tenant, logger, errorText, actor })` from `@bounda-dev/core`, on the
 configuration and registry `loadProject` resolves for the tenant, and `--all-tenants` runs it for
 each tenant `listForgetLedgerTenants({ config: projectConfig, env, tenants: await tenants() })`
 lists, in each of the `stores` that hold its entries, given as `store`, with its `through`, unless

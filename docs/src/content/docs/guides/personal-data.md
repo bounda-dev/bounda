@@ -1496,10 +1496,15 @@ the runtime makes on its own:
 | `restrict` | 1 when it appended | `{ eventId, ground, categories }`: the `ProcessingRestricted` it appended, `null` when it added nothing, `categories` `null` for the person as a whole |
 | `unrestrict`, and the lift the runtime makes once an announced notice runs out, as the actor who announced it | 1 when it appended | `{ event, eventId, ground, categories }`: the `ProcessingRestrictionLifted` or `ProcessingRestrictionLiftAnnounced` it appended, `null` both when there was nothing to lift, `ground` `null` for every ground |
 | `redact` | 1 when it appended | `{ eventId, events, fields, categories, cancelledCommands, removedDeadLetters, recipients }`: the `PersonalDataRedacted` it appended, `null` when nothing was left to redact, and how many events and fields it sealed |
-| `forgetTenant`, on a live app and on one started on a forgotten tenant | 0 | `{ eventId, keyCopies }`: the `TenantForgotten`, the same on every call, and how many copies of the tenant's key it `removed`, left `refused` and tenants it left `unreached` looking for them |
+| `forgetTenant`, on a live app and on one started on a forgotten tenant, and the forgetting a call made and [recorded nothing of](#a-forgetting-recorded-once), as that call's actor | 0 | `{ eventId, takenOver, keyCopies }`: the `TenantForgotten`, the same on every call, `takenOver` `true` in the record an instance took over from the call, and how many copies of the tenant's key it `removed`, left `refused` and tenants it left `unreached` looking for them |
 | `forgetAgain`, as [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) runs it | how many it forgot | `{ entries, forgotten }`: how many it was given, and forgot by the time it settled |
 | `applyAgain`, as [`bounda forget-ledger apply`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply) runs it | how many persons it applied an entry of | `{ entries, forgettings, restrictions, redactions, disclosures, held, reconciled, inapplicable }`: how many it was given, and what it did of them by the time it settled, as `AppliedAgain` tells each |
 | `reconciliation`, each one that [applied entries of the forget ledger again](#what-the-runtime-does-with-it), `actor` `null` | how many persons it applied an entry of | `{ forgettings, restrictions, redactions, disclosures, intended }`: what it applied of each kind, `intended` of them intentions whose commit had never happened; one that applied nothing is not recorded |
+| `retireTenantKeys` | 0 | `{ versions, files }`: how many versions of the tenant's key it destroyed, and keys of its database files, with what was wrapped or encrypted under them |
+| `reseal`, `actor` `null`: the keys a [reseal](#rotating-the-tenants-key) destroys, once nothing sealed under them is left | 0 | `{ personKeys, databaseKeys }`: the persons' keys it replaced, destroyed in its last transaction, and, in a record of its own, the database's previous key, once the last answer filed under it expired |
+| `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named }`: no entry older than `before` is left, `entries` is how many it removed, and `named` whether the store is the one the configuration names; the runtime's prunes are recorded only when they removed an entry |
+| `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
+| `purgeSubscriberFailures`, `actor` `null`: a pass of the [retention of subscriber failures](/reference/configuration/#subscriber-failures) that removed any | 0 | `{ failures }`, how many it removed |
 | `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as `createWorker`'s `scheduled` runs it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, and, once removed, what the store the tenant's configuration names held, `forgotten`, `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
 
 The outcome follows the reads': `ok` once it changed what it changed, or found nothing to change;
@@ -1514,7 +1519,7 @@ fails changed nothing, and is tried again. A policy that calls `forget` twice fo
 forgets once, and is recorded once.
 
 None of these records names the person: `persons` is empty, and `personCount` says how many it
-changed. Its `eventId` is the event the store keeps of the change, which names the person for as
+changed, 0 in the record of a prune, a purge or keys destroyed, whose `detail` counts what went. Its `eventId` is the event the store keeps of the change, which names the person for as
 long as the store keeps it, and ties the record to the notices its recipients were told by:
 whoever holds the store can find whose it was, and whoever holds the log alone cannot. A log that
 named whom it forgot would keep, out of `forget`'s reach, the very id the forgetting was asked to
@@ -1527,10 +1532,34 @@ errorName, errorCode }`, with the hook's error named as every log line names one
 under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`. A call then
 rejects with the hook's error, the change made, as a dead letter's `retry` does; work of the runtime goes on, since an erasure that waited on an audit sink would keep data
 past its time. A refused call changed nothing: its record failing only rejects it.
-`removeStaleTenantKeys`, which runs outside an app, takes the `registry` whose `app/audit.ts`
-receives its records, `logger` and `actor`, and the `errorText` its host resolves; `bounda
-tenant-key remove-stale` passes them, `--actor` among them. What a process that dies between a
-change and its record leaves is in [Limitations](/reference/limitations/#the-access-log).
+`removeStaleTenantKeys` and `pruneTenantForgetLedger`, which run outside an app, take the
+`registry` whose `app/audit.ts` receives their records, `logger` and `actor`, and the `errorText`
+their host resolves; `bounda tenant-key remove-stale` and `bounda forget-ledger prune` pass them,
+`--actor` among them. So does `createBoundaKeeper`, whose alarm prunes a ledger kept in a keeper:
+it takes the `registry`, and the `logger` the records go to without `app/audit.ts`. A host of its
+own whose store prunes itself records each prune through `forgetLedgerPruneLogOf`. What a process
+that dies between a change and its record leaves is in
+[Limitations](/reference/limitations/#the-access-log).
+
+#### A forgetting recorded once
+
+A tenant's forgetting is the one change no call can make again: its key is gone. So its record
+cannot depend on the process that asked for it living long enough to write it. The tenant key
+store keeps, with the forgetting, its record until the access log took it: who asked for it, and
+which instance takes the record until when, the one that asked first. That call records it, as
+every call is recorded, and has the tenant key store drop it. When the call never does, because
+its process died once the key was destroyed, any instance of the tenant's app that settles the
+forgetting, one that runs into it or one that starts on it, takes the record over once the call's
+claim ran out, as long as a lease: as it settles it, or, while the claim holds, on a later pass of
+its background work, which an instance with `role: "web"` does not run, removes the copies of the tenant's key the call never reached,
+and records it as the call's actor, `takenOver: true`. Whichever process dies and however many
+instances settle it, the forgetting is recorded once: an instance takes the record only while it
+holds it, and the others leave it. A hook that fails to take the call's record leaves it for
+another instance to take again. Only a process that dies after the hook took the record and
+before the tenant key store dropped it, or a tenant key store that does not answer then, leaves
+one more, with the same `eventId`, which a sink that
+keeps one record per `eventId` folds into one. The actor is kept in the tenant key store until
+then, and goes with it.
 
 ### Refused requests
 
@@ -3229,7 +3258,7 @@ export default defineConfig({
 });
 ```
 
-The Worker exports the keeper's class, `createBoundaKeeper({ config })`, bound as `KEEPER` (see
+The Worker exports the keeper's class, `createBoundaKeeper({ registry, config })`, bound as `KEEPER` (see
 [Cloudflare](/adapters/cloudflare/#tenant-keys)). An app whose `cloudflare()` names no jurisdiction
 may keep the ledger in a KV namespace instead, `kvForgetLedger({ binding })`: every object keeps
 its entries under its tenant, its name or, for one reached through an id without a name, the id,
@@ -3256,7 +3285,7 @@ reads lag lands each write at the time it was written, which a read shows within
 `visibilityDelayMs`); a ledger without it is read by time from a while before the cursor, and an
 entry that lands more than fifteen minutes after the reconciliation read past its time is never
 read; its optional `prune` removes the entries older than a
-time; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
+time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew
@@ -3432,7 +3461,9 @@ the database's reconciliation has read past it, or the database holds what it re
 database has yet to apply stays, as one a copy restored while the app was stopped lacks, so that
 copy is still forgotten again at its next start, after which the next prune removes it; the command
 says when it kept one. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does.
-It runs safely beside the tenant's running instances.
+It runs safely beside the tenant's running instances. Each prune, the command's and the runtime's,
+is recorded in the [access log](#erasures-restrictions-and-redactions) with how many entries it
+removed, the command's as `--actor`; KV's expiry runs in the store, and records nothing.
 
 An intention whose commit never happened, a forgetting that failed and was asked again, goes too
 once nothing can apply it, decided as the reconciliation decides it, with the project's registry
