@@ -2665,6 +2665,32 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         }),
       ]);
 
+      // The registry's app/audit.ts takes the records: one that throws fails the command once every
+      // copy is judged, while reading the stores needs no registry at all.
+      process.env.BOUNDA_TEST_ACCESS_LOG_DOWN = "1";
+      try {
+        const unaudited = await cli(
+          [
+            "tenant-key",
+            "remove-stale",
+            differs,
+            ...movedConfig,
+            "--registry",
+            ".bounda/unopenable-registry.ts",
+          ],
+          fixture,
+        );
+        expect(unaudited.code).toBe(EXIT_FAILURE);
+        expect(besidesLogs(unaudited.stderr)).toContain("error: Error;");
+      } finally {
+        delete process.env.BOUNDA_TEST_ACCESS_LOG_DOWN;
+      }
+      const unregistered = await cli(
+        ["tenant-key", "status", ...movedConfig, "--registry", ".bounda/none.ts"],
+        fixture,
+      );
+      expect(unregistered.code).toBe(EXIT_OK);
+
       const refusing = await cli(["tenant-key", "remove-stale", ...movedConfig], fixture);
       expect(refusing.code).toBe(EXIT_FAILURE);
       expect(refusing.stdout).toBe("");

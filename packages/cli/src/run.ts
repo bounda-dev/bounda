@@ -1285,7 +1285,7 @@ const runRemoveStale = async (
       registry: project.registry,
       logger: logTo(stderr),
       errorText: project.errorText,
-      ...(options.actor === undefined ? {} : { actor: options.actor }),
+      actor: options.actor,
     });
     for (const copy of removal.removed) line(stdout, formatRemovedCopy(copy));
     const left = formatKeyCopiesLeft(removal, project.errorText);
