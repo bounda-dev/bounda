@@ -57,7 +57,10 @@ export const FORGET_LEDGER_REREAD_MS: number = 15 * 60_000;
 export const FORGET_LEDGER_LANDED = "forget-ledger:landed";
 
 export interface LandedReadFromFunction {
-  (cursor: number, ledger: Pick<ForgetLedger, "visibilityDelayMs">): ForgetLedgerLanding | undefined;
+  (
+    cursor: number,
+    ledger: Pick<ForgetLedger, "visibilityDelayMs">,
+  ): ForgetLedgerLanding | undefined;
 }
 
 // From where a reconciliation of a database whose landed cursor is `cursor` reads a ledger with
@@ -65,9 +68,7 @@ export interface LandedReadFromFunction {
 // reads lag, where a write landed before may show only then. The cursor's own landing is read
 // again, as the young intention it may have stopped at.
 export const landedReadFrom: LandedReadFromFunction = (cursor, { visibilityDelayMs = 0 }) =>
-  cursor === 0
-    ? undefined
-    : { landed: cursor - visibilityDelayMs * LANDED_PER_MS, eventId: "" };
+  cursor === 0 ? undefined : { landed: cursor - visibilityDelayMs * LANDED_PER_MS, eventId: "" };
 
 /**
  * The checkpoint rows that keep the hold of a reconciliation that failed, beside its cursor: when

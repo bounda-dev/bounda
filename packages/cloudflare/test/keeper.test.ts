@@ -354,6 +354,7 @@ describe("the forget ledger in keeper objects", () => {
     expect(await tables(`tenant:${tenant}`)).toEqual([
       "bounda_forget_ledger",
       "bounda_forget_ledger_fence",
+      "bounda_forget_ledger_landing",
       "bounda_forget_ledger_marks",
       "bounda_migrations",
       "bounda_tenant_keys",

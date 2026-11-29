@@ -739,6 +739,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       expect(tables.map(({ tablename }) => tablename).sort()).toEqual([
         `t${run}_${prefixes}_forget_ledger`,
         `t${run}_${prefixes}_forget_ledger_fence`,
+        `t${run}_${prefixes}_forget_ledger_landing`,
         `t${run}_${prefixes}_forget_ledger_marks`,
         `t${run}_${prefixes}_migrations`,
       ]);

@@ -19,6 +19,7 @@ import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts"
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
 import { masterKey } from "./master-key.ts";
+import { FORGET_LEDGER_LANDED } from "./reconciliation.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -701,8 +702,11 @@ describe("the entries of a tenant no app applies", () => {
     ]);
     // Each once, the one the ledger the configuration names holds too.
     await (await older.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostBob, lostCy]);
-    // Before what the database's reconciliation reads again in the ledger it names.
-    await (await now.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostCy]);
+    // Landed before where the database's reconciliation reads the ledger it names.
+    const named = await now.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await named.append([lostCy]);
+    const landed = (await named.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
     const project: ProjectConfig = ({ tenant }) =>
       tenant === "holder"
         ? configOf(memory(), before)

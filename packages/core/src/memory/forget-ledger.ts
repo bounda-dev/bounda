@@ -49,10 +49,7 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
         append: (appended) =>
           fence.write(async () => {
             const land = (): number => {
-              const landed = Math.max(
-                (landings.get(tenant) ?? 0) + 1,
-                Date.now() * LANDED_PER_MS,
-              );
+              const landed = Math.max((landings.get(tenant) ?? 0) + 1, Date.now() * LANDED_PER_MS);
               landings.set(tenant, landed);
               return landed;
             };
@@ -93,7 +90,11 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
           fence.write(async () => {
             const mark = `${tenant}\u0000${name}`;
             const held = marks.get(mark) ?? [];
-            if (held.some(({ value, raisedAt }) => value === raised.value && raisedAt === raised.raisedAt)) {
+            if (
+              held.some(
+                ({ value, raisedAt }) => value === raised.value && raisedAt === raised.raisedAt,
+              )
+            ) {
               return;
             }
             marks.set(mark, [...held, { ...raised }].sort(byMarkValue));

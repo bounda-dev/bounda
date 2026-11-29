@@ -63,7 +63,11 @@ export const landedSince: LandedSinceFunction = async function* (
 };
 
 export interface HoldsFunction {
-  (ledger: Pick<ForgetLedger, "read">, entry: ForgetLedgerEntry, pageSize?: number): Promise<boolean>;
+  (
+    ledger: Pick<ForgetLedger, "read">,
+    entry: ForgetLedgerEntry,
+    pageSize?: number,
+  ): Promise<boolean>;
 }
 
 // Whether the ledger holds an entry at the time and of the id of `entry`.
@@ -89,7 +93,11 @@ export interface ReadsByTimeFunction {
 }
 
 // What a reconciliation reads of a ledger without `readLanded`, from `before` on.
-export const readsByTime: ReadsByTimeFunction = (ledger, before, pageSize = FORGET_LEDGER_PAGE) => ({
+export const readsByTime: ReadsByTimeFunction = (
+  ledger,
+  before,
+  pageSize = FORGET_LEDGER_PAGE,
+) => ({
   reads: async (entry) => entry.forgottenAt >= before && (await holds(ledger, entry, pageSize)),
   before,
 });

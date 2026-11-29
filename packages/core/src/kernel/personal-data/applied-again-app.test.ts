@@ -16,7 +16,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
 import { disclosureOfLedger } from "../recipients/transfer.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
-import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
+import { FORGET_LEDGER_GRACE_MS, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -308,7 +308,11 @@ describe("applying a forget ledger's entries again by hand", () => {
     await register("c-1", "c-2");
     const recent = forgetting("c-1", "e-recent", read);
     const before = forgetting("c-2", "e-before");
-    await ledger.append([recent, before]);
+    // Landed before the database's cursor, as a copy restored after its reconciliation read it.
+    await ledger.append([before]);
+    const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
+    await ledger.append([recent]);
     expect((await app.applyAgain([recent, before])).map(({ outcome }) => outcome)).toEqual([
       "reconciled",
       "applied",

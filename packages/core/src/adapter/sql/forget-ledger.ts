@@ -44,6 +44,9 @@ const orderIndexStatement = (table: string): string =>
 const landedIndexStatement = (table: string): string =>
   `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${table.slice(1, -1)}_landed_idx`)} ON ${table} ("tenant", "landed", "event_id")`;
 
+// What a mark raised before the ledger kept the time reads as raised at.
+const EPOCH = "1970-01-01T00:00:00.000Z";
+
 // Every value raised under a mark, with each time it was raised; PostgreSQL compares the times by
 // code unit, as SQLite does.
 const marksTableStatement = (marks: string, { name }: Pick<SqlDialect, "name">): string =>
@@ -51,7 +54,7 @@ const marksTableStatement = (marks: string, { name }: Pick<SqlDialect, "name">):
     "tenant" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
-    "raised_at" TEXT${name === "postgresql" ? ` COLLATE "C"` : ""} NOT NULL,
+    "raised_at" TEXT${name === "postgresql" ? ` COLLATE "C"` : ""} NOT NULL DEFAULT '${EPOCH}',
     PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`;
 
@@ -148,9 +151,6 @@ export const forgetLedgerMarksStatement: ForgetLedgerMarksStatementFunction = (t
 export interface ForgetLedgerMarkTimeStatementFunction {
   (table: string, dialect: Pick<SqlDialect, "name">): string;
 }
-
-// What a mark raised before the ledger kept the time reads as raised at.
-const EPOCH = "1970-01-01T00:00:00.000Z";
 
 /**
  * The twelfth version: each mark keeps when its value was first raised, beside the ledger's own

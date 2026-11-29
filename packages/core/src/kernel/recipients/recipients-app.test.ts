@@ -2042,7 +2042,11 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
           const inner = await store.createForgetLedger({ tenant });
           const read: ForgetLedger["read"] = (args) =>
             down ? Promise.reject(new Error("ledger down")) : inner.read(args);
-          return { ...inner, read };
+          const readLanded: ForgetLedger["readLanded"] = (args) =>
+            down
+              ? Promise.reject(new Error("ledger down"))
+              : (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(inner, args);
+          return { ...inner, read, readLanded };
         }),
       onRestored: () => {
         down = true;
