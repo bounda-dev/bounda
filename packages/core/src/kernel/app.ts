@@ -1430,7 +1430,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Recorded copy by copy, unless a forgetting counts them in its own record.
     const copiesRemoved = (
       recorded: boolean,
-      despiteForgetting = false,
+      despiteForgetting?: boolean,
     ): Promise<RemovedStaleTenantKeys> => {
       const removal = removing.then(async () => {
         const keyCopies = await removeKeyCopiesOf({

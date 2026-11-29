@@ -909,7 +909,7 @@ export interface RemoveKeyCopiesOfArgs {
   // Where each copy judged is recorded, `null` for a forgetting that counts them in its own.
   readonly recordAccess: RecordAccess | null;
   // Whether a copy of the tenant's forgetting goes though the store in force holds a live record.
-  readonly despiteForgetting?: boolean;
+  readonly despiteForgetting?: boolean | undefined;
 }
 
 export interface RemoveKeyCopiesOfFunction {
