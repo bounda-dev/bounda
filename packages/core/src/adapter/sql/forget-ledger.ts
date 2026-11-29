@@ -48,15 +48,22 @@ const landedIndexStatement = (table: string): string =>
 const EPOCH = "1970-01-01T00:00:00.000Z";
 
 // Every value raised under a mark, with each time it was raised; PostgreSQL compares the times by
-// code unit, as SQLite does.
-const marksTableStatement = (marks: string, { name }: Pick<SqlDialect, "name">): string =>
+// code unit, as SQLite does, and names the key `key`, so a table created under another name and
+// renamed reads as one created as it is.
+const marksTableStatement = (
+  marks: string,
+  { name }: Pick<SqlDialect, "name">,
+  key: string,
+): string =>
   `CREATE TABLE IF NOT EXISTS ${marks} (
     "tenant" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
     "raised_at" TEXT${name === "postgresql" ? ` COLLATE "C"` : ""} NOT NULL DEFAULT '${EPOCH}',
-    PRIMARY KEY ("tenant", "name", "value", "raised_at")
+    ${name === "postgresql" ? `CONSTRAINT ${quoteIdentifier(key)} ` : ""}PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`;
+
+const marksKeyOf = (marks: string): string => `${marks.slice(1, -1)}_pkey`;
 
 export interface ForgetLedgerStatementsFunction {
   (table: string, dialect: Pick<SqlDialect, "name">): readonly string[];
@@ -115,7 +122,11 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
   )`,
       orderIndexStatement(table),
       landedIndexStatement(table),
-      marksTableStatement(forgetLedgerMarksTableFor(table), { name }),
+      marksTableStatement(
+        forgetLedgerMarksTableFor(table),
+        { name },
+        marksKeyOf(forgetLedgerMarksTableFor(table)),
+      ),
       forgetLedgerFenceStatement(table),
       landingTableStatement(table),
     ],
@@ -230,10 +241,15 @@ export const forgetLedgerLandedStatements: ForgetLedgerLandedStatementsFunction 
         ]),
     landedIndexStatement(table),
     landingTableStatement(table),
-    marksTableStatement(moved, dialect),
+    marksTableStatement(moved, dialect, marksKeyOf(moved)),
     `INSERT INTO ${moved} ("tenant", "name", "value", "raised_at") SELECT "tenant", "name", "value", "raised_at" FROM ${marks}`,
     `DROP TABLE ${marks}`,
     `ALTER TABLE ${moved} RENAME TO ${marks}`,
+    ...(dialect.name === "postgresql"
+      ? [
+          `ALTER TABLE ${marks} RENAME CONSTRAINT ${quoteIdentifier(marksKeyOf(moved))} TO ${quoteIdentifier(marksKeyOf(marks))}`,
+        ]
+      : []),
   ];
 };
 

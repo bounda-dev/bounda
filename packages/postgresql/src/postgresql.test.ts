@@ -546,7 +546,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
           ),
         }),
       );
-    expect(await migrate()).toBeLessThanOrEqual(11);
+    expect(await migrate()).toBeLessThanOrEqual(13);
     expect(await migrate()).toBe(1);
   });
 
@@ -567,7 +567,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
           ),
         }),
       ),
-    ).toBeLessThanOrEqual(80);
+    ).toBeLessThanOrEqual(82);
   });
 
   it("leaves nothing of a scope whose last migration fails part-way, and replays it whole next time", async () => {

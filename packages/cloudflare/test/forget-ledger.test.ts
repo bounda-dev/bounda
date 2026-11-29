@@ -7,7 +7,7 @@ import {
   ForgetLedgerUnavailableError,
   type PersonalDataForgottenPayload,
 } from "@bounda-dev/core";
-import type { Adapter } from "@bounda-dev/core/adapter";
+import { type Adapter, LANDED_PER_MS } from "@bounda-dev/core/adapter";
 import { forgetLedgerContract } from "@bounda-dev/core/adapter/testing";
 import { masterKey } from "@bounda-dev/core/config";
 import { describe, expect, it } from "vitest";
@@ -85,37 +85,44 @@ describe("the forget ledger in Workers KV", () => {
 });
 
 // A namespace that lists in pages as KV does, and counts the pages it listed.
+// The keys of the entries and marks in `keys`, and those that index the entries by landing apart,
+// in `landed`.
 const countingNamespace = () => {
   const keys = new Map<string, unknown>();
+  const landed = new Map<string, unknown>();
   const expirations = new Map<string, number | undefined>();
   const deleted: string[] = [];
   let pages = 0;
+  const indexes = (name: string): boolean => name.startsWith(`${KV_FORGET_LEDGER_ROOT}%landed/`);
   const namespace = {
     put: async (name: string, _value: string, options?: KVNamespacePutOptions) => {
-      keys.set(name, options?.metadata ?? null);
-      expirations.set(name, options?.expiration);
+      (indexes(name) ? landed : keys).set(name, options?.metadata ?? null);
+      if (!indexes(name)) expirations.set(name, options?.expiration);
     },
     get: async () => null,
     delete: async (name: string) => {
       deleted.push(name);
       keys.delete(name);
+      landed.delete(name);
       expirations.delete(name);
     },
     list: async ({ prefix, limit = 1_000, cursor }: KVNamespaceListOptions = {}) => {
       pages += 1;
-      const names = [...keys.keys()].filter((name) => name.startsWith(prefix ?? "")).sort();
+      const names = [...keys.keys(), ...landed.keys()]
+        .filter((name) => name.startsWith(prefix ?? ""))
+        .sort();
       const start = typeof cursor === "string" ? Number(cursor) : 0;
       const page = names.slice(start, start + limit);
       const complete = start + limit >= names.length;
       return {
-        keys: page.map((name) => ({ name, metadata: keys.get(name) })),
+        keys: page.map((name) => ({ name, metadata: keys.get(name) ?? landed.get(name) })),
         list_complete: complete,
         ...(complete ? {} : { cursor: String(start + limit) }),
         cacheStatus: null,
       };
     },
   } as unknown as KVNamespace;
-  return { namespace, keys, expirations, deleted, pages: () => pages };
+  return { namespace, keys, landed, expirations, deleted, pages: () => pages };
 };
 
 // A time some seconds into the year, as a mark keeps it.
@@ -150,10 +157,24 @@ describe("the KV forget ledger's listing", () => {
       done = await ledger.clear();
       rounds.push(done);
     }
-    expect(rounds).toEqual([false, false, false, false, true]);
-    // Every page of the entries, then the marks', each round: 3 + 1, 2 + 1, 2 + 1, 1 + 1, 1 + 1.
-    expect(pages() - listed).toBe(14);
-    expect(deleted).toHaveLength(entries.length + 1);
+    // The entries, their landings and the mark, a batch a round, each round listing every page of
+    // the three first.
+    let left = [entries.length, entries.length, 1];
+    let expectedPages = 0;
+    const expectedRounds: boolean[] = [];
+    while (left.some((count) => count > 0)) {
+      expectedPages += left.reduce((sum, count) => sum + Math.max(1, Math.ceil(count / 1_000)), 0);
+      let batch = 500;
+      left = left.map((count) => {
+        const taken = Math.min(count, batch);
+        batch -= taken;
+        return count - taken;
+      });
+      expectedRounds.push(left.every((count) => count === 0));
+    }
+    expect(rounds).toEqual(expectedRounds);
+    expect(pages() - listed).toBe(expectedPages);
+    expect(deleted).toHaveLength(2 * entries.length + 1);
     // A cursor that counts keys would skip a page if listing went on past deletes.
     expect([...keys.keys()].sort()).toEqual([
       `bounda/forget-ledger-marks/q/restore:generation/${Number.MAX_SAFE_INTEGER - 2}/${String(Date.parse(secondAt(2))).padStart(16, "0")}`,
@@ -399,7 +420,9 @@ describe("the KV forget ledger's listing", () => {
     });
     const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
     const { eventId: _, ...unpadded } = entry("e-0", "");
-    const pad = "x".repeat(1_024 - bytes(unpadded));
+    // Where an append lands now has as many digits as where it landed.
+    const landed = Date.now() * LANDED_PER_MS;
+    const pad = "x".repeat(1_024 - bytes({ ...unpadded, landed }));
     const many = Array.from({ length: 100 }, (_, index) => `category-${index}`);
     const { fingerprints: __, ...unkeyed } = entry("e-3", "k-2");
     await ledger.append([
@@ -414,11 +437,23 @@ describe("the KV forget ledger's listing", () => {
     ).toEqual([
       [1_024, undefined],
       [
-        bytes({ personId: "c-1", forgottenAt: minute(0), reason: "requested", inValue: true }),
+        bytes({
+          personId: "c-1",
+          forgottenAt: minute(0),
+          reason: "requested",
+          inValue: true,
+          landed,
+        }),
         true,
       ],
       [
-        bytes({ personId: "c-1", forgottenAt: minute(0), reason: "requested", inValue: true }),
+        bytes({
+          personId: "c-1",
+          forgottenAt: minute(0),
+          reason: "requested",
+          inValue: true,
+          landed,
+        }),
         true,
       ],
       [expect.any(Number), undefined],
@@ -523,10 +558,11 @@ describe("the KV forget ledger's listing", () => {
   });
 
   it("clears in one call a ledger whose keys fill one batch exactly", async () => {
-    const { namespace, keys } = countingNamespace();
+    const { namespace, keys, landed } = countingNamespace();
     const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    // Each entry with its landing, and two values of a mark.
     await ledger.append(
-      Array.from({ length: 499 }, (_, index) => ({
+      Array.from({ length: 249 }, (_, index) => ({
         personId: `c-${index}`,
         eventId: `e-${String(index).padStart(4, "0")}`,
         forgottenAt: minute(index),
@@ -535,8 +571,9 @@ describe("the KV forget ledger's listing", () => {
       })),
     );
     await ledger.raiseMark("restore:generation", { value: 1, raisedAt: secondAt(1) });
+    await ledger.raiseMark("restore:generation", { value: 2, raisedAt: secondAt(2) });
     expect(await ledger.clear()).toBe(true);
-    expect(keys.size).toBe(0);
+    expect(keys.size + landed.size).toBe(0);
   });
 
   it("fills a page past an entry whose value is gone, so a short page means the ledger ends", async () => {
@@ -673,7 +710,7 @@ describe("the KV forget ledger's listing", () => {
   });
 
   it("keeps an object's entries under its name", async () => {
-    const { namespace, keys } = countingNamespace();
+    const { namespace, keys, landed } = countingNamespace();
     const ledger = await kvForgetLedger({ binding: "LEDGER" }).create({
       env: { ...env, LEDGER: namespace } as typeof env,
       tenant: "acme/eu",
@@ -699,10 +736,31 @@ describe("the KV forget ledger's listing", () => {
       `${KV_FORGET_LEDGER_ROOT}acme%2Feu/${8_640_000_000_000_000 - Date.parse(minute(0))}:e-1`,
       `${KV_FORGET_LEDGER_ROOT}acme%2Feu/${8_640_000_000_000_000 - Date.parse(minute(0))}:e-2`,
     ]);
+    const landing = expect.any(Number);
     expect([...keys.values()]).toEqual([
-      { personId: "c-1", forgottenAt: minute(0), reason: "retention", fingerprints: ["k-1"] },
-      { personId: "c-2", forgottenAt: minute(0), reason: "requested" },
+      {
+        personId: "c-1",
+        forgottenAt: minute(0),
+        reason: "retention",
+        fingerprints: ["k-1"],
+        landed: landing,
+      },
+      { personId: "c-2", forgottenAt: minute(0), reason: "requested", landed: landing },
     ]);
+    // Each again under where it landed, beside every object's entries, with the same metadata.
+    expect([...landed.keys()]).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^${KV_FORGET_LEDGER_ROOT}%landed/${KV_FORGET_LEDGER_ROOT}acme%2Feu/\\d{16}:e-1$`,
+        ),
+      ),
+      expect.stringMatching(
+        new RegExp(
+          `^${KV_FORGET_LEDGER_ROOT}%landed/${KV_FORGET_LEDGER_ROOT}acme%2Feu/\\d{16}:e-2$`,
+        ),
+      ),
+    ]);
+    expect([...landed.values()]).toEqual([...keys.values()]);
   });
 });
 

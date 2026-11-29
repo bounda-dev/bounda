@@ -36,10 +36,11 @@ const LIST_LIMIT = 1_000;
 const COMMITTED = ":";
 const INTENDED = "~";
 const KEY = /^(\d+)([:~])(.*)$/s;
-// Beside the entries' keys, each entry again under where it landed, counting down too, so the
+// Apart from the entries' keys, each entry again under where it landed, counting down too, so the
 // latest write lists first; its metadata and value are the entry's, so a read needs no other key.
-const LANDED = "landed/";
-const LANDED_KEY = /^landed\/(\d+)([:~])(.*)$/s;
+// Under the ledger's root, where its expiry lists it, beside every object's entries: no tenant's
+// name, as `encodeURIComponent` writes it, starts with `%l`.
+const LANDED_KEY = /^(\d+)([:~])(.*)$/s;
 // Below the thousand operations a Worker's invocation may make, with its lists.
 const KV_CLEAR_BATCH = 500;
 const MARKS_PREFIX = "bounda/forget-ledger-marks/";
@@ -276,6 +277,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
 }) => {
   // Apart from the entries' keys, so no list of entries meets one.
   const markKey = (name: string): string => `${MARKS_PREFIX}${prefix}${name}`;
+  const landedPrefix = `${KV_FORGET_LEDGER_ROOT}%landed/${prefix}`;
   const markValueKey = (name: string, value: number): string =>
     `${markKey(name)}/${Number.MAX_SAFE_INTEGER - value}`;
   const markValueKeyAt = (name: string, { value, raisedAt }: ForgetLedgerMark): string =>
@@ -362,7 +364,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
         underWay.set(landed, (underWay.get(landed) ?? 0) + 1);
         const put = async (key: string, entry: ForgetLedgerEntry): Promise<void> => {
           const { metadata, value } = storedOf(entry, landed);
-          const landedKey = `${prefix}${LANDED}${landingKey(landed)}${key.slice(prefix.length).replace(/^\d+/, "")}`;
+          const landedKey = `${landedPrefix}${landingKey(landed)}${key.slice(prefix.length).replace(/^\d+/, "")}`;
           if (keepForMs === undefined) {
             await Promise.all([
               namespace.put(key, value, { metadata }),
@@ -469,13 +471,13 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
       const stale: string[] = [];
       for (let cursor: string | undefined; ; ) {
         const page = await namespace.list<EntryMetadata>({
-          prefix: `${prefix}${LANDED}`,
+          prefix: landedPrefix,
           limit: LIST_LIMIT,
           ...(cursor === undefined ? {} : { cursor }),
         });
         let past = false;
         for (const { name, metadata } of page.keys) {
-          const parsed = LANDED_KEY.exec(name.slice(prefix.length));
+          const parsed = LANDED_KEY.exec(name.slice(landedPrefix.length));
           if (parsed === null) continue;
           const [, landing = "", separator, eventId = ""] = parsed;
           if (oldest !== null && landing > oldest) {
@@ -550,7 +552,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
     // operations one invocation may make and the ledger's timeout.
     clear: async () => {
       const names: string[] = [];
-      for (const listed of [prefix, markKey("")]) {
+      for (const listed of [prefix, landedPrefix, markKey("")]) {
         for (let cursor: string | undefined; ; ) {
           const page = await namespace.list({
             prefix: listed,
