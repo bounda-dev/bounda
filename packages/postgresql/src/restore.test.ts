@@ -87,10 +87,11 @@ describe.skipIf(testDatabase === null)("pg_restore in one transaction", () => {
         `CREATE TABLE "${schema}"."notes" ("id" int PRIMARY KEY); INSERT INTO "${schema}"."notes" VALUES (1)`,
       );
       await tool(["pg_dump", "--schema", schema, "--format", "custom", "--file", file]);
-      // A relation named as the copy's index of notes: the restore drops the schema's tables,
-      // creates them again and copies their rows in, and fails only once it builds that index.
+      // A relation named as the copy's index of notes, in place of the schema's own: the restore
+      // drops the schema's tables, creates them again and copies their rows in, and fails only once
+      // it builds that index.
       await sql.unsafe(
-        `INSERT INTO "${schema}"."notes" VALUES (2); CREATE TABLE "${schema}"."notes_pkey" ("x" int)`,
+        `INSERT INTO "${schema}"."notes" VALUES (2); ALTER TABLE "${schema}"."notes" DROP CONSTRAINT "notes_pkey"; CREATE TABLE "${schema}"."notes_pkey" ("x" int)`,
       );
       const before = await tables();
       expect(Object.keys(before)).toEqual(expect.arrayContaining(["bounda_events", "notes"]));

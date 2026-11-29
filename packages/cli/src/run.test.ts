@@ -776,9 +776,15 @@ describe("bounda forgotten and bounda forget", () => {
   });
 
   it("prints the recipients a person's data went to, recording it in the access log, and how many persons each recipient was disclosed", async () => {
-    const withRecipients = ["--registry", ".bounda/recipients-registry.ts"];
+    const withRecipients = [
+      "--registry",
+      ".bounda/recipients-registry.ts",
+      "--config",
+      "recipients.config.ts",
+    ];
     const project = await loadProject({
       root: fixture,
+      configPath: "recipients.config.ts",
       registryPath: ".bounda/recipients-registry.ts",
       logger: silentLogger,
     });
@@ -825,10 +831,11 @@ describe("bounda forgotten and bounda forget", () => {
       { operation: "recipientsOf", actor: "operator-1", persons: [subscriberId], outcome: "ok" },
     ]);
     const all = await cli(["recipients", ...withRecipients], fixture);
-    expect(all.code).toBe(EXIT_OK);
-    expect(all.stdout).toMatch(
-      /^recipients\n {2}subscriber\.mailer {2}Mailchimp, processor, US, transferred to US under standard-contractual-clauses \(article 46\(2\)\(c\)\): contact; [1-9]\d* persons? disclosed to it\n$/,
-    );
+    expect(all).toMatchObject({
+      code: EXIT_OK,
+      stdout:
+        "recipients\n  subscriber.mailer  Mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 1 person disclosed to it\n",
+    });
     const json = JSON.parse(
       (await cli(["recipients", ...withRecipients, "--json"], fixture)).stdout,
     );
@@ -836,10 +843,10 @@ describe("bounda forgotten and bounda forget", () => {
       expect.objectContaining({
         port: "subscriber.mailer",
         declared: expect.objectContaining({ name: "Mailchimp", categories: ["contact"] }),
+        persons: 1,
         failedNotices: 0,
       }),
     ]);
-    expect(json[0].persons).toBeGreaterThanOrEqual(1);
   });
 
   it("forgets a person, or some categories of theirs, and exports what the store holds of them", async () => {

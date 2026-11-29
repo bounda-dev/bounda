@@ -731,6 +731,7 @@ describe("cloudflare() with a jurisdiction", () => {
         partialAdequacy: null,
       },
       keptFor: null,
+      withheld: [],
     });
     expect(records.find(({ name }) => name === "forget-ledger")).toMatchObject({
       location: "global",
@@ -1022,6 +1023,7 @@ describe("cloudflare() with a jurisdiction", () => {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
   });
 
