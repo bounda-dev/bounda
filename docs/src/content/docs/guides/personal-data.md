@@ -3610,7 +3610,7 @@ Under the running app, every instance moves a counter in `bounda_checkpoints` on
 it wrote, at most every five seconds, and remembers what it read: a copy holds less, and the
 first instance to see it counts the restore in another row, with the time it counted it, which
 every other instance then sees changed, even when the count, made while the ledger could not say
-the latest, took a number already counted. An idle instance writes nothing, so neither does its
+the latest, took a number already counted, or a lower one. An idle instance writes nothing, so neither does its
 watch. Every instance also watches the newest event it read, or committed as a forgetting, at its
 position: events are only ever appended, so a copy that lost it is found at once, even one taken
 in the five seconds before the counter moved. A pass that finds a restore reconciles the ledger before the dispatcher delivers
@@ -3644,7 +3644,8 @@ appended again before every look for a restore and at stop, and a mark it did no
 again on the next look, so a ledger down for a while tells a copy taken before as soon as it is
 back. A mark raised before the latest restore counted, which that count could not read, or which
 landed only after it, is what that restore left behind: the generation goes past it, counting
-nothing. A forgetting never depends on the mark: what
+nothing, and what the instance read before the copy came back is still compared with the database
+as the copy left it. A forgetting never depends on the mark: what
 a restore that goes unseen leaves is waits, which end on their own within an hour.
 
 On Workers KV, `kvForgetLedger`, a read may show a write up to a minute late, its

@@ -2141,6 +2141,25 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
     }
   });
 
+  it("counts a copy taken before a recount at a generation the instance read further along, though the generation goes past a mark left behind first", async () => {
+    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
+    time.now = 10 * LAG;
+    raisedBefore(RESTORE_MARK, 4, 3 * LAG);
+    await checkpointStore.set(RESTORE_COVERED, at(time.now - 2 * LAG).getTime());
+    await checkpointStore.set(RESTORES_FOUND, 3);
+    await checkpointStore.set(RESTORE_GENERATION, 3);
+    const watch = watchOver();
+    await watch.start();
+    time.now += LAG;
+    expect(await watch.check(at(time.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(5);
+    await checkpointStore.set(RESTORE_GENERATION, 3);
+    await checkpointStore.set(RESTORES_FOUND, 2);
+    time.now += 1;
+    expect(await watch.check(at(time.now))).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(4);
+  });
+
   it("tells the ledger a recount before it raises its count, and leaves the database where handling the last restore left it", async () => {
     for (const failing of [false, true]) {
       const {
