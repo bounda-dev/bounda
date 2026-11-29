@@ -14,7 +14,7 @@ import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import { type BoundaApp, createApp } from "./app.ts";
-import { createForgottenRunner } from "./forgotten-app.ts";
+import { createForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
 import { unreadableParts } from "./status.ts";
 import { tracer } from "./telemetry.ts";
@@ -572,5 +572,32 @@ describe("the runner of a forgotten tenant", () => {
     expect(discharges).toBe(3);
     expect(await runner.nextDueAt()).toBeNull();
     await storage.close();
+  });
+});
+
+describe("forgetTenant on a forgotten tenant's app", () => {
+  it("records a call failed once the copies it tries again may have gone", async () => {
+    const config = resolveConfig({ storage: memory() });
+    const down = new Error("key store down");
+    const records: unknown[][] = [];
+    const app = forgottenApp<Registry>({
+      config,
+      role: config.runtime.role,
+      runner: { deadLetters: () => ({}) } as never,
+      forgotten: () => new TenantForgottenError("default", "2026-01-01T00:00:00.000Z"),
+      forgetting: { at: "2026-01-01T00:00:00.000Z", eventId: "event-1" },
+      tenant: "default",
+      removeKeyCopies: async () => ({ removed: [], refused: [], unreached: [] }),
+      copiesOfForgetting: async () => {
+        throw down;
+      },
+      recordAccess: async ({ outcome, error, detail }) => {
+        records.push([outcome, error, detail]);
+      },
+      recordRejection: async () => undefined,
+      close: async () => undefined,
+    });
+    await expect(app.forgetTenant("default")).rejects.toBe(down);
+    expect(records).toEqual([["failed", down, null]]);
   });
 });

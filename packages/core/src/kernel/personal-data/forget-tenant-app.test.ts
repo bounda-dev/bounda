@@ -1103,10 +1103,14 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
     // A forgotten tenant's app records forgetTenant as the live one does, the copies counted.
     await expect(restarted.forgetTenant("acme")).rejects.toThrow("serves another");
+    // Its copies are counted in its own record, never recorded one by one.
+    await copyKey();
     const again = await restarted.as("ops-1").forgetTenant(DEFAULT_TENANT);
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
     const records = entries
       .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
       .map(({ fields }) => fields);
+    expect(records.map((fields) => fields?.persons)).toEqual(records.map(() => []));
     expect(
       records.map((fields) => [fields?.operation, fields?.actor, fields?.outcome, fields?.detail]),
     ).toEqual([
@@ -1117,7 +1121,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
         "forgetTenant",
         "ops-1",
         "ok",
-        { eventId: again.eventId, keyCopies: { removed: 0, refused: 0, unreached: 0 } },
+        { eventId: again.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
       ],
     ]);
   });
