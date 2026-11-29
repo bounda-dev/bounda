@@ -1,11 +1,7 @@
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
+import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { LegalBasis, PersonalCategoryName } from "../../modules/personal-data.ts";
-import type {
-  CountryCode,
-  PersonRecipient,
-  RecipientKind,
-  TransferSafeguard,
-} from "../../modules/recipient.ts";
+import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { recipientTransferOf } from "../recipients/transfer.ts";
 import type { PersonalCategories, PersonalCategory } from "./categories.ts";
@@ -39,7 +35,7 @@ interface Tallied {
 }
 
 const identityOf = ({ port, name, kind, country, transfer }: Identity): string =>
-  JSON.stringify([port, name, kind, country, transfer?.safeguard ?? null]);
+  JSON.stringify([port, name, kind, country, transferText(transfer)]);
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -162,10 +158,7 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       name: row.recipient,
       kind: row.kind as RecipientKind,
       country: row.country as CountryCode,
-      transfer: recipientTransferOf(
-        row.country as CountryCode,
-        row.safeguard as TransferSafeguard | null,
-      ),
+      transfer: row.transfer,
       status: row.status,
       declared: recipients.byPort[port] !== undefined,
     };

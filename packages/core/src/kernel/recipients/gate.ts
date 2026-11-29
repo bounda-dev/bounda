@@ -10,7 +10,7 @@ import { fenceOf } from "../personal-data/fences.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { refuseRestrictedRead } from "../personal-data/refusal.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
-import { ledgerDisclosureOfRecorded } from "./transfer.ts";
+import { recipientTransferOf } from "./transfer.ts";
 
 /**
  * Thrown when the person whose data was read had their stream move since: a forgetting, a
@@ -110,7 +110,8 @@ const disclosureOf = (
   recipient: recipient.recipient,
   kind: recipient.kind,
   country: recipient.country,
-  safeguard: recipient.safeguard,
+  // As the lists read now, kept so: a later change of them leaves what this disclosure rested on.
+  transfer: recipientTransferOf(recipient.country, recipient.safeguard),
   category,
 });
 
@@ -178,10 +179,7 @@ export const createDisclosures: CreateDisclosuresFunction = ({
     );
     const fresh = disclosed.filter((row) => !stored.has(disclosureKey(row)));
     if (fresh.length > 0) {
-      await intentions.disclose(
-        fresh.map((row) => ({ person: row.person, ...ledgerDisclosureOfRecorded(row) })),
-        at,
-      );
+      await intentions.disclose(fresh, at);
     }
     const letThrough = await storage.transact(async (transaction) => {
       for (const person of persons) {

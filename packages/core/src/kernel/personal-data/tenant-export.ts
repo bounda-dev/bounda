@@ -30,7 +30,7 @@ export const TENANT_EXPORT_FORMAT: "bounda.tenant-export" = "bounda.tenant-expor
  * The version of the format a tenant export is written in. A version that changes what a part
  * holds, or adds a kind of part, is a new one.
  */
-export const TENANT_EXPORT_VERSION: 7 = 7;
+export const TENANT_EXPORT_VERSION: 8 = 8;
 
 /**
  * A category of the app as `app/personal-data.ts` declares it, as `ExportedCategory` tells a
@@ -125,7 +125,7 @@ export interface TenantExportedPerson {
 
 /**
  * A recipient of the tenant's data, as the `person` parts list it, summed over every person: one
- * per port, identity it had then (its name, kind, country and the safeguard of a transfer) and
+ * per port, identity it had then (its name, kind, country and the transfer it rested on) and
  * status, with every category concerned, the earliest and the latest disclosure, and how many
  * persons it is listed so for. A recipient the app declares that no person is listed for, under
  * its identity now, comes as `declared`, with every category its declaration names, for none.

@@ -14,7 +14,6 @@ import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
-import { disclosureOfLedger } from "../recipients/transfer.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -209,7 +208,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect((await app.exportPersonalData("c-3")).events[0]?.data).toEqual({ name: null });
     expect(await disclosuresOf(storage, "c-2")).toEqual([
       expect.objectContaining({
-        ...disclosureOfLedger("c-2", DISCLOSURE),
+        ...{ person: "c-2", ...DISCLOSURE },
         firstAt: LOST.toISOString(),
       }),
     ]);

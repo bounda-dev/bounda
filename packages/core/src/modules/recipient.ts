@@ -738,7 +738,9 @@ export interface PersonRecipient {
   readonly kind: RecipientKind;
   readonly country: CountryCode;
   /**
-   * The transfer when the country is outside the European Economic Area; `null` inside it.
+   * The transfer when the country is outside the European Economic Area, `null` inside it: for a
+   * `disclosed` recipient, the one recorded with the disclosure, kept as it was, so a recipient comes
+   * once under each transfer its disclosures were recorded with; otherwise, the declaration's now.
    */
   readonly transfer: RecipientTransfer | null;
   /**

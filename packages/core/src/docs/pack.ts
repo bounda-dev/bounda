@@ -1,6 +1,13 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
-import { INDEX, type Page, parsePage, renderComponents, renderPage } from "./markdown.ts";
+import {
+  headingAnchors,
+  INDEX,
+  type Page,
+  parsePage,
+  renderComponents,
+  renderPage,
+} from "./markdown.ts";
 
 // The sidebar's groups, in its order (`docs/src/sidebar.ts`). A directory missing here fails the
 // pack, so a new group cannot ship without a place in the index.
@@ -73,18 +80,24 @@ export const packDocs: PackDocsFunction = async ({ source, target, version, site
   if (unknown.length > 0) {
     throw new Error(`docs outside a known group or not Markdown: ${unknown.join(", ")}`);
   }
-  const pages = await Promise.all(
+  const read = await Promise.all(
     files.map(async (path) => {
       const page = parsePage({
         path: outputOf(path),
         source: await readFile(join(source, path), "utf8"),
       });
-      return path.endsWith(".mdx")
-        ? { ...page, body: renderComponents({ path, body: page.body }) }
-        : page;
+      // The site's headings, before the pack turns its components into Markdown.
+      const anchors = headingAnchors(page);
+      return {
+        anchors,
+        page: path.endsWith(".mdx")
+          ? { ...page, body: renderComponents({ path, body: page.body }) }
+          : page,
+      };
     }),
   );
-  const paths = new Set(pages.map((page) => page.path));
+  const pages = read.map(({ page }) => page);
+  const paths = new Map(read.map(({ page, anchors }) => [page.path, anchors]));
   await rm(target, { recursive: true, force: true });
   const outputs = [
     ...pages.map((page) => ({ path: page.path, text: renderPage({ page, pages: paths, site }) })),
