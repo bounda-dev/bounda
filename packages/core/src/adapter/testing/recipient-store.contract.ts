@@ -232,9 +232,9 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       };
       const rows = [
         disclosure({ kind: "third-party" }),
-        disclosure(),
-        disclosure({ country: "CA", transfer: { ...SCC, regime: "CA" } }),
         disclosure({ transfer: bcr }),
+        disclosure({ country: "CA", transfer: { ...SCC, regime: "CA" } }),
+        disclosure(),
       ];
       await storage.recipients.disclose([disclosure({ transfer: ADEQUACY })], at(2));
       await storage.recipients.disclose(rows, at(1));
