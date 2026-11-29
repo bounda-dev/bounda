@@ -309,7 +309,7 @@ describe("the tenants of every forget ledger's store the configuration names", (
     });
   });
 
-  it("names a tenant unreached whose former store cannot be opened, and rejects for the starting one", async () => {
+  it("names a tenant unreached whose former store cannot be opened, the starting one too, and reads the rest", async () => {
     const current = await ledgerHolding("acme");
     const failing = defineForgetLedger(() => {
       throw new Error("the former ledger is down");
@@ -328,9 +328,11 @@ describe("the tenants of every forget ledger's store the configuration names", (
     expect(unreached.map(({ tenant, error }) => [tenant, String(error)])).toEqual([
       ["acme", "Error: the former ledger is down"],
     ]);
-    await expect(listForgetLedgerTenants({ config, tenant: "acme" })).rejects.toThrow(
-      "the former ledger is down",
-    );
+    const fromAcme = await listForgetLedgerTenants({ config, tenant: "acme" });
+    expect(fromAcme.tenants).toEqual(["acme"]);
+    expect(fromAcme.unreached.map(({ tenant, error }) => [tenant, String(error)])).toEqual([
+      ["acme", "Error: the former ledger is down"],
+    ]);
   });
 
   it("reaches the tenants the configuration names, whose stores nothing else lists", async () => {

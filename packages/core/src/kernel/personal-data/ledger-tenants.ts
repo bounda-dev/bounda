@@ -96,7 +96,8 @@ export interface ListForgetLedgerTenantsFunction {
  * configuration that gives each tenant both stores of its own names its tenants in `tenants`.
  * Rejects as `pruneTenantForgetLedger` does when the starting tenant has nothing to prune, with
  * `ConfigurationError` when its ledger cannot list its tenants, and when its stores cannot be read;
- * any other tenant whose stores cannot be read is in `unreached`.
+ * any other tenant whose stores cannot be read, and any tenant whose former ledger cannot be, the
+ * starting one included, is in `unreached`.
  */
 export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
   config,

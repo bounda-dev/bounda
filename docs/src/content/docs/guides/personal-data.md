@@ -3081,7 +3081,8 @@ which the record kept under the master key so the notices could still read the f
 destroyed, and the file and its copies open no more, the app running on an empty database in
 memory; the [forget ledger](#the-forget-ledger)'s entries of the tenant and its marks are removed,
 the ids of the persons forgotten, restricted, redacted and disclosed to, from the ledger in force
-and from every store a [move of the ledger](#moving-the-ledger) left them in: each of
+and from every store a [move of the ledger](#moving-the-ledger) left them in, its marks with
+them in each that holds its entries or cannot list its tenants: each of
 `formerForgetLedgers`, and, in an app that knows the whole project, each store another tenant's
 configuration names, reached as `removeKeyCopies()` reaches tenant key stores, each behind the
 tenant's fence; each clear is recorded in the [access log](#erasures-restrictions-and-redactions) as
@@ -3572,12 +3573,16 @@ The app never opens a former ledger when it starts, and no reconciliation reads 
 that walks the stores reaches it as a store the configuration no longer names: `bounda forget-ledger
 prune --all-tenants` prunes it past each tenant's `keepFor`, and fails while it holds an entry no
 app applies, which `bounda forget-ledger stranded` lists and `bounda forget-ledger apply` applies
-again (see [Keeping the ledger short](#keeping-the-ledger-short)). `listForgetLedgerTenants` says,
-of each store, which tenants name it among `formerForgetLedgers`, in `former`: once it lists no
-tenant's entries, it can leave the configuration. When a tenant is
+again (see [Keeping the ledger short](#keeping-the-ledger-short)). A former ledger that cannot be
+opened is named on stderr and leaves the rest to go on, as does every other walk, `bounda
+tenant-key status` included. `listForgetLedgerTenants` says, of each store that holds a tenant's
+entries, which tenants name it among `formerForgetLedgers`, in `former`: a former ledger that no
+longer appears among `stores` holds nobody's entries, and can leave the configuration; one that
+cannot list its tenants, in KV or a keeper, stays until no backup older than the move is
+restorable. When a tenant is
 [forgotten](#forgetting-a-tenant), the disclosures a former ledger holds that the database lost are
 recorded again, so their recipients are told, and once every recipient is told the tenant's
-entries there are cleared, behind its fence, as in the ledger in force. A KV namespace left behind
+entries there, and its marks with them, are cleared, behind its fence, as in the ledger in force. A KV namespace left behind
 keeps the expiration each key got when it was written: `bounda forget-ledger expire --binding
 <its binding>` gives those written without one the expiration `keepFor` sets. A keeper left behind
 goes on removing entries past `keepFor` on its own alarm.

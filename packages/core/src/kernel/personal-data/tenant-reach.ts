@@ -103,7 +103,8 @@ export const tenantKeySourceOf: TenantKeySourceOfFunction = ({ storage, runtime 
 // it, before it is opened, and a definition's, which may open another for every tenant, once it is,
 // by what the ledger or the tenant key store says; a tenant's former stores after those in force.
 // A database that holds a forget ledger and tenant keys is read as both, since each lists other
-// tenants. What fails for the first tenant rejects; any other tenant's failure is in `unreached`.
+// tenants. What fails for the first tenant rejects, but a former ledger; any other tenant's failure
+// is in `unreached`.
 export const reachTenants: ReachTenantsFunction = async ({
   config,
   env,
@@ -245,13 +246,21 @@ export const reachTenants: ReachTenantsFunction = async ({
     const { forgetLedger, formerForgetLedgers } = resolved.runtime.personalData;
     if (given !== undefined) await readLedger(tenant, given, false);
     else if (forgetLedger !== null) await visitLedger(tenant, resolved, forgetLedger.store, false);
-    for (const former of formerForgetLedgers) await visitLedger(tenant, resolved, former, true);
+    // A former store that cannot be read leaves the tenant's others to read, the starting one's too:
+    // what a ledger left behind lacks must not stop a walk that reaches tenant keys.
+    for (const former of formerForgetLedgers) {
+      try {
+        await visitLedger(tenant, resolved, former, true);
+      } catch (error) {
+        unreached.push({ tenant, error });
+      }
+    }
   };
 
+  const unreached: UnreachedTenant[] = [];
   await visit(first, firstConfig, firstLedger);
   for (const tenant of tenants) reach(tenantIdOf(tenant));
 
-  const unreached: UnreachedTenant[] = [];
   // An array's iterator reads its length at every step, so this goes on through what `reach` adds.
   for (const tenant of queue) {
     try {
