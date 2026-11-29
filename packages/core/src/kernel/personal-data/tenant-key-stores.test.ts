@@ -735,14 +735,30 @@ describe("removeStaleTenantKeys", () => {
       if (reopened > 1) throw new Error("copy store gone");
       return old;
     });
+    const outcomes: [string, string, unknown][] = [];
     const { refused: unopened } = await removeStaleTenantKeys({
       logger: silentLogger,
       config: placed(listedOnce, { acme: currentKeys, globex: currentKeys }),
       env,
+      despiteLostKeys: true,
+      registry: {
+        audit: {
+          onPersonalDataAccess: ({ access, tenant }) => {
+            outcomes.push([tenant, access.outcome, access.detail]);
+          },
+          onHostRejection: () => undefined,
+        },
+      },
     });
     expect(unopened.map(({ tenant, namedBy, error }) => [tenant, namedBy, String(error)])).toEqual([
       ["acme", "default", "Error: copy store gone"],
       ["globex", "default", "Error: copy store gone"],
+    ]);
+    // Left before anything was removed, as asked despite lost keys.
+    const left = { namedBy: "default", despiteLostKeys: true, named: null, lost: null };
+    expect(outcomes).toEqual([
+      ["acme", "refused", left],
+      ["globex", "refused", left],
     ]);
   });
 

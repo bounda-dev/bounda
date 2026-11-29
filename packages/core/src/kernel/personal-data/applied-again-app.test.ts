@@ -436,7 +436,11 @@ describe("applying a forget ledger's entries again by hand", () => {
     ).rejects.toThrow();
     await expect(
       app.applyAgain([first, forgetting("", "e-none")], { actor: "ops-ana" }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    ).rejects.toThrow(
+      new ValidationError("applyAgain needs the id of the person", [
+        { path: ["personId"], message: "Expected a non-empty string" },
+      ]),
+    );
     const none = {
       entries: 0,
       forgettings: 0,

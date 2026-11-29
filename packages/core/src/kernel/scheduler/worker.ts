@@ -127,10 +127,9 @@ export interface CreateScheduledCommandWorkerArgs {
    */
   readonly intentions: Pick<ForgetIntentions, "record">;
   /**
-   * Where the lift of an announced restriction is recorded once it committed; nowhere without it,
-   * as in a test of the worker alone.
+   * Where the lift of an announced restriction is recorded once it committed.
    */
-  readonly recordAccess?: RecordAccess | undefined;
+  readonly recordAccess: RecordAccess;
   /**
    * Swept on every pass; absent when no schema marks personal data.
    */
@@ -558,7 +557,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             within: unit,
           });
         } else if (isRestrictionLift(entry)) {
-          const lift: { detail: UnrestrictAccess["detail"] } = { detail: null };
+          const lifted: NonNullable<UnrestrictAccess["detail"]>[] = [];
           await liftAnnounced({
             storage,
             ids,
@@ -572,15 +571,16 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             report: {
               changing: () => undefined,
               changed: (detail) => {
-                lift.detail = detail;
+                lifted.push(detail);
               },
             },
           });
           // Work of the runtime: a record the hook fails to take is logged, and the lift stands.
-          if (lift.detail?.eventId != null) {
-            await recordAccess?.({
+          for (const detail of lifted) {
+            if (detail.eventId === null) continue;
+            await recordAccess({
               operation: "unrestrict",
-              detail: lift.detail,
+              detail,
               actor: entry.context.actor,
               persons: [],
               personCount: 1,

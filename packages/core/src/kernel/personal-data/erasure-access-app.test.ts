@@ -275,6 +275,18 @@ describe("the access log of the operations that change personal data", () => {
     );
   });
 
+  it("records no lift of the runtime that found nothing left to lift", async () => {
+    const { app, clock, register, changes } = await start();
+    await register("c-1");
+    await app.restrict("c-1", { ground: "legal-claims" });
+    await app.unrestrict("c-1", { notice: "1d" });
+    await app.unrestrict("c-1", { notice: "given" });
+    const before = changes().length;
+    clock.advance(24 * 60 * 60 * 1000);
+    await app.runUntilIdle();
+    expect(changes()).toHaveLength(before);
+  });
+
   it("records restrict and unrestrict refused before they changed anything", async () => {
     const { app, register, changes } = await start();
     await register("c-1");

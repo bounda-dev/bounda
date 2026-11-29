@@ -173,7 +173,7 @@ export interface RedactPersonalDataArgs {
   // As a client takes it, checked here.
   readonly options: { readonly events?: unknown } | undefined;
   readonly actor?: string | undefined;
-  readonly report?: ChangeReport<NonNullable<RedactAccess["detail"]>>;
+  readonly report: ChangeReport<NonNullable<RedactAccess["detail"]>>;
 }
 
 export interface RedactPersonalDataFunction {
@@ -221,7 +221,7 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     events: options?.events,
   });
   await checkReachable({ eventStore: redactions.storage.eventStore, personId, targets });
-  report?.changing();
+  report.changing();
   const outcome = await redactIntended({
     redactions,
     personId,
@@ -240,11 +240,11 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
       aggregateId: personId,
       fromVersion: Number.MAX_SAFE_INTEGER,
     });
-    report?.changed(redactionDetail(null));
+    report.changed(redactionDetail(null));
     return dispatchOf(personId, null, version);
   }
   const event = "held" in outcome ? outcome.held : outcome.event;
-  report?.changed(redactionDetail(event));
+  report.changed(redactionDetail(event));
   return dispatchOf(personId, event, event.version);
 };
 
