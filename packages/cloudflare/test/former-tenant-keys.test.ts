@@ -64,6 +64,28 @@ describe("the copies of a tenant's key in the stores its configuration names amo
     });
   });
 
+  it("holding the tenant's forgetting stay while the store in force holds a live record, unless the object is told", async () => {
+    const tenant = "former-anew";
+    const record = await moved(tenant);
+    const [kv, keeper] = [await formerKv(), await formerKeeper()];
+    await keeper.remove(tenant, (await keeper.get(tenant))?.revision ?? 0);
+    const forgetting = {
+      ...record,
+      keys: [],
+      forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-0" },
+    };
+    expect(await kv.put(tenant, forgetting, (await kv.get(tenant))?.revision ?? null)).toBe(true);
+    const kept = await unwrap<RemovedStaleTenantKeys>(stubOf(tenant).removeKeyCopies());
+    expect(kept.removed).toEqual([]);
+    expect(String(kept.refused[0]?.error)).toContain("holds its forgetting");
+    const removed = await unwrap<RemovedStaleTenantKeys>(
+      stubOf(tenant).removeKeyCopies({ despiteForgetting: true }),
+    );
+    expect(removedFrom(removed)).toEqual([[tenant, tenant, true, "anew"]]);
+    expect(await kv.get(tenant)).toBeNull();
+    expect(await (await named()).get(tenant)).not.toBeNull();
+  });
+
   it("are removed when the object forgets its tenant", async () => {
     const tenant = "former-forgotten";
     await moved(tenant);

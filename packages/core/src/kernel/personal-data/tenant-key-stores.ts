@@ -908,6 +908,8 @@ export interface RemoveKeyCopiesOfArgs {
   readonly tenant: string;
   // Where each copy judged is recorded, `null` for a forgetting that counts them in its own.
   readonly recordAccess: RecordAccess | null;
+  // Whether a copy of the tenant's forgetting goes though the store in force holds a live record.
+  readonly despiteForgetting?: boolean;
 }
 
 export interface RemoveKeyCopiesOfFunction {
@@ -922,6 +924,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
   env,
   tenant,
   recordAccess,
+  despiteForgetting = false,
 }) => {
   // Work of the runtime: a record the hook fails to take is logged, and the removal goes on.
   const record: RecordCopy | null =
@@ -952,7 +955,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
           });
     return await removeFrom(walked, {
       wanted: new Set([tenant]),
-      despite: { lostKeys: false, forgetting: false },
+      despite: { lostKeys: false, forgetting: despiteForgetting },
       ownWriter: true,
       record,
     });

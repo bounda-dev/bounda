@@ -2547,7 +2547,9 @@ of that forgetting among the stores, so it is neither removed as a copy of the s
 names it, exiting with `2`, and every removal leaves it, `despiteLostKeys` included. Deciding is
 yours. A tenant not meant to live again is forgotten again, `bounda forget-tenant`, after which its
 copy goes as any forgotten tenant's; for one meant to live again, `--despite-forgetting`
-(`despiteForgetting`) removes the copy, its record in the access log saying so.
+(`despiteForgetting`) removes the copy, its record in the access log saying so, and so does the
+tenant's own app, `app.removeKeyCopies({ despiteForgetting: true })`, the way to it from a store
+only the tenant's own writer writes, as KV is.
 
 Each store is read once, told apart by the `storeId` it gives: an adapter's gives one from its kind
 and options, a KV store from its binding and prefix, a keeper from its binding and jurisdiction,

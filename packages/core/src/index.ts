@@ -33,6 +33,7 @@ export type {
   ForgetLedgerLag,
   PersonalDataBackfillLag,
   RebuildReadModelOptions,
+  RemoveKeyCopiesOptions,
   RestoreDeclaration,
   RestoredOptions,
   RotateTenantKeyOptions,

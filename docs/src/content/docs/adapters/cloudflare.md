@@ -353,8 +353,12 @@ the run logs it as an object that failed. Each run logs `bounda worker swept the
 stores`, with how many tenants it reached, how many of them `only` a former store held a record
 of, copies removed and left, objects that failed and stores it could not list, and an error line
 for each tenant whose copies stay; keep the cron trigger and the former store until a run removes
-and leaves none. A KV store is told apart by its binding and prefix, and a keeper by its binding
-and jurisdiction, so a former store that is the store in force is never swept. While the store in
+and leaves none. A copy holding the tenant's forgetting while the store in force holds a live
+record of it, a tenant [forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store),
+stays on every run: forget the tenant if it is not meant to live again, or, from a Worker of your
+own, call `removeKeyCopies({ despiteForgetting: true })` on its object. A KV store is told apart
+by its binding and prefix, and a keeper by its binding and jurisdiction, so a former store that is
+the store in force is never swept. While the store in
 force cannot be read, no former store is.
 
 ## One object per tenant

@@ -1138,6 +1138,41 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     ]);
   });
 
+  it("leave a copy of the tenant's forgetting while its own store holds a live record, unless told", async () => {
+    const { old, start, copyKey, entries } = world();
+    const app = await start();
+    // Its forgetting, from before the tenant was made anew.
+    await copyKey(() => []);
+    const held = await old.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no copy");
+    const { revision, ...copy } = held;
+    await old.put(
+      DEFAULT_TENANT,
+      { ...copy, forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-0" } },
+      revision,
+    );
+    const kept = await app.removeKeyCopies();
+    expect(kept.removed).toEqual([]);
+    expect(String(kept.refused[0]?.error)).toContain("holds its forgetting");
+    const removed = await app.removeKeyCopies({ despiteForgetting: true });
+    expect(removed.removed.map(({ named }) => named)).toEqual(["anew"]);
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "removeKeyCopies")
+        .map((fields) => [
+          fields?.outcome,
+          (fields?.detail as { despiteForgetting: boolean } | undefined)?.despiteForgetting,
+        ]),
+    ).toEqual([
+      ["refused", false],
+      ["ok", true],
+    ]);
+    await register(app, "c-1");
+  });
+
   it("are not looked for without a former store, the own store opened no more", async () => {
     let opened = 0;
     const app = await createApp({

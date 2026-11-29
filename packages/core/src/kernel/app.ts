@@ -662,9 +662,19 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `createWorker`'s `scheduled` calls for every tenant a former store holds.
    * Serves a forgotten tenant too. Never rejects: what it leaves is in `refused` and `unreached`,
    * and logged. Each copy judged is recorded in the access log, naming no one; a record the hook
-   * fails to take is logged at `error`.
+   * fails to take is logged at `error`. A copy holding the tenant's forgetting while the store in
+   * force holds a live record of it is left unless `despiteForgetting`.
    */
-  removeKeyCopies(): Promise<RemovedStaleTenantKeys>;
+  removeKeyCopies(options?: RemoveKeyCopiesOptions): Promise<RemovedStaleTenantKeys>;
+}
+
+export interface RemoveKeyCopiesOptions {
+  /**
+   * Removes too a copy holding the tenant's forgetting while the store in force holds a live
+   * record of it, the tenant made anew since: only for a tenant meant to live again, as
+   * `bounda tenant-key remove-stale --despite-forgetting` does in Node. Defaults to `false`.
+   */
+  readonly despiteForgetting?: boolean;
 }
 
 export interface RestoredOptions {
@@ -1418,7 +1428,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // time.
     let removing: Promise<unknown> = Promise.resolve();
     // Recorded copy by copy, unless a forgetting counts them in its own record.
-    const copiesRemoved = (recorded: boolean): Promise<RemovedStaleTenantKeys> => {
+    const copiesRemoved = (
+      recorded: boolean,
+      despiteForgetting = false,
+    ): Promise<RemovedStaleTenantKeys> => {
       const removal = removing.then(async () => {
         const keyCopies = await removeKeyCopiesOf({
           project,
@@ -1426,6 +1439,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           env,
           tenant: tenantId,
           recordAccess: recorded ? recordAccess : null,
+          despiteForgetting,
         });
         if (keyCopies.refused.length + keyCopies.unreached.length > 0) {
           logger.error("copies of the tenant's key left", {
@@ -1440,7 +1454,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       removing = removal;
       return removal;
     };
-    const removeKeyCopies = (): Promise<RemovedStaleTenantKeys> => copiesRemoved(true);
+    const removeKeyCopies = (options?: RemoveKeyCopiesOptions): Promise<RemovedStaleTenantKeys> =>
+      copiesRemoved(true, options?.despiteForgetting === true);
     const forgottenAtStart = hierarchy?.tenantKeys.forgotten() ?? null;
     if (hierarchy !== null && forgottenAtStart !== null) {
       await settleForgotten(forgottenAtStart);

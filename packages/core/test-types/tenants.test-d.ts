@@ -37,6 +37,7 @@ import {
   type Registry,
   type RemovedStaleTenantKeys,
   type RemovedTenantKeyCopy,
+  type RemoveKeyCopiesOptions,
   type RemoveStaleTenantKeysArgs,
   type RewrappedTenantKeys,
   type RewrapTenantKeysArgs,
@@ -671,8 +672,11 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly TenantKeySource[]
     >();
     expectTypeOf<BoundaApp["removeKeyCopies"]>().toEqualTypeOf<
-      () => Promise<RemovedStaleTenantKeys>
+      (options?: RemoveKeyCopiesOptions) => Promise<RemovedStaleTenantKeys>
     >();
+    expectTypeOf<RemoveKeyCopiesOptions>().toEqualTypeOf<{
+      readonly despiteForgetting?: boolean;
+    }>();
     expectTypeOf(listTenantsWithKeyCopies)
       .parameter(0)
       .toEqualTypeOf<ListTenantsWithKeyCopiesArgs>();
