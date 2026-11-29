@@ -3532,6 +3532,27 @@ const COUNTEREXAMPLES: readonly {
     ],
     counted: 3,
   },
+  {
+    name: "counts nothing on KV for a stop after the generation went past a mark left behind, its reads not showing that move yet",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      restore(1, ["stop", "pass"]),
+      { kind: "together", first: by("retainUncommitted", 0), second: by("start", 0) },
+      { kind: "together", first: by("crash", 0), second: by("pass", 0) },
+      { kind: "declare", instance: 0 },
+      by("start", 1),
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      { kind: "tick" },
+      restore(1, ["pass", "pass"]),
+      { kind: "backUpThenApply", slot: 0, instance: 1 },
+      { kind: "backUp", slot: 1 },
+      restore(1, ["pass", "stop"]),
+    ],
+    lags: [0, 5003, 5003, 4],
+    counted: 3,
+  },
 ];
 
 describe("restore counting, the counterexamples its model found", () => {

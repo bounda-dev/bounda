@@ -849,7 +849,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     // Behind the mark, whatever this instance read: a copy from before what an instance, a stop or
     // a count told the ledger of, though another restore was counted since this instance read.
     // What this instance read is compared below with the database as it stood before.
-    if (mark !== null && !(await leftBehind(stored, mark))) {
+    const left = mark !== null && (await leftBehind(stored, mark));
+    if (mark !== null && !left) {
       const behind = await compareWithMark(stored, Math.max(declaring, seen?.restores ?? 0), mark);
       if (behind !== null) {
         witness = null;
@@ -902,7 +903,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       await recount();
       current = await read();
     }
-    seen = current;
+    // Its own move past a mark left behind, once compared: still at the generation before, a mark
+    // raised from what it read would read as the database holding less than it did.
+    seen = left
+      ? { ...current, generation: Math.max(current.generation, (mark as number) + 1) }
+      : current;
     if (restored !== null) witness = null;
     await watchHead(last);
     // A restore another instance counted is reconciled first, from where the database stands: an
