@@ -413,6 +413,33 @@ describe("pruning a forget ledger with no app running", () => {
     expect(await kept(ledger)).toEqual(["e-3", "e-2", "e-1", "e-cut", "e-young"]);
   });
 
+  it("removes, by landing, up to keepFor when only entries younger, or exactly keepFor old, landed since the cursor", async () => {
+    const ledger = await landedLedgerWith([entry("old", 5), entry("cut", 0), entry("young", -2)]);
+    const [first] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    const { withStorage } = opening(database({ landed: (first?.landed ?? 0) + 1 }));
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: CUTOFF, unapplied: false });
+    expect(await kept(ledger)).toEqual(["e-cut", "e-young"]);
+  });
+
+  it("tells, by landing, an entry kept in a ledger the database does not follow of a database without Bounda's tables", async () => {
+    const ledger = await landedLedgerWith([entry("1", 3)]);
+    const named = await landedLedgerWith([entry("1", 3)]);
+    const { withStorage } = opening(null);
+    expect(
+      await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        followed: false,
+        named: (work) => work(named),
+      }),
+    ).toEqual({ before: at(3), unapplied: true });
+  });
+
   it("removes up to keepFor when the cursor stands past it", async () => {
     const ledger = await ledgerWith([entry("1", 5), entry("2", -1), entry("3", -2)]);
     const { withStorage } = opening(database({ cursor: Date.parse(at(-3)) }));

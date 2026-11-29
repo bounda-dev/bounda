@@ -2680,8 +2680,11 @@ describe("createRestoreWatch, on a ledger that keeps every count and shows every
     // A later instance reads the recount once, and counts nothing more.
     const later = watchOver();
     await later.start();
-    expect(await later.check(at(state.now))).toBeNull();
-    expect(await later.check(at(state.now + GENERATION_INTERVAL_MS))).toBeNull();
+    const before = state.reads.get(RESTORE_RECOUNTED_MARK) ?? 0;
+    for (let round = 0; round < 3; round += 1) {
+      expect(await later.check(at(state.now + round * GENERATION_INTERVAL_MS))).toBeNull();
+    }
+    expect((state.reads.get(RESTORE_RECOUNTED_MARK) ?? 0) - before).toBe(1);
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
   });
 
@@ -2705,6 +2708,21 @@ describe("createRestoreWatch, on a ledger that keeps every count and shows every
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
     state.down = false;
     expect(await watch.check(at(state.now + 2 * GENERATION_INTERVAL_MS))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
+  });
+
+  it("leaves two counts with one number to the next check when this one counts a restore by the newest event it saw gone", async () => {
+    const { checkpointStore, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await count(1, 0);
+    const watch = watchOver();
+    await watch.start();
+    await count(1, 1_000);
+    // It committed an event the stream no longer holds: a copy took it back.
+    watch.saw({ id: "gone", position: 1 });
+    expect(await watch.check(at(state.now))).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    expect(await watch.check(at(state.now + GENERATION_INTERVAL_MS))).toBeNull();
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
   });
 

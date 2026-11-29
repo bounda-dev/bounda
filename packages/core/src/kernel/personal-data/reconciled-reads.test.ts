@@ -5,7 +5,7 @@ import type {
   ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
-import { landedSince, readsByTime, reconciledReadsOf } from "./reconciled-reads.ts";
+import { holds, landedSince, readsByTime, reconciledReadsOf } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
 
 const entry = (eventId: string, forgottenAt = "2026-01-01T00:00:00.000Z"): ForgetLedgerEntry => ({
@@ -53,19 +53,28 @@ describe("the pages of a ledger by landing", () => {
       short.push(page.map(({ eventId }) => eventId));
     }
     expect(short).toEqual([["c", "b", "a"]]);
+    // Pages of three, each past its own last entry.
+    const { landed: six } = await ledgerWith(["f", "e", "d", "c", "b", "a"].map((id) => entry(id)));
+    const threes: string[][] = [];
+    for await (const page of landedSince(six, undefined, 3)) {
+      threes.push(page.map(({ eventId }) => eventId));
+    }
+    expect(threes).toEqual([["f", "e", "d"], ["c", "b", "a"], []]);
   });
 });
 
 describe("what the reconciliation of a database reads", () => {
   it("reads by time, from its cursor less what it reads again, the entries the ledger holds at their time, whatever their id", async () => {
     const at = "2026-01-01T00:00:00.000Z";
-    const { byTime } = await ledgerWith([entry("Z-upper", at), entry("e-lower", at)]);
+    const { byTime } = await ledgerWith([entry("A-upper", at), entry("e-lower", at)]);
     const reads = readsByTime(byTime, at, 1);
     expect(reads.before).toBe(at);
-    expect(await reads.reads(entry("Z-upper", at))).toBe(true);
+    expect(await reads.reads(entry("A-upper", at))).toBe(true);
     expect(await reads.reads(entry("e-lower", at))).toBe(true);
     expect(await reads.reads(entry("e-other", at))).toBe(false);
-    expect(await reads.reads(entry("Z-upper", "2025-12-31T23:59:59.999Z"))).toBe(false);
+    expect(await reads.reads(entry("A-upper", "2025-12-31T23:59:59.999Z"))).toBe(false);
+    // Held only at another time, the entry is not there.
+    expect(await holds(byTime, entry("e-lower", "2025-12-31T23:59:59.999Z"))).toBe(false);
   });
 
   it("reads everything of a database without Bounda's tables, by time or by landing", async () => {

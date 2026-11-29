@@ -461,13 +461,13 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
       }
       return entries;
     },
-    // Lists from the latest landing down to `after`, since KV lists from the first key alone. An
-    // intention whose committed copy lists too is left out, and removed behind the fence, as a
-    // read removes it: the copy landed later.
+    // Lists from the latest landing down to `after`, since KV lists from the first key alone. Of an
+    // entry's landings, its latest committed copy's stands, else its latest intention's: the
+    // others, a copy appended again or an intention it superseded, are left out and removed behind
+    // the fence, as a read removes an intention whose copy landed.
     readLanded: async ({ after, limit }) => {
       const oldest = after === undefined ? null : landingKey(after.landed);
-      const listed: { readonly entry: ListedEntry; readonly landed: number }[] = [];
-      const committed = new Set<string>();
+      const standing = new Map<string, { readonly entry: ListedEntry; readonly landed: number }>();
       const stale: string[] = [];
       for (let cursor: string | undefined; ; ) {
         const page = await namespace.list<EntryMetadata>({
@@ -485,16 +485,19 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
             break;
           }
           if (!metadata || typeof metadata.landed !== "number") continue;
-          if (separator === INTENDED && committed.has(eventId)) {
+          const intended = separator === INTENDED;
+          // Listed latest first: a landing that stands already was put after this one.
+          const kept = standing.get(eventId);
+          if (kept !== undefined && (intended || kept.entry.metadata.committed !== false)) {
             stale.push(name);
             continue;
           }
-          if (separator === COMMITTED) committed.add(eventId);
-          listed.push({
+          if (kept !== undefined) stale.push(kept.entry.name);
+          standing.set(eventId, {
             landed: metadata.landed,
             entry: {
               name,
-              metadata: separator === INTENDED ? { ...metadata, committed: false } : metadata,
+              metadata: intended ? { ...metadata, committed: false } : metadata,
               forgottenAt: metadata.forgottenAt,
               eventId,
             },
@@ -508,6 +511,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
           await Promise.all(stale.slice(0, KV_CLEAR_BATCH).map((name) => namespace.delete(name)));
         }).catch(() => undefined);
       }
+      const listed = [...standing.values()];
       const horizon = Math.min(...underWay.keys(), Number.POSITIVE_INFINITY);
       const candidates = listed
         .filter(

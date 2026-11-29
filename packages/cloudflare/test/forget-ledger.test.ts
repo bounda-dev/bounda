@@ -1331,8 +1331,14 @@ describe("the KV forget ledger read by landing", () => {
     await namespace.put(`${landings}0000000000000002:e-old`, "", {
       metadata: { personId: "c-9", forgottenAt: minute(1), reason: "requested" },
     });
+    // A copy without its landing, listed before an entry's: it supersedes nothing.
+    await ledger.append([entryOf(5, false)]);
+    await namespace.put(`${landings}0000000000000003:e-0005`, "", {
+      metadata: { personId: "c-5", forgottenAt: minute(5), reason: "requested" },
+    });
     expect((await ledger.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
       "e-0001",
+      "e-0005",
     ]);
   });
 
@@ -1369,6 +1375,31 @@ describe("the KV forget ledger read by landing", () => {
     deleted.length = 0;
     await ledger.readLanded?.({ limit: 10 });
     expect(deleted).toEqual([]);
+  });
+
+  it("keeps one landing of an entry, its latest committed copy's, though the copy is appended again or its intention put late", async () => {
+    const { namespace, landed, deleted } = countingNamespace();
+    const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(Date.parse(minute(1)));
+      await ledger.append([entryOf(1)]);
+      // Appended again before a look, as the stream does with a copy the ledger did not answer.
+      now.mockReturnValue(Date.parse(minute(2)));
+      await ledger.append([entryOf(1)]);
+      // Its intention, given up for the ledger's timeout, lands after.
+      now.mockReturnValue(Date.parse(minute(3)));
+      await ledger.append([entryOf(1, false)]);
+    } finally {
+      now.mockRestore();
+    }
+    deleted.length = 0;
+    const read = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    expect(read.map(({ eventId, committed, landed: at }) => [eventId, committed, at])).toEqual([
+      ["e-0001", undefined, Date.parse(minute(2)) * LANDED_PER_MS],
+    ]);
+    expect(deleted).toHaveLength(2);
+    expect([...landed.keys()]).toEqual([expect.stringMatching(/:e-0001$/)]);
   });
 
   it("hands out no entry that landed when or after an append still under way, as one given up for the ledger's timeout", async () => {
