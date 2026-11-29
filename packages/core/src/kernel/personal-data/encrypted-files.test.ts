@@ -263,6 +263,21 @@ describe("withEncryptedFiles", () => {
       }),
     ).rejects.toThrow("store unavailable");
     expect(await records.get("initech")).toBeNull();
+    // A former store that gives nothing to close.
+    const unclosable = defineTenantKeyStore(() => createMemoryTenantKeyStore());
+    expect(
+      await withEncryptedFiles({
+        config: {
+          ...config,
+          runtime: {
+            personalData: { ...config.runtime.personalData, formerTenantKeys: [unclosable] },
+          },
+        },
+        env,
+        tenant: "umbrella",
+        work: async () => "done",
+      }),
+    ).toBe("done");
     // A start that moved the record out of the former stores already reads none of them again.
     await openEncryptedFiles({
       ...(await args()),

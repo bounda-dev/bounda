@@ -244,11 +244,10 @@ interface Where {
 
 // A version is the same key only under the same id and check value; a file key, the same database's
 // key under the same id. What the named record retired is not lost: nothing is encrypted under it.
-const judge = (
-  { tenant, namedBy, former }: Where,
+const differenceOf = (
   copy: VersionedTenantKeyRecord,
   named: VersionedTenantKeyRecord | null,
-): StaleTenantKey => {
+): Pick<StaleTenantKey, "lost" | "retired"> => {
   const versions = new Set(named?.keys.map(({ kid, fingerprint }) => keyOf(kid, fingerprint)));
   const retiredVersions = new Set(
     named?.retiredKeys?.map(({ kid, fingerprint }) => keyOf(kid, fingerprint)),
@@ -274,12 +273,24 @@ const judge = (
     versions: missing.versions.filter(isRetired.version).map(({ kid }) => kid),
     files: missing.files.filter(isRetired.file).map(({ id }) => id),
   };
+  return { lost, retired };
+};
+
+const holdsAll = ({ versions, files }: StaleTenantKey["lost"]): boolean =>
+  versions.length === 0 && files.length === 0;
+
+const judge = (
+  { tenant, namedBy, former }: Where,
+  copy: VersionedTenantKeyRecord,
+  named: VersionedTenantKeyRecord | null,
+): StaleTenantKey => {
+  const { lost, retired } = differenceOf(copy, named);
   const state: NamedTenantKeys =
     named === null
       ? "lacks"
       : named.forgotten !== null
         ? "forgotten"
-        : lost.versions.length === 0 && lost.files.length === 0
+        : holdsAll(lost)
           ? "holds"
           : "differs";
   return { tenant, namedBy, former, named: state, lost, retired };
@@ -599,11 +610,7 @@ const copyToMove = (tenant: string, copies: readonly Copy[]): Copy => {
   const forgotten = copies.find(({ record }) => record.forgotten !== null);
   if (forgotten !== undefined) return forgotten;
   const covering = copies.find((one) =>
-    copies.every(
-      (other) =>
-        other === one ||
-        judge({ tenant, ...other.reached }, other.record, one.record).named === "holds",
-    ),
+    copies.every((other) => holdsAll(differenceOf(other.record, one.record).lost)),
   );
   if (covering !== undefined) return covering;
   throw refusal(

@@ -1626,6 +1626,22 @@ describe("the only record of a tenant, in stores its configuration does not name
     expect(await one.get("acme")).not.toBeNull();
   });
 
+  it("moves the records of the tenants asked for alone", async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(old, "acme", record([version("t-1")]));
+    await put(old, "globex", record([version("g-1")]));
+    const config = placed(sourceOf(old), { acme: sourceOf(current), globex: sourceOf(current) });
+    const { removed } = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config,
+      env,
+      only: ["acme"],
+    });
+    expect(removed.map(({ tenant, moved }) => [tenant, moved])).toEqual([["acme", true]]);
+    expect(await current.get("globex")).toBeNull();
+    expect(await old.get("globex")).not.toBeNull();
+  });
+
   it("moves nothing while a store is not read, which may hold the tenant's forgetting", async () => {
     const old = createMemoryTenantKeyStore();
     await put(old, "acme", record([version("t-1")]));
@@ -1851,6 +1867,31 @@ describe("moveFormerTenantKey", () => {
     // A tenant no former store holds is left for the start to make anew.
     await moveFormerTenantKey({ config, env, tenant: "globex", recordAccess });
     expect(await current.get("globex")).toBeNull();
+  });
+
+  it("lets the start go on once the record moved, though its copy could not be removed", async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(old, "acme", record([version("t-1")]));
+    const stuck: TenantKeyStore = {
+      ...old,
+      remove: async () => {
+        throw new Error("the store is down");
+      },
+    };
+    records.length = 0;
+    await moveFormerTenantKey({
+      config: own({
+        tenantKeys: sourceOf(current),
+        formerTenantKeys: [defineTenantKeyStore(() => stuck)],
+      }),
+      env,
+      tenant: "acme",
+      recordAccess,
+    });
+    expect(await current.get("acme")).toEqual({ ...record([version("t-1")]), revision: 1 });
+    expect(records.map(({ outcome, detail }) => [outcome, detail])).toEqual([
+      ["failed", expect.objectContaining({ moved: true })],
+    ]);
   });
 
   it("reads nothing without a former store or a store in force", async () => {

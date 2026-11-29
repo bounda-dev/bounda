@@ -69,7 +69,7 @@ const refuseFormerRecord = async (
   tenant: string,
 ): Promise<void> => {
   const { formerTenantKeys } = resolveConfig(config).runtime.personalData;
-  if (formerTenantKeys.length === 0 || (await store.get(tenant)) !== null) return;
+  if ((await store.get(tenant)) !== null) return;
   for (const source of formerTenantKeys) {
     const former = await openTenantKeyStore({ source, storage: config.storage, env });
     try {
