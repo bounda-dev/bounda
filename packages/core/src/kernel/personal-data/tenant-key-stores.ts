@@ -253,7 +253,7 @@ const differenceOf = (
     named?.retiredKeys?.map(({ kid, fingerprint }) => keyOf(kid, fingerprint)),
   );
   const files = new Set(
-    named === null ? [] : fileKeysOf(named).map(({ database, id }) => keyOf(database, id)),
+    named === null ? null : fileKeysOf(named).map(({ database, id }) => keyOf(database, id)),
   );
   const retiredFiles = new Set(named?.retiredFiles?.map(({ database, id }) => keyOf(database, id)));
   const missing = {
