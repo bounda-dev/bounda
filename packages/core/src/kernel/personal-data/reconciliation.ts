@@ -721,10 +721,25 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // highest generation of those.
     let wentBack = false;
     let reachedPast = 0;
+    // Of each event committed again in this run, whether an entry told the restore that lost it:
+    // a later one written since the latest restore counted, a record of a hand application read
+    // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
+    const told = new Map<string, boolean>();
+    const tells = (entry: ForgetLedgerEntry): boolean =>
+      entry.committed !== false && since(entry, covered);
     const applied = (entry: ForgetLedgerEntry): void => {
       forgotten += 1;
       if (entry.committed === false) intended += 1;
-      else if (since(entry, covered)) undone += 1;
+      else if (tells(entry)) undone += 1;
+      const { eventId } = appliedEntryOf(entry);
+      told.set(eventId, told.get(eventId) === true || tells(entry));
+    };
+    const toldLate = (entry: ForgetLedgerEntry): boolean => {
+      const { eventId } = appliedEntryOf(entry);
+      if (told.get(eventId) !== false || !tells(entry)) return false;
+      told.set(eventId, true);
+      undone += 1;
+      return true;
     };
     const ended = () => {
       if (wentBack) {
@@ -757,6 +772,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           continue;
         }
         if (await appliedAgain(entry)) applied(entry);
+        else if (toldLate(entry)) continue;
         else if (await lost(entry, covered)) {
           wentBack = true;
           reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);

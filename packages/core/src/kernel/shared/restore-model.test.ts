@@ -132,6 +132,8 @@ const registry = {
 const START = new Date("2026-04-01T00:00:00.000Z");
 const RECONCILE_EVERY_MS = 24 * 60 * 60_000;
 const RETENTION_MS = 24 * 60 * 60_000;
+// How long before it lands a stranded forgetting was made: past what a reconciliation reads again.
+const STRANDED_AGO_MS = 2 * FORGET_LEDGER_REREAD_MS;
 
 type Instance = 0 | 1;
 const INSTANCES: readonly Instance[] = [0, 1];
@@ -159,8 +161,9 @@ type InstanceAction =
   // The operator applies again by hand, through the instance, what the store the ledger left keeps
   // that no app applies (`bounda forget-ledger apply`).
   | { readonly kind: "applyStranded"; readonly instance: Instance }
-  // A forgetting of a person the database holds lands in the store the ledger left, as one written
-  // there by an app the database went back from: stranded, until applied again by hand.
+  // A forgetting of a person the database holds lands in the store the ledger left, made a while
+  // ago, as one written there by an app the database went back from: stranded, until applied
+  // again by hand.
   | { readonly kind: "strand"; readonly instance: Instance; readonly person: number }
   | { readonly kind: "pass"; readonly instance: Instance };
 
@@ -179,6 +182,9 @@ type Action =
   // them there.
   | { readonly kind: "moveBare" }
   | { readonly kind: "backUp"; readonly slot: number }
+  // A copy taken, then what the store the ledger left keeps that no app applies applied again by
+  // hand: the copy lacks it, its cursor past the time it was made.
+  | { readonly kind: "backUpThenApply"; readonly slot: number; readonly instance: Instance }
   | {
       readonly kind: "restore";
       readonly slot: number;
@@ -1374,8 +1380,9 @@ const createWorld = (
           await storage.close();
         }
         const answered = ledger.mode() === "up";
+        // The operator waits for it, as long as the reads of a ledger that lags take.
+        const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
         const at = now;
-        const applied = await live.app.applyAgain(listed).catch(() => null);
         const held = new Set(snapshotOf(db).events.map(({ id }) => id));
         for (const [index, { eventId, outcome }] of (applied ?? []).entries()) {
           if (outcome === "applied" && !held.has(eventId)) {
@@ -1410,7 +1417,7 @@ const createWorld = (
             personId: person,
             categories: null,
             eventId: `strand-${strands}`,
-            forgottenAt: new Date(now).toISOString(),
+            forgottenAt: new Date(now - STRANDED_AGO_MS).toISOString(),
             reason: "requested",
           },
         ]);
@@ -1491,6 +1498,11 @@ const createWorld = (
         // Nothing to copy before the first start creates the tables.
         if (tablesOf(db).length === 0) return;
         backups.set(action.slot, { rows: rowsOf(db), snapshot: snapshotOf(db), lineage });
+        return;
+      case "backUpThenApply":
+        await step({ kind: "backUp", slot: action.slot });
+        elapse(1);
+        await step({ kind: "applyStranded", instance: action.instance });
         return;
       case "restore": {
         const copy = backups.get(action.slot);
@@ -1757,7 +1769,7 @@ const instanceAction: fc.Arbitrary<InstanceAction> = fc.oneof(
     arbitrary: instance.map((at) => ({ kind: "applyStranded" as const, instance: at })),
   },
   {
-    weight: 1,
+    weight: 2,
     arbitrary: fc
       .record({ instance, person: fc.nat(8) })
       .map(({ instance: at, person }) => ({ kind: "strand" as const, instance: at, person })),
@@ -1783,6 +1795,16 @@ const actionOf = (): fc.Arbitrary<Action> =>
     {
       weight: 4,
       arbitrary: fc.nat(1).map((slot) => ({ kind: "backUp" as const, slot })),
+    },
+    {
+      weight: 2,
+      arbitrary: fc
+        .record({ slot: fc.nat(1), instance })
+        .map(({ slot, instance: at }) => ({
+          kind: "backUpThenApply" as const,
+          slot,
+          instance: at,
+        })),
     },
     {
       weight: 4,
@@ -2966,6 +2988,51 @@ const COUNTEREXAMPLES: readonly {
       restore(0, ["crash", "crash"]),
       by("start", 1),
       by("pass", 1),
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts a restore that lost a stranded forgetting applied again by hand, which the record of the application tells though the stream's copy of the forgetting, read first, applies it",
+    kind: "sql",
+    actions: [
+      by("write", 0),
+      by("declare", 0),
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      by("strand", 0, 0),
+      by("applyStranded", 0),
+      restore(0, ["crash", "pass"]),
+      { kind: "tick" },
+    ],
+    counted: 2,
+  },
+  {
+    name: "counts on KV a restore that lost a stranded forgetting applied again by hand, told by the record once the reads show it",
+    kind: "kv",
+    actions: [
+      by("write", 0),
+      by("declare", 0),
+      by("strand", 0, 0),
+      { kind: "backUpThenApply", slot: 1, instance: 0 },
+      { kind: "age" },
+      { kind: "together", first: by("start", 0), second: by("stop", 0) },
+      restore(1, ["pass", "pass"]),
+      by("declare", 0),
+    ],
+    counted: 2,
+  },
+  {
+    name: "counts on KV a restore whose record of a hand application the reads did not show at the start, the reconciliation reading it before anything is applied again by hand",
+    kind: "kv",
+    actions: [
+      by("write", 0),
+      { kind: "together", first: by("strand", 0, 0), second: by("crash", 1) },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      restore(0, ["crash", "pass"]),
+      { kind: "together", first: by("write", 0), second: by("start", 0) },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "tick" },
+      { kind: "tick" },
+      { kind: "ledger", mode: "up" },
     ],
     counted: 1,
   },

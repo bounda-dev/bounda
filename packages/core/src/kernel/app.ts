@@ -18,6 +18,7 @@ import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
 import {
   ConfigurationError,
+  ForgetLedgerUnavailableError,
   ForgetLedgerUnreconciledError,
   RebuildSupersededError,
   RestoreUnreconciledError,
@@ -1658,6 +1659,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             }),
           };
     const reconciliation = reconciling?.reconciliation;
+    // From when the ledger's reads show every write made before this instance.
+    const ledgerShownAt = clock.now().getTime() + (forgetLedger?.store.visibilityDelayMs ?? 0);
     const reseal =
       hierarchy === null
         ? undefined
@@ -1736,6 +1739,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
       reconciliation.declared(undone);
       await restores.settled();
+    };
+    // What the reconciliation applies of the ledger, and the restore that tells, comes before what
+    // is applied by hand, which would leave it nothing to apply: on a ledger whose reads lag, once
+    // they show every write made before this instance started.
+    const reconcileFirst = async (): Promise<void> => {
+      if (reconciliation === undefined) return;
+      const left = ledgerShownAt - clock.now().getTime();
+      if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
+      const result = await reconciliation.reconcile(clock.now());
+      if (typeof result !== "number") throw new ForgetLedgerUnavailableError(result.failed);
+      await declareUndone();
     };
     // The databases that hold read models and not the stream, each restored apart from it.
     const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
@@ -2857,6 +2871,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ): Promise<readonly string[]> => {
         if (actor !== undefined) checkActor(actor);
         for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
+        await reconcileFirst();
         const forgotten: string[] = [];
         const records = createApplicationRecords({
           intentions: handIntentions,
@@ -2893,6 +2908,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         { actor }: ApplyAgainOptions = {},
       ): Promise<readonly AppliedAgain[]> => {
         if (actor !== undefined) checkActor(actor);
+        for (const { personId } of entries) checkPersonId(personId, "applyAgain");
+        await reconcileFirst();
         return applyEntriesAgain({
           storage: written,
           ledger: forgetLedger?.store ?? null,
