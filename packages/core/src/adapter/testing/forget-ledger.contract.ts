@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type {
-  ForgetLedger,
-  ForgetLedgerEntry,
-  ForgetLedgerMark,
+import {
+  type ForgetLedger,
+  type ForgetLedgerEntry,
+  type ForgetLedgerMark,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
 } from "../storage/forget-ledger.ts";
 import type { TenantFence } from "../storage/tenant-fence.ts";
 
@@ -47,6 +49,23 @@ const mark = (value: number, second: number): ForgetLedgerMark => ({
 const highest = async (ledger: ForgetLedger, name: string): Promise<number> =>
   (await ledger.readMark(name))[0]?.value ?? 0;
 const LATER = new Date(Date.UTC(2026, 10, 7, 14)).toISOString();
+
+const landedOf = (ledger: ForgetLedger): NonNullable<ForgetLedger["readLanded"]> => {
+  const { readLanded } = ledger;
+  if (readLanded === undefined) throw new Error("the ledger is read by time alone");
+  return readLanded.bind(ledger);
+};
+
+const landedAll = async (ledger: ForgetLedger, limit = 2): Promise<LandedForgetLedgerEntry[]> => {
+  const all: LandedForgetLedgerEntry[] = [];
+  for (;;) {
+    const last = all.at(-1);
+    const page =
+      (await ledger.readLanded?.({ limit, ...(last === undefined ? {} : { after: last }) })) ?? [];
+    all.push(...page);
+    if (page.length < limit) return all;
+  }
+};
 
 const readAll = async (ledger: ForgetLedger, limit = 2): Promise<ForgetLedgerEntry[]> => {
   const all: ForgetLedgerEntry[] = [];
@@ -398,7 +417,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await ledger.raiseMark("restore:generation", mark(5, 2));
       expect(await highest(ledger, "restore:generation")).toBe(7);
       await ledger.raiseMark("restore:generation", mark(9, 3));
-      // Raised again, a value keeps the time it was first raised at.
+      // Raised again, a value reads first at the time it was first raised at.
       await ledger.raiseMark("restore:generation", mark(9, 4));
       expect((await ledger.readMark("restore:generation"))[0]).toEqual(mark(9, 3));
       expect(await ledger.readMark("another")).toEqual([]);
@@ -406,8 +425,8 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ limit: 10 })).toEqual([]);
     });
 
-    it("keeps the highest value alone, with the time it was first raised, when its reads show every write", async (context) => {
-      if (ledger.visibilityDelayMs !== undefined) context.skip("the ledger's reads lag");
+    it("keeps the highest value alone, with the time it was first raised, when it cannot prune its marks", async (context) => {
+      if (ledger.pruneMarks !== undefined) context.skip("the ledger keeps every value");
       await ledger.raiseMark("restore:generation", mark(7, 1));
       await ledger.raiseMark("restore:generation", mark(9, 3));
       await ledger.raiseMark("restore:generation", mark(5, 4));
@@ -415,33 +434,114 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.readMark("restore:generation")).toEqual([mark(9, 3)]);
     });
 
-    it("keeps every value with each time it was raised, the highest first, until pruned, when its reads lag", async (context) => {
-      if (ledger.visibilityDelayMs === undefined)
-        context.skip("the ledger's reads show every write");
+    it("keeps every value with each time it was raised, the highest first, each at its earliest first, until pruned", async (context) => {
+      if (ledger.pruneMarks === undefined) context.skip("the ledger keeps the highest value alone");
       const other = await ledgerFor("tenant-b");
-      await ledger.raiseMark("restore:generation", mark(7, 1));
-      await ledger.raiseMark("restore:generation", mark(9, 3));
-      await ledger.raiseMark("restore:generation", mark(5, 2));
-      await ledger.raiseMark("restore:generation", mark(9, 4));
-      await other.raiseMark("restore:generation", mark(1, 1));
-      expect(await ledger.readMark("restore:generation")).toEqual([
+      await ledger.raiseMark("restore:count", mark(7, 1));
+      await ledger.raiseMark("restore:count", mark(9, 3));
+      await ledger.raiseMark("restore:count", mark(5, 2));
+      await ledger.raiseMark("restore:count", mark(9, 4));
+      // At the same time, once.
+      await ledger.raiseMark("restore:count", mark(9, 4));
+      await other.raiseMark("restore:count", mark(1, 1));
+      expect(await ledger.readMark("restore:count")).toEqual([
         mark(9, 3),
         mark(9, 4),
         mark(7, 1),
         mark(5, 2),
       ]);
-      // Of the values raised before, the highest stays.
-      await ledger.pruneMarks?.("restore:generation", mark(0, 3).raisedAt);
-      expect(await ledger.readMark("restore:generation")).toEqual([
-        mark(9, 3),
-        mark(9, 4),
-        mark(7, 1),
-      ]);
+      // Reopened, as another instance reads them.
+      expect(await (await ledgerFor("tenant-a")).readMark("restore:count")).toHaveLength(4);
+      // Of the values raised before, the highest stays, at its earliest time.
+      await ledger.pruneMarks?.("restore:count", mark(0, 3).raisedAt);
+      expect(await ledger.readMark("restore:count")).toEqual([mark(9, 3), mark(9, 4), mark(7, 1)]);
       // Behind a fence, what was compared still goes.
       await ledger.fence.set(FROZEN);
-      await ledger.pruneMarks?.("restore:generation", mark(0, 9).raisedAt);
-      expect(await ledger.readMark("restore:generation")).toEqual([mark(9, 3)]);
-      expect(await other.readMark("restore:generation")).toEqual([mark(1, 1)]);
+      await ledger.pruneMarks?.("restore:count", mark(0, 9).raisedAt);
+      expect(await ledger.readMark("restore:count")).toEqual([mark(9, 3)]);
+      expect(await other.readMark("restore:count")).toEqual([mark(1, 1)]);
+      // Nothing raised before: nothing goes.
+      await other.pruneMarks?.("restore:count", mark(0, 1).raisedAt);
+      expect(await other.readMark("restore:count")).toEqual([mark(1, 1)]);
+      // A mark never raised stays so.
+      await other.pruneMarks?.("never", mark(0, 9).raisedAt);
+      expect(await other.readMark("never")).toEqual([]);
+    });
+
+    it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async (context) => {
+      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+      const readLanded = landedOf(ledger);
+      expect(await readLanded({ limit: 10 })).toEqual([]);
+      const before = Date.now() * LANDED_PER_MS;
+      const appended = [3, 1, 2].map((minute) => entry(`c-${minute}`, `e-${minute}`, minute));
+      for (const each of appended) await ledger.append([each]);
+      const all = await landedAll(ledger);
+      // A ledger whose reads lag lands by time alone, two writes in one millisecond by event id.
+      const lags = ledger.visibilityDelayMs !== undefined;
+      const byEvent = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): number =>
+        a.eventId < b.eventId ? -1 : 1;
+      const read = all.map(({ landed: _, ...rest }) => rest);
+      expect(lags ? read.sort(byEvent) : read).toEqual(
+        lags ? [...appended].sort(byEvent) : appended,
+      );
+      for (const [index, { landed }] of all.entries()) {
+        expect(landed).toBeGreaterThanOrEqual(before);
+        if (index > 0) expect(landed).toBeGreaterThanOrEqual(all[index - 1]?.landed ?? 0);
+      }
+      if (lags) return;
+      // Past a landing, its own entry left out.
+      const [first] = all;
+      expect(
+        (await readLanded({ after: first as LandedForgetLedgerEntry, limit: 10 })).map(
+          ({ eventId }) => eventId,
+        ),
+      ).toEqual(["e-1", "e-2"]);
+      // Another tenant's are its own.
+      expect(await (await ledgerFor("tenant-b")).readLanded?.({ limit: 10 })).toEqual([]);
+    });
+
+    it("lands again an intention turned committed, past every entry taken before, and leaves one appended again unchanged where it landed", async (context) => {
+      if (ledger.readLanded === undefined || ledger.visibilityDelayMs !== undefined) {
+        context.skip("the ledger's reads lag, or it is read by time alone");
+      }
+      const intended: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
+      await ledger.append([intended]);
+      await ledger.append([entry("c-2", "e-2", 2)]);
+      const [kept] = await landedAll(ledger);
+      await ledger.append([intended]);
+      await ledger.append([entry("c-2", "e-2", 2)]);
+      expect((await landedAll(ledger)).map(({ eventId }) => eventId)).toEqual(["e-1", "e-2"]);
+      expect((await landedAll(ledger))[0]?.landed).toBe(kept?.landed);
+      const { committed: _, ...committed } = intended;
+      await ledger.append([committed]);
+      const after = await landedAll(ledger);
+      expect(after.map(({ eventId }) => eventId)).toEqual(["e-2", "e-1"]);
+      expect(after[1]?.committed).toBeUndefined();
+    });
+
+    it("lands a write taken after a read past every landing that read handed out, however old its time, and past entries pruned or cleared", async (context) => {
+      if (ledger.readLanded === undefined || ledger.visibilityDelayMs !== undefined) {
+        context.skip("the ledger's reads lag, or it is read by time alone");
+      }
+      await ledger.append([entry("c-5", "e-5", 50), entry("c-6", "e-6", 55)]);
+      const read = await landedAll(ledger);
+      const latest = Math.max(...read.map(({ landed }) => landed));
+      // Older than everything read, as a write given up for its timeout lands late.
+      await ledger.append([entry("c-1", "e-1", 1)]);
+      const late = await ledger.readLanded?.({
+        after: { landed: latest, eventId: "\uffff" },
+        limit: 10,
+      });
+      expect(late?.map(({ eventId }) => eventId)).toEqual(["e-1"]);
+      // The latest landing pruned, the next lands past it all the same.
+      await ledger.prune?.({ before: entry("c-9", "e-9", 59).forgottenAt });
+      await ledger.append([entry("c-2", "e-2", 2)]);
+      while (!(await ledger.clear()));
+      await ledger.append([entry("c-3", "e-3", 3)]);
+      const [after] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+      expect(after?.landed).toBeGreaterThan(
+        Math.max(latest, ...(late ?? []).map(({ landed }) => landed)),
+      );
     });
 
     it("keeps the highest of the marks the instances of one store raise at once, whatever each read before", async () => {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
-import type {
-  ForgetLedger,
-  ForgetLedgerEntry,
-  ReadForgetLedgerArgs,
+import {
+  type ForgetLedger,
+  type ForgetLedgerEntry,
+  LANDED_PER_MS,
+  type ReadForgetLedgerArgs,
+  type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -26,6 +28,7 @@ import {
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_HELD_UNTIL,
+  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
   FORGET_LEDGER_REREAD_MS,
   type ForgetAgainEntry,
@@ -169,7 +172,7 @@ describe("the forget ledger's reconciliation", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(5);
     expect(reads).toHaveLength(3);
     expect(reads[0]).toStrictEqual({ limit: 2 });
-    expect(reads[1]).toEqual({ after: entry("c-2", "e-1", at(1)), limit: 2 });
+    expect(reads[1]).toEqual({ after: { forgottenAt: at(1), eventId: "e-1" }, limit: 2 });
     expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(4)));
   });
 
@@ -639,6 +642,124 @@ describe("the forget ledger's reconciliation", () => {
     const { reconciliation } = await setUp({ entries: [entry("c-1", "e-1", at(0))], logger });
     await reconciliation.reconcile(NOW);
     expect(warnings).toEqual([]);
+  });
+});
+
+// A ledger read by landing, the memory one, its reads recorded, and what a test appends to it.
+const landingLedger = async (visibilityDelayMs?: number) => {
+  const reads: ReadLandedForgetLedgerArgs[] = [];
+  const inner = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+  const ledger: ForgetLedger = {
+    ...inner,
+    ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
+    readLanded: async (args) => {
+      reads.push(args);
+      return (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(inner, args);
+    },
+  };
+  return {
+    ledger,
+    reads,
+    append: (entries: readonly ForgetLedgerEntry[]) => inner.append(entries),
+  };
+};
+
+const reconcilingOn = async (ledger: ForgetLedger, persons: readonly string[]) => {
+  const storage = await memory().createStorage();
+  await keyed(storage, persons);
+  const clock = createFixedClock(NOW);
+  return {
+    storage,
+    reconciliation: createForgetLedgerReconciliation({
+      recipients: NO_RECIPIENTS,
+      intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
+      retentionDue: NEVER_DUE,
+      ledger,
+      storage,
+      ids: createSequentialIdGenerator(),
+      clock,
+      logger: silentLogger,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      reconcileEveryMs: EVERY,
+      keepForMs: null,
+      pageSize: 2,
+    }),
+  };
+};
+
+describe("the forget ledger's reconciliation, by landing", () => {
+  it("reads an entry that lands after the cursor passed its time, however old, from where the last write it read landed", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2", "c-3"]);
+    await append([entry("c-1", "e-1", at(50)), entry("c-2", "e-2", at(55))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    // From the first while the cursor never moved.
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    const cursor = await storage.checkpointStore.get(FORGET_LEDGER_LANDED);
+    expect(cursor).toBeGreaterThan(0);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(55)));
+    // Older by far than what a read by time takes again.
+    const old = new Date(Date.parse(at(55)) - 2 * FORGET_LEDGER_REREAD_MS).toISOString();
+    await append([entry("c-3", "e-3", old)]);
+    reads.length = 0;
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toEqual({ after: { landed: cursor, eventId: "" }, limit: 2 });
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBeGreaterThan(cursor);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(55)));
+  });
+
+  it("keeps the cursor where the first young intention it leaves landed, and reads it again once it comes of age", async () => {
+    const { ledger, append } = await landingLedger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2", "c-3", "c-4"]);
+    const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 2).toISOString();
+    const younger = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
+    await append([entry("c-1", "e-1", at(0))]);
+    await append([intended("c-2", "e-2", young)]);
+    await append([intended("c-3", "e-3", younger)]);
+    await append([entry("c-4", "e-4", at(1))]);
+    const landed = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(landed[1]?.landed);
+    // Due once the youngest by time comes of age, whichever landed first.
+    expect(reconciliation.nextDueAt()).toEqual(
+      new Date(Date.parse(young) + FORGET_LEDGER_GRACE_MS),
+    );
+    expect(await reconciliation.sweep(new Date(Date.parse(young) + FORGET_LEDGER_GRACE_MS))).toBe(
+      2,
+    );
+    expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
+    expect(await storage.personalKeys.get("c-3", "default")).toBeNull();
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(landed[3]?.landed);
+  });
+
+  it("reads every page past the last landing of the one before, whatever the order of the event ids", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    const persons = ["c-1", "c-2", "c-3", "c-4", "c-5"];
+    const { reconciliation } = await reconcilingOn(ledger, persons);
+    for (const [index, person] of persons.entries()) {
+      await append([entry(person, `e-${9 - index}`, at(index))]);
+    }
+    expect(await reconciliation.reconcile(NOW)).toBe(5);
+    const landed = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    expect(reads.slice(0, 3)).toEqual([
+      { limit: 2 },
+      { after: { landed: landed[1]?.landed, eventId: "e-8" }, limit: 2 },
+      { after: { landed: landed[3]?.landed, eventId: "e-6" }, limit: 2 },
+    ]);
+  });
+
+  it("reads a ledger whose reads lag from its delay before the cursor", async () => {
+    const { ledger, reads, append } = await landingLedger(60_000);
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1"]);
+    await storage.checkpointStore.set(FORGET_LEDGER_LANDED, 5 * 60_000 * LANDED_PER_MS);
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toEqual({
+      after: { landed: 4 * 60_000 * LANDED_PER_MS, eventId: "" },
+      limit: 2,
+    });
   });
 });
 

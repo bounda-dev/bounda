@@ -3248,17 +3248,24 @@ derived from its country and safeguard, and `null` for one it cannot read, which
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger in a database fails
 the read, and one in Workers KV, whose value may not show yet, leaves the entry out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
-`@bounda-dev/core/adapter` sorts them so; its optional `prune` removes the entries older than a
+`@bounda-dev/core/adapter` sorts them so; its optional `readLanded` returns them in the order it
+took them, each with `landed`, past every value it gave a write before and no lower than the time
+the write landed in milliseconds times `LANDED_PER_MS`, an entry turned committed landing again and
+one appended again unchanged staying where it landed, and `byLanding` sorts them so (a ledger whose
+reads lag lands each write at the time it was written, which a read shows within its
+`visibilityDelayMs`); a ledger without it is read by time from a while before the cursor, and an
+entry that lands more than fifteen minutes after the reconciliation read past its time is never
+read; its optional `prune` removes the entries older than a
 time; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew
-for each tenant share that store; its `readMark` and `raiseMark` keep marks, numbers that only go up, each value with the time
-the runtime raised it at, which the runtime uses to tell a copy [restored while the app was
-stopped](#restores): one whose reads show every write keeps the highest value with the time it was
-first raised, and one whose reads lag, with `visibilityDelayMs`, keeps every value with each time
-it was raised, highest first, until its `pruneMarks` removes those raised before a time but the
-highest of them; its `clear` removes every entry and mark of
+for each tenant share that store; its `readMark` and `raiseMark` keep marks, numbers whose highest only goes up, each value with
+the time the runtime raised it at, which the runtime uses to tell a copy [restored while the app
+was stopped](#restores): it keeps every value with each time it was raised, highest first and each
+value at its earliest time first, until its `pruneMarks` removes those raised before a time but the
+highest of them; one without `pruneMarks` may keep the highest value alone, with the time it was
+first raised, and then counts one restore fewer after two instances count with one number; its `clear` removes every entry and mark of
 its tenant, which the runtime calls once the tenant is [forgotten](#forgetting-a-tenant) and every
 recipient told, and resolves `false` when it removed part only, so the runtime calls it again at
 its next pass, and leaves its fence as it is; its `fence`, a `TenantFenceStore`, is the tenant's
@@ -3317,8 +3324,13 @@ forgettings do not wait for it, and leave their copy to the subscriber. Configur
 app that already forgot people copies those forgettings first.
 
 When the app starts, before it serves anything, it reads the ledger past a cursor the database
-keeps, the time of the last entry it applied, and commits again, under its own id, time and
-reason, each forgetting the database does not hold whose person still holds a key it names. After
+keeps, where the last write it read landed in the ledger, and commits again, under its own id, time
+and reason, each forgetting the database does not hold whose person still holds a key it names.
+The ledger hands its entries out in the order it took them, so an entry that lands long after its
+time, as one whose call was given up for the ledger's timeout and committed only later, is read all
+the same: a SQL or Durable Object ledger numbers each write as it commits, behind every one before,
+and Workers KV stamps each with the time its object wrote it, which a read past the cursor reads a
+minute back from. After
 a normal start that read returns next to nothing. After a restore the cursor went back with the
 copy, and the read returns exactly the forgettings made since the copy was taken, the intentions
 whose commit never happened included; the read models that show those persons hear of it before
@@ -3673,10 +3685,12 @@ same: a copy taken between an intention and its commit, the ledger down from the
 instance was gone, is a commit that failed; and an instance whose newest event a copy lost, while
 another instance counted a restore since it last read, cannot tell that count from one of this
 copy, and takes it as such. Each restore is handled once even when an instance counts one while the
-ledger cannot be read and has not read a count made a moment before, but its count then takes that
-count's number: on a ledger that keeps the highest count alone, a SQL or Durable Object one,
-`bounda status` counts one restore fewer from then on; on Workers KV, which keeps every count, it is
-counted past it once the reads show both.
+ledger cannot be read and has not read a count made a moment before, and its count then takes that
+count's number: every ledger keeps every count with its time, so `bounda status` counts past both
+once the ledger shows them, at once on a SQL or Durable Object ledger and once the reads show both
+on Workers KV. The model also restores copies through the adapter, as `bounda restore` does in
+place on SQLite, whose count the first instance that finds it takes; two such restores with no look
+between are handled once, and each is counted.
 
 ### Old backups
 
