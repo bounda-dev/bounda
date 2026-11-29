@@ -290,7 +290,19 @@ describe("what does not compile", () => {
       // @ts-expect-error and comes from a source Bounda knows
       sources: ["rumour"],
     };
-    void [year, weeks, unsaid];
+    // @ts-expect-error a category names its basis
+    const unbased: PersonalDataCategory = {
+      retention: "1d",
+      purposes: ["Serve the person"],
+      sources: ["data-subject"],
+    };
+    // @ts-expect-error and its retention
+    const unbounded: PersonalDataCategory = {
+      basis: "consent",
+      purposes: ["Serve the person"],
+      sources: ["data-subject"],
+    };
+    void [year, weeks, unsaid, unbased, unbounded];
     interface Profile {
       readonly basis: "consent";
       readonly retention: "1d";
@@ -323,6 +335,18 @@ describe("what does not compile", () => {
     type Default = Expect<DeclaresPersonalData<DeclaresDefault>>;
     // @ts-expect-error a basis article 6 does not name
     type Basis = Expect<DeclaresPersonalData<UnknownBasis>>;
+    type WithoutBasis = {
+      readonly categories: { readonly profile: Omit<Profile, "basis"> };
+      readonly automatedDecisions: Readonly<Record<string, never>>;
+    };
+    type WithoutRetention = {
+      readonly categories: { readonly profile: Omit<Profile, "retention"> };
+      readonly automatedDecisions: Readonly<Record<string, never>>;
+    };
+    // @ts-expect-error a category without a basis
+    type Unbased = Expect<DeclaresPersonalData<WithoutBasis>>;
+    // @ts-expect-error a category without a retention
+    type Unbounded = Expect<DeclaresPersonalData<WithoutRetention>>;
     // @ts-expect-error a module without categories
     type Nothing = Expect<DeclaresPersonalData<{ readonly other: true }>>;
     type SilentModule = { readonly categories: { readonly profile: Profile } };
@@ -346,7 +370,17 @@ describe("what does not compile", () => {
     type Undeclared = Expect<DeclaresPersonalData<UndeclaredModule>>;
     // @ts-expect-error a decision article 22(2) does not allow
     type Groundless = Expect<DeclaresPersonalData<GroundlessModule>>;
-    const checks: [Complete?, Default?, Basis?, Nothing?, Silent?, Undeclared?, Groundless?] = [];
+    const checks: [
+      Complete?,
+      Default?,
+      Basis?,
+      Unbased?,
+      Unbounded?,
+      Nothing?,
+      Silent?,
+      Undeclared?,
+      Groundless?,
+    ] = [];
     void checks;
   });
 

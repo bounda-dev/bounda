@@ -192,6 +192,7 @@ describe("bounda binary end to end", () => {
       location: "eu",
       transfer: null,
       keptFor: null,
+      withheld: [],
     });
   }, 60_000);
 

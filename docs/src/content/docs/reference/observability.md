@@ -54,6 +54,7 @@ Metrics:
 | `bounda.dispatcher.lag` | observable gauge, events each subscriber is behind the head | `bounda.subscriber` |
 | `bounda.commands` | counter | `bounda.command.type`, `bounda.outcome` (`stored`, `scheduled`, `rejected`, `replayed`, `failed`) |
 | `bounda.dead_letters` | counter | `bounda.handler.kind`, `bounda.handler`, `bounda.outcome` (`terminal`, `retriable_exhausted`) |
+| `bounda.access_log.unrecorded` | counter, records of a change to personal data the [access log](#who-opened-personal-data)'s hook failed to take | `bounda.operation` |
 | `bounda.snapshots` | counter, loads of an aggregate with [snapshots](/concepts/long-streams/#snapshots) | `bounda.aggregate.type`, `bounda.outcome` (`used`, `verified`, `mismatch`, `missing`, `stale`, `unreadable`, `ahead`) |
 | `bounda.fold.events` | histogram, events folded into an aggregate's state per load, by commands and snapshot subscribers | `bounda.aggregate.type` |
 
@@ -182,4 +183,8 @@ read nobody can account for. The [access log](/guides/personal-data/#who-opened-
 delivered on its own: to `app/audit.ts` when the project has one, else to the app's logger at
 `info` with the message `personal data accessed`, never sampled, and a hook that fails fails the
 read. Spans carry `bounda.actor` to find the work of one actor in a trace, not to account for it:
-the event store records who acted on every command and event, and the access log who read.
+the event store records who acted on every command and event, and the access log who read. A
+record of a change, a forgetting, restriction or redaction, that the hook fails to take is logged at
+`error` as `personal data access unrecorded`, with the whole record to file by hand, and counted in
+`bounda.access_log.unrecorded`, by `bounda.operation`: the change is done, so the call rejects with
+the hook's error, and the runtime's own changes, such as the retention's, go on.

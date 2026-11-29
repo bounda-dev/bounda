@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { createTestApp } from "../../testing/index.ts";
 import {
   buildPersonalCategories,
   checkCategory,
@@ -608,6 +610,20 @@ describe("buildPersonalCategories", () => {
     expect(refusal({ "a-1": null })).toContain("must name its basis");
     expect(
       refusal({
+        profile: { retention: "1d", purposes: ["Serve the person"], sources: ["data-subject"] },
+      }),
+    ).toBe(
+      'app/personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
+    );
+    expect(
+      refusal({
+        profile: { basis: "consent", purposes: ["Serve the person"], sources: ["data-subject"] },
+      }),
+    ).toBe(
+      'app/personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
+    );
+    expect(
+      refusal({
         profile: {
           basis: "consent",
           retention: "a month",
@@ -749,5 +765,32 @@ describe("formatRetention", () => {
     expect(formatRetention({ months: 72, ms: 0 })).toBe("6y");
     expect(formatRetention({ months: 18, ms: 0 })).toBe("18mo");
     expect(formatRetention({ months: 1, ms: 0 })).toBe("1mo");
+  });
+});
+
+describe("an app whose app/personal-data.ts leaves out a category's basis or retention", () => {
+  const registryWith = (profile: object): Registry =>
+    ({
+      aggregates: {},
+      readModels: {},
+      personalData: { automatedDecisions: {}, categories: { profile } },
+    }) as unknown as Registry;
+
+  it("does not start", async () => {
+    const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+    await expect(
+      createTestApp({ registry: registryWith({ retention: "1d", ...said }) }),
+    ).rejects.toThrow(
+      new ConfigurationError(
+        'app/personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
+      ),
+    );
+    await expect(
+      createTestApp({ registry: registryWith({ basis: "consent", ...said }) }),
+    ).rejects.toThrow(
+      new ConfigurationError(
+        'app/personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
+      ),
+    );
   });
 });
