@@ -1289,11 +1289,11 @@ describe("personal data", () => {
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
-    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<1>();
+    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<2>();
     expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<1>();
     expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<1>();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
-      readonly version: 1;
+      readonly version: 2;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1321,7 +1321,7 @@ describe("personal data", () => {
       BoundaClient["streamPersonalData"]
     >();
     expectTypeOf<PersonalDataExportHeader>().toEqualTypeOf<{
-      readonly version: 1;
+      readonly version: 2;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;

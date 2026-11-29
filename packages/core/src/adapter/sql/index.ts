@@ -105,11 +105,14 @@ export type {
   CreateSqlRecipientStoreArgs,
   CreateSqlRecipientStoreFunction,
   RecipientTablesStatementsFunction,
+  SafeguardTransfer,
+  SafeguardTransfersFunction,
 } from "./recipient-store.ts";
 export {
   createSqlRecipientStore,
   forgottenRecipientsTableStatement,
   recipientTablesStatements,
+  safeguardTransfers,
 } from "./recipient-store.ts";
 export type {
   CreateSqlRestrictedPersonsStoreArgs,

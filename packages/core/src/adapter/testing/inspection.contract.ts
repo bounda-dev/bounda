@@ -144,40 +144,64 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       await storage.close();
     });
 
-    it("reads the counts of forgotten persons by recipient, a safeguard or category of none as empty", async () => {
+    it("reads the counts of forgotten persons by recipient, a transfer or category of none as empty, and each disclosure's transfer as kept", async () => {
       const adapter = await create();
       const storage = await adapter.createStorage();
+      const transfer = {
+        safeguard: "standard-contractual-clauses",
+        article: "46(2)(c)",
+        regime: "US",
+        partialAdequacy: null,
+      } as const;
+      const text = JSON.stringify(transfer);
       const counted = {
         port: "customer.mailer",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
-        safeguard: null,
+        transfer: null,
         status: "disclosed",
         category: null,
         persons: 1,
       } as const;
       await storage.recipients.countForgotten([
         counted,
-        { ...counted, safeguard: "standard-contractual-clauses", category: "contact", persons: 2 },
+        { ...counted, transfer, category: "contact", persons: 2 },
       ]);
-      const table = tableOf(await adapter.inspect(), "bounda_forgotten_recipients");
+      const identity = {
+        port: "customer.mailer",
+        recipient: "Mailchimp",
+        kind: "processor",
+        country: "US",
+      };
+      await storage.recipients.disclose(
+        [
+          { ...identity, person: "c-1", transfer, category: "contact" },
+          { ...identity, person: "c-2", transfer: null, category: "contact" },
+        ],
+        "2026-01-01T00:00:00.000Z",
+      );
+      const inspected = await adapter.inspect();
+      const table = tableOf(inspected, "bounda_forgotten_recipients");
       expect(table.store).toBe("forgottenRecipients");
       expect([...table.key].sort()).toEqual(
-        ["category", "country", "kind", "port", "recipient", "safeguard", "status"].sort(),
+        ["category", "country", "kind", "port", "recipient", "status", "transfer"].sort(),
       );
       expect(
         [...table.rows]
           .sort((a, b) => String(a.category).localeCompare(String(b.category)))
           .map((row) => ({ ...row, persons: Number(row.persons) })),
       ).toEqual([
-        { ...counted, safeguard: "", category: "" },
-        {
-          ...counted,
-          safeguard: "standard-contractual-clauses",
-          category: "contact",
-          persons: 2,
-        },
+        { ...counted, transfer: "", category: "" },
+        { ...counted, transfer: text, category: "contact", persons: 2 },
+      ]);
+      expect(
+        [...tableOf(inspected, "bounda_disclosures").rows]
+          .sort((a, b) => String(a.person).localeCompare(String(b.person)))
+          .map(({ person, transfer: kept }) => ({ person, transfer: kept })),
+      ).toEqual([
+        { person: "c-1", transfer: text },
+        { person: "c-2", transfer: null },
       ]);
       await storage.close();
     });

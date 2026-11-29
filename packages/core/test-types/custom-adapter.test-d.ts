@@ -1,7 +1,9 @@
+import type { RecipientTransfer } from "@bounda-dev/core";
 import type {
   DeclaredRecipient,
   Disclosure,
   EventStore,
+  ForgottenRecipient,
   IdempotencyStore,
   IsRetainedKeyFunction,
   ListRetainedArgs,
@@ -48,6 +50,16 @@ describe("an adapter of your own", () => {
     >();
     expectTypeOf<RecipientStore["personsOf"]>().parameters.toEqualTypeOf<[args: PersonsOfArgs]>();
     expectTypeOf<StoredDisclosure>().toMatchTypeOf<Disclosure>();
+  });
+
+  it("keeps each disclosure's and count's transfer whole, as the ledger keeps a disclosure's", () => {
+    expectTypeOf<Disclosure["transfer"]>().toEqualTypeOf<RecipientTransfer | null>();
+    expectTypeOf<ForgottenRecipient["transfer"]>().toEqualTypeOf<RecipientTransfer | null>();
+    expectTypeOf<Disclosure>().not.toHaveProperty("safeguard");
+    expectTypeOf<ForgottenRecipient>().not.toHaveProperty("safeguard");
+    expectTypeOf<RecipientStore["countForgotten"]>().parameters.toEqualTypeOf<
+      [counts: readonly ForgottenRecipient[]]
+    >();
   });
 
   it("names the arguments and rows of the other stores it implements", () => {

@@ -1140,7 +1140,12 @@ describe("recipients of personal data", () => {
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
-        safeguard: "standard-contractual-clauses",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        } as const,
         category: "contact",
       })),
       START.toISOString(),

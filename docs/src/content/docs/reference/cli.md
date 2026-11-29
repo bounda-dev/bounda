@@ -607,7 +607,7 @@ personal data that declares no location, so the record cannot say whether it is 
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep |
 | `--root`, `--config`, `--registry`, `--tenant` | As for `bounda rebuild` |
 
-### Exit codes
+### Exit codes of the inventory
 
 | Code | Meaning |
 | --- | --- |

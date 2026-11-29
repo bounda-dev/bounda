@@ -643,16 +643,18 @@ and on what it rests, with the article and any partial decision, 15(2), and the 
 processing lists every transfer the same way, naming what the controller verifies of the recipient
 on a partial decision. A tenant's export sums the recipients of every person in it, once under each
 identity a disclosure was recorded with, and counts under the same identities those of persons
-forgotten before, for the controller it is handed back to, 28(3)(g). The
-[forget ledger](/guides/personal-data/#the-forget-ledger) keeps each disclosure with the transfer it
-rested on when it was first recorded, its safeguard, article, regime and partial decision as they
-were that day, and a tenant's export hands them over so: a transfer is lawful or not when it is
-made, article 44, so a country that later leaves or joins the European Economic Area, an article
-renumbered, or a decision amended or struck down does not change what allowed it, and the
-accountability of 5(2) rests on what was true then. A disclosure the ledger recorded before Bounda
-kept its transfer takes the one its country and safeguard name as Bounda reads them: in a database,
-once, as the ledger is migrated, and kept from then on; in Workers KV, which holds no versions, as it
-is read.
+forgotten before, for the controller it is handed back to, 28(3)(g). The database
+[keeps each disclosure](/guides/personal-data/#what-a-disclosure-keeps), and the
+[forget ledger](/guides/personal-data/#the-forget-ledger) its copy, with the transfer it rested on
+when it was first recorded, its safeguard, article, regime and partial decision as they were that
+day, and `recipientsOf`, the export and a tenant's export hand them over so, as do the counts of
+forgotten persons: a transfer is lawful or not when it is made, article 44, so a country that later
+leaves or joins the European Economic Area, an article renumbered, or a decision amended or struck
+down does not change what allowed it, what the person is told of it under 15(2), nor what the
+record of 30(1)(e) says of it, and the accountability of 5(2) rests on what was true then. A
+disclosure recorded before Bounda kept its transfer takes the one its country and safeguard name as
+Bounda reads them: in a database, the store's and the ledger's, once, as it is migrated, and kept
+from then on; in Workers KV, which holds no versions, as it is read.
 
 Every database and store declares where it keeps its data, a country in lower case or an area such
 as the EU (`DataLocation`): `location: "eu"` on

@@ -8,7 +8,6 @@ import {
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
 import { transactRetrying } from "../personal-data/transact.ts";
-import { disclosureOfLedger } from "./transfer.ts";
 
 export interface DiscloseAgainArgs {
   readonly storage: Pick<Storage, "transact">;
@@ -42,7 +41,9 @@ export interface DisclosureHeldFunction {
   (held: readonly Disclosure[], disclosure: LedgerDisclosure): boolean;
 }
 
-// Whether the store holds the disclosure, as it was recorded.
+// Whether the store holds the disclosure, under the identity it was recorded with. The rest of the
+// transfer is left out: recording it again could not change the one the store kept, and a ledger in
+// Workers KV derives that of an entry written before it kept one as the lists read now.
 export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
   held.some(
     (each) =>
@@ -50,7 +51,7 @@ export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&
-      each.safeguard === (disclosure.transfer?.safeguard ?? null) &&
+      (each.transfer?.safeguard ?? null) === (disclosure.transfer?.safeguard ?? null) &&
       each.category === disclosure.category,
   );
 
@@ -71,7 +72,7 @@ export const discloseAgain: DiscloseAgainFunction = ({ storage, concurrencyRetri
       });
       if (forgottenSince(events, entry)) return false;
       const added = await transaction.recipients.disclose(
-        [disclosureOfLedger(personId, disclosure)],
+        [{ person: personId, ...disclosure }],
         forgottenAt,
       );
       return added.length > 0;
