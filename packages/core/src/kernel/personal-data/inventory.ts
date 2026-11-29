@@ -238,8 +238,9 @@ export interface InventoryRecord {
    */
   readonly keptFor: string | null;
   /**
-   * What a person's export holds back of an entry sealed under someone else too, as the entry's
-   * `withheld` names it there (article 15(4)); none for a record whose entries it never holds back.
+   * Each field a person's export holds back of an entry sealed under someone else too, when the
+   * entry holds it, as the entry's `withheld` names it there (article 15(4)); none for a record
+   * whose entries it never holds back.
    */
   readonly withheld: readonly ExportedWithheld[];
 }

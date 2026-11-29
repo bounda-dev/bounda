@@ -240,9 +240,7 @@ export interface AccessUnrecordedFunction {
   (operation: string): void;
 }
 
-/**
- * Resolved on each call, as the dead letters' counter is: a record the hook fails to take is rare.
- */
+// Resolved on each call, as the dead letters' counter is: a record the hook fails to take is rare.
 export const accessUnrecorded: AccessUnrecordedFunction = (operation) => {
   meter()
     .createCounter(METRICS.accessUnrecorded, {
