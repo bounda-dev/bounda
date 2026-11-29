@@ -10,6 +10,7 @@ import {
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { errorIdentity } from "../shared/retry.ts";
+import { accessUnrecorded } from "../telemetry.ts";
 
 export const PERSONAL_DATA_ACCESSED = "personal data accessed";
 
@@ -134,6 +135,7 @@ export const createAccessLog: CreateAccessLogFunction = ({ hook, env, tenant, lo
       // `runtime.telemetry.errorText` says.
       if (CHANGES.has(operation) && outcome !== "refused") {
         logger.error(PERSONAL_DATA_ACCESS_UNRECORDED, { access, error });
+        accessUnrecorded(operation);
       }
       throw error;
     }

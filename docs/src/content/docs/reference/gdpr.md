@@ -33,8 +33,8 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
 - **Data minimisation, 5(1)(c).** Bounda: no field that can hold text compiles without a decision,
   `personal`, `person` or [`notPersonal`](/guides/personal-data/#fields-that-hold-no-personal-data),
   and `bounda personal-data inventory` flags an unmarked field whose name says personal data. What
-  is necessary for a purpose is a judgement Bounda cannot make; the record lists every field for
-  whoever makes it.
+  is necessary for a purpose is a judgement Bounda cannot make; the record lists every field, personal
+  or not, marked or not, for whoever makes it.
 - **Accuracy, 5(1)(d).** Bounda: [`redact`](/guides/personal-data/#correcting-a-persons-data) seals
   a wrong value for good in the events that hold it, its copies and the recipients that received
   it (see [article 16](#rectification-article-16)).
@@ -44,7 +44,7 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   [inactivity](/guides/personal-data/#inactivity), and a process forgets them when a
   [purpose of the domain ends](/guides/personal-data/#end-of-purpose). A category declares its
   retention or the app does not compile; the default category's is the app's setting, which has no
-  default, and the record of processing flags every field left in it. What the runtime keeps of
+  default, and the record of processing flags each field left in it, by name. What the runtime keeps of
   its own work goes too: remembered answers after `runtime.commands.idempotencyKeyLifetime`, a
   subscriber's last failure once it is resolved, or its subscriber gone, for
   [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30 days
@@ -61,13 +61,18 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   a key per person and category, in events, process states, stored commands, dead letters and read
   models, and snapshots under the database's key, all under a [hierarchy of
   keys](/guides/personal-data/#three-keys-deep) no copy of the database opens on its own (see
-  [article 32](#security-article-32)).
+  [article 32](#security-article-32)). The exception is a read-model column that asks to be kept
+  [in the clear](/guides/personal-data/#in-the-clear), `.personal({ clear: true })`: its read model
+  must then project the forgetting, and the record of processing names the column.
 - **Accountability, 5(2).** Bounda: the [access log](/guides/personal-data/#who-opened-what)
   records every call that hands a person's data out in the clear, and every call that asks for it
   and is refused before it reads; every call that [erases, restricts or
   redacts](/guides/personal-data/#erasures-restrictions-and-redactions) it, however it ends, and
   every such change the runtime makes on its own, each by the id of the event the store keeps of
-  it and never by the person's; the [host log](/guides/personal-data/#refused-requests) every
+  it and never by the person's, and a record of such a change the app's hook fails to take is
+  logged at `error` whole and counted in
+  [`bounda.access_log.unrecorded`](/reference/observability/#who-opened-personal-data), the change done and the
+  retention going on; the [host log](/guides/personal-data/#refused-requests) every
   request refused before it reaches the app, the event store records
   [who acted](/concepts/ids-causation-and-correlation/#who-acts) on every command, forgetting,
   restriction and redaction, and the [test helpers](/guides/personal-data/#in-tests),
@@ -329,7 +334,8 @@ serves [nothing it should not](/guides/backups/#read-models-in-another-database)
 tenant's key, so nothing sealed of it opens again in the database or any copy of it, and deletes
 what an instance could still open with a key it keeps in memory, or that is kept in the clear and
 nothing would end: snapshots, remembered answers, subscribers' last failures, dead letters but
-those of the notices of the forgetting, and read models' rows. Once every recipient of the
+those of the notices of the forgetting, and the rows of every read model but one whose view says
+it [holds no personal data](/guides/personal-data/#personal-data-in-read-models). Once every recipient of the
 tenant's data is told, the forget ledger's entries of the tenant go too, the ids of the persons it
 forgot, restricted, redacted or disclosed, from the ledger its configuration names and from every
 store a move of the ledger left them in, those it names among `formerForgetLedgers` and, in an app
@@ -546,11 +552,12 @@ that keep them past erasure; the automated decisions; every event, command, proc
 read model that holds personal data, whose, how it is kept and where its copies go; the recipients,
 with their country and the regime, safeguard and article of a transfer; what the runtime keeps about persons and for how long, the dead
 letters, the subscribers' last failures and the remembered answers among it, with what an export
-holds back of them under 15(4); the keys,
+holds back of them under 15(4), in the JSON too; the keys,
 the master key, the tenant key store and the forget ledger; where each database and store keeps them, as its
 `location` declares it, and the regime, safeguard and article of each one kept out of `storage`'s,
 so the record names every transfer to a third country, 30(1)(e);
-and the fields marked `notPersonal`. `--markdown` writes it as a document and
+and the fields marked `notPersonal` and every field left unmarked, so it lists every field once.
+`--markdown` writes it as a document and
 `--json` as data, which names the version of its format first (`PERSONAL_DATA_INVENTORY_VERSION`); it exits `1` while anything keeps it from being complete, a store of personal data that
 declares no location among it, so a CI step fails on it. See [The record of processing
 activities](/guides/personal-data/#the-record-of-processing-activities).

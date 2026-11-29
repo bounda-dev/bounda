@@ -57,17 +57,17 @@ const RECORDS: Readonly<Record<InventoryRecordName, { holds: string; kept: strin
   },
   "remembered-answers": {
     holds:
-      "the answer of each command dispatched with an idempotency key, sealed under its persons; an export holds one back from each when it names several (article 15(4))",
+      "the answer of each command dispatched with an idempotency key, sealed under its persons",
     kept: "until erased by a forgetting",
   },
   "dead-letters": {
     holds:
-      "the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds the text back from each when it is sealed under several (article 15(4))",
+      "the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read",
     kept: "for good once retried or discarded, unreadable once their person is forgotten",
   },
   "subscriber-failures": {
     holds:
-      "the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read; an export holds it back from each when it is sealed under several (article 15(4))",
+      "the error text of each subscriber's last failure, sealed under the person its event names and everyone whose data its delivery read",
     kept: "until the subscriber's next failure replaces it, unreadable once their person is forgotten",
   },
   disclosures: {
@@ -99,6 +99,8 @@ const RECORDS: Readonly<Record<InventoryRecordName, { holds: string; kept: strin
   },
 };
 
+const UNMARKED = "Not marked";
+
 // A store a tenant's key was kept in before holds a copy of it until the copy is removed.
 const FORMER_TENANT_KEYS = "former-tenant-keys";
 
@@ -125,6 +127,22 @@ const keptFor = (record: InventoryRecord): string => {
     default:
       return record.keptFor;
   }
+};
+
+const WITHHELD: Readonly<Record<string, string>> = {
+  errorMessage: "error message",
+  errorStack: "stack",
+  idempotencyKey: "idempotency key",
+  outcome: "answer",
+};
+
+// What the record holds, with what an export holds back of it, as its `withheld` says.
+const holdsOf = (record: InventoryRecord): string => {
+  const { holds } = RECORDS[record.name];
+  if (record.withheld.length === 0) return holds;
+  const fields = record.withheld.map(({ field }) => WITHHELD[field] ?? field).join(" and ");
+  const articles = [...new Set(record.withheld.map(({ article }) => article))].join(", ");
+  return `${holds}; an export holds its ${fields} back from each person when it is sealed under someone else too (article ${articles})`;
 };
 
 const whose = (holder: InventoryHolder): string => {
@@ -264,13 +282,19 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
     lines.push(
-      `  ${record.name}  ${RECORDS[record.name].holds}; ${keptFor(record)} (${placed(record.where, record.location, record.transfer)})`,
+      `  ${record.name}  ${holdsOf(record)}; ${keptFor(record)} (${placed(record.where, record.location, record.transfer)})`,
     );
   }
   lines.push("", "Keys", ...security(inventory).map((text) => `  ${text}`));
   if (inventory.notPersonal.length > 0) {
     lines.push("", "Declared not personal");
     for (const field of inventory.notPersonal) {
+      lines.push(`  ${KINDS[field.kind]} ${field.name}: ${field.field}`);
+    }
+  }
+  if (inventory.unmarked.length > 0) {
+    lines.push("", UNMARKED);
+    for (const field of inventory.unmarked) {
       lines.push(`  ${KINDS[field.kind]} ${field.name}: ${field.field}`);
     }
   }
@@ -416,7 +440,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ["Record", "Holds", "Kept", "Where"],
       inventory.records.map((record) => [
         record.name,
-        RECORDS[record.name].holds,
+        holdsOf(record),
         keptFor(record),
         placed(record.where, record.location, record.transfer),
       ]),
@@ -434,6 +458,22 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ...table(
         ["Holder", "Field"],
         inventory.notPersonal.map((field) => [
+          `${KINDS[field.kind]} \`${field.name}\``,
+          `\`${field.field}\``,
+        ]),
+      ),
+    );
+  }
+  if (inventory.unmarked.length > 0) {
+    lines.push(
+      "",
+      `## ${UNMARKED}`,
+      "",
+      "Fields that cannot hold text, moments of a process state, and those the findings name.",
+      "",
+      ...table(
+        ["Holder", "Field"],
+        inventory.unmarked.map((field) => [
           `${KINDS[field.kind]} \`${field.name}\``,
           `\`${field.field}\``,
         ]),

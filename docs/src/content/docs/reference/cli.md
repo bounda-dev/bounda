@@ -539,8 +539,8 @@ data and the criminal data they hold, with their condition or authority, their p
 GDPR has rules for, their sources, the ports whose calls return their data, their retention and the
 exemptions of article 17(3) that keep them past erasure, the automated decisions, with the special data they decide on and their measures, every
 event, command, process state and read model that holds personal data, whose and where, every
-recipient, what the runtime keeps about persons and for how long, and the fields marked
-`notPersonal`. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
+recipient, what the runtime keeps about persons and for how long, with what a person's export holds
+back of it, the fields marked `notPersonal` and every field left unmarked. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
 project it reads modules that import the Workers runtime, without running them. Where each holder
 and record is kept names the database's adapter, and the jurisdiction it keeps the data in when it
 declares one, such as `postgresql, in eu`, or `cloudflare, in eu` for [Durable Objects in the
@@ -597,7 +597,7 @@ Complete: every field is classified
 The record ends with what keeps it from being complete, one finding a line: a field that can hold
 text and is marked neither `personal`, `person` nor `notPersonal`, a field whose name says personal
 data and is not marked, a personal field whose name says special categories of data or criminal data
-in a category that does not declare them, text no mark reaches, personal fields in the default
+in a category that does not declare them, text no mark reaches, each personal field in the default
 category, which declares no legal basis, logs that carry the text of errors, and a store of
 personal data that declares no location, so the record cannot say whether it is a transfer.
 

@@ -117,11 +117,11 @@ interface Marked {
   readonly categories: ExportedCategories;
 }
 
-const WITHHELD_FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
+export const WITHHELD_FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
 
-const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
+export const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 
-const ANSWER_FIELDS = ["idempotencyKey", "outcome"] as const;
+export const ANSWER_FIELDS = ["idempotencyKey", "outcome"] as const;
 
 const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => {
   if (marks === null || !isRecord(payload)) return { data: {}, categories: {} };

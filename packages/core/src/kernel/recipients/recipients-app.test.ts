@@ -2611,3 +2611,102 @@ describe("the recipients a start on a frozen tenant declares, across instances",
     expect(await crmCategories(adapter)).toEqual([]);
   });
 });
+
+describe("a disclosure that races the tenant's forgetting on another instance", () => {
+  const stops: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    for (const stop of stops.splice(0).reverse()) await stop();
+  });
+
+  // Where in the disclosure the other instance forgets the tenant: before the forget ledger takes
+  // it, after the ledger took it and before the store records it, or once both did, as the port
+  // is called.
+  const MOMENTS = ["before its ledger entry", "before its store record", "at its port"] as const;
+
+  it.each(MOMENTS)(
+    "either lands first and its recipient is told, or never reaches its port: forgotten %s",
+    async (moment) => {
+      const adapter = memory();
+      const ledgers = memory();
+      const told: Notice[] = [];
+      const mailed: (string | null)[] = [];
+      let forgetting: (() => Promise<unknown>) | null = null;
+      // Forgets the tenant once, at the moment the test names.
+      const at = async (here: (typeof MOMENTS)[number]): Promise<void> => {
+        if (here !== moment || forgetting === null) return;
+        const forget = forgetting;
+        forgetting = null;
+        await forget();
+      };
+      const forgetLedger = defineForgetLedger(async ({ tenant }) => {
+        const ledger = await ledgers.createForgetLedger({ tenant });
+        return {
+          ...ledger,
+          append: async (entries: readonly ForgetLedgerEntry[]) => {
+            const disclosing = entries.some((entry) => entry.disclosure !== undefined);
+            if (disclosing) await at("before its ledger entry");
+            await ledger.append(entries);
+            if (disclosing) await at("before its store record");
+          },
+        };
+      });
+      const registry = registryWithDoubles(
+        registryWith({ told }),
+        {
+          customer: {
+            mailer: {
+              send: async ({ to }) => {
+                await at("at its port");
+                mailed.push(to);
+              },
+            },
+            crm: sender([]),
+          },
+          customers: { audience: sender([]) },
+        },
+        () => undefined,
+      );
+      // Instances of one app on one store, each with ids of its own, running only when asked.
+      const instance = async (prefix: string): Promise<BoundaApp> => {
+        const app = await createApp({
+          registry,
+          config: {
+            storage: adapter,
+            ports: {},
+            runtime: { personalData: { forgetLedger: { store: forgetLedger } } },
+          } as never,
+          clock: createFixedClock(START),
+          ids: createSequentialIdGenerator({ prefix }),
+          logger: silentLogger,
+        });
+        stops.push(() => app.stop());
+        return app;
+      };
+      const one = await instance("one");
+      const other = await instance("other");
+      await (
+        one.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+      ).registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
+      forgetting = () => other.forgetTenant("default", { despiteLegalObligations: true });
+      // The welcome policy discloses the email to the mailer; the forgetting cuts in.
+      await one.runUntilIdle().catch(() => undefined);
+      expect(forgetting).toBeNull();
+      await other.runUntilIdle();
+      const toldOfTenant = told.filter(
+        ({ port, type }) => port === "customer.mailer" && type === "TenantForgotten",
+      );
+      if (moment === "at its port") {
+        // It landed first: the port has the email, and the mailer is told who it had.
+        expect(mailed).toEqual(["c-1@example.com"]);
+        expect(toldOfTenant).toMatchObject([{ persons: ["c-1"], presumed: false }]);
+      } else {
+        // Refused before its record: the port never had it, whatever the ledger took.
+        expect(mailed).toEqual([]);
+        expect(toldOfTenant).toMatchObject(
+          moment === "before its store record" ? [{ persons: ["c-1"] }] : [],
+        );
+      }
+      expect((await other.getLag()).maxLag).toBe(0);
+    },
+  );
+});
