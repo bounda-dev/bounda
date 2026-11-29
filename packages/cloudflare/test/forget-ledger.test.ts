@@ -1402,6 +1402,26 @@ describe("the KV forget ledger read by landing", () => {
     expect([...landed.keys()]).toEqual([expect.stringMatching(/:e-0001$/)]);
   });
 
+  it("removes a batch a read of the landings superseded, within what one invocation may do", async () => {
+    const { namespace, landed } = countingNamespace();
+    const ledger = createKvForgetLedger({ namespace, prefix: "p/" });
+    const entries = Array.from({ length: 501 }, (_, index) => entryOf(index));
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(Date.parse(minute(1)));
+      await ledger.append(entries.map((entry) => ({ ...entry, committed: false as const })));
+      now.mockReturnValue(Date.parse(minute(2)));
+      await ledger.append(entries);
+    } finally {
+      now.mockRestore();
+    }
+    expect(landed.size).toBe(1_002);
+    expect((await ledger.readLanded?.({ limit: 1_000 }))?.length).toBe(501);
+    expect(landed.size).toBe(502);
+    await ledger.readLanded?.({ limit: 1 });
+    expect(landed.size).toBe(501);
+  });
+
   it("hands out no entry that landed when or after an append still under way, as one given up for the ledger's timeout", async () => {
     const { namespace } = countingNamespace();
     const releases: (() => void)[] = [];
@@ -1448,7 +1468,7 @@ describe("the KV forget ledger read by landing", () => {
     const ledger = createKvForgetLedger({ namespace, prefix: "landed-gone/" });
     const many = Array.from({ length: 100 }, (_, index) => `category-${index}`);
     const spilled = (index: number) => ({ ...entryOf(index), categories: many });
-    await ledger.append([spilled(1), spilled(2), spilled(3)]);
+    await ledger.append([spilled(1), spilled(2), spilled(3), spilled(4), spilled(5)]);
     const { keys } = await namespace.list({
       prefix: `${KV_FORGET_LEDGER_ROOT}%landed/landed-gone/`,
     });
