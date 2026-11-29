@@ -3428,7 +3428,8 @@ bounda forget-ledger prune --all-tenants
 ```
 
 It removes an entry older than `keepFor` only once the tenant's database no longer needs it: once
-the database's reconciliation has read past it, or the database holds what it records. An entry the
+the database's reconciliation has read past it, in the order the ledger took its writes, so an
+entry that landed late stays until it reads it, or the database holds what it records. An entry the
 database has yet to apply stays, as one a copy restored while the app was stopped lacks, so that
 copy is still forgotten again at its next start, after which the next prune removes it; the command
 says when it kept one. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does.
@@ -3440,7 +3441,9 @@ and configuration: the database stands where the intention was written or furthe
 restore, and the person holds no key it covers and names, as the app's categories read them, or,
 for a forgetting for inactivity, the retention would not forget them now; for a change of
 restrictions, the database holds a later change; for a redaction, no field it names holds a value
-the person's keys still open, as the app's aggregates mark them. So the command loads the registry
+the person's keys still open, as the app's aggregates mark them. A commit the database lacks goes
+the same way once nothing can apply it, if written by the time the latest restore it counted was,
+which that restore lost and which tells no other. So the command loads the registry
 `bounda generate` writes, as every command that reads the app's modules does.
 
 `--tenant` names one tenant. `--all-tenants` prunes every tenant whose entries a ledger's store
@@ -3492,8 +3495,8 @@ the store left behind, that something would still apply, as the reconciliation d
 the ledger the configuration names lacks, or holds from before what its reconciliation reads
 again, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
-any more, a later change of the person's restrictions held, say, stays there for the restore it
-tells, and the command says nothing of it.
+any more, a later change of the person's restrictions held, say, stays there while it tells a
+restore, written after the latest one the database counted, and the command says nothing of it.
 
 To apply them again, list the tenant's entries no app applies, and apply the list:
 

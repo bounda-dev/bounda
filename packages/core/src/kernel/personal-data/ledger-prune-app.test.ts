@@ -145,6 +145,32 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect(await entriesOf(ledger)).toEqual([]);
   });
 
+  it("keeps a forgetting the database lacks that landed after its reconciliation read entries timed after it", async () => {
+    const storage = memory();
+    const ledgerAdapter = memory();
+    const config = configOf(storage, ledgerAdapter, "30d");
+    const first = await start(config);
+    const commands = first.commands as unknown as Record<
+      string,
+      (payload: { customerId: string; name: string }) => Promise<unknown>
+    >;
+    await commands.registerCustomer?.({ customerId: "ana", name: "Ana" });
+    await first.forget("ana");
+    await first.runUntilIdle();
+    await first.stop();
+    // Its start reads the forgetting of Ana, timed after the one that lands next.
+    await start(config).then((app) => app.stop());
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    // A forgetting the database lost, landed late, as a write given up for its timeout lands.
+    await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
+
+    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+      before: new Date(START.getTime() - DAY).toISOString(),
+      unapplied: true,
+    });
+    expect(await entriesOf(ledger)).toEqual(["cy", "ana"]);
+  });
+
   it("prunes past keepFor, without opening its database, a tenant forgotten while its ledger did not answer", async () => {
     const base = memory();
     let opened = 0;

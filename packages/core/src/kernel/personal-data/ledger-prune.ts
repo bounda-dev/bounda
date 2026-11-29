@@ -15,6 +15,7 @@ import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
+import { RESTORE_COVERED } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { appliedEntryOf } from "./applied-record.ts";
@@ -188,7 +189,9 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
 // gives it, and no restore count reads it: the database holds what it records, or, for a
 // disclosure, the forgetting since that removed it. An intention whose commit the database lacks
 // may never have happened: it is left as is when the reconciliation would apply nothing of it,
-// and the database stands where it was written or further.
+// and the database stands where it was written or further. A commit it lacks tells a restore,
+// unless written by the time the latest restore was counted: it is left as is too when the
+// reconciliation would apply nothing of it.
 const leftAsIs = async (
   storage: AppliedStorage,
   entry: ForgetLedgerEntry,
@@ -198,8 +201,12 @@ const leftAsIs = async (
 ): Promise<boolean> => {
   if (await heldEntry(storage, entry)) return true;
   if (entry.disclosure === undefined) {
-    if (entry.committed !== false) return false;
-    if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) return false;
+    if (entry.committed !== false) {
+      const covered = await storage.checkpointStore.get(RESTORE_COVERED);
+      if (Date.parse(entry.forgottenAt) > covered) return false;
+    } else if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) {
+      return false;
+    }
   }
   return !(await appliesNow(storage, entry, rules, now));
 };
@@ -611,10 +618,15 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
       (!opened.given && storeOf(opened.source) === storeOf(opened.named)) ||
       physicalStoreOf(ledger, opened.source) === physicalStoreOf(await namedLedger(), opened.named);
     let rules: ReconciliationRules | undefined;
+    // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
+    // entry landed late would read as applied.
+    const { readLanded, visibilityDelayMs } = ledger;
     const pruning = {
       read: ledger.read.bind(ledger),
       fence: ledger.fence,
       prune: prune.bind(ledger),
+      ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(ledger) }),
+      ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
     };
     // Told before anything goes, so a ledger the configuration names that cannot be read prunes
     // nothing.

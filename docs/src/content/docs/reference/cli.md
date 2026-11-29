@@ -1040,10 +1040,12 @@ bounda forget-ledger prune --all-tenants
 ```
 
 For each tenant, it removes the entries older than `keepFor` that the tenant's database no longer
-needs: those its reconciliation has read past, those whose forgetting, change of restrictions,
-redaction or disclosure the database holds, and intentions whose commit never happened that
-nothing can apply, decided as the reconciliation decides them, with the registry: the database
-stands where the intention was written or further, and the person holds no key it covers and
+needs: those its reconciliation has read past, in the order the ledger took them, so one that
+landed late stays until it reads it, those whose forgetting, change of restrictions, redaction or
+disclosure the database holds, and intentions whose commit never happened, or commits the database
+lacks written by the time the latest restore it counted was, that nothing can apply, decided as the
+reconciliation decides them, with the registry: the database stands where the intention was
+written or further, and the person holds no key it covers and
 names, as the app's categories read them, or, for a forgetting for inactivity, the retention would
 not forget them now; for a change of restrictions, the database holds a later one; for a
 redaction, no field it names holds a value the person's keys still open. It stops at the oldest
