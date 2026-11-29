@@ -178,6 +178,30 @@ describe("the SQLite stores on node:sqlite", () => {
   personStoreContract({ create: async () => (await storage()).persons });
   recipientStoreContract({ create: storage });
   tenancyContract({ create: storage });
+  it("tells a tenant key store by its adapter's kind and options, and one in the process alone by its adapter", async () => {
+    const { database, db } = nodeSqlite();
+    const adapterOf = (ephemeral: boolean) =>
+      createSqliteAdapter({
+        name: "node-sqlite",
+        options: { tablePrefix: "bounda_" },
+        tablePrefix: "bounda_",
+        acquire: () => ({ db: database, raw: db }),
+        release: async () => undefined,
+        ephemeral,
+      });
+    const idOf = async (adapter: ReturnType<typeof adapterOf>) =>
+      (await adapter.createTenantKeyStore()).storeId;
+    const named = await idOf(adapterOf(false));
+    expect(named).toBeDefined();
+    expect(await idOf(adapterOf(false))).toBe(named);
+    const own = adapterOf(true);
+    const ownId = await idOf(own);
+    expect(ownId).toBeDefined();
+    expect(await idOf(own)).toBe(ownId);
+    expect(await idOf(adapterOf(true))).not.toBe(ownId);
+    expect(ownId).not.toBe(named);
+  });
+
   let keyStores = 0;
   // Options that tell each database apart, as a path does.
   tenantKeyStoreContract({

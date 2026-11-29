@@ -299,8 +299,8 @@ const walk = async ({
   return { configs, keyStores, keyStoresOf, unreached, ...openerIn(env) };
 };
 
-// The stores one tenant's own configuration names, its own and its former ones, each once, read
-// for that tenant alone: all an app without `project` reaches, and all a Durable Object's
+// The stores one tenant's own configuration names, its own and its former ones, read for that
+// tenant alone: all an app without `project` reaches, and all a Durable Object's
 // configuration, the same for every tenant, can name.
 const ownWalk = async (config: ResolvedConfig, env: AppEnv, tenant: string): Promise<Walked> => {
   const opener = openerIn(env);
@@ -328,7 +328,6 @@ const ownWalk = async (config: ResolvedConfig, env: AppEnv, tenant: string): Pro
       break;
     }
     if (!former) keyStoresOf.set(tenant, physical);
-    if (keyStores.some(({ store }) => store === physical)) continue;
     keyStores.push({
       source,
       storage: config.storage,
@@ -367,7 +366,8 @@ const ownedIn = ({ store, tenants }: ReachedKeyStore, walked: Walked): readonly 
         tenant,
         resolved,
         named,
-        stale: named === null || walked.keyStoresOf.get(tenant) !== store,
+        // `keyStoresOf` holds no store for a configuration that names none.
+        stale: walked.keyStoresOf.get(tenant) !== store,
       },
     ];
   });

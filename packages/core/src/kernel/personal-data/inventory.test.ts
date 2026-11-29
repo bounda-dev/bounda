@@ -1084,6 +1084,7 @@ describe("personalDataInventory", () => {
           personalData: {
             keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
             tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore),
+            formerTenantKeys: [defineTenantKeyStore(createMemoryTenantKeyStore)],
             forgetLedger: {
               store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
             },
@@ -1093,6 +1094,7 @@ describe("personalDataInventory", () => {
     ).toEqual([
       "declare one through the options of its memory()",
       "declare one through masterKey({ from, location }) or defineKeyWrapper(create, { location })",
+      "declare one through defineTenantKeyStore(create, { location })",
       "declare one through defineTenantKeyStore(create, { location })",
       "declare one through defineForgetLedger(create, { location })",
     ]);

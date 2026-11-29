@@ -999,6 +999,41 @@ describe("listTenantsWithKeyCopies", () => {
     });
   });
 
+  it("lists each store once, whichever definitions name it, and the tenants across stores in code-unit order", async () => {
+    const [one, two, current] = [
+      createMemoryTenantKeyStore(),
+      createMemoryTenantKeyStore(),
+      createMemoryTenantKeyStore(),
+    ];
+    await put(one, "zeta", record([version("z-1")]));
+    await put(two, "alpha", record([version("a-1")]));
+    for (const tenant of ["alpha", "zeta"]) await put(current, tenant, record([version("v-1")]));
+    let listed = 0;
+    const counted = () =>
+      defineTenantKeyStore(() => ({
+        ...one,
+        list: (args) => {
+          listed += 1;
+          return one.list(args);
+        },
+      }));
+    const config = {
+      storage: memory(),
+      runtime: {
+        personalData: {
+          tenantKeys: sourceOf(current),
+          formerTenantKeys: [counted(), sourceOf(two), counted()],
+        },
+      },
+    };
+    expect(await listTenantsWithKeyCopies({ config, env })).toEqual({
+      tenants: ["alpha", "zeta"],
+      only: [],
+      failed: [],
+    });
+    expect(listed).toBe(1);
+  });
+
   it("lists in pages until the last, and none without a former store", async () => {
     const old = createMemoryTenantKeyStore();
     for (let index = 0; index < 501; index += 1) {
@@ -1038,5 +1073,114 @@ describe("listTenantsWithKeyCopies", () => {
         env,
       }),
     ).toEqual({ tenants: [], only: ["acme"], failed: [] });
+  });
+});
+
+describe("removeKeyCopiesOf without the project", () => {
+  const own = (personalData: NonNullable<Config["runtime"]>["personalData"], storage = memory()) =>
+    resolveConfig({ storage, runtime: { personalData } });
+
+  it("judges a copy in a former store against the store in force, and passes over the store in force named again", async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(
+      current,
+      "acme",
+      record([version("t-2")], {
+        retiredFiles: [{ database: "db-1", id: "f-0", at: "2026-02-01" }],
+      }),
+    );
+    // A file key the store in force retired, another it never held, and a version it lacks.
+    await put(old, "acme", record([version("t-2")], { files: [fileKey("f-0"), fileKey("f-1")] }));
+    const config = own({
+      tenantKeys: sourceOf(current),
+      formerTenantKeys: [sourceOf(current), sourceOf(old)],
+    });
+    const { removed, refused, unreached } = await removeKeyCopiesOf({
+      project: undefined,
+      config,
+      env,
+      tenant: "acme",
+    });
+    expect(removed).toEqual([]);
+    expect(unreached).toEqual([]);
+    expect(refused.map(({ namedBy, former, error }) => [namedBy, former, String(error)])).toEqual([
+      [
+        "acme",
+        true,
+        "ConfigurationError: The copy of tenant acme's key in the tenant key store acme's configuration names among its former ones holds file keys f-1, which the store acme's own configuration names neither holds nor retired: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them",
+      ],
+    ]);
+    // The store in force, named again among the former ones, holds no copy of its own record.
+    expect((await current.get("acme"))?.revision).toBe(1);
+    const inspected = await inspectTenantKeys({
+      config: () => ({
+        storage: memory(),
+        runtime: {
+          personalData: { tenantKeys: sourceOf(current), formerTenantKeys: [sourceOf(old)] },
+        },
+      }),
+      env,
+      tenant: "acme",
+    });
+    expect(inspected.stale.map(({ named, lost, retired }) => [named, lost, retired])).toEqual([
+      ["differs", { versions: [], files: ["f-1"] }, { versions: [], files: ["f-0"] }],
+    ]);
+  });
+
+  it("finds a copy the only one for a configuration that names no store in force", async () => {
+    const old = createMemoryTenantKeyStore();
+    await put(old, "acme", record([version("t-1")]));
+    const { refused } = await removeKeyCopiesOf({
+      project: undefined,
+      config: own({ formerTenantKeys: [sourceOf(old)] }, bare()),
+      env,
+      tenant: "acme",
+    });
+    expect(refused.map(({ error }) => String(error))).toEqual([
+      "ConfigurationError: The copy of tenant acme's key in the tenant key store acme's configuration names among its former ones is the only one: the store acme's own configuration names holds no record of it, so removing it would leave its data nothing to open with",
+    ]);
+    expect(await old.get("acme")).not.toBeNull();
+  });
+
+  it("judges no copy while the store in force cannot be opened, naming the tenant unreached", async () => {
+    const old = createMemoryTenantKeyStore();
+    await put(old, "acme", record([version("t-1")]));
+    let opened = 0;
+    const config = own({
+      tenantKeys: defineTenantKeyStore(() => {
+        throw new Error("store unavailable");
+      }),
+      formerTenantKeys: [
+        defineTenantKeyStore(() => {
+          opened += 1;
+          return old;
+        }),
+      ],
+    });
+    expect(await removeKeyCopiesOf({ project: undefined, config, env, tenant: "acme" })).toEqual({
+      removed: [],
+      refused: [],
+      unreached: [{ tenant: "acme", error: new Error("store unavailable") }],
+    });
+    expect(opened).toBe(0);
+  });
+
+  it("closes a store opened again through another definition, though it gives no close", async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(current, "acme", forgotten());
+    await put(old, "acme", record([version("t-1")]));
+    // Defined anew for each tenant, without close, as a store of your own may be.
+    const config: ProjectConfig = () => ({
+      storage: memory(),
+      runtime: {
+        personalData: {
+          tenantKeys: defineTenantKeyStore(() => current),
+          formerTenantKeys: [defineTenantKeyStore(() => old)],
+        },
+      },
+    });
+    const { removed, refused } = await removeStaleTenantKeys({ config, env, tenant: "acme" });
+    expect(refused).toEqual([]);
+    expect(removed.map(({ named }) => named)).toEqual(["forgotten"]);
   });
 });
