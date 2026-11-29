@@ -142,7 +142,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       .sort(byCodeUnit);
   const formerFor = (physical: unknown): readonly string[] =>
     [...formerLedgers]
-      .filter(([, stores]) => stores.includes(physical))
+      .filter(([, stores]) => stores.has(physical))
       .map(([tenant]) => tenant)
       .sort(byCodeUnit);
   return {

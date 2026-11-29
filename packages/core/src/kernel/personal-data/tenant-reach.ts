@@ -75,8 +75,8 @@ export interface ReachedTenants {
   // configuration names.
   readonly ledgers: ReadonlyMap<string, unknown>;
   // The stores of the forget ledgers each reached tenant's configuration names among
-  // `formerForgetLedgers`, each once.
-  readonly formerLedgers: ReadonlyMap<string, readonly unknown[]>;
+  // `formerForgetLedgers`.
+  readonly formerLedgers: ReadonlyMap<string, ReadonlySet<unknown>>;
   // In the order read, each store once: the first tenant's first.
   readonly keyStores: readonly ReachedKeyStore[];
   // The store, as `physicalStoreOf` tells it, of the tenant key store each reached tenant's
@@ -126,7 +126,7 @@ export const reachTenants: ReachTenantsFunction = async ({
   // it reads, when the source is one store whoever opens it.
   const adapterStores = new Map<unknown, unknown>();
   const ledgers = new Map<string, unknown>();
-  const formerLedgers = new Map<string, unknown[]>();
+  const formerLedgers = new Map<string, Set<unknown>>();
   const keysRead = new Set<unknown>();
   // Of each tenant key source opened, the store it opened: what another tenant naming the same
   // source reads without opening it again.
@@ -161,8 +161,8 @@ export const reachTenants: ReachTenantsFunction = async ({
       ledgers.set(tenant, store);
       return;
     }
-    const held = formerLedgers.get(tenant) ?? [];
-    if (!held.includes(store)) held.push(store);
+    const held = formerLedgers.get(tenant) ?? new Set<unknown>();
+    held.add(store);
     formerLedgers.set(tenant, held);
   };
   const visitLedger = async (

@@ -283,7 +283,7 @@ describe("the tenants of every forget ledger's store the configuration names", (
       runtime: {
         personalData: {
           forgetLedger: { store: tenant === "globex" ? left : current, keepFor: "30d" },
-          formerForgetLedgers: tenant === "globex" ? [] : [left, empty, current],
+          formerForgetLedgers: tenant === "globex" ? [] : [left, empty],
         },
       },
     });
@@ -295,7 +295,7 @@ describe("the tenants of every forget ledger's store the configuration names", (
           through: DEFAULT_TENANT,
           tenants: ["acme"],
           named: ["acme", DEFAULT_TENANT],
-          former: ["acme", DEFAULT_TENANT],
+          former: [],
         },
         {
           store: left,

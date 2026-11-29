@@ -83,7 +83,7 @@ export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
   if (project === undefined) {
     const stores: LedgerLeft[] = [];
     const failed: UnreachedTenant[] = [];
-    const read = new Set<unknown>(named === null ? [] : [named]);
+    const read = new Set<unknown>([named]);
     for (const source of config.runtime.personalData.formerForgetLedgers) {
       if (read.has(storeOf(source))) continue;
       let store: unknown;

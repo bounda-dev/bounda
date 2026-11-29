@@ -1051,6 +1051,9 @@ describe("personalDataInventory", () => {
   });
 
   it("reports each store of personal data that declares no location, by what declares it", () => {
+    const ledgerInForce = defineForgetLedger(() =>
+      createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
+    );
     const members = {
       aggregates: {},
       readModels: {
@@ -1144,9 +1147,12 @@ describe("personalDataInventory", () => {
             keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
             tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore),
             formerTenantKeys: [defineTenantKeyStore(createMemoryTenantKeyStore)],
-            forgetLedger: {
-              store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
-            },
+            forgetLedger: { store: ledgerInForce },
+            // The ledger in force named again is reported once.
+            formerForgetLedgers: [
+              ledgerInForce,
+              defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
+            ],
           },
         },
       }),
@@ -1155,6 +1161,7 @@ describe("personalDataInventory", () => {
       "declare one through masterKey({ from, location }) or defineKeyWrapper(create, { location })",
       "declare one through defineTenantKeyStore(create, { location })",
       "declare one through defineTenantKeyStore(create, { location })",
+      "declare one through defineForgetLedger(create, { location })",
       "declare one through defineForgetLedger(create, { location })",
     ]);
     // One database under two names is one place to declare.

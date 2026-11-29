@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
-  ForgetLedgerPosition,
+  ReadForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
 import { resolveConfig } from "../../config/schema.ts";
@@ -86,6 +86,40 @@ describe("the forget ledgers' stores left behind", () => {
     ]);
   });
 
+  it("open each former store once, by definition and by storeId, with the tenant's keepFor", async () => {
+    const opened: (number | undefined)[] = [];
+    const held = createMemoryForgetLedgers();
+    const counted = defineForgetLedger(({ tenant, keepForMs }) => {
+      opened.push(keepForMs);
+      return held.ledgerOf(tenant);
+    });
+    const byId = () =>
+      defineForgetLedger(({ tenant }) => ({ ...held.ledgerOf(tenant), storeId: "kept" }));
+    const config = resolveConfig({
+      storage: memory(),
+      runtime: {
+        personalData: {
+          forgetLedger: { store: memory(), keepFor: "30d" },
+          formerForgetLedgers: [counted, counted, byId(), byId()],
+        },
+      },
+    });
+    const left = await reachLedgersLeft({
+      project: undefined,
+      config,
+      env: {},
+      tenant: "acme",
+      named: null,
+    });
+    expect(opened).toEqual([30 * 86_400_000]);
+    expect(left.stores.map(({ namedBy, former }) => [namedBy, former])).toEqual([
+      ["acme", true],
+      ["acme", true],
+    ]);
+    await reached(left);
+    expect(opened).toEqual([30 * 86_400_000, 30 * 86_400_000]);
+  });
+
   it("tell a former store apart by its storeId, and name the tenant unreached for one that cannot be opened", async () => {
     const named = storeHolding("acme");
     const failure = new Error("store down");
@@ -111,7 +145,6 @@ describe("the forget ledgers' stores left behind", () => {
   it("are, with the project, every store the walk reaches that may hold the tenant's entries, but its own", async () => {
     const own = storeHolding("acme");
     const globex = storeHolding("acme", "globex");
-    const initech = storeHolding("initech");
     const formerOfGlobex = storeHolding("acme");
     // A store that cannot list its tenants may hold any of them.
     const unlisted = createMemoryForgetLedgers();
@@ -120,14 +153,18 @@ describe("the forget ledgers' stores left behind", () => {
       const { tenants: _, ...ledger } = unlisted.ledgerOf(tenant);
       return ledger;
     });
-    const config = ({ tenant }: TenantConfigArgs): Config =>
-      tenant === "acme"
+    const resolved: string[] = [];
+    // initech names a former store and no ledger in force.
+    const config = ({ tenant }: TenantConfigArgs): Config => {
+      resolved.push(tenant);
+      return tenant === "acme"
         ? ledgerConfig(own.source, [])
         : tenant === "globex"
           ? ledgerConfig(globex.source, [formerOfGlobex.source])
-          : ledgerConfig(initech.source, [unlistedSource]);
+          : ledgerConfig(null, [unlistedSource]);
+    };
     const left = await reachLedgersLeft({
-      project: { config, tenants: ["initech", "globex"] },
+      project: { config, tenants: async () => ["initech", "globex"] },
       config: resolveConfig(config({ tenant: "acme" })),
       env: {},
       tenant: "acme",
@@ -139,6 +176,8 @@ describe("the forget ledgers' stores left behind", () => {
       { namedBy: "globex", former: false, entries: [entry("acme-p", "acme-e")] },
       { namedBy: "globex", former: true, entries: [entry("acme-p", "acme-e")] },
     ]);
+    // No tenant but those named and listed, each once.
+    expect([...resolved].sort()).toEqual(["acme", "acme", "globex", "initech"]);
   });
 
   it("name, with the project, the tenants whose stores could not be listed", async () => {
@@ -149,7 +188,7 @@ describe("the forget ledgers' stores left behind", () => {
       return ledgerConfig(own.source, []);
     };
     const left = await reachLedgersLeft({
-      project: { config, tenants: async () => [] },
+      project: { config },
       config: resolveConfig(config({ tenant: "acme" })),
       env: {},
       tenant: "acme",
@@ -171,21 +210,28 @@ const disclosed = (eventId: string, port: string): ForgetLedgerEntry => ({
   },
 });
 
+// How many stores each test closed, of those `storeLeft` opened.
+let closings = 0;
+
 const storeLeft = (ledger: Partial<ForgetLedger>, extra: Partial<LedgerLeft> = {}): LedgerLeft => ({
   namedBy: "globex",
   former: false,
   open: async () => ({
     ledger: { ...createMemoryForgetLedgers().ledgerOf("acme"), ...ledger },
     given: false,
-    close: async () => undefined,
+    close: async () => {
+      closings += 1;
+      throw new Error("close failed");
+    },
   }),
   ...extra,
 });
 
 describe("the disclosures the stores left hold", () => {
   it("are recorded again where the database lost them, every page of every store read whole", async () => {
+    closings = 0;
     const storage = await memory().createStorage();
-    const pages: (ForgetLedgerPosition | undefined)[] = [];
+    const pages: ReadForgetLedgerArgs[] = [];
     const full = Array.from({ length: FORGET_LEDGER_PAGE }, (_, index) =>
       entry("c-2", `filler-${String(index).padStart(4, "0")}`),
     );
@@ -196,9 +242,9 @@ describe("the disclosures the stores left hold", () => {
       left: async () => ({
         stores: [
           storeLeft({
-            read: async ({ after }) => {
-              pages.push(after);
-              return after === undefined ? full : [disclosed("d-1", "customer.crm")];
+            read: async (args) => {
+              pages.push(args);
+              return args.after === undefined ? full : [disclosed("d-1", "customer.crm")];
             },
           }),
           storeLeft({
@@ -212,7 +258,12 @@ describe("the disclosures the stores left hold", () => {
       }),
     });
     expect(result).toEqual({ failed: failure });
-    expect(pages).toEqual([undefined, full.at(-1)]);
+    expect(pages).toStrictEqual([
+      { limit: FORGET_LEDGER_PAGE },
+      { after: full.at(-1), limit: FORGET_LEDGER_PAGE },
+    ]);
+    // Each store closed once read, though its close fails.
+    expect(closings).toBe(3);
     expect((await storage.recipients.disclosures("c-1")).map(({ port }) => port).sort()).toEqual([
       "customer.crm",
       "customer.mailer",
@@ -286,6 +337,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
       },
     });
     const { records, recordAccess } = recorder();
+    closings = 0;
     const again = await clearLedgersLeft({
       left: async () => ({
         stores: [
@@ -308,6 +360,8 @@ describe("clearing the stores left of a forgotten tenant", () => {
       "two clear",
     ]);
     expect(records).toEqual([record("globex", false, "ok"), record("acme", true, "ok")]);
+    // Each closed, though its close fails.
+    expect(closings).toBe(2);
   });
 
   it("goes on past a store it cannot clear, and asks again at the earliest of what each needs", async () => {
@@ -384,6 +438,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
       }),
     ).toEqual(later(HOLD_MS));
     expect(records).toEqual([record("globex", false, "ok")]);
+    expect(recording.entries[0]?.fields).toMatchObject({ tenant: "acme", errorName: "Error" });
     expect(recording.entries.map(({ message, fields }) => [message, fields?.namedBy])).toEqual([
       ["the forget ledger stores left behind could not be reached to be cleared", undefined],
       [

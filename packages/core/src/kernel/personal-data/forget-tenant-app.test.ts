@@ -1252,6 +1252,45 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
     ]);
   });
 
+  it("are cleared from the former stores of a configuration that names no ledger in force, and never twice from the one in force named again", async () => {
+    const named = memory();
+    for (const forgetLedger of [undefined, { store: named }]) {
+      // A store of its own each time: the first forgetting fenced the tenant out of its own.
+      const former = createMemoryForgetLedgers();
+      const formerLedger = defineForgetLedger(({ tenant }) => former.ledgerOf(tenant));
+      await former.ledgerOf(DEFAULT_TENANT).append([entryOf("c-0")]);
+      const { logger, entries } = createRecordingLogger();
+      const app = await createApp({
+        registry,
+        config: {
+          storage: memory(),
+          runtime: {
+            personalData: {
+              ...(forgetLedger === undefined ? {} : { forgetLedger }),
+              formerForgetLedgers:
+                forgetLedger === undefined ? [formerLedger] : [named, formerLedger],
+            },
+          },
+        },
+        clock: createFixedClock(),
+        logger,
+      });
+      stops.push(() => app.stop());
+      await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+      expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: false });
+      await app.runUntilIdle();
+      expect(await former.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toEqual([]);
+      expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
+      expect(clears(entries)).toEqual([
+        ...(forgetLedger === undefined
+          ? []
+          : [[null, [], "ok", { namedBy: DEFAULT_TENANT, former: false }]]),
+        [null, [], "ok", { namedBy: DEFAULT_TENANT, former: true }],
+      ]);
+      await app.stop();
+    }
+  });
+
   it("are cleared, with the project, in the store another tenant's configuration names, which held them from before the move", async () => {
     const left = memory();
     const kept = await left.createForgetLedger({ tenant: DEFAULT_TENANT });
