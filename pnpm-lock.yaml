@@ -245,6 +245,9 @@ catalogs:
     fast-check:
       specifier: 4.11.0
       version: 4.11.0
+    github-slugger:
+      specifier: 2.0.0
+      version: 2.0.0
     isbot:
       specifier: 5.2.3
       version: 5.2.3
@@ -577,6 +580,9 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
+      github-slugger:
+        specifier: 'catalog:'
+        version: 2.0.0
       tsdown:
         specifier: 'catalog:'
         version: 0.23.7(@arethetypeswrong/core@0.18.5)(publint@0.3.25)(typescript@7.0.2)

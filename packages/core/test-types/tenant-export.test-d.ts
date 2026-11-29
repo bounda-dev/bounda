@@ -64,10 +64,10 @@ describe("the tenant export", () => {
 
   it("names its format and version as literals a reader checks", () => {
     expectTypeOf(TENANT_EXPORT_FORMAT).toEqualTypeOf<"bounda.tenant-export">();
-    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<7>();
+    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<8>();
     expectTypeOf<TenantExportHeader>().toEqualTypeOf<{
       readonly format: "bounda.tenant-export";
-      readonly version: 7;
+      readonly version: 8;
       readonly tenant: string;
       readonly exportId: string;
       readonly exportedAt: string;

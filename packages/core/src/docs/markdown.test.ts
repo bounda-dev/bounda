@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  headingAnchors,
   pagePathOf,
   parsePage,
   renderAsides,
@@ -9,7 +10,12 @@ import {
 } from "./markdown.ts";
 
 const SITE = "https://docs.bounda.dev";
-const pages = new Set(["getting-started/index.md", "guides/testing.md", "concepts/how-it-runs.md"]);
+const pages: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["getting-started/index.md", new Set<string>()],
+  ["guides/testing.md", new Set(["doubles", "über-uns"])],
+  ["guides/sagas.md", new Set(["doubles"])],
+  ["concepts/how-it-runs.md", new Set<string>()],
+]);
 
 const page = (body: string, path = "guides/sagas.md") => ({
   path,
@@ -117,10 +123,11 @@ describe("rewriteLinks", () => {
     );
   });
 
-  it("points static files at the site, in Markdown links and in HTML attributes", () => {
-    const body = '![flow](/flow-light.svg)\n<img src="/flow-dark.svg" />\n<a href="/og.jpg">';
+  it("points static files at the site, and pages at their files, in Markdown links and in HTML attributes", () => {
+    const body =
+      '![flow](/flow-light.svg)\n<img src="/flow-dark.svg" />\n<a href="/og.jpg">\n<a href="/guides/testing/">';
     expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
-      `![flow](${SITE}/flow-light.svg)\n<img src="${SITE}/flow-dark.svg" />\n<a href="${SITE}/og.jpg">`,
+      `![flow](${SITE}/flow-light.svg)\n<img src="${SITE}/flow-dark.svg" />\n<a href="${SITE}/og.jpg">\n<a href="./testing.md">`,
     );
   });
 
@@ -196,6 +203,78 @@ describe("rewriteLinks", () => {
   it("refuses a link to a page that does not exist", () => {
     expect(() => rewriteLinks({ page: page("[gone](/guides/gone/)"), pages, site: SITE })).toThrow(
       "guides/sagas.md: no page for the link /guides/gone/",
+    );
+  });
+
+  it("keeps a block open past a fence with text after it, as the site renders it", () => {
+    const body = [
+      "```ts",
+      "code",
+      "``` [still code](/nowhere/)",
+      "```",
+      "[after](/guides/testing/)",
+    ].join("\n");
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
+      ["```ts", "code", "``` [still code](/nowhere/)", "```", "[after](./testing.md)"].join("\n"),
+    );
+    expect([
+      ...headingAnchors({ path: "a.md", body: "```\n``` x\n## Hidden\n```\n## Shown" }),
+    ]).toEqual(["shown"]);
+  });
+
+  it("refuses a link to an anchor no heading of its page has, on another page or the same", () => {
+    expect(() =>
+      rewriteLinks({ page: page("[gone](/guides/testing/#gone)"), pages, site: SITE }),
+    ).toThrow("guides/sagas.md: no heading for the link /guides/testing/#gone");
+    expect(() => rewriteLinks({ page: page("[gone](#gone)"), pages, site: SITE })).toThrow(
+      "guides/sagas.md: no heading for the link #gone",
+    );
+    expect(() =>
+      rewriteLinks({ page: page("[a](/getting-started/#)"), pages, site: SITE }),
+    ).toThrow("guides/sagas.md: no heading for the link /getting-started/#");
+  });
+
+  it("reads an anchor written encoded as its heading's, and leaves one in code unread", () => {
+    const body = "[us](/guides/testing/#%C3%BCber-uns)\n```md\n[gone](#gone)\n```";
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
+      "[us](./testing.md#%C3%BCber-uns)\n```md\n[gone](#gone)\n```",
+    );
+  });
+});
+
+describe("headingAnchors", () => {
+  it("names each heading as the site does, from its text, outside code", () => {
+    const body = [
+      "# Top",
+      "## `bounda forget-ledger apply` and **more**",
+      "### Recipients, [declared](/guides/x/) late #",
+      "#### ¿Qué <code>pasa</code>?",
+      "### Processes: `processes/<name>/` and `**`",
+      "#### Odd <i>tag</i> `",
+      "##No space, no heading",
+      "```md",
+      "## Inside code",
+      "```",
+      "###### Six_levels",
+      "####### Seven",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "top",
+      "bounda-forget-ledger-apply-and-more",
+      "recipients-declared-late",
+      "qué-pasa",
+      "processes-processesname-and-",
+      "odd-tag-",
+      "six_levels",
+    ]);
+  });
+
+  it("refuses two headings of one anchor, which every link to it would reach the first of", () => {
+    expect(() =>
+      headingAnchors({ path: "guides/a.md", body: "## Restores\n\n### Restores\n" }),
+    ).toThrow("guides/a.md: two headings make the anchor #restores; name one apart");
+    expect(() => headingAnchors({ path: "a.md", body: "## `Exit` codes\n## Exit codes" })).toThrow(
+      "#exit-codes",
     );
   });
 });

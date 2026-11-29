@@ -29,6 +29,7 @@ import {
   type SchemaScope,
   type SqlExecutor,
   type SqlTransaction,
+  safeguardTransfers,
   schemaMigrationsTableFor,
   supersededKeysTableStatements,
   tenancyTableStatement,
@@ -219,6 +220,47 @@ const adoptCategories = async (
   for (const statement of statements) await tx.run(statement, []);
 };
 
+/**
+ * The fourteenth migration: disclosures and the counts of forgotten persons keep the transfer each
+ * rested on, in place of the safeguard alone. Dropping the safeguard drops the counts' primary key,
+ * which takes the transfer in its place.
+ */
+const keepTransfers = async (
+  tx: SqlTransaction,
+  schema: string,
+  tables: StorageTables,
+): Promise<void> => {
+  const kept = [
+    { table: tables.disclosures, none: null, key: null },
+    {
+      table: tables.forgottenRecipients,
+      none: "",
+      key: `"port", "recipient", "kind", "country", "transfer", "status", "category"`,
+    },
+  ] as const;
+  for (const { table, none, key } of kept) {
+    // A table created by this version's sixth or thirteenth migration holds the transfer already.
+    if (!(await columnsOf(tx, schema, table)).has("safeguard")) continue;
+    const transfers = await safeguardTransfers(tx, table, none);
+    const statements =
+      none === null
+        ? [`ALTER TABLE ${table} ADD COLUMN "transfer" text`]
+        : [
+            `ALTER TABLE ${table} ADD COLUMN "transfer" text NOT NULL DEFAULT ''`,
+            `ALTER TABLE ${table} ALTER COLUMN "transfer" DROP DEFAULT`,
+          ];
+    for (const statement of statements) await tx.run(statement, []);
+    for (const { country, safeguard, text } of transfers) {
+      await tx.run(
+        `UPDATE ${table} SET "transfer" = $1 WHERE "country" = $2 AND "safeguard" = $3`,
+        [text, country, safeguard],
+      );
+    }
+    await tx.run(`ALTER TABLE ${table} DROP COLUMN "safeguard"`, []);
+    if (key !== null) await tx.run(`ALTER TABLE ${table} ADD PRIMARY KEY (${key})`, []);
+  }
+};
+
 export interface PostgresqlStorageScopeArgs {
   readonly schema: string;
   readonly tables: StorageTables;
@@ -343,6 +385,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       version: 13,
       migrate: (tx) => tx.run(forgottenRecipientsTableStatement(tables.forgottenRecipients), []),
     },
+    { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
   ],
 });
 

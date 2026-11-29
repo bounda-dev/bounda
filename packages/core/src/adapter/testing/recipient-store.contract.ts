@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
 import type { Storage } from "../adapter.ts";
 import type { Disclosure, ForgottenRecipient } from "../storage/recipient-store.ts";
+import { transferText } from "../storage/recipient-transfer.ts";
 
 export interface RecipientStoreContractArgs {
   readonly create: () => Promise<Pick<Storage, "recipients" | "transact">>;
@@ -12,13 +14,27 @@ export interface RecipientStoreContractFunction {
 
 const at = (day: number): string => new Date(Date.UTC(2026, 1, 1 + day)).toISOString();
 
+const SCC: RecipientTransfer = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
+};
+
+const ADEQUACY: RecipientTransfer = {
+  safeguard: "adequacy",
+  article: "45",
+  regime: "US",
+  partialAdequacy: PARTIAL_ADEQUACY.US,
+};
+
 const disclosure = (overrides: Partial<Disclosure> = {}): Disclosure => ({
   person: "c-1",
   port: "customer.mailer",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: "standard-contractual-clauses",
+  transfer: SCC,
   category: "contact",
   ...overrides,
 });
@@ -28,7 +44,7 @@ const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipien
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: "standard-contractual-clauses",
+  transfer: SCC,
   status: "disclosed",
   category: null,
   persons: 1,
@@ -42,7 +58,7 @@ const byCount = (a: ForgottenRecipient, b: ForgottenRecipient): number => {
       row.recipient,
       row.kind,
       row.country,
-      row.safeguard ?? "",
+      transferText(row.transfer) ?? "",
       row.status,
       row.category ?? "",
     ]);
@@ -71,15 +87,15 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.forgottenCounts()).toEqual([]);
     });
 
-    it("sums the forgotten persons of each identity, status and category, a safeguard or category of none apart from any", async () => {
+    it("sums the forgotten persons of each identity, status and category, a transfer or category of none apart from any", async () => {
       const rows = [
         counted(),
         counted({ category: "contact" }),
         counted({ category: "contact", persons: 2 }),
         counted({ status: "presumed" }),
-        counted({ safeguard: null, country: "FR" }),
-        counted({ safeguard: null }),
-        counted({ safeguard: "adequacy" }),
+        counted({ transfer: null, country: "FR" }),
+        counted({ transfer: null }),
+        counted({ transfer: ADEQUACY }),
         counted({ kind: "joint-controller" }),
         counted({ recipient: "Brevo" }),
         counted({ port: "order.mailer", category: "invoices", persons: 4 }),
@@ -92,14 +108,82 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           counted({ persons: 4 }),
           counted({ category: "contact", persons: 3 }),
           counted({ status: "presumed" }),
-          counted({ safeguard: null, country: "FR" }),
-          counted({ safeguard: null }),
-          counted({ safeguard: "adequacy" }),
+          counted({ transfer: null, country: "FR" }),
+          counted({ transfer: null }),
+          counted({ transfer: ADEQUACY }),
           counted({ kind: "joint-controller" }),
           counted({ recipient: "Brevo" }),
           counted({ port: "order.mailer", category: "invoices", persons: 4 }),
         ].sort(byCount),
       );
+    });
+
+    it("counts the forgotten persons of each transfer apart, every field of it, and those of one transfer together however its fields were ordered", async () => {
+      // Built in another order than the store is given the transfer elsewhere.
+      const reordered: RecipientTransfer = {
+        partialAdequacy: {
+          condition: ADEQUACY.partialAdequacy?.condition ?? "",
+          covers: ADEQUACY.partialAdequacy?.covers ?? "",
+          celex: ADEQUACY.partialAdequacy?.celex ?? "",
+          decision: ADEQUACY.partialAdequacy?.decision ?? "",
+          scope: ADEQUACY.partialAdequacy?.scope ?? "",
+        },
+        regime: ADEQUACY.regime,
+        article: ADEQUACY.article,
+        safeguard: ADEQUACY.safeguard,
+      };
+      const variants: readonly RecipientTransfer[] = [
+        ADEQUACY,
+        { ...ADEQUACY, partialAdequacy: null },
+        { ...ADEQUACY, regime: "EEA" },
+        { ...ADEQUACY, article: "45(1)" },
+        { ...SCC, regime: "CA" },
+      ];
+      await storage.recipients.countForgotten([
+        ...variants.map((transfer) => counted({ transfer })),
+        counted({ transfer: reordered, persons: 2 }),
+      ]);
+      await storage.recipients.countForgotten([counted({ transfer: reordered, persons: 4 })]);
+      expect(await forgottenOf(storage)).toEqual(
+        [
+          counted({ transfer: ADEQUACY, persons: 7 }),
+          ...variants.slice(1).map((transfer) => counted({ transfer })),
+        ].sort(byCount),
+      );
+    });
+
+    it("keeps a disclosure's transfer as it was given, every field, and the one it was first recorded with when recorded again", async () => {
+      // What the lists would not derive for the country: kept as given all the same.
+      const given: RecipientTransfer = { ...ADEQUACY, regime: "EEA" };
+      expect(
+        await storage.recipients.disclose(
+          [
+            disclosure({ transfer: given }),
+            disclosure({ category: "profile", transfer: ADEQUACY }),
+            disclosure({ person: "c-2", transfer: null }),
+          ],
+          at(1),
+        ),
+      ).toHaveLength(3);
+      expect(
+        await storage.recipients.disclose(
+          [disclosure({ transfer: SCC }), disclosure({ category: "profile", transfer: null })],
+          at(2),
+        ),
+      ).toEqual([]);
+      const kept = [
+        { ...disclosure({ transfer: given }), firstAt: at(1), lastAt: at(2) },
+        {
+          ...disclosure({ category: "profile", transfer: ADEQUACY }),
+          firstAt: at(1),
+          lastAt: at(2),
+        },
+      ];
+      expect(await storage.recipients.disclosures("c-1")).toEqual(kept);
+      expect((await storage.recipients.disclosuresOfMany(["c-1", "c-2"])).get("c-2")).toEqual([
+        { ...disclosure({ person: "c-2", transfer: null }), firstAt: at(1), lastAt: at(1) },
+      ]);
+      expect((await storage.recipients.disclosuresOfMany(["c-1"])).get("c-1")).toEqual(kept);
     });
 
     it("keeps the forgotten persons apart from the disclosures, which a forgetting does not touch", async () => {
@@ -131,7 +215,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       const rows = [
         disclosure({ port: "order.mailer", person: "c-9" }),
         disclosure({ category: "profile" }),
-        disclosure({ recipient: "Brevo", country: "FR", safeguard: null }),
+        disclosure({ recipient: "Brevo", country: "FR", transfer: null }),
         disclosure({ port: "order.mailer" }),
         disclosure(),
         disclosure({ person: "c-2" }),
@@ -139,7 +223,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclose(rows, at(1))).toEqual(rows);
       expect(await storage.recipients.disclosures("c-1")).toEqual(
         [
-          disclosure({ recipient: "Brevo", country: "FR", safeguard: null }),
+          disclosure({ recipient: "Brevo", country: "FR", transfer: null }),
           disclosure(),
           disclosure({ category: "profile" }),
           disclosure({ port: "order.mailer" }),
@@ -350,11 +434,31 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-1")).toHaveLength(4);
     });
 
+    it("moves a disclosure with its transfer, keeping the one held under the new key when both hold it", async () => {
+      await storage.recipients.disclose(
+        [
+          disclosure({ port: "customer.newsletter", transfer: ADEQUACY }),
+          disclosure({ port: "customer.newsletter", category: "profile", transfer: ADEQUACY }),
+        ],
+        at(1),
+      );
+      await storage.recipients.disclose([disclosure({ transfer: null })], at(3));
+      await storage.recipients.rename("customer.newsletter", "customer.mailer");
+      expect(await storage.recipients.disclosures("c-1")).toEqual([
+        { ...disclosure({ transfer: null }), firstAt: at(1), lastAt: at(3) },
+        {
+          ...disclosure({ category: "profile", transfer: ADEQUACY }),
+          firstAt: at(1),
+          lastAt: at(1),
+        },
+      ]);
+    });
+
     it("moves the forgotten persons a port held under its former key, summing those held under both", async () => {
       await storage.recipients.countForgotten([
         counted({ port: "customer.newsletter", persons: 2 }),
         counted({ port: "customer.newsletter", category: "contact" }),
-        counted({ port: "customer.newsletter", safeguard: null, category: "profile" }),
+        counted({ port: "customer.newsletter", transfer: null, category: "profile" }),
         counted(),
         counted({ category: "contact", persons: 5 }),
         counted({ port: "customer.crm" }),
@@ -365,7 +469,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           counted({ port: "customer.crm" }),
           counted({ persons: 3 }),
           counted({ category: "contact", persons: 6 }),
-          counted({ safeguard: null, category: "profile" }),
+          counted({ transfer: null, category: "profile" }),
         ].sort(byCount),
       );
       await storage.recipients.rename("customer.gone", "customer.mailer");

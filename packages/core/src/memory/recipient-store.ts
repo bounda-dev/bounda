@@ -7,6 +7,7 @@ import {
   type RecipientStore,
   type StoredDisclosure,
 } from "../adapter/storage/recipient-store.ts";
+import { transferText } from "../adapter/storage/recipient-transfer.ts";
 
 export interface KeptRecipientStore {
   readonly store: RecipientStore;
@@ -193,10 +194,10 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         recipient: row.recipient,
         kind: row.kind,
         country: row.country,
-        safeguard: row.safeguard,
         category: row.category,
         first_at: row.firstAt,
         last_at: row.lastAt,
+        transfer: transferText(row.transfer),
       })),
     recipientRows: () =>
       [...recipients.values()].map((row) => ({
@@ -212,10 +213,10 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         recipient: row.recipient,
         kind: row.kind,
         country: row.country,
-        safeguard: row.safeguard ?? "",
         status: row.status,
         category: row.category ?? "",
         persons: row.persons,
+        transfer: transferText(row.transfer) ?? "",
       })),
   };
 };
