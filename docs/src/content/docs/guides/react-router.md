@@ -376,7 +376,9 @@ some, or moves to Cloudflare, where each tenant is its own Durable Object.
 ```ts
 // vite.config.ts
 bounda({ tenantApps: { max: 20, idleMs: 5 * 60_000 } });
-``` A tenant that was [forgotten](/guides/personal-data/#forgetting-a-tenant)
+```
+
+A tenant that was [forgotten](/guides/personal-data/#forgetting-a-tenant)
 answers every call with `TenantForgottenError`, which `failure()` turns into a 410. A `tenant`
 that throws, or names no store, refuses the request, and every refusal is recorded in the [host
 log](/guides/personal-data/#refused-requests): `tenant-unresolved`, or `tenant-forgotten` for each

@@ -32,7 +32,7 @@ const disclosure = {
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: null,
+  transfer: null,
   category: "contact",
 };
 

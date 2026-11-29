@@ -10,6 +10,7 @@ import { createApp } from "../../kernel/app.ts";
 import type { TenantExportPart } from "../../kernel/personal-data/tenant-export.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { memory } from "../../memory/index.ts";
+import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Adapter, Storage } from "../adapter.ts";
 import {
@@ -66,16 +67,17 @@ const LATEST = [
   { scope: "storage", version: 10 },
   { scope: "storage", version: 11 },
   { scope: "storage", version: 12 },
+  { scope: "storage", version: 13 },
 ];
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 12,
-  postgresql: 13,
+  sqlite: 13,
+  postgresql: 14,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) =>
-  dialect === "sqlite" ? LATEST : [...LATEST, { scope: "storage", version: 13 }];
+  dialect === "sqlite" ? LATEST : [...LATEST, { scope: "storage", version: 14 }];
 
 // A fence raised under the forget ledger's empty name or DEFAULT_TENANT, `day` its since in 2026-01.
 interface LegacyFence {
@@ -148,6 +150,44 @@ const shapeOf = async (
     ),
     ...indexes.map((index) => `index ${local(index.indexname)} ${local(index.indexdef)}`),
   ].sort();
+};
+
+// The storage's disclosures and counts of forgotten persons as they were before they kept the
+// transfer, with the safeguard alone, and empty.
+const keptSafeguardsOnly = async (target: StorageSchemaTarget): Promise<void> => {
+  const disclosures = recipientTableOf(target, "disclosures");
+  const forgotten = recipientTableOf(target, "forgottenRecipients");
+  await target.execute(`DROP TABLE ${disclosures}`);
+  await target.execute(`DROP TABLE ${forgotten}`);
+  await target.execute(
+    `CREATE TABLE ${disclosures} ("person" TEXT NOT NULL, "port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "safeguard" TEXT, "category" TEXT NOT NULL, "first_at" TEXT NOT NULL, "last_at" TEXT NOT NULL, PRIMARY KEY ("person", "port", "recipient", "category"))`,
+  );
+  await target.execute(
+    `CREATE TABLE ${forgotten} ("port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "safeguard" TEXT NOT NULL, "status" TEXT NOT NULL, "category" TEXT NOT NULL, "persons" BIGINT NOT NULL, PRIMARY KEY ("port", "recipient", "kind", "country", "safeguard", "status", "category"))`,
+  );
+};
+
+const recipientTableOf = (
+  { prefix }: StorageSchemaTarget,
+  table: "disclosures" | "forgottenRecipients",
+): string => `"${storageTableNameFor({ prefix, table })}"`;
+
+// The columns of the disclosures and the counts in their order, which `shapeOf` leaves out.
+const recipientColumnsOf = async (
+  target: StorageSchemaTarget,
+  dialect: StorageSchemaContractArgs["dialect"],
+): Promise<readonly string[]> => {
+  const columns: string[] = [];
+  for (const table of ["disclosures", "forgottenRecipients"] as const) {
+    const quoted = recipientTableOf(target, table);
+    const rows = await target.execute(
+      dialect === "sqlite"
+        ? `PRAGMA table_info(${quoted})`
+        : `SELECT "column_name" AS "name" FROM information_schema.columns WHERE "table_schema" = current_schema() AND "table_name" = '${quoted.slice(1, -1)}' ORDER BY "ordinal_position"`,
+    );
+    columns.push(`${table}: ${rows.map(({ name }) => String(name)).join(", ")}`);
+  }
+  return columns;
 };
 
 const createEarlier = async (
@@ -447,7 +487,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });
 
-    it("adds, at its last migration, the table of the forgotten persons each recipient was listed with, keeping everything else", async () => {
+    it("adds, at the version before the last, the table of the forgotten persons each recipient was listed with, keeping everything else", async () => {
       const target = await create();
       await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
       const shape = await shapeOf(target, dialect);
@@ -455,13 +495,192 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table: "forgottenRecipients" })}"`,
       );
       await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${STORAGE_LATEST[dialect] - 1}`,
       );
       await opened(target.adapter, async (storage) => {
         expect(await storage.checkpointStore.get("projection:x")).toBe(3);
         expect(await storage.recipients.forgottenCounts()).toEqual([]);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("keeps, at its last version, the transfer each disclosure and count rested on, one kept with its safeguard alone taking the transfer its country and safeguard give", async () => {
+      const target = await create();
+      await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
+      const shape = await shapeOf(target, dialect);
+      const order = await recipientColumnsOf(target, dialect);
+      await keptSafeguardsOnly(target);
+      const disclosed = (
+        person: string,
+        country: string,
+        safeguard: string | null,
+        category: string,
+      ) =>
+        `('${person}', 'customer.mailer', 'Mailchimp', 'processor', '${country}', ${safeguard === null ? "NULL" : `'${safeguard}'`}, '${category}', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z')`;
+      await target.execute(
+        `INSERT INTO ${recipientTableOf(target, "disclosures")} ("person", "port", "recipient", "kind", "country", "safeguard", "category", "first_at", "last_at") VALUES ${[
+          disclosed("c-1", "US", "standard-contractual-clauses", "contact"),
+          disclosed("c-1", "US", "adequacy", "profile"),
+          disclosed("c-1", "CH", "adequacy", "invoices"),
+          disclosed("c-2", "FR", null, "contact"),
+        ].join(", ")}`,
+      );
+      const counted = (
+        country: string,
+        safeguard: string,
+        status: string,
+        category: string,
+        persons: number,
+      ) =>
+        `('customer.mailer', 'Mailchimp', 'processor', '${country}', '${safeguard}', '${status}', '${category}', ${persons})`;
+      await target.execute(
+        `INSERT INTO ${recipientTableOf(target, "forgottenRecipients")} ("port", "recipient", "kind", "country", "safeguard", "status", "category", "persons") VALUES ${[
+          counted("US", "standard-contractual-clauses", "disclosed", "", 2),
+          counted("US", "standard-contractual-clauses", "presumed", "contact", 1),
+          counted("US", "adequacy", "disclosed", "", 3),
+          counted("FR", "", "disclosed", "", 4),
+        ].join(", ")}`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+      );
+      const scc: RecipientTransfer = {
+        safeguard: "standard-contractual-clauses",
+        article: "46(2)(c)",
+        regime: "US",
+        partialAdequacy: null,
+      };
+      const adequacy: RecipientTransfer = {
+        safeguard: "adequacy",
+        article: "45",
+        regime: "US",
+        partialAdequacy: PARTIAL_ADEQUACY.US,
+      };
+      const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        const times = { firstAt: "2026-01-01T00:00:01.000Z", lastAt: "2026-01-01T00:00:02.000Z" };
+        expect(await storage.recipients.disclosures("c-1")).toEqual([
+          {
+            ...identity,
+            person: "c-1",
+            country: "US",
+            transfer: scc,
+            category: "contact",
+            ...times,
+          },
+          {
+            ...identity,
+            person: "c-1",
+            country: "CH",
+            transfer: { ...adequacy, regime: "CH", partialAdequacy: null },
+            category: "invoices",
+            ...times,
+          },
+          {
+            ...identity,
+            person: "c-1",
+            country: "US",
+            transfer: adequacy,
+            category: "profile",
+            ...times,
+          },
+        ]);
+        expect(await storage.recipients.disclosures("c-2")).toEqual([
+          {
+            ...identity,
+            person: "c-2",
+            country: "FR",
+            transfer: null,
+            category: "contact",
+            ...times,
+          },
+        ]);
+        const count = { ...identity, country: "US", status: "disclosed", category: null } as const;
+        expect(
+          [...(await storage.recipients.forgottenCounts())].sort((a, b) => a.persons - b.persons),
+        ).toEqual([
+          { ...count, transfer: scc, status: "presumed", category: "contact", persons: 1 },
+          { ...count, transfer: scc, persons: 2 },
+          { ...count, transfer: adequacy, persons: 3 },
+          { ...count, country: "FR", transfer: null, persons: 4 },
+        ]);
+        // A count recorded now meets the one taken in under the same transfer.
+        await storage.recipients.countForgotten([{ ...count, transfer: scc, persons: 5 }]);
+        expect(
+          (await storage.recipients.forgottenCounts()).find(
+            ({ status, category, transfer }) =>
+              status === "disclosed" && category === null && transfer?.safeguard === scc.safeguard,
+          )?.persons,
+        ).toBe(7);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      expect(await recipientColumnsOf(target, dialect)).toEqual(order);
+    });
+
+    it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
+      const target = await create();
+      const disclosures = recipientTableOf(target, "disclosures");
+      const forgotten = recipientTableOf(target, "forgottenRecipients");
+      await opened(target.adapter, async (storage) => {
+        for (const transfer of ["not json", "null", '{"safeguard":"adequacy"}']) {
+          await target.execute(
+            `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${transfer}')`,
+          );
+          await expect(storage.recipients.disclosures("c-1"), transfer).rejects.toThrow(
+            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          );
+          await expect(storage.recipients.disclosuresOfMany(["c-1"]), transfer).rejects.toThrow(
+            "it cannot read",
+          );
+          await target.execute(`DELETE FROM ${disclosures}`);
+          await target.execute(
+            `INSERT INTO ${forgotten} ("port", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${transfer}')`,
+          );
+          await expect(storage.recipients.forgottenCounts(), transfer).rejects.toThrow(
+            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          );
+          await target.execute(`DELETE FROM ${forgotten}`);
+        }
+      });
+    });
+
+    it("leaves the tables as they were, at its last version, when a disclosure or count holds a country or safeguard Bounda does not know", async () => {
+      const target = await create();
+      await opened(target.adapter, async () => {});
+      await keptSafeguardsOnly(target);
+      const disclosures = recipientTableOf(target, "disclosures");
+      const forgotten = recipientTableOf(target, "forgottenRecipients");
+      const migrations = schemaMigrationsTableFor(target.prefix);
+      await target.execute(
+        `DELETE FROM ${migrations} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+      );
+      const unknown = [
+        [disclosures, "'XX', 'adequacy'"],
+        [disclosures, "'US', 'privacy-shield'"],
+        // No transfer is `NULL` there, never empty.
+        [disclosures, "'US', ''"],
+        [forgotten, "'XX', 'adequacy'"],
+        [forgotten, "'US', 'privacy-shield'"],
+      ] as const;
+      for (const [table, held] of unknown) {
+        await target.execute(
+          table === disclosures
+            ? `INSERT INTO ${table} ("person", "port", "recipient", "kind", "country", "safeguard", "category", "first_at", "last_at") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', ${held}, 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z')`
+            : `INSERT INTO ${table} ("port", "recipient", "kind", "country", "safeguard", "status", "category", "persons") VALUES ('customer.mailer', 'Mailchimp', 'processor', ${held}, 'disclosed', '', 1)`,
+        );
+        await expect(target.adapter.createStorage(), held).rejects.toThrow(
+          /holds a recipient in .* under the safeguard .*, which Bounda does not know/,
+        );
+        expect(await target.execute(`SELECT "safeguard" FROM ${table}`)).toHaveLength(1);
+        expect((await versionsOf(target)).filter(({ scope }) => scope === "storage")).toHaveLength(
+          STORAGE_LATEST[dialect] - 1,
+        );
+        await target.execute(`DELETE FROM ${table}`);
+      }
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.recipients.forgottenCounts()).toEqual([]);
+      });
     });
 
     it("removes, at the fifth version of the checkpoints, the handled restore's position, which its one row names now", async () => {

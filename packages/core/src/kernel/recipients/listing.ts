@@ -4,12 +4,13 @@ import type {
   PersonalKeyStore,
 } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
+import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import type {
   CountryCode,
   PersonRecipient,
   RecipientKind,
-  TransferSafeguard,
+  RecipientTransfer,
 } from "../../modules/recipient.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
@@ -35,7 +36,7 @@ interface Identity {
   readonly name: string;
   readonly kind: RecipientKind;
   readonly country: CountryCode;
-  readonly safeguard: TransferSafeguard | null;
+  readonly transfer: RecipientTransfer | null;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -51,8 +52,8 @@ const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
  * each one recorded as disclosed data of theirs, under the identity it had then; each one declared
  * after their data already existed, presumed to hold it; and each one the app declares for a
  * category the person has data of and that received none yet, which it may receive. Every one
- * with the categories concerned and their basis, its country and the safeguard of a transfer out
- * of the European Economic Area.
+ * with the categories concerned and their basis, its country and the transfer out of the European
+ * Economic Area: for a disclosure, the one it was recorded with; otherwise, the declaration's now.
  */
 export const recipientsOf: RecipientsOfFunction = async ({
   storage,
@@ -144,7 +145,7 @@ const recipientsFrom = ({
     name: identity.name,
     kind: identity.kind,
     country: identity.country,
-    transfer: recipientTransferOf(identity.country, identity.safeguard),
+    transfer: identity.transfer,
     status,
     categories: [...new Set(names)].sort().map((name) => ({
       name: name as PersonalCategoryName,
@@ -166,7 +167,13 @@ const recipientsFrom = ({
   >();
   for (const row of disclosures) {
     const port = recipients.byPort[row.port]?.port ?? row.port;
-    const key = JSON.stringify([port, row.recipient, row.kind, row.country, row.safeguard]);
+    const key = JSON.stringify([
+      port,
+      row.recipient,
+      row.kind,
+      row.country,
+      transferText(row.transfer),
+    ]);
     const held = disclosed.get(key);
     if (held === undefined) {
       disclosed.set(key, {
@@ -175,7 +182,7 @@ const recipientsFrom = ({
           name: row.recipient,
           kind: row.kind as RecipientKind,
           country: row.country as CountryCode,
-          safeguard: row.safeguard as TransferSafeguard | null,
+          transfer: row.transfer,
         },
         names: new Set([row.category]),
         first: row.firstAt,
@@ -200,7 +207,7 @@ const recipientsFrom = ({
           name: recipient.recipient,
           kind: recipient.kind,
           country: recipient.country,
-          safeguard: recipient.safeguard,
+          transfer: recipientTransferOf(recipient.country, recipient.safeguard),
         };
   };
   for (const [port, names] of presumed) {

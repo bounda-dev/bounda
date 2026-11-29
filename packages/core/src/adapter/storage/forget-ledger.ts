@@ -13,11 +13,11 @@ import {
 import {
   COUNTRY_CODES,
   type CountryCode,
-  type PartialAdequacy,
   type RecipientTransfer,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
+import { storedTransferOf } from "./recipient-transfer.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
 /**
@@ -373,38 +373,10 @@ export interface LedgerDisclosureOfFunction {
   (stored: unknown): LedgerDisclosure | null;
 }
 
-const isText = (value: unknown): value is string => typeof value === "string";
-
 const isSafeguard = (value: unknown): value is TransferSafeguard =>
   TRANSFER_SAFEGUARDS.includes(value as TransferSafeguard);
 
-const PARTIAL_ADEQUACY_FIELDS = ["scope", "decision", "celex", "covers", "condition"] as const;
-
-const partialAdequacyOf = (value: unknown): PartialAdequacy | null | undefined => {
-  if (value === null) return null;
-  if (typeof value !== "object") return undefined;
-  const [scope, decision, celex, covers, condition]: unknown[] = PARTIAL_ADEQUACY_FIELDS.map(
-    (field) => Reflect.get(value, field),
-  );
-  return isText(scope) && isText(decision) && isText(celex) && isText(covers) && isText(condition)
-    ? { scope, decision, celex, covers, condition }
-    : undefined;
-};
-
-const transferOf = (value: unknown): RecipientTransfer | null | undefined => {
-  if (value === null) return null;
-  if (typeof value !== "object") return undefined;
-  const safeguard: unknown = Reflect.get(value, "safeguard");
-  const article: unknown = Reflect.get(value, "article");
-  const regime: unknown = Reflect.get(value, "regime");
-  const partialAdequacy = partialAdequacyOf(Reflect.get(value, "partialAdequacy"));
-  return isSafeguard(safeguard) &&
-    isText(article) &&
-    isText(regime) &&
-    partialAdequacy !== undefined
-    ? { safeguard, article, regime: regime as RecipientTransfer["regime"], partialAdequacy }
-    : undefined;
-};
+const isText = (value: unknown): value is string => typeof value === "string";
 
 /**
  * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its transfer and any
@@ -427,7 +399,7 @@ export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   }
   const identity = { port, recipient, kind, country };
   if (Object.hasOwn(stored, "transfer")) {
-    const transfer = transferOf(Reflect.get(stored, "transfer"));
+    const transfer = storedTransferOf(Reflect.get(stored, "transfer"));
     return transfer === undefined ? null : { ...identity, transfer, category };
   }
   const safeguard: unknown = Reflect.get(stored, "safeguard") ?? null;

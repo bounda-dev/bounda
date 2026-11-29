@@ -1,3 +1,6 @@
+import type { RecipientTransfer } from "../../modules/recipient.ts";
+import { transferText } from "./recipient-transfer.ts";
+
 /**
  * Personal data of one category of a person that a port handed to its recipient, under the
  * recipient's identity as the port declared it then.
@@ -11,12 +14,19 @@ export interface Disclosure {
   readonly recipient: string;
   readonly kind: string;
   readonly country: string;
-  readonly safeguard: string | null;
+  /**
+   * The transfer out of the European Economic Area the disclosure rested on, as
+   * `PersonRecipient.transfer` named it when it was recorded, `null` for a recipient in it. A store
+   * keeps it as it was given, every field: the regime of a country, the article of a safeguard and a
+   * partial adequacy decision are those of that day.
+   */
+  readonly transfer: RecipientTransfer | null;
   readonly category: string;
 }
 
 /**
- * A disclosure as the store keeps it: when it was first and last recorded, as ISO timestamps.
+ * A disclosure as the store keeps it: when it was first and last recorded, as ISO timestamps, under
+ * the identity and transfer it was first recorded with.
  */
 export interface StoredDisclosure extends Disclosure {
   readonly firstAt: string;
@@ -66,7 +76,7 @@ export type ForgottenRecipientStatus = "disclosed" | "presumed";
 
 /**
  * How many persons forgettings took off a recipient's list under one identity it had, its port,
- * name, kind, country and safeguard, and one status: those whose data of `category` it was listed
+ * name, kind, country and transfer, and one status: those whose data of `category` it was listed
  * with, or, with `category` `null`, those it was listed with no more. A count, never whom, and no
  * time.
  */
@@ -75,7 +85,10 @@ export interface ForgottenRecipient {
   readonly recipient: string;
   readonly kind: string;
   readonly country: string;
-  readonly safeguard: string | null;
+  /**
+   * As the person was listed with it: the transfer a disclosure was recorded with, kept as it was.
+   */
+  readonly transfer: RecipientTransfer | null;
   readonly status: ForgottenRecipientStatus;
   readonly category: string | null;
   readonly persons: number;
@@ -86,14 +99,15 @@ export interface ForgottenRecipient {
  * forgotten persons each was listed with. Rows hold ids, names, times and counts alone, never a
  * value.
  *
- * `disclose` records disclosures at `at`: a new one with both times at it, a known one with its
- * last moved forward, never back; it resolves to those it had not recorded before. `forget` removes
+ * `disclose` records disclosures at `at`: a new one with both times at it and its transfer as given,
+ * a known one with its last moved forward, never back, its identity and transfer as first recorded;
+ * it resolves to those it had not recorded before. `forget` removes
  * the person's disclosures of those categories, of every category when `null`. `declare` records
  * each port it has not seen with `presumedThrough` at `position`, updates the categories of those
  * it has, and resolves to every port declared; `presumeThrough` moves every port's `presumedThrough` up to
  * `position`, never down, for a database whose disclosures since may have been lost. `rename` moves
  * what the store holds under the port `from` to the port `to`, a disclosure held under both kept
- * once, from the first time to the last, a declaration held under both presumed through the
+ * once, from the first time to the last, with the identity and transfer it has under `to`, a declaration held under both presumed through the
  * later position, and counts held under both summed. `caughtUp` moves a port's `caughtUpThrough`
  * up to `position`, never down. `countForgotten` adds each count's `persons` to what the store
  * holds for its identity, status and category, from none; `forgottenCounts` resolves to every count
@@ -161,7 +175,7 @@ export const forgottenKey: ForgottenKeyFunction = ({
   recipient,
   kind,
   country,
-  safeguard,
+  transfer,
   status,
   category,
-}) => JSON.stringify([port, recipient, kind, country, safeguard, status, category]);
+}) => JSON.stringify([port, recipient, kind, country, transferText(transfer), status, category]);
