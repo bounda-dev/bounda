@@ -326,7 +326,7 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
   };
   const { prune, pruneMarks, readLanded, close } = ledger;
   return {
-    append: (entries) => bound("append", () => ledger.append(entries)),
+    append: (entries, options) => bound("append", () => ledger.append(entries, options)),
     read: (args) => bound("read", () => ledger.read(args)),
     readMark: (name) => bound("readMark", () => ledger.readMark(name)),
     raiseMark: (name, mark) => bound("raiseMark", () => ledger.raiseMark(name, mark)),

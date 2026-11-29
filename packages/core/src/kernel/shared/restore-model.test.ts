@@ -6,6 +6,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import {
+  type AppendForgetLedgerOptions,
   byForgetLedgerOrder,
   byLanding,
   type ForgetLedger,
@@ -29,6 +30,7 @@ import { appliedEntryOf } from "../personal-data/applied-record.ts";
 import { isSealed } from "../personal-data/crypto.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
+import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "../personal-data/landing.ts";
 import {
   pruneAsApplied,
   reconciliationRulesOf,
@@ -37,7 +39,6 @@ import {
 import { reconciledReadsOf } from "../personal-data/reconciled-reads.ts";
 import {
   FORGET_LEDGER_GRACE_MS,
-  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
   FORGET_LEDGER_REREAD_MS,
   landedReadFrom,
@@ -341,6 +342,10 @@ const snapshotOf = (db: DatabaseSync): Snapshot => ({
 // How long a read of the KV ledger may lag a write: a few ticks, so lags end within a trace.
 const KV_DELAY_MS = 2 * GENERATION_INTERVAL_MS;
 
+// How far ahead of the model's clock, or behind it, an instance's clock may run: well past the KV
+// delay, which a reconciliation reads back over.
+const SKEW_MS = 3 * KV_DELAY_MS;
+
 type KvValue =
   | { readonly kind: "entry"; readonly entry: LandedForgetLedgerEntry }
   | { readonly kind: "mark"; readonly name: string; readonly mark: ForgetLedgerMark };
@@ -417,8 +422,15 @@ const createModelLedger = (
   now: () => number,
   lagOf: () => number,
 ) => {
-  const inner = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+  // The store the ledger keeps its entries in, which lands each write past the one before and
+  // past where it is told, as a writer's clock tells it: a ledger moved without its entries starts
+  // a store anew. Its fence stays with the first.
+  const storeAnew = () => createMemoryForgetLedgers({ now: () => 0 }).ledgerOf(DEFAULT_TENANT);
+  let inner = storeAnew();
+  const { fence } = inner;
   const kv = createLaggingKv(now, lagOf);
+  // On KV, the prefix the entries are kept under, another for each move without them.
+  let prefix = 0;
   const marks = new Map<string, ForgetLedgerMark[]>();
   // Every value raised under `name`, or what a read shows now, on either ledger.
   const raisedUnder = (name: string, shownOnly = false): readonly ForgetLedgerMark[] =>
@@ -463,38 +475,53 @@ const createModelLedger = (
   };
   // What a read shows now of the entries, or every one.
   const entriesOf = (shownOnly: boolean): readonly LandedForgetLedgerEntry[] =>
-    kind === "sql" ? [] : entriesIn(kv.view(shownOnly));
+    kind === "sql"
+      ? []
+      : entriesIn(new Map([...kv.view(shownOnly)].filter(([key]) => key.startsWith(`${prefix}/`))));
   // Every entry with where it landed, or, on KV, what a read shows of them now.
   const landedOf = async (shownOnly: boolean): Promise<readonly LandedForgetLedgerEntry[]> =>
     kind === "sql"
       ? (inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER }) ?? [])
       : [...entriesOf(shownOnly)].sort(byLanding);
+  // Appends as a writer whose clock runs `skew` ahead of the model's, or behind it.
+  const appendAs = (
+    skew: number,
+    entries: readonly ForgetLedgerEntry[],
+    { landedAfter = 0 }: AppendForgetLedgerOptions = {},
+  ): Promise<void> => {
+    if (mode === "commitsDown" && entries.some(({ committed }) => committed !== false)) {
+      return gate().then(refuse);
+    }
+    // On KV, when the object put them by its clock, however late they land, or past where it is
+    // told.
+    const landed = Math.max((now() + skew) * LANDED_PER_MS, landedAfter + 1);
+    return write(async () => {
+      for (const { eventId, committed } of entries) {
+        if (committed !== false && !committedAt.has(eventId)) committedAt.set(eventId, now());
+      }
+      if (kind === "sql") return inner.append(entries, { landedAfter: landed - 1 });
+      // An intention and its committed copy each have a key, as `kvForgetLedger` writes them.
+      for (const entry of entries) {
+        if (entry.committed === false) {
+          kv.put(`${prefix}/intended/${entry.eventId}`, {
+            kind: "entry",
+            entry: { ...entry, landed },
+          });
+          continue;
+        }
+        const { committed: _, ...committed } = entry;
+        kv.put(`${prefix}/committed/${entry.eventId}`, {
+          kind: "entry",
+          entry: { ...committed, landed },
+        });
+        kv.delete(`${prefix}/intended/${entry.eventId}`);
+      }
+    }, landed);
+  };
   const ledger: ForgetLedger = {
     // Workers KV lists a key within the delay: the app reads the ledger once more after it.
     ...(kind === "kv" ? { visibilityDelayMs: KV_DELAY_MS } : {}),
-    append: (entries) => {
-      if (mode === "commitsDown" && entries.some(({ committed }) => committed !== false)) {
-        return gate().then(refuse);
-      }
-      // On KV, when the object put them, however late they land.
-      const landed = now() * LANDED_PER_MS;
-      return write(async () => {
-        for (const { eventId, committed } of entries) {
-          if (committed !== false && !committedAt.has(eventId)) committedAt.set(eventId, now());
-        }
-        if (kind === "sql") return inner.append(entries);
-        // An intention and its committed copy each have a key, as `kvForgetLedger` writes them.
-        for (const entry of entries) {
-          if (entry.committed === false) {
-            kv.put(`intended/${entry.eventId}`, { kind: "entry", entry: { ...entry, landed } });
-            continue;
-          }
-          const { committed: _, ...committed } = entry;
-          kv.put(`committed/${entry.eventId}`, { kind: "entry", entry: { ...committed, landed } });
-          kv.delete(`intended/${entry.eventId}`);
-        }
-      }, landed);
-    },
+    append: (entries, options) => appendAs(0, entries, options),
     read: async (args: ReadForgetLedgerArgs) => {
       await reading();
       if (kind === "sql") return inner.read(args);
@@ -560,7 +587,7 @@ const createModelLedger = (
       kv.clear();
       return inner.clear();
     },
-    fence: inner.fence,
+    fence,
     // Workers KV expires its keys on its own: only the SQL ledger is pruned.
     ...(kind === "sql"
       ? {
@@ -582,6 +609,13 @@ const createModelLedger = (
   };
   return {
     ledger,
+    // The ledger as an instance whose clock runs `skew` ahead of the model's opens it.
+    forWriter: (skew: number): ForgetLedger => ({
+      ...ledger,
+      append: (entries, options) => appendAs(skew, entries, options),
+    }),
+    // The store the database reads the ledger from: the highest value of the store's mark.
+    store: (): number => highestOf(FORGET_LEDGER_STORE_MARK),
     mark: (): number => highestOf(RESTORE_MARK),
     // When the highest value of the mark was first raised.
     markRaisedAt: (): number => {
@@ -614,10 +648,11 @@ const createModelLedger = (
         ? inner.read({ limit: Number.MAX_SAFE_INTEGER })
         : entriesOf(shownOnly).map(({ landed: _, ...entry }) => entry),
     landed: landedOf,
-    // Removes every entry, the marks left as they were: what a ledger moved without its entries
-    // reads in the store it moved to. Workers KV moves with its entries.
-    dropEntries: async (): Promise<void> => {
-      if (kind === "sql") await inner.prune?.({ before: "9999-12-31T23:59:59.999Z" });
+    // A store without the entries, the marks left as they were: what a ledger moved without its
+    // entries reads in the store it moved to, which lands its writes by their writer's clock alone.
+    dropEntries: (): void => {
+      inner = storeAnew();
+      prefix += 1;
     },
     mode: (): LedgerMode => mode,
     upSince: (): number => upSince,
@@ -695,11 +730,24 @@ const lagsOf = (lags: readonly number[]): (() => number) => {
   };
 };
 
+// How far ahead of the model's clock, or behind it, the clock of each instance started runs, in
+// turn, again from the first once all are taken; every clock tells the model's time without any.
+const skewsOf = (skews: readonly number[]): (() => number) => {
+  let next = 0;
+  return () => {
+    const skew = skews[next % Math.max(1, skews.length)] ?? 0;
+    next += 1;
+    return skew;
+  };
+};
+
 const createWorld = (
   kind: "sql" | "kv",
   scheduler?: fc.Scheduler,
   lags: readonly number[] = [],
+  skews: readonly number[] = [],
 ) => {
+  const skewOf = skewsOf(skews);
   // While two instances act at once, the scheduler decides in which order each call to the ledger
   // answers.
   let interleaving = false;
@@ -711,20 +759,30 @@ const createWorld = (
   const copies = mkdtempSync(join(tmpdir(), "bounda-restore-model-"));
   const keys = createEphemeralKeys();
   const ledger = createModelLedger(kind, gate, () => now, lagsOf(lags));
-  const definition = defineForgetLedger(() => ledger.ledger);
   // The store the ledger last moved from, which no app reads.
   const former = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
-  const config: Config = {
+  // The configuration of an instance whose clock runs `skew` ahead of the model's: its ledger's
+  // writes land by that clock.
+  const configOf = (skew: number): Config => ({
     storage: adapter,
     runtime: {
       personalData: {
         keyWrapper: keys.keyWrapper,
         tenantKeys: keys.tenantKeys,
         retention: "1d",
-        forgetLedger: { store: definition, reconcileEvery: RECONCILE_EVERY_MS },
+        forgetLedger: {
+          store: defineForgetLedger(() => ledger.forWriter(skew)),
+          reconcileEvery: RECONCILE_EVERY_MS,
+        },
       },
       policies: { retry: { strategy: "none" } },
     },
+  });
+  const config = configOf(0);
+  // Where the database last read the store the ledger keeps its entries in, as its row says.
+  const landedNow = (): number => {
+    const store = ledger.store();
+    return store === 0 ? 0 : rowOf(db, landedRowOf(store));
   };
   const rules = reconciliationRulesOf({ registry, config: resolveConfig(config) });
   const instances: (Live | null)[] = [null, null];
@@ -884,7 +942,7 @@ const createWorld = (
   // whose reads may show a write that late; however old the entries' own time.
   const readFromCursor = (
     entries: readonly LandedForgetLedgerEntry[],
-    cursor = rowOf(db, FORGET_LEDGER_LANDED),
+    cursor = landedNow(),
   ): readonly LandedForgetLedgerEntry[] => {
     const from = landedReadFrom(cursor, ledger.ledger);
     return from === undefined ? entries : entries.filter((entry) => byLanding(entry, from) > 0);
@@ -1042,7 +1100,7 @@ const createWorld = (
     const clock = createFixedClock(new Date(now));
     const app = await createApp<Registry>({
       registry,
-      config,
+      config: configOf(skewOf()),
       env: {},
       ids: createSequentialIdGenerator({ prefix }),
       clock,
@@ -1077,7 +1135,7 @@ const createWorld = (
     const readableBefore = readable();
     const before = snapshotOf(db);
     const coveredBefore = lineage.covered;
-    const cursorBefore = rowOf(db, FORGET_LEDGER_LANDED);
+    const cursorBefore = landedNow();
     const committedBefore = new Set(
       (await ledger.entries(true))
         .filter(({ committed }) => committed !== false)
@@ -1220,7 +1278,12 @@ const createWorld = (
         const { prune: removes } = target;
         if (removes === undefined) continue;
         await pruneAsApplied({
-          ledger: { read: target.read, fence: target.fence, prune: removes },
+          ledger: {
+            read: target.read,
+            readMark: target.readMark,
+            fence: target.fence,
+            prune: removes,
+          },
           forgotten: async () => false,
           withStorage: (work) => work(storage),
           rules: () => rules,
@@ -1989,8 +2052,9 @@ const runModel = async (
   actions: readonly Action[],
   scheduler?: fc.Scheduler,
   lags: readonly number[] = [],
+  skews: readonly number[] = [],
 ): Promise<ModelRun> => {
-  const world = createWorld(kind, scheduler, lags);
+  const world = createWorld(kind, scheduler, lags, skews);
   try {
     await world.run({ kind: "start", instance: 0 });
     for (const action of actions) await world.run(action);
@@ -2001,7 +2065,7 @@ const runModel = async (
 };
 
 // Each run draws new traces. A failure prints its seed and its shrunk trace: `BOUNDA_MODEL_SEED`
-// runs that seed again, `BOUNDA_MODEL_REPLAY='{"kind":"kv","actions":[…],"lags":[…]}'` the trace
+// runs that seed again, `BOUNDA_MODEL_REPLAY='{"kind":"kv","actions":[…],"lags":[…],"skews":[…]}'` the trace
 // alone, with `BOUNDA_MODEL_LOG=1` for what the instances logged; pin it in `COUNTEREXAMPLES` once
 // fixed. `BOUNDA_MODEL_RUNS` and `BOUNDA_MODEL_LENGTH` search wider: the traces of a run are a
 // dozen actions long at most, as fast-check sizes them, and as long as `BOUNDA_MODEL_LENGTH` says
@@ -2019,8 +2083,10 @@ describe("restore counting, against its model", () => {
           fc.scheduler(),
           // How long each write to the KV ledger takes to show, in turn.
           fc.array(fc.nat(KV_DELAY_MS), { maxLength: 16, ...SIZE }),
-          async (actions, scheduler, lags) => {
-            const result = await runModel(kind, actions, scheduler, lags);
+          // How far ahead of the model's clock, or behind it, each instance's clock runs, in turn.
+          fc.array(fc.integer({ min: -SKEW_MS, max: SKEW_MS }), { maxLength: 8, ...SIZE }),
+          async (actions, scheduler, lags, skews) => {
+            const result = await runModel(kind, actions, scheduler, lags, skews);
             expect(result.violations, result.trace.join("\n")).toEqual([]);
             expect(result.counted, result.trace.join("\n")).toBe(result.expected);
             if (result.answered) storedAsCounted(result);
@@ -2065,6 +2131,8 @@ const COUNTEREXAMPLES: readonly {
   readonly actions: readonly Action[];
   // On KV, how long each write takes to show; the whole delay when left out.
   readonly lags?: readonly number[];
+  // How far each instance's clock runs ahead of the model's; none when left out.
+  readonly skews?: readonly number[];
   readonly counted: number;
 }[] = [
   {
@@ -3478,9 +3546,9 @@ const COUNTEREXAMPLES: readonly {
 ];
 
 describe("restore counting, the counterexamples its model found", () => {
-  for (const { name, kind, actions, lags, counted } of COUNTEREXAMPLES) {
+  for (const { name, kind, actions, lags, skews, counted } of COUNTEREXAMPLES) {
     it(name, async () => {
-      const result = await runModel(kind, actions, undefined, lags);
+      const result = await runModel(kind, actions, undefined, lags, skews);
       const trace = result.trace.join("\n");
       expect(result.violations, trace).toEqual([]);
       expect(result.expected, trace).toBe(counted);
@@ -3712,12 +3780,13 @@ describe("pruning, with the app's registry, what only the app decides, against t
 
 describe.runIf(process.env.BOUNDA_MODEL_REPLAY !== undefined)("a counterexample replayed", () => {
   it("counts as the model says", async () => {
-    const { kind, actions, lags } = JSON.parse(process.env.BOUNDA_MODEL_REPLAY ?? "{}") as {
+    const { kind, actions, lags, skews } = JSON.parse(process.env.BOUNDA_MODEL_REPLAY ?? "{}") as {
       kind: "sql" | "kv";
       actions: Action[];
       lags?: number[];
+      skews?: number[];
     };
-    const result = await runModel(kind, actions, undefined, lags);
+    const result = await runModel(kind, actions, undefined, lags, skews);
     expect(result.violations, result.trace.join("\n")).toEqual([]);
     expect(result.counted, result.trace.join("\n")).toBe(result.expected);
     if (result.answered) storedAsCounted(result);

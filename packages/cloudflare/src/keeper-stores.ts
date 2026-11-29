@@ -264,9 +264,9 @@ export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (opt
     };
     return {
       storeId: keeperStoreId("forget-ledger", binding, jurisdiction),
-      append: async (entries) => {
+      append: async (entries, options) => {
         await retain();
-        await unwrap(own.appendLedger(tenant, entries));
+        await unwrap(own.appendLedger(tenant, entries, options));
       },
       read: async (args) => {
         await retain();

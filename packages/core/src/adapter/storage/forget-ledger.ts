@@ -179,8 +179,7 @@ export interface ReadForgetLedgerArgs {
 
 /**
  * How many `landed` units a millisecond holds: a ledger gives each write a value no lower than the
- * time it lands at in milliseconds times this, so a ledger moved to another store lands its writes
- * past every value the store it left gave before.
+ * time it lands at in milliseconds times this.
  */
 export const LANDED_PER_MS = 1_000;
 
@@ -190,9 +189,10 @@ export const LANDED_PER_MS = 1_000;
 export interface LandedForgetLedgerEntry extends ForgetLedgerEntry {
   /**
    * Where the ledger took the write that left the entry as it reads now, the last `append` that
-   * added it or turned it committed: past every value given to a write the ledger took before,
-   * and at least the time it was written in milliseconds times `LANDED_PER_MS`. On a ledger whose
-   * reads lag, it is that time, and a read shows the write within `visibilityDelayMs` of it.
+   * added it or turned it committed: past every value given to a write the ledger took before
+   * and past the `landedAfter` it was appended with, and at least the time it was written in
+   * milliseconds times `LANDED_PER_MS`. On a ledger whose reads lag, it is that time, or past
+   * those, and a read shows the write within `visibilityDelayMs` of when it was written.
    */
   readonly landed: number;
 }
@@ -224,6 +224,16 @@ export interface ReadLandedForgetLedgerArgs {
   readonly limit: number;
 }
 
+export interface AppendForgetLedgerOptions {
+  /**
+   * A landing every write this call takes lands past, whatever the clock of whoever writes says:
+   * the highest landing the database has read, which the runtime passes, so a write is never read
+   * as one landed before what the database read already, though the store is new or the writer's
+   * clock runs behind.
+   */
+  readonly landedAfter?: number;
+}
+
 export interface PruneForgetLedgerArgs {
   /**
    * Remove the entries whose `forgottenAt` is earlier than this, as `Date.prototype.toISOString`
@@ -245,9 +255,10 @@ export interface ForgetLedger {
    * Adds the entries, one per `eventId`, each with every field it has: an event names one person
    * at one time, so appending the same entries again leaves the ledger as it was. The one field an
    * entry appended again changes is `committed`: an entry appended committed, in this call or
-   * before, reads committed from then on, whatever is appended after.
+   * before, reads committed from then on, whatever is appended after. A ledger with `readLanded`
+   * lands every write this call takes past `options.landedAfter`.
    */
-  append(entries: readonly ForgetLedgerEntry[]): Promise<void>;
+  append(entries: readonly ForgetLedgerEntry[], options?: AppendForgetLedgerOptions): Promise<void>;
   /**
    * Up to `limit` entries past `after`, in the ledger's order.
    */
@@ -257,7 +268,7 @@ export interface ForgetLedger {
    * what the runtime reads the ledger by, so a write that lands late, however old its
    * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
    * after a read that handed out that landing, but on a ledger whose reads lag, which shows
-   * each within `visibilityDelayMs` of its `landed`. A ledger without it is read by
+   * each within `visibilityDelayMs` of when it was written. A ledger without it is read by
    * `forgottenAt`, and a write that lands more than fifteen minutes after a
    * reconciliation read past its time is never read.
    */

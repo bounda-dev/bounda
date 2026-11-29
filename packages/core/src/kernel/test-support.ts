@@ -1,5 +1,6 @@
 import { expect, vi } from "vitest";
 import type { Storage } from "../adapter/adapter.ts";
+import type { ForgetLedger } from "../adapter/storage/forget-ledger.ts";
 import type { PersonalKeyStore, StoredPersonalKey } from "../adapter/storage/personal-key-store.ts";
 import type { TenancyStore } from "../adapter/storage/tenancy-store.ts";
 import type { TenantKeyStore } from "../adapter/storage/tenant-key-store.ts";
@@ -31,6 +32,7 @@ import {
 } from "./personal-data/crypto.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./personal-data/intention.ts";
 import { buildKeyWrapper, type CryptoKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { FORGET_LEDGER_STORE_MARK, landedRowIn, landedRowOf } from "./personal-data/landing.ts";
 import { ephemeralMasterKey } from "./personal-data/master-key.ts";
 import { marksFingerprint } from "./personal-data/resealing.ts";
 import { openTenantKeys, type TenantKeys } from "./personal-data/tenant-keys.ts";
@@ -692,4 +694,17 @@ export interface LagInFunction {
 export const lagIn: LagInFunction = (subscriber) => {
   if (subscriber === undefined) return undefined;
   return readPart<SubscriberLag>(subscriber).lag;
+};
+
+// The database's row of the store the ledger keeps its entries in, its mark raised when it has none.
+export const landedRowFor = async (
+  ledger: Pick<ForgetLedger, "readMark" | "raiseMark">,
+): Promise<string> => {
+  const row = await landedRowIn(ledger);
+  if (row !== null) return row;
+  await ledger.raiseMark(FORGET_LEDGER_STORE_MARK, {
+    value: 7,
+    raisedAt: "2026-01-01T00:00:00.000Z",
+  });
+  return landedRowOf(7);
 };

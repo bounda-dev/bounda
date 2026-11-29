@@ -19,6 +19,7 @@ import {
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
 import { buildPersonalCategories } from "./categories.ts";
+import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import {
   type AppliedStorage,
   type PruneAsAppliedArgs,
@@ -27,11 +28,7 @@ import {
   strandedEntries,
 } from "./ledger-prune.ts";
 import { readsByTime, recordedFrom } from "./reconciled-reads.ts";
-import {
-  FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_LANDED,
-  FORGET_LEDGER_REREAD_MS,
-} from "./reconciliation.ts";
+import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_REREAD_MS } from "./reconciliation.ts";
 
 const DAY = 24 * 60 * 60_000;
 const NOW = new Date("2026-11-25T12:00:00.000Z");
@@ -129,6 +126,10 @@ interface Stream {
   readonly aggregateId: string;
 }
 
+// The value of the mark of the store each ledger here keeps its entries in, and when it was raised.
+const STORE = 7;
+const LATER = "2026-01-01T00:00:00.000Z";
+
 const database = ({
   held = [],
   cursor = 0,
@@ -148,7 +149,7 @@ const database = ({
       get: async (name: string) =>
         name === FORGET_LEDGER_CURSOR
           ? cursor
-          : name === FORGET_LEDGER_LANDED
+          : name === landedRowOf(STORE)
             ? landed
             : name === RESTORE_GENERATION
               ? generation
@@ -209,6 +210,8 @@ const landedLedgerWith = async (
 ) => {
   const ledger = createMemoryForgetLedgers().ledgerOf("acme");
   for (const each of entries) await ledger.append([each]);
+  // The store's mark, which tells the database's row of it.
+  await ledger.raiseMark(FORGET_LEDGER_STORE_MARK, { value: STORE, raisedAt: LATER });
   if (fence.state !== "open") await ledger.fence.set(fence);
   const { prune } = ledger;
   if (prune === undefined) throw new Error("the memory ledger prunes");
@@ -528,6 +531,7 @@ describe("pruning a forget ledger with no app running", () => {
       await prune({
         ledger: {
           read: ledger.read,
+          readMark: ledger.readMark,
           fence: ledger.fence,
           prune: async ({ before }) => {
             prunes.push(before);

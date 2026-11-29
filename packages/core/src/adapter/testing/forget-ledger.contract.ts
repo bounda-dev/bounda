@@ -578,6 +578,32 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       );
     });
 
+    it("lands every write past the landing it is appended after, though the writer's clock runs behind it, as one in a store the ledger moved to does", async (context) => {
+      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+      // A database that read up to an hour ahead of this writer's clock, in the store before.
+      const ahead = (Date.now() + 3_600_000) * LANDED_PER_MS;
+      await ledger.append([entry("c-1", "e-1", 1), entry("c-2", "e-2", 2)], {
+        landedAfter: ahead,
+      });
+      await ledger.append([{ ...entry("c-3", "e-3", 3), committed: false }], {
+        landedAfter: ahead + 5,
+      });
+      const landed = await landedAll(ledger);
+      expect(landed.map(({ eventId }) => eventId).sort()).toEqual(["e-1", "e-2", "e-3"]);
+      for (const { eventId, landed: at } of landed) {
+        expect(at).toBeGreaterThan(eventId === "e-3" ? ahead + 5 : ahead);
+      }
+      // A landing far behind the clock leaves it to the clock.
+      const before = Date.now() * LANDED_PER_MS;
+      await ledger.append([entry("c-4", "e-4", 4)], { landedAfter: 1 });
+      const [late] = (await landedAll(ledger)).filter(({ eventId }) => eventId === "e-4");
+      expect(late?.landed).toBeGreaterThanOrEqual(before);
+      if (ledger.visibilityDelayMs !== undefined) return;
+      // Past every write taken before, whatever it is appended after.
+      expect(late?.landed).toBeGreaterThan(ahead + 5);
+      expect(landed.map(({ eventId }) => eventId)).toEqual(["e-1", "e-2", "e-3"]);
+    });
+
     it("keeps the highest of the marks the instances of one store raise at once, whatever each read before", async () => {
       const elsewhere = await ledgerFor("tenant-a");
       await ledger.raiseMark("restore:generation", mark(4, 1));

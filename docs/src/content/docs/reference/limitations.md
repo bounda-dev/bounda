@@ -51,7 +51,11 @@ get today. Each item says why, so nobody discovers it the hard way:
   your own that picks a store by tenant without it leaves them unreached, named by the commands
   but neither listed nor pruned. A store no configuration names
   any more is not reached at all: clear it once no backup older than the move is restorable. Move
-  a ledger with its entries. See
+  a ledger with its entries, copied once no instance writes the store it leaves: a copy holds the
+  mark that tells the store apart (`forget-ledger:store`), so an instance still on the old
+  configuration both writes entries the copy lacks and moves the cursor the two share, past what
+  the copy takes meanwhile; `bounda forget-ledger stranded` lists what either leaves. A ledger
+  moved without its entries starts a store of its own, read from its first entry. See
   [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
 - **Copies of a tenant's key no configuration reaches.** A tenant key store is reached only through
   a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the

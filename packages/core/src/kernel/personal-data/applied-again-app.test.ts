@@ -15,10 +15,10 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { createRecordingLogger, landedRowFor } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
-import { FORGET_LEDGER_GRACE_MS, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
+import { FORGET_LEDGER_GRACE_MS } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -416,7 +416,10 @@ describe("applying a forget ledger's entries again by hand", () => {
     // Landed before the database's cursor, as a copy restored after its reconciliation read it.
     await ledger.append([before]);
     const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
-    await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
+    await (await storage.createStorage()).checkpointStore.set(
+      await landedRowFor(ledger),
+      landed + 1,
+    );
     await ledger.append([recent, young]);
     expect((await app.applyAgain([recent, young, before])).map(({ outcome }) => outcome)).toEqual([
       "held",

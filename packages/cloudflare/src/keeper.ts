@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { ConfigurationError } from "@bounda-dev/core";
 import type {
+  AppendForgetLedgerOptions,
   ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerMark,
@@ -54,7 +55,11 @@ export interface BoundaKeeperMethods {
   registerTenant(tenant: string): Promise<RpcOutcome<null>>;
   unregisterTenant(tenant: string): Promise<RpcOutcome<null>>;
   listTenants(args: ListTenantKeysArgs): Promise<RpcOutcome<TenantKeysPage>>;
-  appendLedger(tenant: string, entries: readonly ForgetLedgerEntry[]): Promise<RpcOutcome<null>>;
+  appendLedger(
+    tenant: string,
+    entries: readonly ForgetLedgerEntry[],
+    options?: AppendForgetLedgerOptions,
+  ): Promise<RpcOutcome<null>>;
   readLedger(
     tenant: string,
     args: ReadForgetLedgerArgs,
@@ -274,10 +279,14 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
       await this.ctx.storage.setAlarm(Date.parse(oldest.forgottenAt) + keepForMs);
     }
 
-    appendLedger(tenant: string, entries: readonly ForgetLedgerEntry[]): Promise<RpcOutcome<null>> {
+    appendLedger(
+      tenant: string,
+      entries: readonly ForgetLedgerEntry[],
+      options?: AppendForgetLedgerOptions,
+    ): Promise<RpcOutcome<null>> {
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
-        await ledger.append(entries);
+        await ledger.append(entries, options);
         await this.#armExpiry(ledger);
         return null;
       });

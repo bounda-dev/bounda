@@ -4,6 +4,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import { landedRowFor } from "../test-support.ts";
 import {
   type ApplyEntriesAgainArgs,
   applyEntriesAgain,
@@ -15,7 +16,6 @@ import { createForgetIntentions } from "./intention.ts";
 import {
   type ApplyEntryAgainArgs,
   FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_REREAD_MS,
   type ForgetAgainArgs,
 } from "./reconciliation.ts";
@@ -205,12 +205,13 @@ describe("applying entries again", () => {
     await ledger.append([read]);
     const [{ landed } = { landed: 0 }] = (await ledger.readLanded?.({ limit: 1 })) ?? [];
     await ledger.append([late]);
+    const row = await landedRowFor(ledger);
     applied.set("read", "forgetting");
     const done = await applyEntriesAgain({
       storage: {
         ...storage,
         checkpointStore: {
-          get: async (name: string) => (name === FORGET_LEDGER_LANDED ? landed + 1 : 0),
+          get: async (name: string) => (name === row ? landed + 1 : 0),
         },
       },
       ledger,

@@ -5,8 +5,9 @@ import type {
   ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import { holds, landedSince, readsByTime, reconciledReadsOf } from "./reconciled-reads.ts";
-import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_LANDED } from "./reconciliation.ts";
+import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
 
 const entry = (eventId: string, forgottenAt = "2026-01-01T00:00:00.000Z"): ForgetLedgerEntry => ({
   personId: `p-${eventId}`,
@@ -20,6 +21,11 @@ const entry = (eventId: string, forgottenAt = "2026-01-01T00:00:00.000Z"): Forge
 const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
   const inner = createMemoryForgetLedgers().ledgerOf("acme");
   for (const each of entries) await inner.append([each]);
+  // The store's mark, which tells the database's row of it.
+  await inner.raiseMark(FORGET_LEDGER_STORE_MARK, {
+    value: 7,
+    raisedAt: "2026-01-01T00:00:00.000Z",
+  });
   const reads: ReadLandedForgetLedgerArgs[] = [];
   const readLanded = inner.readLanded as NonNullable<ForgetLedger["readLanded"]>;
   const landed = {
@@ -106,7 +112,7 @@ describe("what the reconciliation of a database reads", () => {
     await landed.append([entry("late", "2026-01-01T00:00:00.000Z")]);
     const checkpoints = {
       get: async (name: string) =>
-        name === FORGET_LEDGER_LANDED
+        name === landedRowOf(7)
           ? (first?.landed ?? 0) + 1
           : name === FORGET_LEDGER_CURSOR
             ? Date.parse("2027-01-01T00:00:00.000Z")
@@ -135,7 +141,7 @@ describe("what the reconciliation of a database reads", () => {
     const [{ landed: recorded } = { landed: 0 }] = await landed.readLanded({ limit: 1 });
     const past = await reconciledReadsOf({
       ledger: landed,
-      checkpoints: { get: async (name) => (name === FORGET_LEDGER_LANDED ? recorded + 1 : 0) },
+      checkpoints: { get: async (name) => (name === landedRowOf(7) ? recorded + 1 : 0) },
     });
     expect(await past.reads(lost)).toBe(false);
   });

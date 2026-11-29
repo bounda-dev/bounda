@@ -1468,6 +1468,55 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    it(
+      "applies again to a copy a forgetting written in the store the ledger moved to by a writer whose clock runs behind where the copy read the store it left",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        // The store the ledger leaves, whose writers' clocks ran an hour ahead.
+        const left = createMemoryForgetLedgers({ now: () => Date.now() + 3_600_000 });
+        const before = defineForgetLedger(({ tenant }) => left.ledgerOf(tenant));
+        const first = await start(target.storage, before, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(first, person);
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        await first.app.stop();
+        // Its start reads ana's entries, where they landed.
+        clock.advance(60_000);
+        const again = await start(target.storage, before, BEFORE_ROTATION, clock);
+        await again.app.runUntilIdle();
+        await target.backUp();
+        await again.app.stop();
+
+        // Moved: this store's writers' clocks run behind every landing the copy read.
+        clock.advance(60_000);
+        const moved = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await moved.app.forget("bob");
+        await moved.app.runUntilIdle();
+        await moved.app.stop();
+        const ledger = await ledgerOf(target.forgetLedger);
+        stops.push(async () => ledger.close?.());
+        const [bob] = (await ledger.read({ limit: 10 })).filter(
+          ({ personId }) => personId === "bob",
+        );
+        expect(bob).toBeDefined();
+        expect(
+          (await ledger.readLanded?.({ limit: 10 }))?.every(
+            ({ landed }) => landed > (Date.now() + 3_600_000 - 600_000) * LANDED_PER_MS,
+          ),
+        ).toBe(true);
+
+        // The copy read the store left an hour ahead, and none of this one.
+        const storage = await target.restore();
+        clock.advance(60_000);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await restored.app.runUntilIdle();
+        await expectForgottenIn(restored, "bob");
+        expect(await forgettings(restored.app, "bob")).toEqual([bob?.eventId]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     // The ledger the source opens for a tenant, as an app of that tenant does.
     const ledgerFor = async (source: ForgetLedgerSource, tenant: string): Promise<ForgetLedger> =>
       source.kind === "bounda-forget-ledger"
