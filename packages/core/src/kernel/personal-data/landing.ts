@@ -16,6 +16,78 @@ export const FORGET_LEDGER_LANDED = "forget-ledger:landed";
  */
 export const FORGET_LEDGER_STORE_MARK = "forget-ledger:store";
 
+export interface ScopedForgetLedgerFunction {
+  (ledger: ForgetLedger, scope: string): ForgetLedger;
+}
+
+// The ledger whose store keeps its mark under a name of the configuration that opened it: a copy
+// of the store named by another configuration, as one a ledger moved to with its entries, is a
+// store apart from the one it was copied from, whose instances may write on. No scope leaves the
+// ledger as it is.
+export const scopedForgetLedger: ScopedForgetLedgerFunction = (ledger, scope) => {
+  if (scope === "") return ledger;
+  const named = (name: string): string =>
+    name === FORGET_LEDGER_STORE_MARK ? `${FORGET_LEDGER_STORE_MARK}:${scope}` : name;
+  const { readLanded, prune, pruneMarks, tenants, forTenant, close } = ledger;
+  return {
+    append: (entries, options) => ledger.append(entries, options),
+    read: (args) => ledger.read(args),
+    readMark: (name) => ledger.readMark(named(name)),
+    raiseMark: (name, mark) => ledger.raiseMark(named(name), mark),
+    clear: () => ledger.clear(),
+    fence: ledger.fence,
+    ...(ledger.visibilityDelayMs === undefined
+      ? {}
+      : { visibilityDelayMs: ledger.visibilityDelayMs }),
+    ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
+    ...(readLanded === undefined ? {} : { readLanded: (args) => readLanded.call(ledger, args) }),
+    ...(prune === undefined ? {} : { prune: (args) => prune.call(ledger, args) }),
+    ...(pruneMarks === undefined
+      ? {}
+      : { pruneMarks: (name, before) => pruneMarks.call(ledger, named(name), before) }),
+    ...(tenants === undefined ? {} : { tenants: () => tenants.call(ledger) }),
+    ...(forTenant === undefined
+      ? {}
+      : {
+          forTenant: async (tenant) =>
+            scopedForgetLedger(await forTenant.call(ledger, tenant), scope),
+        }),
+    ...(close === undefined ? {} : { close: () => close.call(ledger) }),
+  };
+};
+
+export interface StoreScopeOfFunction {
+  (
+    source: { readonly kind: string; readonly name?: string; readonly options?: unknown },
+    ledger: Pick<ForgetLedger, "storeId">,
+  ): string;
+}
+
+// FNV-1a, 64 bits, in base 36: what tells one configuration from another in a mark's name, kept
+// in the store that configuration opens, never the text it hashes.
+const hashOf = (text: string): string => {
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash ^ BigInt(text.charCodeAt(index))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(36);
+};
+
+// What names the store in the configuration that opened it: an adapter's kind and options, or the
+// `storeId` a definition gives as text. None for a memory adapter, a store of its own whatever its
+// options, nor for a definition that gives no text, which a copy of its store then shares.
+export const storeScopeOf: StoreScopeOfFunction = (source, { storeId }) => {
+  if (source.kind === "bounda-adapter") {
+    if (source.name === "memory") return "";
+    try {
+      return hashOf(`${source.name}:${JSON.stringify(source.options)}`);
+    } catch {
+      return "";
+    }
+  }
+  return typeof storeId === "string" ? hashOf(storeId) : "";
+};
+
 export interface LandedRowOfFunction {
   (store: number): string;
 }

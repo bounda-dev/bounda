@@ -13,6 +13,8 @@ import {
   landedRowIn,
   landedRowOf,
   landingLedger,
+  scopedForgetLedger,
+  storeScopeOf,
 } from "./landing.ts";
 
 const AT = new Date("2026-11-29T12:00:00.000Z");
@@ -279,5 +281,101 @@ describe("a ledger whose writes land past what the database read", () => {
     resume(300);
     await expect(appending).rejects.toThrow("down");
     expect(landed.landing.cap()).toBe(300);
+  });
+});
+
+describe("the store of a configuration", () => {
+  it("keeps the store's mark under a name of the configuration's, so a copy another names is a store apart", async () => {
+    const inner = createMemoryForgetLedgers().ledgerOf("acme");
+    const named = scopedForgetLedger(inner, "a");
+    const copy = scopedForgetLedger(inner, "b");
+    const at = AT.toISOString();
+    await named.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 3, raisedAt: at });
+    expect(await landedRowIn(named)).toBe(landedRowOf(3));
+    expect(await landedRowIn(copy)).toBeNull();
+    expect(await landedRowIn(inner)).toBeNull();
+    expect(await inner.readMark(`${FORGET_LEDGER_STORE_MARK}:a`)).toEqual([
+      { value: 3, raisedAt: at },
+    ]);
+    // Every other mark is the store's own.
+    await named.raiseMark("restore:generation", { value: 4, raisedAt: at });
+    expect(await copy.readMark("restore:generation")).toEqual([{ value: 4, raisedAt: at }]);
+    await named.raiseMark(FORGET_LEDGER_STORE_MARK, {
+      value: 2,
+      raisedAt: "2026-11-29T11:00:00.000Z",
+    });
+    await named.pruneMarks?.(FORGET_LEDGER_STORE_MARK, "2026-11-30T00:00:00.000Z");
+    expect(await named.readMark(FORGET_LEDGER_STORE_MARK)).toEqual([{ value: 3, raisedAt: at }]);
+    expect(scopedForgetLedger(inner, "")).toBe(inner);
+  });
+
+  it("hands every other call to the ledger it wraps, the one it gives another tenant scoped alike", async () => {
+    const ledgers = createMemoryForgetLedgers();
+    const inner = ledgers.ledgerOf("acme");
+    const closed: string[] = [];
+    const ledger: ForgetLedger = {
+      ...inner,
+      storeId: "store",
+      visibilityDelayMs: 5,
+      forTenant: async (tenant) => ledgers.ledgerOf(tenant),
+      close: async () => {
+        closed.push("closed");
+      },
+    };
+    const scoped = scopedForgetLedger(ledger, "a");
+    expect(scoped.storeId).toBe("store");
+    expect(scoped.visibilityDelayMs).toBe(5);
+    expect(scoped.fence).toBe(inner.fence);
+    await scoped.append([entry("e-1")], { landedAfter: 10 ** 18 });
+    expect((await scoped.readLanded?.({ limit: 10 }))?.[0]?.landed).toBe(10 ** 18 + 1);
+    expect((await scoped.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual(["e-1"]);
+    expect(await scoped.tenants?.()).toEqual(["acme"]);
+    const other = await scoped.forTenant?.("other");
+    await other?.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 9, raisedAt: AT.toISOString() });
+    expect(await ledgers.ledgerOf("other").readMark(`${FORGET_LEDGER_STORE_MARK}:a`)).toHaveLength(
+      1,
+    );
+    await scoped.prune?.({ before: "2027-01-01T00:00:00.000Z" });
+    expect(await scoped.read({ limit: 10 })).toEqual([]);
+    expect(await scoped.clear()).toBe(true);
+    await scoped.close?.();
+    expect(closed).toEqual(["closed"]);
+    const { readLanded: _, prune: __, pruneMarks: ___, tenants: ____, ...bare } = inner;
+    const plain = scopedForgetLedger(bare, "a");
+    for (const member of [
+      "readLanded",
+      "prune",
+      "pruneMarks",
+      "tenants",
+      "forTenant",
+      "close",
+      "storeId",
+      "visibilityDelayMs",
+    ] as const) {
+      expect(plain[member]).toBeUndefined();
+    }
+  });
+
+  it("names the store by an adapter's kind and options, or a definition's storeId as text, and none for memory", () => {
+    const sqlite = { kind: "bounda-adapter", name: "sqlite", options: { path: "./a.db" } };
+    const scope = storeScopeOf(sqlite, {});
+    expect(scope).toMatch(/^[0-9a-z]+$/);
+    expect(scope).not.toContain("a.db");
+    expect(storeScopeOf({ ...sqlite }, {})).toBe(scope);
+    expect(storeScopeOf({ ...sqlite, options: { path: "./b.db" } }, {})).not.toBe(scope);
+    expect(storeScopeOf({ ...sqlite, name: "postgresql" }, {})).not.toBe(scope);
+    expect(storeScopeOf({ kind: "bounda-adapter", name: "memory", options: {} }, {})).toBe("");
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(storeScopeOf({ ...sqlite, options: circular }, {})).toBe("");
+    const definition = { kind: "bounda-forget-ledger" };
+    expect(storeScopeOf(definition, { storeId: "kv:A" })).toMatch(/^[0-9a-z]+$/);
+    expect(storeScopeOf(definition, { storeId: "kv:A" })).not.toBe(
+      storeScopeOf(definition, { storeId: "kv:B" }),
+    );
+    expect(storeScopeOf(definition, { storeId: {} })).toBe("");
+    expect(storeScopeOf(definition, {})).toBe("");
+    // FNV-1a of the empty text.
+    expect(storeScopeOf(definition, { storeId: "" })).toBe(0xcbf29ce484222325n.toString(36));
   });
 });

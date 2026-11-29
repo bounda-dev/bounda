@@ -3261,7 +3261,8 @@ time; its optional `tenants` lists, in code-unit order, every tenant whose entri
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew
-for each tenant share that store, and is required of one whose definition opens another store
+for each tenant share that store, and, as text, tells a copy of the store apart from the store it
+was copied from, and is required of one whose definition opens another store
 depending on the tenant; its optional `forTenant(tenant)` gives a ledger over its own store for
 another tenant, keeping that tenant's entries apart and telling the same `storeId`, which a
 definition that opens another store depending on the tenant gives, so a tenant's entries in a
@@ -3344,9 +3345,10 @@ minute back from. No clock decides what a read reaches. Every write lands past t
 the database has read, whatever the clock of the instance that writes it says, so one written by an
 instance whose clock runs behind, or in a store the ledger just moved to, is read all the same. The
 database keeps a cursor for each store the ledger is kept in, told apart by a mark the store holds
-(`forget-ledger:store`), so a store it never read, as one the ledger moved to, is read from its
-first entry, and instances still on a configuration that names the store it left, while a deploy
-rolls out, never move the cursor of the new one. On Workers KV the cursor stays where it was for a
+(`forget-ledger:store`), kept under a name of the configuration that names the store, so a store it
+never read, as one the ledger moved to, or a copy the configuration names otherwise, is read from
+its first entry, and instances still on a configuration that names the store it left, while a
+deploy rolls out, never move the cursor of the new one. On Workers KV the cursor stays where it was for a
 minute after an instance starts, and behind each write of the instance's own until a minute after
 it, while KV may not list it yet, and a restore the instances find starts the store's cursor anew,
 from its first entry, as the copy's may stand past what was written after another copy was put

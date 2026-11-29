@@ -297,7 +297,8 @@ export interface ForgetLedger {
    * gives one. A ledger of your own that a configuration defines anew for every tenant gives one too,
    * such as the name of its database, never a secret, and so does one whose definition opens
    * another store depending on the tenant; without it, each definition is a store of its own,
-   * whichever tenant it is opened for.
+   * whichever tenant it is opened for. As text, it also tells a copy of the store, named by
+   * another, apart from the store it was copied from.
    */
   readonly storeId?: unknown;
   /**
