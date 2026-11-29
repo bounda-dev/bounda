@@ -1401,20 +1401,19 @@ const createWorld = (
             outcome === "applied" ? [eventId] : [],
           ),
         );
-        if (applied !== null) {
-          looked(proof);
-          // Handling it left the database as the reconciliation did, before anything by hand.
-          if (settledAfter) {
-            const handling = snapshotOf(db).events.filter(({ id }) => !appliedIds.has(id));
-            lineage = {
-              ...lineage,
-              handled: { head: handling.at(-1) ?? null, counts: lineage.counts },
-            };
-          }
-          settledAfter = false;
-          live.memory = memoryOf();
-          if (readableBefore && now >= live.startedAt + KV_DELAY_MS) live.judged = true;
+        // It looked for a restore whether or not what followed failed, as a pass does.
+        looked(proof);
+        // Handling it left the database as the reconciliation did, before anything by hand.
+        if (settledAfter) {
+          const handling = snapshotOf(db).events.filter(({ id }) => !appliedIds.has(id));
+          lineage = {
+            ...lineage,
+            handled: { head: handling.at(-1) ?? null, counts: lineage.counts },
+          };
         }
+        settledAfter = false;
+        live.memory = memoryOf();
+        if (readableBefore && now >= live.startedAt + KV_DELAY_MS) live.judged = true;
         const held = new Set(snapshotOf(db).events.map(({ id }) => id));
         for (const [index, { eventId, outcome }] of (applied ?? []).entries()) {
           if (outcome === "applied" && !held.has(eventId)) {
@@ -3218,6 +3217,38 @@ const COUNTEREXAMPLES: readonly {
     ] as readonly Action[],
 
     counted: 4,
+  },
+  {
+    name: "counts a restore a hand application's look found though the ledger was down for its reconciliation, once",
+    kind: "sql",
+    actions: [
+      { kind: "declare", instance: 1 },
+      { kind: "backUp", slot: 1 },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      {
+        kind: "together",
+        first: { kind: "start", instance: 1 },
+        second: { kind: "stop", instance: 0 },
+      },
+      { kind: "ledger", mode: "down" },
+      { kind: "backUpThenApply", slot: 0, instance: 1 },
+      { kind: "restore", slot: 1, round: ["pass", "pass"] },
+      { kind: "declare", instance: 0 },
+    ] as readonly Action[],
+    counted: 2,
+  },
+  {
+    name: "counts a copy a hand application's look found while the ledger dropped its writes, once",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "declare", instance: 1 },
+      { kind: "ledger", mode: "dropping" },
+      { kind: "applyStranded", instance: 0 },
+      { kind: "restore", slot: 0, round: ["pass", "pass"] },
+      { kind: "backUp", slot: 0 },
+    ] as readonly Action[],
+    counted: 2,
   },
 ];
 
