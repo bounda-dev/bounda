@@ -36,6 +36,7 @@ import {
   type RefusedStaleTenantKey,
   type Registry,
   type RemovedStaleTenantKeys,
+  type RemovedTenantKeyCopy,
   type RemoveStaleTenantKeysArgs,
   type RewrappedTenantKeys,
   type RewrapTenantKeysArgs,
@@ -632,14 +633,19 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     >();
     expectTypeOf(removeStaleTenantKeys).returns.toEqualTypeOf<Promise<RemovedStaleTenantKeys>>();
     expectTypeOf<RemovedStaleTenantKeys>().toEqualTypeOf<{
-      readonly removed: readonly StaleTenantKey[];
+      readonly removed: readonly RemovedTenantKeyCopy[];
       readonly refused: readonly RefusedStaleTenantKey[];
       readonly unreached: readonly UnreachedTenant[];
+    }>();
+    expectTypeOf<RemovedTenantKeyCopy>().toExtend<StaleTenantKey>();
+    expectTypeOf<Omit<RemovedTenantKeyCopy, keyof StaleTenantKey>>().toEqualTypeOf<{
+      readonly moved: boolean;
     }>();
     expectTypeOf<RefusedStaleTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly namedBy: string;
       readonly former: boolean;
+      readonly moved: boolean;
       readonly error: unknown;
     }>();
   });

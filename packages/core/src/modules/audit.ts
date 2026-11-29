@@ -411,7 +411,7 @@ export interface ReconciliationAccess extends AccessRecord {
  * rejected before it judged any copy. `named` says what the store the
  * tenant's configuration names held then, `lost` how many versions of its key and keys of its files
  * went with the copy that it neither holds nor retired, and `retired` how many it had retired;
- * `null` unless `ok`. A forgetting of the tenant counts its copies in its own record instead.
+ * `null` unless `ok`, and for a copy moved that another writer removed before this call did. A forgetting of the tenant counts its copies in its own record instead.
  */
 export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
   readonly operation: "removeStaleTenantKeys" | "removeKeyCopies";

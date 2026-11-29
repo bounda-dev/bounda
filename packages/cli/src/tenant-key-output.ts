@@ -46,7 +46,7 @@ export const formatStale: FormatStaleFunction = (stale) => {
     case "differs":
       return `${copy}, holding ${lostOf(lost)}, which the store its own configuration names neither holds nor retired`;
     case "lacks":
-      return `${copy}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${tenant}, or start ${tenant}'s app, which moves it`;
+      return `${copy}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${tenant}, or start ${tenant}'s app, which moves it, once its configuration names a tenant key store`;
   }
 };
 
@@ -107,7 +107,7 @@ export const formatTenantKeysStatus: FormatTenantKeysStatusFunction = (
       ...(only.size === 0
         ? []
         : [
-            `error: ${only.size} tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps`,
+            `error: ${only.size} tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store`,
           ]),
     ],
   };

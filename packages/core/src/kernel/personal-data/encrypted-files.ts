@@ -23,6 +23,9 @@ export interface OpenEncryptedFilesArgs {
   readonly env: AppEnv;
   readonly clock: Clock;
   readonly logger: Logger;
+  // Whether the start moved the tenant's record out of the former stores already, as
+  // `moveFormerTenantKey` does: they are not read again.
+  readonly formersRead?: boolean;
 }
 
 export interface EncryptedFiles {
@@ -95,6 +98,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   env,
   clock,
   logger,
+  formersRead = false,
 }) => {
   const adapters = [
     ...new Set([config.storage, ...Object.values(config.readModels ?? {})].filter(encrypting)),
@@ -104,7 +108,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   }
   const store = await openTenantKeyStore({ source: tenantKeys, storage: config.storage, env });
   try {
-    await refuseFormerRecord(store, config, env, tenant);
+    if (!formersRead) await refuseFormerRecord(store, config, env, tenant);
     const databases = [...new Set(adapters.map(({ encryptedFile }) => encryptedFile.database))];
     const keys = await openFileKeys({ store, master, tenant, clock, databases });
     const opened = new Map<AdapterDefinition, Adapter>();

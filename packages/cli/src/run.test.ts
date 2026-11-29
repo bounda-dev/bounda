@@ -2641,7 +2641,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       }));
 
       const status = await cli(["tenant-key", "status", ...movedConfig], fixture);
-      const onlyLeft = `error: 1 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps\n`;
+      const onlyLeft = `error: 1 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store\n`;
       expect(besidesLogs(status.stderr)).toBe(onlyLeft);
       expect(status.code).toBe(EXIT_FAILURE);
       const kid = (await (await keysOf(differs)).get(differs))?.keys[0]?.kid;
@@ -2652,7 +2652,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
           `${differs}: a copy of its key ${where}, holding versions ${kid}, which the store its own configuration names neither holds nor retired`,
           `${forgotten}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${forgotten}`,
           `${held}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${held}`,
-          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${only}, or start ${only}'s app, which moves it`,
+          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${only}, or start ${only}'s app, which moves it, once its configuration names a tenant key store`,
           "",
         ].join("\n"),
       );
@@ -2755,7 +2755,9 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         ["tenant-key", "status", ...movedConfig, "--registry", ".bounda/none.ts"],
         fixture,
       );
-      expect(unregistered.code).toBe(EXIT_OK);
+      // Read without the registry: what fails it is the only record still to move.
+      expect(besidesLogs(unregistered.stderr)).toBe(onlyLeft);
+      expect(unregistered.code).toBe(EXIT_FAILURE);
 
       const onlyRecord = await recordOf(await firstKeysOf(only), only);
       const refusing = await cli(["tenant-key", "remove-stale", ...movedConfig], fixture);
@@ -2973,7 +2975,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
     }
     const removing = await cli(["tenant-key", "remove-stale", "--help"], fixture);
     for (const text of [
-      "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the only one is never removed",
+      "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the tenant's only record moves into the store it names first",
       "[tenants...]",
       "the tenants whose copies to remove (default: every tenant's)",
       "--despite-lost-keys",
@@ -3035,7 +3037,8 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       ],
       [
         "status",
-        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read or a forgotten tenant's key has a copy left",
+        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left or a tenant's only record is in such a store",
+        "print what it read as JSON",
       ],
     ] as const) {
       const help = await cli(["tenant-key", command, "--help"], fixture);

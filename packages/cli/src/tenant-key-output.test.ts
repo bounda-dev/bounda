@@ -32,7 +32,7 @@ describe("formatStale", () => {
       formatStale({ ...stale, named: "differs", lost: { versions: [], files: ["f-1"] } }),
     ).toContain("holding file keys f-1, which");
     expect(formatStale({ ...stale, named: "lacks", lost: { versions: ["t-1"], files: [] } })).toBe(
-      `acme: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale acme, or start acme's app, which moves it`,
+      `acme: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale acme, or start acme's app, which moves it, once its configuration names a tenant key store`,
     );
   });
 
@@ -190,7 +190,7 @@ describe("formatTenantKeysStatus on tenants whose only record a store their conf
     );
     expect(out).toHaveLength(5);
     expect(err).toEqual([
-      "error: 2 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps",
+      "error: 2 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store",
     ]);
   });
 });

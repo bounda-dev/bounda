@@ -263,6 +263,16 @@ describe("withEncryptedFiles", () => {
       }),
     ).rejects.toThrow("store unavailable");
     expect(await records.get("initech")).toBeNull();
+    // A start that moved the record out of the former stores already reads none of them again.
+    await openEncryptedFiles({
+      ...(await args()),
+      tenant: "acme",
+      formersRead: true,
+      config,
+      tenantKeys: source,
+    });
+    expect(formerClosed).toBe(4);
+    expect(await records.get("acme")).not.toBeNull();
   });
 
   it("runs on the configuration as it is for a storage without factories", async () => {

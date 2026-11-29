@@ -743,7 +743,12 @@ const removeFrom = async (
           await left({ tenant, namedBy, former }, moved, error, outcome);
           continue;
         }
-        if (done === null) continue;
+        if (done === null) {
+          // Another writer removed the copy: the move is this call's change all the same.
+          if (moved)
+            await recorded(tenant, "ok", undefined, { namedBy, former, moved, ...NOT_JUDGED });
+          continue;
+        }
         removed.push({ ...done, moved });
         await recorded(tenant, "ok", undefined, {
           namedBy,

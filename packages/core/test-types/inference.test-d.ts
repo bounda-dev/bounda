@@ -1068,6 +1068,7 @@ describe("personal data", () => {
       readonly namedBy: string | null;
       readonly former: boolean | null;
       readonly despiteLostKeys: boolean;
+      readonly moved: boolean | null;
       readonly named: "forgotten" | "holds" | "differs" | null;
       readonly lost: { readonly versions: number; readonly files: number } | null;
       readonly retired: { readonly versions: number; readonly files: number } | null;

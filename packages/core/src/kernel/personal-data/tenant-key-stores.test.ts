@@ -1741,6 +1741,51 @@ describe("the only record of a tenant, in stores its configuration does not name
       ],
     ]);
     expect(await target.get("acme")).toEqual({ ...record([version("t-1")]), revision: 1 });
+
+    // Another writer removes the copy once this call moved it: the move is recorded all the same.
+    const [vanishing, into] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(vanishing, "acme", record([version("t-1")]));
+    let reads = 0;
+    const gone: TenantKeyStore = {
+      ...vanishing,
+      get: async (tenant) => {
+        reads += 1;
+        return reads === 1 ? vanishing.get(tenant) : null;
+      },
+    };
+    const moves: [string, unknown][] = [];
+    const { removed: noneRemoved, refused: noneRefused } = await removeStaleTenantKeys({
+      logger: silentLogger,
+      config: placed(
+        defineTenantKeyStore(() => gone),
+        { acme: sourceOf(into) },
+      ),
+      env,
+      registry: {
+        audit: {
+          onPersonalDataAccess: ({ access }) => {
+            moves.push([access.outcome, access.detail]);
+          },
+          onHostRejection: () => undefined,
+        },
+      },
+    });
+    expect([noneRemoved, noneRefused]).toEqual([[], []]);
+    expect(moves).toEqual([
+      [
+        "ok",
+        {
+          namedBy: "default",
+          former: false,
+          despiteLostKeys: false,
+          moved: true,
+          named: null,
+          lost: null,
+          retired: null,
+        },
+      ],
+    ]);
+    expect(await into.get("acme")).toEqual({ ...record([version("t-1")]), revision: 1 });
   });
 
   it("moves nothing into the store that holds it, reached through another definition", async () => {

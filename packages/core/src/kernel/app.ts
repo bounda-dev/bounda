@@ -989,6 +989,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await moveFormerTenantKey({ config: unkeyed, env, tenant: tenantId, recordAccess });
     // Read before the storage opens: its file, and the read models', open under the tenant's keys.
     const files = await openEncryptedFiles({
+      formersRead: true,
       config: rawConfig,
       master,
       tenantKeys: keySources.tenantKeys,
