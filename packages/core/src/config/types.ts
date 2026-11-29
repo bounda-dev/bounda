@@ -186,6 +186,14 @@ export interface PersonalDataConfig {
    */
   readonly tenantKeys?: TenantKeySource;
   /**
+   * The tenant key stores the tenant's key was kept in before `tenantKeys`, as a move to another
+   * store leaves them, holding a copy of its record until it is removed: nothing else names them.
+   * The app never opens one when it starts. `forgetTenant`, `removeKeyCopies`,
+   * `bounda tenant-key status`, `remove-stale` and `rewrap-master` read each, as on Cloudflare
+   * `createWorker`'s `scheduled` does, and the record of processing lists them.
+   */
+  readonly formerTenantKeys?: readonly TenantKeySource[];
+  /**
    * Where every forgetting is recorded outside the database, so restoring a backup taken before
    * someone was forgotten forgets them again, and how the app reconciles with it. Without it, a
    * restored backup brings back the keys of everyone forgotten after it was taken.
@@ -477,6 +485,7 @@ export interface ResolvedConfig {
        * `null` when no tenant key store is configured.
        */
       readonly tenantKeys: TenantKeySource | null;
+      readonly formerTenantKeys: readonly TenantKeySource[];
       /**
        * `null` when no forget ledger is configured.
        */

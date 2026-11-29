@@ -2,7 +2,7 @@ import { ConfigurationError } from "@bounda-dev/core";
 import { runtimeText, type TenantKeyStore } from "@bounda-dev/core/adapter";
 import { parseTenantKeyRecord, tenantKeyRecordText } from "@bounda-dev/core/adapter/sql";
 import { defineTenantKeyStore, type TenantKeyStoreDefinition } from "@bounda-dev/core/config";
-import { type KvPlacementOptions, keptInKv, kvPlacementOf } from "./kv-placement.ts";
+import { type KvPlacementOptions, keptInKv, kvPlacementOf, kvStoreId } from "./kv-placement.ts";
 import { inWorkerRuntime, ROTATE_IN_WORKER } from "./worker-runtime.ts";
 
 /**
@@ -27,6 +27,10 @@ export interface CreateKvTenantKeyStoreArgs {
    * Put in front of every key: what keeps one app's tenants apart from another's in one namespace.
    */
   readonly prefix: string;
+  /**
+   * The store's `storeId`.
+   */
+  readonly storeId?: string;
 }
 
 export interface CreateKvTenantKeyStoreFunction {
@@ -39,7 +43,11 @@ export interface CreateKvTenantKeyStoreFunction {
  * tenant's own, is the only writer of its tenant's record. The object reads its own writes back,
  * wherever it runs.
  */
-export const createKvTenantKeyStore: CreateKvTenantKeyStoreFunction = ({ namespace, prefix }) => {
+export const createKvTenantKeyStore: CreateKvTenantKeyStoreFunction = ({
+  namespace,
+  prefix,
+  storeId,
+}) => {
   const keyOf = (tenant: string): string => `${prefix}${encodeURIComponent(tenant)}`;
   const read = async (tenant: string): Promise<StoredRecord | null> => {
     const stored: unknown = await namespace.get(keyOf(tenant), "json");
@@ -53,6 +61,7 @@ export const createKvTenantKeyStore: CreateKvTenantKeyStoreFunction = ({ namespa
   // is still the one written over.
   let writing: Promise<unknown> = Promise.resolve();
   return {
+    ...(storeId === undefined ? {} : { storeId }),
     get: async (tenant) => {
       const stored = await read(tenant);
       return stored === null ? null : parseTenantKeyRecord(stored.record, stored.revision);
@@ -150,7 +159,11 @@ export const kvTenantKeys: KvTenantKeysFunction = ({
             ),
           );
         }
-        return createKvTenantKeyStore({ namespace, prefix });
+        return createKvTenantKeyStore({
+          namespace,
+          prefix,
+          storeId: kvStoreId("tenant-keys", binding, prefix),
+        });
       },
       kvPlacementOf(placement, "runtime.personalData.tenantKeys"),
     ),

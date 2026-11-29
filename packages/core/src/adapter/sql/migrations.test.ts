@@ -279,18 +279,10 @@ describe("replaySchemas", () => {
         ['CREATE TABLE IF NOT EXISTS "a3" ("id" TEXT)', []],
         ['CREATE TABLE IF NOT EXISTS "a4" ("id" TEXT)', []],
         [
-          `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
-          [
-            "a",
-            2,
-            "2026-11-25T08:00:00.000Z",
-            "a",
-            3,
-            "2026-11-25T08:00:00.000Z",
-            "a",
-            4,
-            "2026-11-25T08:00:00.000Z",
-          ],
+          `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES ${[2, 3, 4]
+            .map((version) => `('a', ${version}, '2026-11-25T08:00:00.000Z')`)
+            .join(", ")}`,
+          [],
         ],
       ],
     ]);
@@ -396,44 +388,27 @@ describe("migrateSchemas", () => {
         { sql: 'CREATE TABLE "a2" ("id" TEXT)', params: [] },
         { sql: 'CREATE TABLE "b1" ("id" TEXT)', params: [] },
         {
-          sql: `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
-          params: [
-            ...["a", 1, "2026-11-08T10:00:00.000Z"],
-            ...["a", 2, "2026-11-08T10:00:00.000Z"],
-            ...["b", 1, "2026-11-08T10:00:00.000Z"],
-          ],
+          sql: `INSERT INTO ${table} ("scope", "version", "applied_at") VALUES ${[
+            "('a', 1, '2026-11-08T10:00:00.000Z')",
+            "('a', 2, '2026-11-08T10:00:00.000Z')",
+            "('b', 1, '2026-11-08T10:00:00.000Z')",
+          ].join(", ")}`,
+          params: [],
         },
       ],
     ]);
   });
 
-  it("records the versions of a new database in statements of at most 33 rows, the hundred parameters a Durable Object binds", async () => {
+  it("records the versions of a new database in one statement that binds nothing, however many", async () => {
     const { database, batches, versions } = memoryDatabase({ batching: true });
     await migrate(database, [scopeOf("a", 40), scopeOf("b", 30)]);
     const inserts = (batches[0] ?? []).filter(({ sql }) => sql.startsWith("INSERT"));
-    expect(inserts.map(({ params }) => params.length)).toEqual([99, 99, 12]);
-    expect(versions()).toHaveLength(70);
-  });
-
-  it("records a number of versions that fills its statements exactly with no empty statement after them", async () => {
-    const { database, batches, versions } = memoryDatabase({ batching: true });
-    await migrate(database, [scopeOf("a", 40), scopeOf("b", 26)]);
-    const inserts = (batches[0] ?? []).filter(({ sql }) => sql.startsWith("INSERT"));
-    expect(inserts.map(({ params }) => params.length)).toEqual([99, 99]);
-    expect(versions()).toHaveLength(66);
-  });
-
-  it("numbers the parameters of every recorded version from 1 in each statement, on a dialect that numbers them", async () => {
-    const { database, versions } = memoryDatabase({ batching: true });
-    await migrate(database, [scopeOf("a", 35)], {
-      dialect: { ...sqliteDialect, placeholder: (index) => `?${index}` },
-    });
+    expect(inserts.map(({ params }) => params)).toEqual([[]]);
     expect(versions()).toEqual(
-      Array.from({ length: 35 }, (_, index) => ({
-        scope: "a",
-        version: index + 1,
-        applied_at: "2026-11-08T10:00:00.000Z",
-      })),
+      [
+        ...Array.from({ length: 40 }, (_, index) => ["a", index + 1]),
+        ...Array.from({ length: 30 }, (_, index) => ["b", index + 1]),
+      ].map(([scope, version]) => ({ scope, version, applied_at: "2026-11-08T10:00:00.000Z" })),
     );
   });
 

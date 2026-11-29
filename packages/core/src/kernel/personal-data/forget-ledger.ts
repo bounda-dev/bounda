@@ -146,13 +146,14 @@ export const storeOf: StoreOfFunction = (source) =>
   (source.kind === "bounda-adapter" ? adapterStoreOf(source) : undefined) ?? source;
 
 export interface PhysicalStoreOfFunction {
-  (ledger: Pick<ForgetLedger, "storeId">, source: ForgetLedgerSource): unknown;
+  (opened: { readonly storeId?: unknown }, source: ForgetLedgerSource | TenantKeySource): unknown;
 }
 
-// The store a ledger opened from `source` keeps its entries in: what the ledger says, which tells
-// apart, or together, definitions made anew for every tenant, else what `storeOf` reads.
-export const physicalStoreOf: PhysicalStoreOfFunction = (ledger, source) =>
-  ledger.storeId ?? storeOf(source);
+// The store a ledger or a tenant key store opened from `source` keeps what it holds in: what it
+// says, which tells apart, or together, definitions made anew for every tenant, else what `storeOf`
+// reads.
+export const physicalStoreOf: PhysicalStoreOfFunction = (opened, source) =>
+  opened.storeId ?? storeOf(source);
 
 /**
  * Refuses a ledger adapter that points at the storage's own database.
