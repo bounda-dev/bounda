@@ -27,6 +27,7 @@ import {
   type ReconciliationRules,
   strandedEntries,
 } from "./ledger-prune.ts";
+import { readsByTime } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR, FORGET_LEDGER_REREAD_MS } from "./reconciliation.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -844,7 +845,7 @@ describe("entries kept in a ledger the database does not follow", () => {
         now: NOW,
         ledger: await ledgerWith(kept),
         named: await ledgerWith(named),
-        readFrom,
+        reads: readsByTime(await ledgerWith(named), readFrom, pageSize),
         after: { forgottenAt: before, eventId: "" },
         until: CUTOFF,
         limit: 1,
@@ -862,16 +863,20 @@ describe("entries no app of the tenant applies", () => {
   const retained = entry("1", 4, { eventId: "e-1c", reason: "retention" });
   const storage = database({ keys: [key("f-1")] });
 
-  const stranded = async (
-    args: Partial<Parameters<typeof strandedEntries>[0]> &
-      Pick<Parameters<typeof strandedEntries>[0], "ledger" | "named" | "readFrom">,
-  ) =>
+  const stranded = async ({
+    readFrom,
+    ...args
+  }: Partial<Omit<Parameters<typeof strandedEntries>[0], "reads">> &
+    Pick<Parameters<typeof strandedEntries>[0], "ledger" | "named"> & {
+      readonly readFrom: string;
+    }) =>
     (
       await strandedEntries({
         storage,
         rules: () => RULES,
         now: NOW,
         limit: Number.POSITIVE_INFINITY,
+        reads: readsByTime(args.named ?? args.ledger, readFrom),
         ...args,
       })
     ).map(({ eventId }) => eventId);

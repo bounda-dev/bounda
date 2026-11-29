@@ -168,6 +168,53 @@ export interface ReadForgetLedgerArgs {
   readonly limit: number;
 }
 
+/**
+ * How many `landed` units a millisecond holds: a ledger gives each write a value no lower than the
+ * time it lands at in milliseconds times this, so a ledger moved to another store lands its writes
+ * past every value the store it left gave before.
+ */
+export const LANDED_PER_MS = 1_000;
+
+/**
+ * An entry as `readLanded` hands it out, with where it landed.
+ */
+export interface LandedForgetLedgerEntry extends ForgetLedgerEntry {
+  /**
+   * Where the ledger took the write that left the entry as it reads now, the last `append` that
+   * added it or turned it committed: past every value given to a write the ledger took before,
+   * and at least the time it was written in milliseconds times `LANDED_PER_MS`. On a ledger whose
+   * reads lag, it is that time, and a read shows the write within `visibilityDelayMs` of it.
+   */
+  readonly landed: number;
+}
+
+/**
+ * Where an entry sits in the order `readLanded` hands them out: by `landed`, then by `eventId`,
+ * compared by code unit.
+ */
+export interface ForgetLedgerLanding {
+  readonly landed: number;
+  readonly eventId: string;
+}
+
+export interface ByLandingFunction {
+  (a: ForgetLedgerLanding, b: ForgetLedgerLanding): number;
+}
+
+/**
+ * Compares two landings in the order `readLanded` hands entries out, for `Array.prototype.sort`.
+ */
+export const byLanding: ByLandingFunction = (a, b) =>
+  a.landed - b.landed || byCodeUnit(a.eventId, b.eventId);
+
+export interface ReadLandedForgetLedgerArgs {
+  /**
+   * Read the entries past this landing; from the first when omitted.
+   */
+  readonly after?: ForgetLedgerLanding;
+  readonly limit: number;
+}
+
 export interface PruneForgetLedgerArgs {
   /**
    * Remove the entries whose `forgottenAt` is earlier than this, as `Date.prototype.toISOString`
@@ -197,6 +244,16 @@ export interface ForgetLedger {
    */
   read(args: ReadForgetLedgerArgs): Promise<readonly ForgetLedgerEntry[]>;
   /**
+   * Up to `limit` entries past `after`, in the order the ledger took them, each with `landed`:
+   * what the runtime reads the ledger by, so a write that lands late, however old its
+   * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
+   * after a read that handed out that landing, but on a ledger whose reads lag, which shows
+   * each within `visibilityDelayMs` of its `landed`. A ledger without it is read by
+   * `forgottenAt`, and a write that lands more than `FORGET_LEDGER_REREAD_MS` after a
+   * reconciliation read past its time is never read.
+   */
+  readLanded?(args: ReadLandedForgetLedgerArgs): Promise<readonly LandedForgetLedgerEntry[]>;
+  /**
    * How long an entry may take after `append` to show in `read`, for a store whose reads are
    * eventually consistent: the app reads the ledger once more that long after it starts.
    */
@@ -223,25 +280,26 @@ export interface ForgetLedger {
    */
   readonly storeId?: unknown;
   /**
-   * The values raised under `name` for this ledger's store, highest first, each with when it was
-   * raised; none for a mark never raised. What the runtime keeps of the database outside it: a
-   * copy restored while the app was stopped holds less than the ledger says the database reached.
-   * A ledger whose reads show every write keeps the highest value alone, with the time it was
-   * first raised. One whose reads lag, with `visibilityDelayMs`, keeps every value with each time
-   * it was raised, until `pruneMarks` lets them go: what tells the runtime a value raised before it
-   * started, which a read may show late, from one raised since.
+   * The values raised under `name` for this ledger's store, highest first, each value's earliest
+   * time first, and none for a mark never raised. What the runtime keeps of the database outside
+   * it: a copy restored while the app was stopped holds less than the ledger says the database
+   * reached. A ledger keeps every value with each time it was raised, until `pruneMarks` lets them
+   * go: what tells two restores counted with one number apart, and, on a ledger whose reads lag, a
+   * value raised before the runtime started, which a read may show late, from one raised since. A
+   * ledger of your own without `pruneMarks` may keep the highest value alone, with the time it was
+   * first raised, and then counts one restore fewer after two instances count with one number.
    */
   readMark(name: string): Promise<readonly ForgetLedgerMark[]>;
   /**
-   * Raises the mark `name` to `mark.value`, at `mark.raisedAt`: a mark never goes down. A ledger
-   * that keeps the highest value alone keeps the time it was first raised with; one whose reads
-   * lag keeps each time it was raised.
+   * Adds `mark.value`, raised at `mark.raisedAt`, to the values of the mark `name`, whose highest
+   * never goes down: a value raised again at another time is kept again, with that time, and at
+   * the same time once.
    */
   raiseMark(name: string, mark: ForgetLedgerMark): Promise<void>;
   /**
-   * Removes the values of the mark `name` raised before `before`, but the highest of them: what
-   * the runtime calls on a ledger whose reads lag once it has compared them with the database. A
-   * ledger that keeps the highest value alone leaves it out.
+   * Removes the values of the mark `name` raised before `before`, but the highest of them at its
+   * earliest time: what the runtime calls once it has compared them with the database. A ledger
+   * that keeps the highest value alone leaves it out.
    */
   pruneMarks?(name: string, before: string): Promise<void>;
   /**

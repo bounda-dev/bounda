@@ -12,6 +12,7 @@ import {
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
+  forgetLedgerLandedStatements,
   forgetLedgerMarkTimeStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
@@ -447,6 +448,15 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
     {
       version: 13,
       migrate: (tx) => migrateForgetLedgerTransfers(tx, table, sqliteDialect),
+    },
+    {
+      version: 14,
+      migrate: async (tx) => {
+        const landed = (await columnsOf(tx, table)).has("landed");
+        for (const statement of forgetLedgerLandedStatements(table, sqliteDialect, { landed })) {
+          await tx.run(statement, []);
+        }
+      },
     },
   ],
 });

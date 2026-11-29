@@ -77,6 +77,7 @@ export type {
 } from "./storage/event-store.ts";
 export type {
   ByForgetLedgerOrderFunction,
+  ByLandingFunction,
   CreateForgetLedgerArgs,
   ForgetLedger,
   ForgetLedgerEntry,
@@ -88,12 +89,17 @@ export type {
   LedgerReached,
   LedgerRedaction,
   LedgerRestriction,
+  ForgetLedgerLanding,
+  LandedForgetLedgerEntry,
   PruneForgetLedgerArgs,
   ReadForgetLedgerArgs,
+  ReadLandedForgetLedgerArgs,
 } from "./storage/forget-ledger.ts";
 export {
   byForgetLedgerOrder,
+  byLanding,
   forgottenReasonOf,
+  LANDED_PER_MS,
   ledgerDisclosureOf,
 } from "./storage/forget-ledger.ts";
 export type { Hold } from "./storage/hold.ts";

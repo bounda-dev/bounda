@@ -4,7 +4,10 @@ import {
   byCodeUnit,
   type ForgetLedger,
   type ForgetLedgerEntry,
+  type ForgetLedgerMark,
   forgottenReasonOf,
+  LANDED_PER_MS,
+  type LandedForgetLedgerEntry,
   type LedgerDisclosure,
   type LedgerReached,
   type LedgerRedaction,
@@ -30,12 +33,27 @@ const COLUMNS = [
   "disclosure",
   "committed",
   "reached",
+  "landed",
 ] as const;
 // Within the hundred parameters a Durable Object's SQLite binds to one statement.
 const ENTRIES_PER_INSERT = Math.floor(100 / COLUMNS.length);
 
 const orderIndexStatement = (table: string): string =>
   `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${table.slice(1, -1)}_order_idx`)} ON ${table} ("tenant", "forgotten_at", "event_id")`;
+
+const landedIndexStatement = (table: string): string =>
+  `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${table.slice(1, -1)}_landed_idx`)} ON ${table} ("tenant", "landed", "event_id")`;
+
+// Every value raised under a mark, with each time it was raised; PostgreSQL compares the times by
+// code unit, as SQLite does.
+const marksTableStatement = (marks: string, { name }: Pick<SqlDialect, "name">): string =>
+  `CREATE TABLE IF NOT EXISTS ${marks} (
+    "tenant" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "value" BIGINT NOT NULL,
+    "raised_at" TEXT${name === "postgresql" ? ` COLLATE "C"` : ""} NOT NULL,
+    PRIMARY KEY ("tenant", "name", "value", "raised_at")
+  )`;
 
 export interface ForgetLedgerStatementsFunction {
   (table: string, dialect: Pick<SqlDialect, "name">): readonly string[];
@@ -69,7 +87,12 @@ export interface ForgetLedgerLatestSchemaFunction {
 export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table, { name }) => {
   const ordered = name === "postgresql" ? ` COLLATE "C"` : "";
   return {
-    tables: [table, forgetLedgerMarksTableFor(table), forgetLedgerFenceTableFor(table)],
+    tables: [
+      table,
+      forgetLedgerMarksTableFor(table),
+      forgetLedgerFenceTableFor(table),
+      forgetLedgerLandingTableFor(table),
+    ],
     statements: [
       `CREATE TABLE IF NOT EXISTS ${table} (
     "tenant" TEXT NOT NULL,
@@ -84,17 +107,14 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "disclosure" TEXT,
     "committed" INTEGER NOT NULL DEFAULT 1,
     "reached" TEXT,
+    "landed" BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
-      `CREATE TABLE IF NOT EXISTS ${forgetLedgerMarksTableFor(table)} (
-    "tenant" TEXT NOT NULL,
-    "name" TEXT NOT NULL,
-    "value" BIGINT NOT NULL,
-    "raised_at" TEXT NOT NULL DEFAULT '${EPOCH}',
-    PRIMARY KEY ("tenant", "name")
-  )`,
+      landedIndexStatement(table),
+      marksTableStatement(forgetLedgerMarksTableFor(table), { name }),
       forgetLedgerFenceStatement(table),
+      landingTableStatement(table),
     ],
   };
 };
@@ -163,6 +183,60 @@ export interface ForgetLedgerFenceStatementFunction {
 export const forgetLedgerFenceStatement: ForgetLedgerFenceStatementFunction = (table) =>
   tenantFenceTableStatement(forgetLedgerFenceTableFor(table));
 
+export interface ForgetLedgerLandingTableForFunction {
+  (table: string): string;
+}
+
+/**
+ * The table of the last landing the ledger gave each tenant's writes, beside the ledger's own
+ * `table`, both quoted.
+ */
+export const forgetLedgerLandingTableFor: ForgetLedgerLandingTableForFunction = (table) =>
+  quoteIdentifier(`${table.slice(1, -1)}_landing`);
+
+const landingTableStatement = (table: string): string =>
+  `CREATE TABLE IF NOT EXISTS ${forgetLedgerLandingTableFor(table)} (
+    "tenant" TEXT NOT NULL PRIMARY KEY,
+    "landed" BIGINT NOT NULL
+  )`;
+
+export interface ForgetLedgerLandedStatementsFunction {
+  (
+    table: string,
+    dialect: Pick<SqlDialect, "name">,
+    columns: { readonly landed: boolean },
+  ): readonly string[];
+}
+
+/**
+ * The fourteenth version: each entry keeps where the ledger took the write that left it as it
+ * reads, beside a table of the last landing each tenant was given, and the marks keep every value
+ * with each time it was raised. An entry written before landed before every later one; a mark
+ * keeps the value and time it held. `columns.landed` says the entries already have the column,
+ * which SQLite cannot add only when missing.
+ */
+export const forgetLedgerLandedStatements: ForgetLedgerLandedStatementsFunction = (
+  table,
+  dialect,
+  { landed },
+) => {
+  const marks = forgetLedgerMarksTableFor(table);
+  const moved = quoteIdentifier(`${marks.slice(1, -1)}_v14`);
+  return [
+    ...(landed
+      ? []
+      : [
+          `ALTER TABLE ${table} ADD COLUMN ${dialect.name === "postgresql" ? "IF NOT EXISTS " : ""}"landed" BIGINT NOT NULL DEFAULT 0`,
+        ]),
+    landedIndexStatement(table),
+    landingTableStatement(table),
+    marksTableStatement(moved, dialect),
+    `INSERT INTO ${moved} ("tenant", "name", "value", "raised_at") SELECT "tenant", "name", "value", "raised_at" FROM ${marks}`,
+    `DROP TABLE ${marks}`,
+    `ALTER TABLE ${moved} RENAME TO ${marks}`,
+  ];
+};
+
 export interface ForgetLedgerDefaultTenantStatementsFunction {
   (table: string): readonly string[];
 }
@@ -210,7 +284,7 @@ export interface CreateSqlForgetLedgerArgs {
    * Already quoted.
    */
   readonly table: string;
-  readonly dialect: Pick<SqlDialect, "placeholder">;
+  readonly dialect: Pick<SqlDialect, "placeholder" | "name">;
   readonly tenant: string;
   /**
    * The text hashed with the tenant into the advisory lock that puts the ledger's writes behind
@@ -417,6 +491,10 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
 
 const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached"`;
 
+// Highest first, each value's earliest time first, as a ledger hands its marks out.
+const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
+  b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
+
 /**
  * The forget ledger of SQLite and PostgreSQL alike, in a table of its own that holds every
  * tenant's entries.
@@ -434,6 +512,8 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
   const p = dialect.placeholder;
   const storeId = adapter === undefined ? undefined : adapterStoreOf(adapter);
   const marks = forgetLedgerMarksTableFor(table);
+  const landing = forgetLedgerLandingTableFor(table);
+  const greatest = dialect.name === "postgresql" ? "GREATEST" : "MAX";
   const fence = createSqlTenantFence({
     table: forgetLedgerFenceTableFor(table),
     dialect,
@@ -456,6 +536,22 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
       await prepared();
       const appended = onePerEvent(entries);
       await fenced.write(async (tx) => {
+        if (appended.length === 0) return;
+        // The tenant's row is held until the write commits: of two appends at once, the second
+        // lands past every entry the first wrote, and commits after it. Past the entries too, as
+        // a table copied from another store holds without its row.
+        const highest = `(SELECT COALESCE(MAX("landed"), 0) FROM ${table} WHERE "tenant" = ${p(3)}) + ${p(4)}`;
+        const [reserved] = await tx.all(
+          `INSERT INTO ${landing} ("tenant", "landed") VALUES (${p(1)}, ${greatest}(${p(2)}, ${highest})) ON CONFLICT ("tenant") DO UPDATE SET "landed" = ${greatest}(${landing}."landed" + ${p(5)}, EXCLUDED."landed") RETURNING "landed"`,
+          [
+            tenant,
+            Date.now() * LANDED_PER_MS + appended.length - 1,
+            tenant,
+            appended.length,
+            appended.length,
+          ],
+        );
+        const first = Number(reserved?.landed) - appended.length + 1;
         for (let start = 0; start < appended.length; start += ENTRIES_PER_INSERT) {
           const chunk = appended.slice(start, start + ENTRIES_PER_INSERT);
           const rows = chunk.map(
@@ -463,21 +559,24 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
               `(${COLUMNS.map((_, column) => p(row * COLUMNS.length + column + 1)).join(", ")})`,
           );
           await tx.run(
-            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1 WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
+            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed" WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
             chunk.flatMap(
-              ({
-                eventId,
-                personId,
-                forgottenAt,
-                reason,
-                fingerprints,
-                categories,
-                restriction,
-                redaction,
-                disclosure,
-                committed,
-                reached,
-              }) => [
+              (
+                {
+                  eventId,
+                  personId,
+                  forgottenAt,
+                  reason,
+                  fingerprints,
+                  categories,
+                  restriction,
+                  redaction,
+                  disclosure,
+                  committed,
+                  reached,
+                },
+                row,
+              ) => [
                 tenant,
                 eventId,
                 personId,
@@ -490,6 +589,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                 disclosure === undefined ? null : JSON.stringify(disclosure),
                 committed === false ? 0 : 1,
                 reached === undefined ? null : JSON.stringify(reached),
+                first + start + row,
               ],
             ),
           );
@@ -510,6 +610,22 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
             );
       return rows.map(entryOf);
     },
+    readLanded: async ({ after, limit }) => {
+      await prepared();
+      const rows =
+        after === undefined
+          ? await db.all(
+              `SELECT ${SELECTED}, "landed" FROM ${table} WHERE "tenant" = ${p(1)} ORDER BY "landed", "event_id" LIMIT ${p(2)}`,
+              [tenant, limit],
+            )
+          : await db.all(
+              `SELECT ${SELECTED}, "landed" FROM ${table} WHERE "tenant" = ${p(1)} AND ("landed", "event_id") > (${p(2)}, ${p(3)}) ORDER BY "landed", "event_id" LIMIT ${p(4)}`,
+              [tenant, after.landed, after.eventId, limit],
+            );
+      return rows.map(
+        (row): LandedForgetLedgerEntry => ({ ...entryOf(row), landed: Number(row.landed) }),
+      );
+    },
     prune: async ({ before }) => {
       await prepared();
       await db.run(`DELETE FROM ${table} WHERE "tenant" = ${p(1)} AND "forgotten_at" < ${p(2)}`, [
@@ -528,14 +644,33 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
         `SELECT "value", "raised_at" FROM ${marks} WHERE "tenant" = ${p(1)} AND "name" = ${p(2)}`,
         [tenant, name],
       );
-      return rows.map((row) => ({ value: Number(row.value), raisedAt: String(row.raised_at) }));
+      return rows
+        .map((row) => ({ value: Number(row.value), raisedAt: String(row.raised_at) }))
+        .sort(byMarkValue);
     },
     raiseMark: async (name, { value, raisedAt }) => {
       await prepared();
       await fenced.run(
-        `INSERT INTO ${marks} ("tenant", "name", "value", "raised_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("tenant", "name") DO UPDATE SET "value" = EXCLUDED."value", "raised_at" = EXCLUDED."raised_at" WHERE ${marks}."value" < EXCLUDED."value"`,
+        `INSERT INTO ${marks} ("tenant", "name", "value", "raised_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("tenant", "name", "value", "raised_at") DO NOTHING`,
         [tenant, name, value, raisedAt],
       );
+    },
+    pruneMarks: async (name, before) => {
+      await prepared();
+      await db.write(async (tx) => {
+        const raised = await tx.all(
+          `SELECT "value", "raised_at" FROM ${marks} WHERE "tenant" = ${p(1)} AND "name" = ${p(2)} AND "raised_at" < ${p(3)}`,
+          [tenant, name, before],
+        );
+        const [highest] = raised
+          .map((row) => ({ value: Number(row.value), raisedAt: String(row.raised_at) }))
+          .sort(byMarkValue);
+        if (highest === undefined) return;
+        await tx.run(
+          `DELETE FROM ${marks} WHERE "tenant" = ${p(1)} AND "name" = ${p(2)} AND "raised_at" < ${p(3)} AND NOT ("value" = ${p(4)} AND "raised_at" = ${p(5)})`,
+          [tenant, name, before, highest.value, highest.raisedAt],
+        );
+      });
     },
     clear: async () => {
       await prepared();
