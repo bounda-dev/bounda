@@ -615,7 +615,7 @@ interface RecordCopy {
     tenant: string,
     outcome: CallOutcome,
     error: unknown,
-    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys" | "despiteForgetting">,
+    detail: TenantKeyCopyAccess["detail"],
   ): Promise<void>;
 }
 
@@ -718,9 +718,15 @@ const removeFrom = async (
   const removed: RemovedTenantKeyCopy[] = [];
   const refused: RefusedStaleTenantKey[] = [];
   const unrecorded: unknown[] = [];
-  const recorded = async (...recording: Parameters<RecordCopy>): Promise<void> => {
-    await record?.(...recording).catch((error: unknown) => {
-      unrecorded.push(error);
+  const recorded = async (
+    tenant: string,
+    outcome: CallOutcome,
+    error: unknown,
+    detail: Omit<TenantKeyCopyAccess["detail"], "despiteLostKeys" | "despiteForgetting">,
+  ): Promise<void> => {
+    const asked = { despiteLostKeys: despite.lostKeys, despiteForgetting: despite.forgetting };
+    await record?.(tenant, outcome, error, { ...asked, ...detail }).catch((failure: unknown) => {
+      unrecorded.push(failure);
     });
   };
   const left = async (
@@ -810,8 +816,8 @@ const removeFrom = async (
  * named store is one each tenant's own writer alone writes, as KV is. A copy is removed only once
  * the named store holds the tenant's forgetting, or every key the copy holds or retired it, unless
  * `despiteLostKeys`; one holding the tenant's forgetting while the named store holds a live record
- * of it, the tenant made anew, only with `despiteForgetting`; never from a store each tenant's own writer alone writes, which only the
- * tenant's own app removes it from; and only once the two stores are proven apart. Each copy
+ * of it, the tenant made anew, only with `despiteForgetting`; never from a store each tenant's own
+ * writer alone writes, which only the tenant's own app removes it from; and only once the two stores are proven apart. Each copy
  * judged is recorded in the access log: `ok` once removed, `refused` when left having changed
  * nothing, `failed` when its move or removal itself failed or it was moved and left; a call that
  * rejects is recorded `refused` for the starting tenant. Rejects when the starting tenant's stores
@@ -851,7 +857,7 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       clock: systemClock,
     })({
       operation: "removeStaleTenantKeys",
-      detail: { despiteLostKeys, despiteForgetting, ...detail },
+      detail,
       actor: by,
       persons: [],
       personCount: 0,
@@ -861,7 +867,14 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
   // A tenant `only` names that is no name refuses the call before any store opens.
   const { walked, wanted } = await checked(
     (outcome, error) =>
-      record(first, outcome, error, { namedBy: null, former: null, moved: null, ...NOT_JUDGED }),
+      record(first, outcome, error, {
+        namedBy: null,
+        former: null,
+        despiteLostKeys,
+        despiteForgetting,
+        moved: null,
+        ...NOT_JUDGED,
+      }),
     async () => {
       if (actor !== undefined) checkActor(actor);
       by = actor;
@@ -917,7 +930,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
       : (_tenant, outcome, error, detail) =>
           recordAccess({
             operation: "removeKeyCopies",
-            detail: { despiteLostKeys: false, despiteForgetting: false, ...detail },
+            detail,
             actor: undefined,
             persons: [],
             personCount: 0,
