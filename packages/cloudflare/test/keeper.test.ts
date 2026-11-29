@@ -64,6 +64,8 @@ const keeper = (name: string) => env.KEEPER.get(env.KEEPER.idFromName(name));
 // Workerd keeps every keeper from one test to the next: each store of the contracts sees its own
 // tenants alone, under a name of its own in the one directory.
 const apart = (store: TenantKeyStore, prefix: string): TenantKeyStore => ({
+  // Each prefix is a store of its own.
+  storeId: `${String(store.storeId)}/${prefix}`,
   get: (tenant) => store.get(`${prefix}${tenant}`),
   put: (tenant, held, expected) => store.put(`${prefix}${tenant}`, held, expected),
   remove: (tenant, expected) => store.remove(`${prefix}${tenant}`, expected),

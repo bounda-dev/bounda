@@ -212,6 +212,8 @@ export type {
   AppProject,
   FailedTenantKey,
   InspectTenantKeysFunction,
+  ListTenantsWithKeyCopiesArgs,
+  ListTenantsWithKeyCopiesFunction,
   NamedTenantKeys,
   RefusedStaleTenantKey,
   RemovedStaleTenantKeys,
@@ -220,9 +222,11 @@ export type {
   StaleTenantKey,
   TenantKeyStoresArgs,
   TenantKeysInspection,
+  TenantsWithKeyCopies,
 } from "./kernel/personal-data/tenant-key-stores.ts";
 export {
   inspectTenantKeys,
+  listTenantsWithKeyCopies,
   removeStaleTenantKeys,
 } from "./kernel/personal-data/tenant-key-stores.ts";
 export type { TenantKeyStatus } from "./kernel/personal-data/tenant-keys.ts";

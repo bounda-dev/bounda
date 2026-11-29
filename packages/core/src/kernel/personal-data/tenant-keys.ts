@@ -558,7 +558,27 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
           const first = inForceOf.get(file.database);
           return file === first || first?.appliedAt === undefined;
         });
-        return withFiles({ ...current, keys: [version] }, kept);
+        const at = clock.now().toISOString();
+        const dropped = files.filter((file) => !kept.includes(file));
+        return withFiles(
+          {
+            ...current,
+            keys: [version],
+            retiredKeys: [
+              ...(current.retiredKeys ?? []),
+              ...keys.slice(1).map(({ kid, fingerprint }) => ({ kid, fingerprint, at })),
+            ],
+            ...(dropped.length === 0
+              ? {}
+              : {
+                  retiredFiles: [
+                    ...(current.retiredFiles ?? []),
+                    ...dropped.map(({ database, id }) => ({ database, id, at })),
+                  ],
+                }),
+          },
+          kept,
+        );
       });
       for (const kid of retired) kept.delete(kid);
       return retired;
@@ -567,8 +587,9 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
       const written = await update(async (current) => {
         if (current.forgotten !== null) return null;
         const files = await filesUnder(current, "master");
-        // A forgetting ends a freeze: nothing is written again either way.
-        const { files: _, frozenAt: __, ...rest } = current;
+        // A forgetting ends a freeze, since nothing is written again either way, and keeps no trace
+        // of the keys.
+        const { files: _, frozenAt: __, retiredKeys: ___, retiredFiles: ____, ...rest } = current;
         return {
           ...rest,
           keys: [],

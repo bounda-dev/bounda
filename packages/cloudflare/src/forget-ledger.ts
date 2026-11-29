@@ -19,7 +19,7 @@ import {
   type TenantFence,
 } from "@bounda-dev/core/adapter";
 import { defineForgetLedger, type ForgetLedgerDefinition } from "@bounda-dev/core/config";
-import { type KvPlacementOptions, keptInKv, kvPlacementOf } from "./kv-placement.ts";
+import { type KvPlacementOptions, keptInKv, kvPlacementOf, kvStoreId } from "./kv-placement.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT } from "./worker-runtime.ts";
 
 /**
@@ -255,6 +255,10 @@ export interface CreateKvForgetLedgerArgs {
    * when omitted.
    */
   readonly keepForMs?: number | undefined;
+  /**
+   * The ledger's `storeId`, the same for every tenant whose entries the namespace holds.
+   */
+  readonly storeId?: string;
 }
 
 export interface CreateKvForgetLedgerFunction {
@@ -274,6 +278,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   namespace,
   prefix,
   keepForMs,
+  storeId,
 }) => {
   // Apart from the entries' keys, so no list of entries meets one.
   const markKey = (name: string): string => `${MARKS_PREFIX}${prefix}${name}`;
@@ -357,6 +362,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   };
   return {
     visibilityDelayMs: KV_LIST_DELAY_MS,
+    ...(storeId === undefined ? {} : { storeId }),
     append: (entries) =>
       behindFence(async () => {
         const now = Date.now();
@@ -640,6 +646,7 @@ export const kvForgetLedger: KvForgetLedgerFunction = ({ binding, ...placement }
           namespace,
           prefix: `${KV_FORGET_LEDGER_ROOT}${encodeURIComponent(tenant)}/`,
           keepForMs,
+          storeId: kvStoreId("forget-ledger", binding, KV_FORGET_LEDGER_ROOT),
         });
       },
       kvPlacementOf(placement, "runtime.personalData.forgetLedger.store"),

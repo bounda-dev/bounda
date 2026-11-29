@@ -18,8 +18,8 @@ const messageOf = (error: unknown, errorText: ErrorText): string => {
   return errorMessage ?? errorName;
 };
 
-const storeOf = (namedBy: string): string =>
-  `the tenant key store ${namedBy}'s configuration names`;
+const storeOf = ({ namedBy, former }: Pick<StaleTenantKey, "namedBy" | "former">): string =>
+  `the tenant key store ${namedBy}'s configuration names${former ? " among its former ones" : ""}`;
 
 const lostOf = ({ versions, files }: StaleTenantKey["lost"]): string =>
   [
@@ -31,16 +31,19 @@ export interface FormatStaleFunction {
   (stale: StaleTenantKey): string;
 }
 
-export const formatStale: FormatStaleFunction = ({ tenant, namedBy, named, lost }) => {
-  const copy = `${tenant}: a copy of its key in ${storeOf(namedBy)}`;
+export const formatStale: FormatStaleFunction = (stale) => {
+  const { tenant, named, lost, retired } = stale;
+  const copy = `${tenant}: a copy of its key in ${storeOf(stale)}`;
   const remove = `remove it with bounda tenant-key remove-stale ${tenant}`;
   switch (named) {
     case "forgotten":
       return `${copy}, though it is forgotten: ${remove}`;
     case "holds":
-      return `${copy}; the store its own configuration names holds the same key: ${remove}`;
+      return retired.versions.length + retired.files.length === 0
+        ? `${copy}; the store its own configuration names holds the same key: ${remove}`
+        : `${copy}; the store its own configuration names holds the same key, and retired ${lostOf(retired)}, which the copy holds too: ${remove}`;
     case "differs":
-      return `${copy}, holding ${lostOf(lost)}, which the store its own configuration names lacks`;
+      return `${copy}, holding ${lostOf(lost)}, which the store its own configuration names neither holds nor retired`;
     case "lacks":
       return `${copy}, the only one: the store its own configuration names holds no record of it`;
   }
@@ -60,8 +63,8 @@ const failedLines = (failed: readonly FailedTenantKey[], errorText: ErrorText) =
 
 const refusedLines = (refused: readonly RefusedStaleTenantKey[], errorText: ErrorText) =>
   refused.map(
-    ({ tenant, namedBy, error }) =>
-      `error: ${tenant}'s copy in ${storeOf(namedBy)} was not removed: ${messageOf(error, errorText)}`,
+    ({ tenant, error, ...at }) =>
+      `error: ${tenant}'s copy in ${storeOf(at)} was not removed: ${messageOf(error, errorText)}`,
   );
 
 export interface FormatTenantKeysStatusFunction {
@@ -118,8 +121,8 @@ export const formatKeyCopiesLeft: FormatKeyCopiesLeftFunction = (
 ) => [...unreachedLines(unreached, errorText), ...refusedLines(refused, errorText)];
 
 export interface FormatRemovedCopyFunction {
-  (copy: Pick<StaleTenantKey, "tenant" | "namedBy">): string;
+  (copy: Pick<StaleTenantKey, "tenant" | "namedBy" | "former">): string;
 }
 
-export const formatRemovedCopy: FormatRemovedCopyFunction = ({ tenant, namedBy }) =>
-  `removed ${tenant}'s copy in ${storeOf(namedBy)}`;
+export const formatRemovedCopy: FormatRemovedCopyFunction = ({ tenant, ...at }) =>
+  `removed ${tenant}'s copy in ${storeOf(at)}`;

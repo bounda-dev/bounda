@@ -353,6 +353,37 @@ describe("rewrapTenantKeys across every store a configuration that is a function
     });
   });
 
+  it("reads a store each tenant's configuration defines anew once, by its storeId, and its former stores too", async () => {
+    const first = await masterOf("FIRST");
+    const [store, old] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await tenantsIn(store, first, ["acme", "globex", "initech"]);
+    // A copy of acme's key in the store it moved from.
+    await tenantsIn(old, first, ["acme"]);
+    const listings: string[] = [];
+    const counted = (held: TenantKeyStore, name: string): TenantKeySource =>
+      defineTenantKeyStore(() => ({
+        ...held,
+        list: (args) => {
+          listings.push(name);
+          return held.list(args);
+        },
+      }));
+    const config: ProjectConfig = () =>
+      configWith({
+        keyWrapper: second,
+        tenantKeys: counted(store, "store"),
+        formerTenantKeys: [counted(old, "old")],
+      });
+    expect(await rewrapTenantKeys({ config, env })).toEqual({
+      rewrapped: ["acme", "globex", "initech"],
+      left: [],
+      unreached: [],
+    });
+    expect(listings).toEqual(["store", "old"]);
+    const secondKid = (await masterOf("SECOND")).kid;
+    expect(await wrappers(old, "acme")).toEqual([secondKid]);
+  });
+
   it("opens a forget ledger's definition once, as the first tenant that names it opens it", async () => {
     const first = await masterOf("FIRST");
     const shared = createMemoryTenantKeyStore();

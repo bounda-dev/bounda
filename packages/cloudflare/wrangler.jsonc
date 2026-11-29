@@ -31,7 +31,9 @@
       { "name": "UNBOUND_EU_KEEPER", "class_name": "UnboundEuKeeper" },
       { "name": "KEPT_STORE", "class_name": "KeptStore" },
       { "name": "KEPT_KEEPER", "class_name": "KeptKeeper" },
-      { "name": "UNBOUND_SPLIT_KEEPER", "class_name": "UnboundSplitKeeper" }
+      { "name": "UNBOUND_SPLIT_KEEPER", "class_name": "UnboundSplitKeeper" },
+      { "name": "MOVED_STORE", "class_name": "MovedStore" },
+      { "name": "FORMER_KEEPER", "class_name": "FormerKeeper" }
     ]
   },
   "migrations": [
@@ -48,6 +50,7 @@
       "tag": "v10",
       "new_sqlite_classes": ["Keeper", "EuKeeper", "UnboundEuKeeper", "KeptStore", "KeptKeeper"]
     },
-    { "tag": "v11", "new_sqlite_classes": ["UnboundSplitKeeper"] }
+    { "tag": "v11", "new_sqlite_classes": ["UnboundSplitKeeper"] },
+    { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] }
   ]
 }

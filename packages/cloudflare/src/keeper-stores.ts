@@ -174,6 +174,14 @@ const keepersIn = (
   };
 };
 
+// The keepers under one binding in one jurisdiction are one store, whichever definition reaches
+// them.
+const keeperStoreId = (
+  kind: "tenant-keys" | "forget-ledger",
+  binding: string,
+  jurisdiction: DurableObjectJurisdiction | undefined,
+): string => `bounda-keeper-${kind}:${binding}:${jurisdiction ?? ""}`;
+
 /**
  * A tenant key store in keeper Durable Objects, for `runtime.personalData.tenantKeys` of an app on
  * Cloudflare: each tenant's key, wrapped under the master key, in a keeper object of its own, in
@@ -204,6 +212,7 @@ export const durableObjectTenantKeys: DurableObjectTenantKeysFunction = (options
       return found;
     };
     return {
+      storeId: keeperStoreId("tenant-keys", binding, jurisdiction),
       get: (tenant) => unwrap(keeperOf(tenant).getTenantKeys(tenant)),
       put: async (tenant, record, expected) => {
         // Listed before its first record exists, so a rotation of the master key finds every
@@ -254,6 +263,7 @@ export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (opt
       return retained;
     };
     return {
+      storeId: keeperStoreId("forget-ledger", binding, jurisdiction),
       append: async (entries) => {
         await retain();
         await unwrap(own.appendLedger(tenant, entries));

@@ -191,13 +191,47 @@ describe("openTenantKeys", () => {
     const older = await keys.keyOf(first.kid);
     expect(older).not.toBeNull();
     expect(await sameKey(first.key, older as CryptoKey)).toBe(true);
+    const fingerprintOf = async (kid: string) =>
+      (await at.store.get("acme"))?.keys.find((version) => version.kid === kid)?.fingerprint;
+    const firstFingerprint = await fingerprintOf(first.kid);
+    at.clock.advance(1_000);
     expect(await keys.retire()).toEqual([first.kid]);
     expect(keys.knows(first.kid)).toBe(false);
     expect(await keys.keyOf(first.kid)).toBeNull();
+    // What tells a copy that still holds it from another lineage of keys.
+    expect((await at.store.get("acme"))?.retiredKeys).toEqual([
+      { kid: first.kid, fingerprint: firstFingerprint, at: "2026-01-01T00:00:02.000Z" },
+    ]);
     const revision = (await at.store.get("acme"))?.revision;
     expect(await keys.retire()).toEqual([]);
     expect((await at.store.get("acme"))?.revision).toBe(revision);
     expect(await keys.keyOf("unknown")).toBeNull();
+    // Each retire adds to those retired before, oldest first.
+    const third = await keys.rotate();
+    const secondFingerprint = await fingerprintOf(second);
+    at.clock.advance(1_000);
+    expect(await keys.retire()).toEqual([second]);
+    expect(await at.store.get("acme")).toMatchObject({
+      keys: [{ kid: third }],
+      retiredKeys: [
+        { kid: first.kid, fingerprint: firstFingerprint, at: "2026-01-01T00:00:02.000Z" },
+        { kid: second, fingerprint: secondFingerprint, at: "2026-01-01T00:00:03.000Z" },
+      ],
+    });
+    expect((await at.store.get("acme"))?.retiredFiles).toBeUndefined();
+  });
+
+  it("keeps no trace of the keys once forgotten, retired ones included", async () => {
+    const at = world();
+    const keys = await open(at);
+    await keys.rotate();
+    await keys.retire();
+    expect((await at.store.get("acme"))?.retiredKeys).toHaveLength(1);
+    await keys.forget({ at: "2026-01-02T00:00:00.000Z", eventId: "e-1" });
+    const forgotten = await at.store.get("acme");
+    expect(forgotten).toMatchObject({ keys: [] });
+    expect(forgotten?.retiredKeys).toBeUndefined();
+    expect(forgotten?.retiredFiles).toBeUndefined();
   });
 
   it("forgets the tenant once: every version goes, and every call after rejects", async () => {

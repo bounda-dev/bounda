@@ -241,6 +241,8 @@ export { fenceError, isFenceError, nextFence } from "./storage/tenant-fence.ts";
 export type {
   ListTenantKeysArgs,
   PendingRecipientDeclaration,
+  RetiredFileKey,
+  RetiredTenantKey,
   StoredFileKey,
   StoredTenantKey,
   TenantForgetting,

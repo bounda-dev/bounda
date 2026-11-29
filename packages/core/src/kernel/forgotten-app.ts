@@ -239,7 +239,7 @@ export interface ForgottenAppArgs {
   readonly forgetting: TenantForgetting;
   readonly tenant: string;
   // What `forgetTenant` tries again: the copies of the tenant's key its forgetting left.
-  readonly removeKeyCopies: () => Promise<RemovedStaleTenantKeys | null>;
+  readonly removeKeyCopies: () => Promise<RemovedStaleTenantKeys>;
   readonly recordRejection: RecordHostRejection;
   /**
    * Closes everything the start opened.
@@ -347,5 +347,6 @@ export const forgottenApp = <R extends Registry>({
     forgetAgain: reject,
     applyAgain: reject,
     restored: reject,
+    removeKeyCopies,
   };
 };
