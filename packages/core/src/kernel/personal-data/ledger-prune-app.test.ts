@@ -747,6 +747,34 @@ describe("the entries of a tenant no app applies", () => {
     ).toEqual([lostCy]);
   });
 
+  it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    // As a ledger of your own without `readLanded` is.
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await now.createForgetLedger({ tenant });
+      return ledger;
+    });
+    const app = await start(configOf(storage, byTime, "30d"));
+    await register(app, "bob");
+    await app.stop();
+    const lostBob = entry("bob", "lost-bob", new Date(START.getTime() + 60_000));
+    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostBob]);
+    const project: ProjectConfig = ({ tenant }) =>
+      tenant === "holder" ? configOf(memory(), before) : configOf(storage, byTime, "30d");
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: project,
+          registry,
+          tenants: ["holder"],
+          now: LATER,
+        })
+      ).entries,
+    ).toEqual([lostBob]);
+  });
+
   it("lists every entry a database without Bounda's tables lacks that the ledger it names does not hold, and names a tenant it could not reach", async () => {
     const left = memory();
     const lost = entry("bob", "lost-bob", START);
