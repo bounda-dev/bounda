@@ -384,6 +384,24 @@ describe("formatInventory", () => {
     );
   });
 
+  it("names each article what an export holds back of a record rests on, once", () => {
+    const record = {
+      name: "dead-letters",
+      where: "memory",
+      location: null,
+      transfer: null,
+      keptFor: null,
+      withheld: [
+        { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
+        { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+        { field: "trace", reason: "rights-of-others", article: "23(1)(i)" },
+      ],
+    } as const;
+    expect(formatInventory({ ...empty, records: [record] })).toContain(
+      "an export holds its error message and stack and trace back from each person when it is sealed under someone else too (article 15(4), 23(1)(i))",
+    );
+  });
+
   it("says when nothing is marked, declared or found", () => {
     expect(formatInventory(empty)).toBe(
       [
