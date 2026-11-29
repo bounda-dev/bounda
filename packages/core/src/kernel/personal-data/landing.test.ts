@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AppendForgetLedgerOptions,
   ForgetLedger,
@@ -210,12 +210,16 @@ describe("a ledger whose writes land past what the database read", () => {
       checkpoints: checkpointsAt({}),
       clock: createFixedClock(AT),
     }).ledger;
-    expect(plain.readLanded).toBeUndefined();
-    expect(plain.prune).toBeUndefined();
-    expect(plain.pruneMarks).toBeUndefined();
-    expect(plain.close).toBeUndefined();
-    expect(plain.storeId).toBeUndefined();
-    expect(plain.visibilityDelayMs).toBeUndefined();
+    for (const member of [
+      "readLanded",
+      "prune",
+      "pruneMarks",
+      "close",
+      "storeId",
+      "visibilityDelayMs",
+    ]) {
+      expect(Object.keys(plain)).not.toContain(member);
+    }
   });
 
   it("leaves the cursor free on a ledger whose reads show every write at once", async () => {
@@ -368,6 +372,8 @@ describe("the store of a configuration", () => {
     const circular: Record<string, unknown> = {};
     circular.self = circular;
     expect(storeScopeOf({ ...sqlite, options: circular }, {})).toBe("");
+    // An adapter's store is named by its configuration alone, whatever its ledger tells.
+    expect(storeScopeOf({ ...sqlite, options: circular }, { storeId: "text" })).toBe("");
     const definition = { kind: "bounda-forget-ledger" };
     expect(storeScopeOf(definition, { storeId: "kv:A" })).toMatch(/^[0-9a-z]+$/);
     expect(storeScopeOf(definition, { storeId: "kv:A" })).not.toBe(
@@ -377,5 +383,53 @@ describe("the store of a configuration", () => {
     expect(storeScopeOf(definition, {})).toBe("");
     // FNV-1a of the empty text.
     expect(storeScopeOf(definition, { storeId: "" })).toBe(0xcbf29ce484222325n.toString(36));
+  });
+});
+
+describe("the value a store's mark is raised to", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const drawing = (high: number, low: number): void => {
+    vi.spyOn(crypto, "getRandomValues").mockImplementation(
+      <T extends ArrayBufferView | null>(array: T): T => {
+        if (array instanceof Uint32Array) array.set([high, low]);
+        return array;
+      },
+    );
+  };
+
+  it("spreads a new store's over forty bits, from one to two to the fortieth", async () => {
+    for (const [high, low, value] of [
+      [0, 0, 1],
+      [255, 2 ** 32 - 1, 2 ** 40],
+      [256 + 3, 5, 3 * 2 ** 32 + 6],
+    ] as const) {
+      drawing(high, low);
+      const inner = createMemoryForgetLedgers().ledgerOf("acme");
+      const { landing } = landingLedger({
+        ledger: inner,
+        checkpoints: checkpointsAt({}),
+        clock: createFixedClock(AT),
+      });
+      expect(await landing.row()).toBe(landedRowOf(value));
+    }
+  });
+
+  it("steps a renewed store's past the highest by one to two to the thirty-second", async () => {
+    const inner = createMemoryForgetLedgers().ledgerOf("acme");
+    const { landing } = landingLedger({
+      ledger: inner,
+      checkpoints: checkpointsAt({}),
+      clock: createFixedClock(AT),
+    });
+    await inner.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 1_000, raisedAt: AT.toISOString() });
+    drawing(255, 0);
+    await landing.renew();
+    expect(await landing.row()).toBe(landedRowOf(1_001));
+    drawing(7, 2 ** 32 - 1);
+    await landing.renew();
+    expect(await landing.row()).toBe(landedRowOf(1_001 + 2 ** 32));
   });
 });

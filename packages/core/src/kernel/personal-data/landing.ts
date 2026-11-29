@@ -199,7 +199,9 @@ export const landingLedger: LandingLedgerFunction = ({ ledger, checkpoints, cloc
     Math.max(raised, storeOf(await ledger.readMark(FORGET_LEDGER_STORE_MARK)) ?? 0);
   // Where each append of this instance lands past at the least, from before it reads that until
   // `delayMs` after it settled, `null` while under way.
-  const appends = new Map<symbol, { floor: number; settledAt: number | null }>();
+  // None on a ledger whose reads show every write at once.
+  const appends =
+    delayMs === 0 ? null : new Map<symbol, { floor: number; settledAt: number | null }>();
   const { readLanded, prune, pruneMarks, close } = ledger;
   return {
     ledger: {
@@ -221,7 +223,7 @@ export const landingLedger: LandingLedgerFunction = ({ ledger, checkpoints, cloc
       append: async (entries, options) => {
         const kept = { floor: Number.NEGATIVE_INFINITY, settledAt: null as number | null };
         const key = Symbol();
-        if (delayMs > 0) appends.set(key, kept);
+        appends?.set(key, kept);
         try {
           kept.floor = Math.max(
             options?.landedAfter ?? 0,
@@ -243,7 +245,7 @@ export const landingLedger: LandingLedgerFunction = ({ ledger, checkpoints, cloc
         await raise(await known());
       },
       cap: () => {
-        if (delayMs === 0) return Number.POSITIVE_INFINITY;
+        if (appends === null) return Number.POSITIVE_INFINITY;
         const now = clock.now().getTime();
         if (now < startedAt + delayMs) return Number.NEGATIVE_INFINITY;
         let cap = Number.POSITIVE_INFINITY;

@@ -768,9 +768,13 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(reads[0]).toStrictEqual({ limit: 2 });
     expect(renewals).toEqual([]);
     expect(await storage.checkpointStore.get(landedRowOf(5))).toBe(first?.landed);
-    expect(logged.map(({ message }) => message)).toContain(
-      "forget ledger's store could not be read from the first again",
-    );
+    expect(
+      logged.find(
+        ({ message }) => message === "forget ledger's store could not be read from the first again",
+      )?.fields,
+    ).toMatchObject({ errorName: "Error", errorMessage: "refused" });
+    // Nothing kept of where it read.
+    expect(await storage.checkpointStore.get(null as unknown as string)).toBe(0);
     refuse(false);
     reads.length = 0;
     await reconciliation.reconcile(NOW);
@@ -786,6 +790,30 @@ describe("the forget ledger's reconciliation, by landing", () => {
       after: { landed: (second?.landed ?? 0) - 60_000 * LANDED_PER_MS, eventId: "" },
       limit: 2,
     });
+  });
+
+  it("reads a ledger without readLanded by time, though its reads lag and a restore was found, and gives its store no row", async () => {
+    const { ledger: landed, append } = await landingLedger(60_000);
+    const { readLanded: _, ...ledger } = landed;
+    const asked: string[] = [];
+    const landing: Landing = {
+      row: async () => {
+        asked.push("row");
+        return landedRowOf(5);
+      },
+      renew: async () => {
+        asked.push("renew");
+      },
+      cap: () => {
+        asked.push("cap");
+        return Number.POSITIVE_INFINITY;
+      },
+    };
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing });
+    await append([entry("c-1", "e-1", at(1))]);
+    await reconciliation.restored(true);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(asked).toEqual([]);
   });
 
   it("keeps the store's row after a restore found on a ledger whose reads show every write at once", async () => {
