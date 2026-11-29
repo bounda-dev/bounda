@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { ReactionForgetFunction } from "../../modules/policy.ts";
@@ -7,6 +8,8 @@ import { createTestApp } from "../../testing/index.ts";
 import type { BoundaApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESS_UNRECORDED } from "./access.ts";
+import { defineForgetLedger } from "./forget-ledger.ts";
+import { LIFT_RESTRICTION_COMMAND, liftRestrictionKey } from "./restriction.ts";
 
 type Builders = Readonly<Record<string, (payload?: unknown) => unknown>>;
 
@@ -254,6 +257,8 @@ describe("the access log of the operations that change personal data", () => {
     await app.as("ops-2").unrestrict("c-1", { notice: "1d" });
     clock.advance(24 * 60 * 60 * 1000);
     await app.runUntilIdle();
+    // The announcement and the lift, once each.
+    expect(changes().filter(({ operation }) => operation === "unrestrict")).toHaveLength(2);
     const lift = changes().at(-1);
     expect(lift).toEqual({
       operation: "unrestrict",
@@ -276,15 +281,75 @@ describe("the access log of the operations that change personal data", () => {
   });
 
   it("records no lift of the runtime that found nothing left to lift", async () => {
-    const { app, clock, register, changes } = await start();
-    await register("c-1");
-    await app.restrict("c-1", { ground: "legal-claims" });
-    await app.unrestrict("c-1", { notice: "1d" });
-    await app.unrestrict("c-1", { notice: "given" });
-    const before = changes().length;
-    clock.advance(24 * 60 * 60 * 1000);
+    const adapter = memory();
+    const accesses: PersonalDataAccess[] = [];
+    const { app, clock } = await createTestApp({
+      registry,
+      adapter,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await commandsOf(app).registerCustomer({ customerId: "c-1", email: "e", name: "n" });
+    // A lift that comes due once another instance lifted the restriction already.
+    const storage = await adapter.createStorage();
+    await storage.scheduler.schedule({
+      dedupeKey: liftRestrictionKey("c-1", "legal-claims", null),
+      command: {
+        type: LIFT_RESTRICTION_COMMAND,
+        aggregateId: "c-1",
+        payload: { personId: "c-1", ground: "legal-claims", categories: null },
+      },
+      executeAt: clock.now(),
+      scheduledAt: clock.now(),
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+    expect(await app.runUntilIdle()).toMatchObject({ idle: true });
+    expect(await storage.scheduler.list()).toEqual([]);
+    expect(accesses.filter(({ operation }) => operation === "unrestrict")).toEqual([]);
+  });
+
+  it("records a redaction and a restriction that failed once their intention was due in the ledger", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const ledger = memory();
+    let down = false;
+    const flaky = defineForgetLedger(async ({ tenant }) => {
+      const inner = await ledger.createForgetLedger({ tenant });
+      return {
+        ...inner,
+        append: async (entries) => {
+          if (down) throw new Error("ledger is down");
+          await inner.append(entries);
+        },
+      };
+    });
+    const { app } = await createTestApp({
+      registry,
+      config: { runtime: { personalData: { forgetLedger: { store: flaky, strict: true } } } },
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await commandsOf(app).registerCustomer({ customerId: "c-1", email: "e", name: "n" });
     await app.runUntilIdle();
-    expect(changes()).toHaveLength(before);
+    const [registered] = (await app.exportPersonalData("c-1")).events;
+    down = true;
+    await expect(
+      app.redact("c-1", { events: [{ ...registered, fields: ["email"] }] as never }),
+    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNAVAILABLE" });
+    await expect(app.restrict("c-1", { ground: "legal-claims" })).rejects.toMatchObject({
+      code: "FORGET_LEDGER_UNAVAILABLE",
+    });
+    expect(
+      accesses
+        .filter(({ operation }) => operation === "redact" || operation === "restrict")
+        .map(({ operation, outcome, detail }) => [operation, outcome, detail]),
+    ).toEqual([
+      ["redact", "failed", null],
+      ["restrict", "failed", null],
+    ]);
   });
 
   it("records restrict and unrestrict refused before they changed anything", async () => {
