@@ -1666,6 +1666,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             clock.advance(LAG_MS + 1);
           }
           await restored.app.runUntilIdle();
+          if (lagging) {
+            // The read that shows the restore it tells is read once more after the delay, for
+            // what that restore may have lost besides.
+            clock.advance(LAG_MS + 1);
+            await restored.app.runUntilIdle();
+          }
           // Settled by the pass that read it, whichever look found the restore it tells.
           expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
           await expectForgottenIn(restored, "ana");
