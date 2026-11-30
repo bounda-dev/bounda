@@ -10,6 +10,7 @@ import {
   accessLogOf,
   checked,
   createAccessLog,
+  ledgerClearRecorder,
   ledgerPruneRecorder,
   PERSONAL_DATA_ACCESS_UNRECORDED,
   PERSONAL_DATA_ACCESSED,
@@ -393,6 +394,7 @@ describe("the records of what goes without a person asking", () => {
       ["purgeSubscriberFailures", { failures: 2 }],
       ["retireTenantKeys", { versions: 1, files: 0 }],
       ["reseal", { personKeys: 2, databaseKeys: 0 }],
+      ["clearForgetLedger", { namedBy: "acme", former: true }],
     ] as const;
     for (const [operation, detail] of changes) {
       await expect(
@@ -456,6 +458,47 @@ describe("the records of what goes without a person asking", () => {
     await expect(
       ledgerPruneRecorder(undefined)({ outcome: "ok", error: undefined, before, entries: 1 }),
     ).resolves.toBeUndefined();
+  });
+
+  it("records the runtime's clear of a forgotten tenant's ledger store, its store named once cleared, and never rejects", async () => {
+    const received: OnPersonalDataAccessArgs[] = [];
+    const recordAccess = createAccessLog({
+      hook: (args) => {
+        received.push(args);
+      },
+      env: {},
+      tenant: DEFAULT_TENANT,
+      logger: silentLogger,
+      clock: createFixedClock(new Date("2026-03-01T10:00:00.000Z")),
+    });
+    const recordClear = ledgerClearRecorder(recordAccess);
+    await recordClear({ outcome: "ok", error: undefined, namedBy: "globex", former: true });
+    await recordClear({
+      outcome: "failed",
+      error: new Error("store down"),
+      namedBy: "globex",
+      former: false,
+    });
+    expect(received.map(({ access }) => access)).toEqual([
+      expect.objectContaining({
+        operation: "clearForgetLedger",
+        actor: null,
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        detail: { namedBy: "globex", former: true },
+      }),
+      expect.objectContaining({
+        operation: "clearForgetLedger",
+        outcome: "failed",
+        errorName: "Error",
+        detail: null,
+      }),
+    ]);
+    const { record } = failingLog();
+    const cleared = { outcome: "ok", error: undefined, namedBy: "acme", former: false } as const;
+    await expect(ledgerClearRecorder(record)(cleared)).resolves.toBeUndefined();
+    await expect(ledgerClearRecorder(undefined)(cleared)).resolves.toBeUndefined();
   });
 
   it("sends the records of work with no app to the registry's app/audit.ts, or the logger without it, and refuses one without the hook", async () => {

@@ -56,12 +56,14 @@ export interface ReachTenantsArgs {
   // by default; otherwise a definition is one store by object, opened once.
   readonly physical?: boolean;
   // The tenants a forget ledger's store lists, `store` as `physicalStoreOf` tells it, opened from
-  // `source` for `through`: the caller decides what one that cannot list means.
+  // `source` for `through`, whose configuration names it among `formerForgetLedgers` when
+  // `former`: the caller decides what one that cannot list means.
   readonly listLedger: (
     ledger: ForgetLedger,
     source: ForgetLedgerSource,
     store: unknown,
     through: string,
+    former: boolean,
   ) => Promise<readonly string[]>;
 }
 
@@ -72,6 +74,9 @@ export interface ReachedTenants {
   // The store, as `physicalStoreOf` tells it, of the forget ledger each reached tenant's
   // configuration names.
   readonly ledgers: ReadonlyMap<string, unknown>;
+  // The stores of the forget ledgers each reached tenant's configuration names among
+  // `formerForgetLedgers`.
+  readonly formerLedgers: ReadonlyMap<string, ReadonlySet<unknown>>;
   // In the order read, each store once: the first tenant's first.
   readonly keyStores: readonly ReachedKeyStore[];
   // The store, as `physicalStoreOf` tells it, of the tenant key store each reached tenant's
@@ -96,9 +101,10 @@ export const tenantKeySourceOf: TenantKeySourceOfFunction = ({ storage, runtime 
 
 // Each store is read once, by what it is: an adapter's, which is one store whichever tenant opens
 // it, before it is opened, and a definition's, which may open another for every tenant, once it is,
-// by what the ledger or the tenant key store says. A database that holds a forget ledger and tenant
-// keys is read as both, since each lists other tenants. What fails for the first tenant rejects;
-// any other tenant's failure is in `unreached`.
+// by what the ledger or the tenant key store says; a tenant's former stores after those in force.
+// A database that holds a forget ledger and tenant keys is read as both, since each lists other
+// tenants. What fails for the first tenant rejects, but a former ledger; any other tenant's failure
+// is in `unreached`.
 export const reachTenants: ReachTenantsFunction = async ({
   config,
   env,
@@ -121,6 +127,7 @@ export const reachTenants: ReachTenantsFunction = async ({
   // it reads, when the source is one store whoever opens it.
   const adapterStores = new Map<unknown, unknown>();
   const ledgers = new Map<string, unknown>();
+  const formerLedgers = new Map<string, Set<unknown>>();
   const keysRead = new Set<unknown>();
   // Of each tenant key source opened, the store it opened: what another tenant naming the same
   // source reads without opening it again.
@@ -131,20 +138,62 @@ export const reachTenants: ReachTenantsFunction = async ({
   const keyStores: ReachedKeyStore[] = [];
 
   // Lists the ledger's store, unless read already, and closes the ledger.
-  const readLedger = async (tenant: string, { ledger, source }: OpenedForgetLedger) => {
+  const readLedger = async (
+    tenant: string,
+    { ledger, source }: OpenedForgetLedger,
+    former: boolean,
+  ) => {
     try {
       const store = physical ? physicalStoreOf(ledger, source) : storeOf(source);
       adapterStores.set(storeOf(source), store);
-      ledgers.set(tenant, store);
+      named(tenant, store, former);
       if (ledgersRead.has(store)) return;
       ledgersRead.add(store);
-      for (const each of await listLedger(ledger, source, store, tenant)) {
+      for (const each of await listLedger(ledger, source, store, tenant, former)) {
         inLedgers.add(each);
         reach(each);
       }
     } finally {
       await ledger.close?.();
     }
+  };
+  const named = (tenant: string, store: unknown, former: boolean): void => {
+    if (!former) {
+      ledgers.set(tenant, store);
+      return;
+    }
+    const held = formerLedgers.get(tenant) ?? new Set<unknown>();
+    held.add(store);
+    formerLedgers.set(tenant, held);
+  };
+  const visitLedger = async (
+    tenant: string,
+    resolved: ResolvedConfig,
+    source: ForgetLedgerSource,
+    former: boolean,
+  ) => {
+    const known =
+      source.kind === "bounda-adapter" || !physical
+        ? adapterStores.get(storeOf(source))
+        : undefined;
+    if (known !== undefined) {
+      named(tenant, known, former);
+      return;
+    }
+    await readLedger(
+      tenant,
+      {
+        ledger: await openForgetLedger({
+          source,
+          storage: resolved.storage,
+          env,
+          tenant,
+          keepForMs: resolved.runtime.personalData.forgetLedger?.keepForMs ?? undefined,
+        }),
+        source,
+      },
+      former,
+    );
   };
   // Lists the store, unless read already, and resolves to what tells it apart.
   const readTenantKeys = async (
@@ -177,53 +226,41 @@ export const reachTenants: ReachTenantsFunction = async ({
     keyStores.push({ source, storage, namedBy, former, store: physical, tenants: listed });
     return physical;
   };
-  const visit = async (tenant: string, tenantConfig: Config, ledgerRead = false) => {
-    const resolved = resolveConfig(tenantConfig);
-    configs.set(tenant, resolved);
-    const named = tenantKeySourceOf(resolved);
-    if (named !== null) {
-      keyStoresOf.set(tenant, await readTenantKeys(tenant, named, resolved.storage, false));
-    }
-    for (const former of resolved.runtime.personalData.formerTenantKeys) {
-      await readTenantKeys(tenant, former, resolved.storage, true);
-    }
-    const { forgetLedger } = resolved.runtime.personalData;
-    if (forgetLedger === null || ledgerRead) return;
-    const { store: source } = forgetLedger;
-    const known =
-      source.kind === "bounda-adapter" || !physical
-        ? adapterStores.get(storeOf(source))
-        : undefined;
-    if (known !== undefined) {
-      ledgers.set(tenant, known);
-      return;
-    }
-    await readLedger(tenant, {
-      ledger: await openForgetLedger({
-        source,
-        storage: resolved.storage,
-        env,
-        tenant,
-        keepForMs: forgetLedger.keepForMs ?? undefined,
-      }),
-      source,
-    });
-  };
-
-  if (firstLedger === undefined) {
-    await visit(first, firstConfig);
-  } else {
+  // The ledger its configuration names, `given` opened already, then its former ones.
+  const visit = async (tenant: string, tenantConfig: Config, given?: OpenedForgetLedger) => {
+    let resolved: ResolvedConfig;
     try {
-      await visit(first, firstConfig, true);
+      resolved = resolveConfig(tenantConfig);
+      configs.set(tenant, resolved);
+      const keys = tenantKeySourceOf(resolved);
+      if (keys !== null) {
+        keyStoresOf.set(tenant, await readTenantKeys(tenant, keys, resolved.storage, false));
+      }
+      for (const former of resolved.runtime.personalData.formerTenantKeys) {
+        await readTenantKeys(tenant, former, resolved.storage, true);
+      }
     } catch (error) {
-      await firstLedger.ledger.close?.();
+      await given?.ledger.close?.();
       throw error;
     }
-    await readLedger(first, firstLedger);
-  }
-  for (const tenant of tenants) reach(tenantIdOf(tenant));
+    const { forgetLedger, formerForgetLedgers } = resolved.runtime.personalData;
+    if (given !== undefined) await readLedger(tenant, given, false);
+    else if (forgetLedger !== null) await visitLedger(tenant, resolved, forgetLedger.store, false);
+    // A former store that cannot be read leaves the tenant's others to read, the starting one's too:
+    // what a ledger left behind lacks must not stop a walk that reaches tenant keys.
+    for (const former of formerForgetLedgers) {
+      try {
+        await visitLedger(tenant, resolved, former, true);
+      } catch (error) {
+        unreached.push({ tenant, error });
+      }
+    }
+  };
 
   const unreached: UnreachedTenant[] = [];
+  await visit(first, firstConfig, firstLedger);
+  for (const tenant of tenants) reach(tenantIdOf(tenant));
+
   // An array's iterator reads its length at every step, so this goes on through what `reach` adds.
   for (const tenant of queue) {
     try {
@@ -232,5 +269,5 @@ export const reachTenants: ReachTenantsFunction = async ({
       unreached.push({ tenant, error });
     }
   }
-  return { configs, inLedgers, ledgers, keyStores, keyStoresOf, unreached };
+  return { configs, inLedgers, ledgers, formerLedgers, keyStores, keyStoresOf, unreached };
 };

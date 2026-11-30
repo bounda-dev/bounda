@@ -42,7 +42,6 @@ import {
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { looksPersonal, looksSpecial } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
-import type { TenantKeySource } from "./tenant-key-source.ts";
 import { storeTransfer } from "./transfers.ts";
 
 /**
@@ -218,8 +217,8 @@ export interface InventoryRecord {
   /**
    * The name of the adapter of the database that keeps it, `"key-wrapper"` for the master key,
    * `"tenant-keys"` for the tenant key store, `"former-tenant-keys"` for each of
-   * `formerTenantKeys`, `"forget-ledger"` for the ledger and `"app/audit.ts"` for the access log and
-   * the host log.
+   * `formerTenantKeys`, `"forget-ledger"` for the ledger, `"former-forget-ledgers"` for each of
+   * `formerForgetLedgers` and `"app/audit.ts"` for the access log and the host log.
    */
   readonly where: string;
   /**
@@ -553,13 +552,8 @@ const recipientsOf = (registry: Registry): InventoryRecipient[] =>
 
 // Each former store once, and none that is the store in force: the same definition or adapter
 // named again is the same store.
-const formersOf = (
-  tenantKeys: TenantKeySource | null,
-  formerTenantKeys: readonly TenantKeySource[],
-): readonly TenantKeySource[] =>
-  formerTenantKeys.filter(
-    (former, index) => former !== tenantKeys && formerTenantKeys.indexOf(former) === index,
-  );
+const formersOf = <T>(inForce: T | null, formers: readonly T[]): readonly T[] =>
+  formers.filter((former, index) => former !== inForce && formers.indexOf(former) === index);
 
 const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
   fields.map((field) => ({ field, ...WITHHELD_FOR_OTHERS }));
@@ -576,6 +570,7 @@ const recordsOf = (
     tenantKeys,
     formerTenantKeys,
     forgetLedger: ledger,
+    formerForgetLedgers,
   } = config.runtime.personalData;
   return [
     { name: "personal-keys", ...storage, keptFor: null, withheld: [] },
@@ -647,6 +642,16 @@ const recordsOf = (
             withheld: [],
           },
         ]),
+    // A tenant's entries stay in a former ledger until pruned or its tenant forgotten. The ledger in
+    // force is never among them: `resolveConfig` refuses it.
+    ...formersOf(null, formerForgetLedgers).map((former) => ({
+      name: "forget-ledger" as const,
+      where: "former-forget-ledgers",
+      location: former.location ?? null,
+      transfer: transferOf(former),
+      keptFor: ledger === null ? null : msText(ledger.keepForMs),
+      withheld: [],
+    })),
     ...(registry.audit === undefined
       ? []
       : [
@@ -691,7 +696,8 @@ const unlocated = (
   // Nothing personal, nothing to place: a disclosure alone still names its person in storage.
   if (holders.length === 0 && recipients.length === 0) return [];
   const { storage, readModels } = config;
-  const { keyWrapper, tenantKeys, formerTenantKeys, forgetLedger } = config.runtime.personalData;
+  const { keyWrapper, tenantKeys, formerTenantKeys, forgetLedger, formerForgetLedgers } =
+    config.runtime.personalData;
   const stores: Placed[] = [
     { path: "storage", declared: storage, through: optionsOf(storage) },
     ...holders.flatMap((holder) => {
@@ -738,6 +744,11 @@ const unlocated = (
             through: declaredThrough(forgetLedger.store, "defineForgetLedger"),
           },
         ]),
+    ...formersOf(null, formerForgetLedgers).map((former) => ({
+      path: `runtime.personalData.formerForgetLedgers[${formerForgetLedgers.indexOf(former)}]`,
+      declared: former,
+      through: declaredThrough(former, "defineForgetLedger"),
+    })),
   ];
   return stores
     .filter(({ declared }) => Reflect.get(declared, "location") === undefined)

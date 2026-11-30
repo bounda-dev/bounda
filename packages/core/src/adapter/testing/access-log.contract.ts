@@ -8,6 +8,7 @@ import { defineForgetLedger } from "../../kernel/personal-data/forget-ledger.ts"
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { RESEAL_SWITCH_MS } from "../../kernel/personal-data/reseal.ts";
 import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-source.ts";
+import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "../../kernel/personal-data/wrapped-keys.ts";
 import { LEASE_MS } from "../../kernel/shared/lease.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
@@ -92,7 +93,8 @@ const dyingOnForget = (store: TenantKeyStore, died: () => void): TenantKeyStore 
 /**
  * How every storage adapter has the access log record what the runtime erases on its own and what
  * an operator's call destroys: the keys `retireTenantKeys` retires, those a reseal destroys, the
- * entries the forget ledger's reconciliation prunes past `keepFor`, and a tenant's forgetting,
+ * entries the forget ledger's reconciliation prunes past `keepFor`, each ledger store a forgotten
+ * tenant's entries are cleared from, and a tenant's forgetting,
  * once however many instances settle it, the call that asked for it dead before it recorded it.
  * Call it inside a `describe` of the adapter's test file.
  */
@@ -244,6 +246,49 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
       ]);
       // A ledger that prunes is never recorded as one that erases its entries on its own.
       expect(changes(accesses, "expireForgetLedger")).toEqual([]);
+    });
+
+    it("records each clear of a forgotten tenant's ledger stores once every recipient is told, the one in force and its former ones", async () => {
+      const clock = createFixedClock(START);
+      const [ledger, former] = await Promise.all([create(), create()]);
+      const left = await former.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await left.append([
+        {
+          personId: "c-0",
+          eventId: "before-the-move",
+          categories: null,
+          forgottenAt: START.toISOString(),
+          reason: "requested",
+        },
+      ]);
+      const { config } = await configOf({
+        personalData: {
+          forgetLedger: {
+            store: defineForgetLedger(({ tenant }) => ledger.createForgetLedger({ tenant })),
+          },
+          // Told apart by its definition: in-memory databases of one adapter give one storeId.
+          formerForgetLedgers: [
+            defineForgetLedger(async ({ tenant }) => {
+              const { storeId: _, ...opened } = await former.createForgetLedger({ tenant });
+              return opened;
+            }),
+          ],
+        },
+      } as Partial<Config["runtime"]>);
+      const { app, accesses } = await start(config, clock, "clear");
+      await app.commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
+      await app.forget("c-1");
+      await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+      await app.runUntilIdle();
+      expect(changes(accesses, "clearForgetLedger")).toEqual([
+        expect.objectContaining(
+          change("clearForgetLedger", null, { namedBy: DEFAULT_TENANT, former: false }),
+        ),
+        expect.objectContaining(
+          change("clearForgetLedger", null, { namedBy: DEFAULT_TENANT, former: true }),
+        ),
+      ]);
+      expect(await left.read({ limit: 10 })).toEqual([]);
     });
 
     it("records the entries a ledger that erases them on its own takes, with when they go, as it takes them", async () => {

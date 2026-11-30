@@ -39,6 +39,7 @@ const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
   "purgeSubscriberFailures",
   "retireTenantKeys",
   "reseal",
+  "clearForgetLedger",
 ]);
 
 // Named as a log line names it, never quoted: its message may quote what the call read.
@@ -290,6 +291,38 @@ export const ledgerPruneRecorder: LedgerPruneRecorderFunction =
     await recordAccess?.({
       operation: "pruneForgetLedger",
       detail: outcome === "ok" ? { before, entries, named: true } : null,
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome,
+      error,
+    }).catch(() => undefined);
+  };
+
+export interface LedgerClearRecord {
+  readonly outcome: "ok" | "failed";
+  readonly error: unknown;
+  // The tenant whose configuration names the store, and whether among `formerForgetLedgers`.
+  readonly namedBy: string;
+  readonly former: boolean;
+}
+
+// Records a forgotten tenant's clear of a forget ledger's store; never rejects.
+export interface RecordLedgerClear {
+  (record: LedgerClearRecord): Promise<void>;
+}
+
+export interface LedgerClearRecorderFunction {
+  (recordAccess: RecordAccess | undefined): RecordLedgerClear;
+}
+
+// Work of the runtime: a record the hook fails to take is logged, and the work goes on.
+export const ledgerClearRecorder: LedgerClearRecorderFunction =
+  (recordAccess) =>
+  async ({ outcome, error, namedBy, former }) => {
+    await recordAccess?.({
+      operation: "clearForgetLedger",
+      detail: outcome === "ok" ? { namedBy, former } : null,
       actor: undefined,
       persons: [],
       personCount: 0,

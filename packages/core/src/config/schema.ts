@@ -35,6 +35,7 @@ import {
   DEFAULT_SNAPSHOT_VERSION,
   DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS,
 } from "./defaults.ts";
+import { checkFormerLedgers } from "./former-ledgers.ts";
 import { checkLocations } from "./locations.ts";
 import type {
   Config,
@@ -117,12 +118,14 @@ const tenantKeySource = z.custom<TenantKeySource>(isTenantKeySource, {
     'Expected a tenant key store such as sqlite({ path: "./keys/tenant-keys.db" }) or one from defineTenantKeyStore',
 });
 
+const forgetLedgerSource = z.custom<ForgetLedgerSource>(isForgetLedgerSource, {
+  message:
+    'Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
+});
+
 const forgetLedger = z
   .strictObject({
-    store: z.custom<ForgetLedgerSource>(isForgetLedgerSource, {
-      message:
-        'Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
-    }),
+    store: forgetLedgerSource,
     reconcileEvery: timeout.optional(),
     strict: z.boolean().optional(),
     keepFor: timeout.optional(),
@@ -173,6 +176,7 @@ const runtime = z.strictObject({
       forgetLedger: forgetLedger.optional(),
       tenantKeys: tenantKeySource.optional(),
       formerTenantKeys: z.array(tenantKeySource).readonly().optional(),
+      formerForgetLedgers: z.array(forgetLedgerSource).readonly().optional(),
     })
     .optional(),
   deadLetters: z.strictObject({ retention: timeout.optional() }).optional(),
@@ -273,6 +277,11 @@ export const resolveConfig: ResolveConfigFunction = (config) => {
   for (const definition of [parsed.storage, ...Object.values(parsed.readModels ?? {})]) {
     definition.check?.(config);
   }
+  checkFormerLedgers({
+    storage: parsed.storage,
+    forgetLedger: parsed.runtime?.personalData?.forgetLedger?.store,
+    formerForgetLedgers: parsed.runtime?.personalData?.formerForgetLedgers ?? [],
+  });
   checkLocations({
     storage: parsed.storage,
     readModels: parsed.readModels ?? {},
@@ -338,6 +347,7 @@ export const resolveConfig: ResolveConfigFunction = (config) => {
         tenantKeys: parsed.runtime?.personalData?.tenantKeys ?? null,
         formerTenantKeys: parsed.runtime?.personalData?.formerTenantKeys ?? [],
         forgetLedger: resolveForgetLedger(parsed.runtime?.personalData?.forgetLedger),
+        formerForgetLedgers: parsed.runtime?.personalData?.formerForgetLedgers ?? [],
       },
       deadLetters: {
         retentionMs: parsed.runtime?.deadLetters?.retention ?? DEFAULT_DEAD_LETTER_RETENTION_MS,

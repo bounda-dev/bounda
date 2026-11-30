@@ -1,4 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { resolveConfig } from "../../config/schema.ts";
+import type { TenantConfigArgs } from "../../config/types.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { defineForgetLedger } from "../../kernel/personal-data/forget-ledger.ts";
+import { FORGET_LEDGER_STORE_MARK, landedRowIn } from "../../kernel/personal-data/landing.ts";
+import {
+  clearLedgersLeft,
+  discloseLeftAgain,
+  reachLedgersLeft,
+} from "../../kernel/personal-data/ledgers-left.ts";
+import { memory } from "../../memory/index.ts";
 import {
   type ForgetLedger,
   type ForgetLedgerEntry,
@@ -687,6 +698,123 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await again.raiseMark("restore:generation", mark(5, 3));
       expect((await ledger.read({ limit: 10 })).map(({ eventId }) => eventId)).toContain("e-2");
       expect(await highest(ledger, "restore:generation")).toBe(5);
+    });
+
+    // The store under test as the configuration hands it over: the walk closes what it opens.
+    const unclosed = (tenant: string) => async (): Promise<ForgetLedger> => {
+      const { close: _, ...opened } = await ledgerFor(tenant);
+      return opened;
+    };
+    const former = () => defineForgetLedger(({ tenant }) => unclosed(tenant)());
+    const LONG_AGO = { at: "2026-01-01T00:00:00.000Z", eventId: "tenant-forgotten" };
+
+    it("is reached as a ledger a tenant's configuration names among formerForgetLedgers, and as one another tenant names in force", async () => {
+      const source = former();
+      const other = await ledgerFor("tenant-b");
+      await ledger.append([entry("c-1", "e-1", 1)]);
+      await other.append([entry("c-2", "e-2", 2)]);
+      const config = ({ tenant }: TenantConfigArgs) => ({
+        storage: memory(),
+        runtime: {
+          personalData:
+            tenant === "tenant-a"
+              ? { forgetLedger: { store: memory() }, formerForgetLedgers: [source] }
+              : { forgetLedger: { store: source } },
+        },
+      });
+      for (const project of [undefined, { config, tenants: ["tenant-b"] }]) {
+        const left = await reachLedgersLeft({
+          project,
+          config: resolveConfig(config({ tenant: "tenant-a" })),
+          env: {},
+          tenant: "tenant-a",
+          named: null,
+        });
+        expect(left.unreached).toEqual([]);
+        expect(left.stores.map(({ namedBy, former: isFormer }) => [namedBy, isFormer])).toEqual([
+          ["tenant-a", true],
+        ]);
+        const [store] = left.stores;
+        if (store === undefined) throw new Error("no store reached");
+        const opened = await store.open();
+        try {
+          expect(await opened.ledger.read({ limit: 10 })).toEqual([entry("c-1", "e-1", 1)]);
+        } finally {
+          await opened.close();
+        }
+      }
+    });
+
+    it("has a forgotten tenant's disclosures read again, then its entries and marks cleared behind its fence as a store left behind, others' kept", async () => {
+      const source = former();
+      const other = await ledgerFor("tenant-b");
+      const disclosure: ForgetLedgerEntry = {
+        ...entry("c-1", "e-2", 2),
+        disclosure: {
+          port: "customer.crm",
+          recipient: "CRM",
+          kind: "processor",
+          country: "DE",
+          transfer: null,
+          category: "contact",
+        },
+      };
+      await ledger.append([entry("c-1", "e-1", 1), disclosure]);
+      await ledger.raiseMark("restore:generation", mark(2, 1));
+      await other.append([entry("c-3", "e-3", 3)]);
+      // Each tenant's mark of the store, which its database's row of the store is named after.
+      await ledger.raiseMark(FORGET_LEDGER_STORE_MARK, mark(11, 1));
+      await other.raiseMark(FORGET_LEDGER_STORE_MARK, mark(13, 1));
+      const otherRow = await landedRowIn(other);
+      const left = () =>
+        reachLedgersLeft({
+          project: undefined,
+          config: resolveConfig({
+            storage: memory(),
+            runtime: { personalData: { formerForgetLedgers: [source] } },
+          }),
+          env: {},
+          tenant: "tenant-a",
+          named: null,
+        });
+      const storage = await memory().createStorage();
+      expect(await discloseLeftAgain({ storage, left, concurrencyRetries: 3 })).toBeNull();
+      expect((await storage.recipients.disclosures("c-1")).map(({ port }) => port)).toEqual([
+        "customer.crm",
+      ]);
+      const records: unknown[] = [];
+      let again: Date | null = new Date(0);
+      // Called again while it removed part only, as the runtime does.
+      while (again !== null) {
+        again = await clearLedgersLeft({
+          left,
+          tenant: "tenant-a",
+          forgetting: LONG_AGO,
+          now: new Date(),
+          recordClear: async ({ outcome, namedBy, former }) => {
+            records.push([outcome, { namedBy, former }]);
+          },
+          logger: silentLogger,
+        });
+      }
+      expect(records).toEqual([["ok", { namedBy: "tenant-a", former: true }]]);
+      const reopened = await ledgerFor("tenant-a");
+      expect(await reopened.read({ limit: 10 })).toEqual([]);
+      expect(await reopened.readMark("restore:generation")).toEqual([]);
+      expect(await reopened.fence.read()).toEqual({
+        state: "forgotten",
+        tenant: "tenant-a",
+        since: LONG_AGO.at,
+      });
+      await expect(reopened.append([entry("c-4", "e-4", 4)])).rejects.toMatchObject({
+        code: "TENANT_FORGOTTEN",
+      });
+      expect(await other.read({ limit: 10 })).toEqual([entry("c-3", "e-3", 3)]);
+      // The cleared tenant's store mark goes with the rest; another tenant's, and so the row its
+      // database reads the store from, stays.
+      expect(await reopened.readMark(FORGET_LEDGER_STORE_MARK)).toEqual([]);
+      expect(await other.readMark(FORGET_LEDGER_STORE_MARK)).toEqual([mark(13, 1)]);
+      expect(await landedRowIn(other)).toBe(otherRow);
     });
 
     it("keeps the fence of a forgotten tenant for good, past a clear", async () => {

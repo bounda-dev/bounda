@@ -338,9 +338,12 @@ nothing would end: snapshots, remembered answers, subscribers' last failures, de
 those of the notices of the forgetting, and the rows of every read model but one whose view says
 it [holds no personal data](/guides/personal-data/#personal-data-in-read-models). Once every recipient of the
 tenant's data is told, the forget ledger's entries of the tenant go too, the ids of the persons it
-forgot, restricted, redacted or disclosed: the tenant's key record refuses every copy of its
-database from then on, and the only thing a copy restored before then still needed of the ledger
-was whom to tell. The forgetting raises a fence in the database, every read model's database and
+forgot, restricted, redacted or disclosed, from the ledger its configuration names and from every
+store a move of the ledger left them in, those it names among `formerForgetLedgers` and, in an app
+that knows the whole project, those other tenants' configurations name, each clear recorded in the
+access log: the tenant's key record refuses every copy of its database from then on, and the only
+thing a copy restored before then still needed of the ledger was whom to tell, which the
+forgetting read from every such store. The forgetting raises a fence in the database, every read model's database and
 the ledger that no write of the tenant passes, from any instance, however long ago it last read
 the tenant: nothing lands after the forgetting, nor after the ledger's clear, and a disclosure that
 raced it either landed first, and its recipient is told, or never reached its port. A copy of the
@@ -367,7 +370,8 @@ and what goes without a person being asked about: each prune of the forget ledge
 `bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
 its own, recorded as each entry is written with when it goes, each pass of the retention
 of dead letters and of subscriber failures that removed any, the older versions of a tenant's key
-`retireTenantKeys` destroys, and the keys a reseal destroys. A tenant's forgetting is recorded once
+`retireTenantKeys` destroys, the keys a reseal destroys, and each forget ledger's store a forgotten
+tenant's entries are cleared from. A tenant's forgetting is recorded once
 whatever process dies: when its call dies before it records it, the first instance that settles it
 once the call's claim ran out records it as that call's actor
 ([recorded once](/guides/personal-data/#a-forgetting-recorded-once)). A call refused before it erased

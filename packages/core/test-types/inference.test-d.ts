@@ -73,6 +73,7 @@ import type {
   FieldTypesOfRow,
   ForgetAccess,
   ForgetAgainAccess,
+  ForgetLedgerClearAccess,
   ForgetLedgerExpiryAccess,
   ForgetLedgerLag,
   ForgetLedgerPruneAccess,
@@ -909,6 +910,7 @@ describe("personal data", () => {
       | "purgeSubscriberFailures"
       | "retireTenantKeys"
       | "reseal"
+      | "clearForgetLedger"
     >();
     expectTypeOf<PersonalDataAccess["actor"]>().toEqualTypeOf<string | null>();
     expectTypeOf<PersonalDataAccess["persons"]>().toEqualTypeOf<readonly string[]>();
@@ -1135,6 +1137,12 @@ describe("personal data", () => {
       readonly lost: { readonly versions: number; readonly files: number } | null;
       readonly retired: { readonly versions: number; readonly files: number } | null;
     }>();
+    expectTypeOf<ForgetLedgerClearAccess["operation"]>().toEqualTypeOf<"clearForgetLedger">();
+    expectTypeOf<ForgetLedgerClearAccess["detail"]>().toEqualTypeOf<{
+      readonly namedBy: string;
+      readonly former: boolean;
+    } | null>();
+    expectTypeOf<ForgetLedgerClearAccess["outcome"]>().toEqualTypeOf<"ok" | "failed">();
     expectTypeOf<RemoveStaleTenantKeysArgs["registry"]>().toEqualTypeOf<AnyRegistry | undefined>();
 
     expectTypeOf<RemoveStaleTenantKeysArgs["logger"]>().toEqualTypeOf<Logger>();

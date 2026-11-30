@@ -214,6 +214,35 @@ const restore = async (backup: string): Promise<string> => {
   return to;
 };
 
+describe("a former forget ledger in a SQLite file", () => {
+  it("is refused at the start when it is the storage's own file, or the file of the ledger in force", async () => {
+    const paths = fresh();
+    const start = (formerForgetLedgers: readonly Adapter[]) =>
+      createApp({
+        registry: { aggregates: {}, readModels: {} },
+        config: {
+          storage: sqlite({ path: paths.store, encrypt: false }),
+          runtime: {
+            personalData: {
+              ...keysOf(paths.keys),
+              forgetLedger: { store: sqlite({ path: paths.ledger }) },
+              formerForgetLedgers,
+            },
+          },
+        },
+        env,
+      });
+    await expect(start([sqlite({ path: paths.store, encrypt: false })])).rejects.toThrow(
+      "runtime.personalData.formerForgetLedgers[0] points at the storage's own database, where no forget ledger was ever kept: remove it",
+    );
+    await expect(
+      start([sqlite({ path: `${paths.ledger}.old` }), sqlite({ path: paths.ledger })]),
+    ).rejects.toThrow(
+      "runtime.personalData.formerForgetLedgers[1] is the ledger in force, runtime.personalData.forgetLedger.store: name only the ledgers the entries were kept in before",
+    );
+  });
+});
+
 describe("restoring a backup with a forget ledger", () => {
   it("forgets again whoever was forgotten after the backup was taken, and nobody on a normal start", async () => {
     const paths = fresh();

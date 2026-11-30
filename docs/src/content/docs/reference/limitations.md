@@ -49,9 +49,12 @@ get today. Each item says why, so nobody discovers it the hard way:
   store left behind, for the restore it tells. A tenant's entries in a store its definition opens
   only for another tenant are reached through that tenant's ledger, by `forTenant`: a ledger of
   your own that picks a store by tenant without it leaves them unreached, named by the commands
-  but neither listed nor pruned. A store no configuration names
-  any more is not reached at all: clear it once no backup older than the move is restorable. Move
-  a ledger with its entries. A copy is a store of its own, read from its first entry, when the
+  but neither listed nor pruned. A store no configuration names any more, as `forgetLedger.store`
+  or among `formerForgetLedgers`, is not reached at all: name the store a ledger moved from among
+  `formerForgetLedgers` until it holds nothing. Move a ledger with its entries. On Cloudflare no
+  command applies by hand what a store left behind holds, since `bounda forget-ledger stranded`
+  and `apply` open the tenant's database, which only its object opens: there, move a ledger with
+  its entries, or its entries the object's database lacks after a restore are applied by nothing. A copy is a store of its own, read from its first entry, when the
   configuration names it otherwise than the store it was copied from, as an adapter with other
   options or a definition whose `storeId` is other text: the mark that tells a store apart
   (`forget-ledger:store`) is kept under a name of the configuration's. A copy reached through the
@@ -60,7 +63,8 @@ get today. Each item says why, so nobody discovers it the hard way:
   moves the cursor the two share past what the copy takes meanwhile; `bounda forget-ledger
   stranded` lists it, with the writes the copy lacks. A ledger moved without its entries starts a
   store of its own. See
-  [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
+  [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short) and
+  [Moving the ledger](/guides/personal-data/#moving-the-ledger).
 - **Copies of a tenant's key no configuration reaches.** A tenant key store is reached only through
   a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the
   key, not where it was kept before. A store no configuration names any more is not read at all,
