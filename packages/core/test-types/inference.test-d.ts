@@ -1068,6 +1068,7 @@ describe("personal data", () => {
       readonly before: string;
       readonly entries: number;
       readonly named: boolean;
+      readonly former: boolean;
     } | null>();
     expectTypeOf<ForgetLedgerPruneAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
     expectTypeOf<ForgetLedgerExpiryAccess["detail"]>().toEqualTypeOf<{
