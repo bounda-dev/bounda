@@ -22,6 +22,7 @@ import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import { createForgetIntentions } from "./intention.ts";
+import { FORGET_LEDGER_STORE_MARK, type Landing, landedRowIn, landedRowOf } from "./landing.ts";
 import {
   createForgetLedgerReconciliation,
   FORGET_LEDGER_ATTEMPTS,
@@ -664,13 +665,18 @@ const landingLedger = async (visibilityDelayMs?: number) => {
   };
 };
 
-const reconcilingOn = async (ledger: ForgetLedger, persons: readonly string[]) => {
+const reconcilingOn = async (
+  ledger: ForgetLedger,
+  persons: readonly string[],
+  { landing, logger = silentLogger }: { readonly landing?: Landing; readonly logger?: Logger } = {},
+) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
   const clock = createFixedClock(NOW);
   return {
     storage,
     reconciliation: createForgetLedgerReconciliation({
+      ...(landing === undefined ? {} : { landing }),
       recipients: NO_RECIPIENTS,
       intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
       retentionDue: NEVER_DUE,
@@ -678,7 +684,7 @@ const reconcilingOn = async (ledger: ForgetLedger, persons: readonly string[]) =
       storage,
       ids: createSequentialIdGenerator(),
       clock,
-      logger: silentLogger,
+      logger,
       concurrencyRetries: 3,
       categories: NO_CATEGORIES,
       batchSize: 10,
@@ -689,7 +695,142 @@ const reconcilingOn = async (ledger: ForgetLedger, persons: readonly string[]) =
   };
 };
 
+// Where the database reads the store from, as the test says: the row of the store's value, and
+// how far it may move it now.
+const landingAt = (initial: number, cap = Number.POSITIVE_INFINITY) => {
+  let store = initial;
+  const renewals: number[] = [];
+  let refusing = false;
+  const landing: Landing = {
+    row: async () => landedRowOf(store),
+    renew: async () => {
+      if (refusing) throw new Error("refused");
+      store += 1;
+      renewals.push(store);
+    },
+    cap: () => cap,
+  };
+  return {
+    landing,
+    renewals,
+    refuse: (refused: boolean) => {
+      refusing = refused;
+    },
+  };
+};
+
 describe("the forget ledger's reconciliation, by landing", () => {
+  it("reads a store it never read from the first, however far it read the store a ledger left", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1"]);
+    // Read far in the store before, a clock an hour ahead.
+    const ahead = (Date.now() + 3_600_000) * LANDED_PER_MS;
+    await storage.checkpointStore.set(FORGET_LEDGER_LANDED, ahead);
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    const [read] = (await ledger.readLanded?.({ limit: 1 })) ?? [];
+    expect(await storage.checkpointStore.get((await landedRowIn(ledger)) ?? "")).toBe(read?.landed);
+    // The highest landing read stays.
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(ahead);
+  });
+
+  it("moves the store's row no further than where the landing lets it, the highest landing read as far as it read", async () => {
+    const { ledger, append } = await landingLedger();
+    const { landing } = landingAt(5, 7);
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2"], { landing });
+    await append([entry("c-1", "e-1", at(1)), entry("c-2", "e-2", at(2))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    const [, last] = (await ledger.readLanded?.({ limit: 2 })) ?? [];
+    expect(await storage.checkpointStore.get(landedRowOf(5))).toBe(7);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(last?.landed);
+  });
+
+  it("gives the store a row anew after a restore found on a ledger whose reads lag, read from the first, and reads it so while that is refused", async () => {
+    const { ledger, reads, append } = await landingLedger(60_000);
+    const { landing, renewals, refuse } = landingAt(5);
+    const { logger, entries: logged } = createRecordingLogger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2"], {
+      landing,
+      logger,
+    });
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    const [first] = (await ledger.readLanded?.({ limit: 1 })) ?? [];
+    expect(await storage.checkpointStore.get(landedRowOf(5))).toBe(first?.landed);
+    expect(renewals).toEqual([]);
+    // Refused: read from the first, its row left as it was.
+    refuse(true);
+    await reconciliation.restored(true);
+    await append([entry("c-2", "e-2", at(2))]);
+    reads.length = 0;
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    expect(renewals).toEqual([]);
+    expect(await storage.checkpointStore.get(landedRowOf(5))).toBe(first?.landed);
+    expect(
+      logged.find(
+        ({ message }) => message === "forget ledger's store could not be read from the first again",
+      )?.fields,
+    ).toMatchObject({ errorName: "Error", errorMessage: "refused" });
+    // Nothing kept of where it read.
+    expect(await storage.checkpointStore.get(null as unknown as string)).toBe(0);
+    refuse(false);
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
+    expect(renewals).toEqual([6]);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    const [, second] = (await ledger.readLanded?.({ limit: 2 })) ?? [];
+    expect(await storage.checkpointStore.get(landedRowOf(6))).toBe(second?.landed);
+    // Renewed once a restore.
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
+    expect(renewals).toEqual([6]);
+    expect(reads[0]).toEqual({
+      after: { landed: (second?.landed ?? 0) - 60_000 * LANDED_PER_MS, eventId: "" },
+      limit: 2,
+    });
+  });
+
+  it("reads a ledger without readLanded by time, though its reads lag and a restore was found, and gives its store no row", async () => {
+    const { ledger: landed, append } = await landingLedger(60_000);
+    const { readLanded: _, ...ledger } = landed;
+    const asked: string[] = [];
+    const landing: Landing = {
+      row: async () => {
+        asked.push("row");
+        return landedRowOf(5);
+      },
+      renew: async () => {
+        asked.push("renew");
+      },
+      cap: () => {
+        asked.push("cap");
+        return Number.POSITIVE_INFINITY;
+      },
+    };
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing });
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    await reconciliation.restored(true);
+    await reconciliation.reconcile(NOW);
+    expect(asked).toEqual([]);
+  });
+
+  it("keeps the store's row after a restore found on a ledger whose reads show every write at once", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    const { landing, renewals } = landingAt(5);
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing });
+    await append([entry("c-1", "e-1", at(1))]);
+    await reconciliation.reconcile(NOW);
+    const [first] = (await ledger.readLanded?.({ limit: 1 })) ?? [];
+    await reconciliation.restored(true);
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
+    expect(renewals).toEqual([]);
+    expect(reads[0]).toEqual({ after: { landed: first?.landed, eventId: "" }, limit: 2 });
+  });
+
   it("reads an entry that lands after the cursor passed its time, however old, from where the last write it read landed", async () => {
     const { ledger, reads, append } = await landingLedger();
     const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2", "c-3"]);
@@ -721,7 +862,10 @@ describe("the forget ledger's reconciliation, by landing", () => {
     await append([entry("c-4", "e-4", at(1))]);
     const landed = (await ledger.readLanded?.({ limit: 10 })) ?? [];
     expect(await reconciliation.reconcile(NOW)).toBe(2);
-    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(landed[1]?.landed);
+    // The store's cursor stays at the young intention; the database read past it all the same.
+    const row = (await landedRowIn(ledger)) ?? "";
+    expect(await storage.checkpointStore.get(row)).toBe(landed[1]?.landed);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(landed[3]?.landed);
     // Due once the youngest by time comes of age, whichever landed first.
     expect(reconciliation.nextDueAt()).toEqual(
       new Date(Date.parse(young) + FORGET_LEDGER_GRACE_MS),
@@ -731,7 +875,7 @@ describe("the forget ledger's reconciliation, by landing", () => {
     );
     expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
     expect(await storage.personalKeys.get("c-3", "default")).toBeNull();
-    expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(landed[3]?.landed);
+    expect(await storage.checkpointStore.get(row)).toBe(landed[3]?.landed);
   });
 
   it("reads every page past the last landing of the one before, whatever the order of the event ids", async () => {
@@ -753,7 +897,8 @@ describe("the forget ledger's reconciliation, by landing", () => {
   it("reads a ledger whose reads lag from its delay before the cursor", async () => {
     const { ledger, reads, append } = await landingLedger(60_000);
     const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1"]);
-    await storage.checkpointStore.set(FORGET_LEDGER_LANDED, 5 * 60_000 * LANDED_PER_MS);
+    await ledger.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 7, raisedAt: at(0) });
+    await storage.checkpointStore.set(landedRowOf(7), 5 * 60_000 * LANDED_PER_MS);
     await append([entry("c-1", "e-1", at(1))]);
     expect(await reconciliation.reconcile(NOW)).toBe(1);
     expect(reads[0]).toEqual({

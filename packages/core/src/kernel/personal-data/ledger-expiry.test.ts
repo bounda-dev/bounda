@@ -83,6 +83,20 @@ describe("a ledger that erases its entries on its own", () => {
     expect(ledger.prune).toBe(inner.prune);
   });
 
+  it("lands each append past where it is told, as the ledger it wraps does", async () => {
+    const inner = createMemoryForgetLedgers().ledgerOf("acme");
+    const ledger = expiringLedger({
+      ledger: inner,
+      keepForMs: 2 * DAY,
+      clock: createFixedClock(NOW),
+      recordAccess: async () => undefined,
+    });
+    await ledger.append([entry("e-1", 1)], { landedAfter: 10 ** 18 });
+    expect((await inner.readLanded?.({ limit: 10 }))?.map(({ landed }) => landed)).toEqual([
+      10 ** 18 + 1,
+    ]);
+  });
+
   it("records an append that rejected as failed, since one given up on may land, and rejects with it", async () => {
     const down = new Error("KV is down");
     const inner = {

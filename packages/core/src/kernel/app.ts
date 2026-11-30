@@ -126,6 +126,7 @@ import { HOLD_MS } from "./personal-data/hold.ts";
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { type Landing, landingLedger } from "./personal-data/landing.ts";
 import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
 import { marksPersonalFields } from "./personal-data/marks.ts";
@@ -1046,6 +1047,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     let forgetLedger: {
       readonly config: ResolvedForgetLedgerConfig;
       readonly store: BoundedForgetLedger;
+      readonly landing: Landing;
     } | null = null;
     if (ledgerConfig !== null) {
       const ledger = await openForgetLedger({
@@ -1057,22 +1059,30 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       });
       watching?.onForgetLedger(ledger);
       if (ledger.close !== undefined) opened.unshift(ledger.close.bind(ledger));
+      // Read when a write is appended, by then the checkpoints below exist.
+      const landed = landingLedger({
+        // A ledger that erases its entries on its own is recorded as it takes them.
+        ledger:
+          keepForMs === null || ledger.prune !== undefined
+            ? ledger
+            : expiringLedger({
+                ledger,
+                keepForMs,
+                clock,
+                recordAccess: (args) => recordAccess(args),
+              }),
+        checkpoints: () => watchedCheckpoints(),
+        clock,
+        raises: () => !tenantForgotten(),
+      });
       forgetLedger = {
         config: ledgerConfig,
         store: boundForgetLedger({
-          // A ledger that erases its entries on its own is recorded as it takes them.
-          ledger:
-            keepForMs === null || ledger.prune !== undefined
-              ? ledger
-              : expiringLedger({
-                  ledger,
-                  keepForMs,
-                  clock,
-                  recordAccess: (args) => recordAccess(args),
-                }),
+          ledger: landed.ledger,
           timeoutMs: ledgerConfig.timeoutMs,
           clock,
         }),
+        landing: landed.landing,
       };
     }
     const intentionsOf = (strict: boolean) =>
@@ -1854,6 +1864,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             config: forgetLedger.config,
             reconciliation: createForgetLedgerReconciliation({
               ledger: forgetLedger.store,
+              landing: forgetLedger.landing,
               intentions,
               retentionDue,
               storage: written,

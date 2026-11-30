@@ -3329,18 +3329,20 @@ as an entry without a disclosure, a forgetting of the person as a whole: a ledge
 the read, and one in Workers KV, whose value may not show yet, leaves the entry out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
 `@bounda-dev/core/adapter` sorts them so; its optional `readLanded` returns them in the order it
-took them, each with `landed`, past every value it gave a write before and no lower than the time
+took them, each with `landed`, past every value it gave a write before, past the `landedAfter`
+its `append` was given, the highest landing the database has read, and no lower than the time
 the write landed in milliseconds times `LANDED_PER_MS`, an entry turned committed landing again and
 one appended again unchanged staying where it landed, and `byLanding` sorts them so (a ledger whose
-reads lag lands each write at the time it was written, which a read shows within its
-`visibilityDelayMs`); a ledger without it is read by time from a while before the cursor, and an
+reads lag lands each write at the time it was written, or past `landedAfter`, and a read shows it
+within its `visibilityDelayMs`); a ledger without it is read by time from a while before the cursor, and an
 entry that lands more than fifteen minutes after the reconciliation read past its time is never
 read; its optional `prune` removes the entries older than a
 time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew
-for each tenant share that store, and is required of one whose definition opens another store
+for each tenant share that store, and, as text, tells a copy of the store apart from the store it
+was copied from, and is required of one whose definition opens another store
 depending on the tenant; its optional `forTenant(tenant)` gives a ledger over its own store for
 another tenant, keeping that tenant's entries apart and telling the same `storeId`, which a
 definition that opens another store depending on the tenant gives, so a tenant's entries in a
@@ -3350,7 +3352,7 @@ appended, and `ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it ba
 cannot read, which must never be read as the entry it applied: a ledger in a database fails the
 read, one in Workers KV leaves it out; its `readMark` and `raiseMark` keep marks, numbers whose
 highest only goes up, each value with the time the runtime raised it at, which the runtime uses to
-tell a copy [restored while the app was stopped](#restores): it keeps every value with each time it
+tell a copy [restored while the app was stopped](#restores), and its store from every other: it keeps every value with each time it
 was raised, highest first and each value at its earliest time first, until its `pruneMarks` removes
 those raised before a time but the highest of them; one without `pruneMarks` may keep the highest
 value alone, with the time it was first raised, and then counts one restore fewer after two
@@ -3419,7 +3421,18 @@ The ledger hands its entries out in the order it took them, so an entry that lan
 time, as one whose call was given up for the ledger's timeout and committed only later, is read all
 the same: a SQL or Durable Object ledger numbers each write as it commits, behind every one before,
 and Workers KV stamps each with the time its object wrote it, which a read past the cursor reads a
-minute back from. After
+minute back from. No clock decides what a read reaches. Every write lands past the highest landing
+the database has read, whatever the clock of the instance that writes it says, so one written by an
+instance whose clock runs behind, or in a store the ledger just moved to, is read all the same. The
+database keeps a cursor for each store the ledger is kept in, told apart by a mark the store holds
+(`forget-ledger:store`), kept under a name of the configuration that names the store, so a store it
+never read, as one the ledger moved to, or a copy the configuration names otherwise, is read from
+its first entry, and instances still on a configuration that names the store it left, while a
+deploy rolls out, never move the cursor of the new one. On Workers KV the cursor stays where it was for a
+minute after an instance starts, and behind each write of the instance's own until a minute after
+it, while KV may not list it yet, and a restore the instances find starts the store's cursor anew,
+from its first entry, as the copy's may stand past what was written after another copy was put
+back. After
 a normal start that read returns next to nothing. After a restore the cursor went back with the
 copy, and the read returns exactly the forgettings made since the copy was taken, the intentions
 whose commit never happened included; the read models that show those persons hear of it before

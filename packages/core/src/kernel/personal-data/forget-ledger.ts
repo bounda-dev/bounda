@@ -7,6 +7,7 @@ import type { DataLocation } from "../../modules/data-location.ts";
 import type { AdequacyScope, StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
+import { scopedForgetLedger, storeScopeOf } from "./landing.ts";
 import type { StoreDefinitionOptions, TenantKeySource } from "./tenant-key-source.ts";
 
 export interface CreateForgetLedgerFromEnvArgs {
@@ -171,9 +172,10 @@ export const openForgetLedger: OpenForgetLedgerFunction = async ({
       "runtime.personalData.forgetLedger.store points at the storage's own database, which a restore rolls back with it: give it another database",
     );
   }
-  return source.kind === "bounda-forget-ledger"
+  const ledger = await (source.kind === "bounda-forget-ledger"
     ? source.create({ env, tenant, keepForMs })
-    : source.createForgetLedger({ tenant, keepForMs });
+    : source.createForgetLedger({ tenant, keepForMs }));
+  return scopedForgetLedger(ledger, storeScopeOf(source, ledger));
 };
 
 export interface OpenForgetLedgerThroughArgs extends OpenForgetLedgerArgs {
@@ -326,7 +328,7 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
   };
   const { prune, pruneMarks, readLanded, close } = ledger;
   return {
-    append: (entries) => bound("append", () => ledger.append(entries)),
+    append: (entries, options) => bound("append", () => ledger.append(entries, options)),
     read: (args) => bound("read", () => ledger.read(args)),
     readMark: (name) => bound("readMark", () => ledger.readMark(name)),
     raiseMark: (name, mark) => bound("raiseMark", () => ledger.raiseMark(name, mark)),

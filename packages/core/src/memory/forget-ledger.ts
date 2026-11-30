@@ -21,14 +21,21 @@ export interface MemoryForgetLedgers {
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
   b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
 
+export interface CreateMemoryForgetLedgersArgs {
+  // In milliseconds.
+  readonly now?: () => number;
+}
+
 export interface CreateMemoryForgetLedgersFunction {
-  (): MemoryForgetLedgers;
+  (args?: CreateMemoryForgetLedgersArgs): MemoryForgetLedgers;
 }
 
 /**
  * Every tenant's entries, by event id, kept as long as the adapter that holds them.
  */
-export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () => {
+export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
+  now = Date.now,
+} = {}) => {
   const byTenant = new Map<string, Map<string, LandedForgetLedgerEntry>>();
   // Every value raised under each tenant's mark, highest first, each value's earliest time first.
   const marks = new Map<string, ForgetLedgerMark[]>();
@@ -46,10 +53,14 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = () =
       const fence = fences.get(tenant) ?? createMemoryTenantFence();
       fences.set(tenant, fence);
       return {
-        append: (appended) =>
+        append: (appended, { landedAfter = 0 } = {}) =>
           fence.write(async () => {
             const land = (): number => {
-              const landed = Math.max((landings.get(tenant) ?? 0) + 1, Date.now() * LANDED_PER_MS);
+              const landed = Math.max(
+                (landings.get(tenant) ?? 0) + 1,
+                landedAfter + 1,
+                now() * LANDED_PER_MS,
+              );
               landings.set(tenant, landed);
               return landed;
             };
