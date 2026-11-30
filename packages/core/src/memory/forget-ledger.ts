@@ -22,9 +22,7 @@ const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
   b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
 
 export interface CreateMemoryForgetLedgersArgs {
-  /**
-   * The clock writes land by, in milliseconds.
-   */
+  // In milliseconds.
   readonly now?: () => number;
 }
 

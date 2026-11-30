@@ -559,9 +559,9 @@ const faultyLedger = (source: ForgetLedgerSource) => {
     opened.push(inner);
     return {
       ...inner,
-      append: async (entries) => {
+      append: async (entries, options) => {
         down();
-        return inner.append(entries);
+        return inner.append(entries, options);
       },
       read: async (readArgs) => {
         down();
@@ -607,6 +607,8 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
   // When each entry's intention, and its committed copy, first landed; one not here, written
   // outside the app, shows at once.
   const landed = new Map<string, number>();
+  // Where each landed, in milliseconds: when it was written, or past where it was told.
+  const landings = new Map<string, number>();
   const landingOf = (eventId: string, committed: boolean): string =>
     `${eventId}\u0000${committed ? "committed" : "intended"}`;
   const shows = (key: string): boolean =>
@@ -635,11 +637,15 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
     return {
       ...inner,
       visibilityDelayMs: LAG_MS,
-      append: async (entries) => {
-        await inner.append(entries);
+      append: async (entries, options) => {
+        await inner.append(entries, options);
+        const now = clock.now().getTime();
+        const at = Math.max(now, Math.floor((options?.landedAfter ?? 0) / LANDED_PER_MS) + 1);
         for (const { eventId, committed } of entries) {
           const key = landingOf(eventId, committed !== false);
-          if (!landed.has(key)) landed.set(key, clock.now().getTime());
+          if (landed.has(key)) continue;
+          landed.set(key, now);
+          landings.set(key, at);
         }
       },
       read: async ({ after, limit }) =>
@@ -650,14 +656,15 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
           })
           .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
           .slice(0, limit),
-      // As Workers KV lands a write: at the time it was written, a read showing it that long after.
+      // As Workers KV lands a write: at the time it was written, or past where it was told, a read
+      // showing it that long after it was written.
       readLanded: async ({ after, limit }) =>
         (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))
           .flatMap((entry): LandedForgetLedgerEntry[] => {
             const shown = shownAs(entry);
             if (shown === null) return [];
             const at =
-              landed.get(landingOf(entry.eventId, shown.committed !== false)) ??
+              landings.get(landingOf(entry.eventId, shown.committed !== false)) ??
               Date.parse(entry.forgottenAt);
             return [{ ...shown, landed: at * LANDED_PER_MS }];
           })

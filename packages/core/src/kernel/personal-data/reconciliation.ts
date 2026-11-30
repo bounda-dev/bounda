@@ -585,10 +585,8 @@ export interface ForgetLedgerReconciliation {
 
 export interface CreateForgetLedgerReconciliationArgs {
   readonly ledger: ForgetLedger;
-  /**
-   * Where the database reads the ledger's store from, as `landingLedger` tells it for the ledger
-   * the app appends to; one of the reconciliation's own when omitted.
-   */
+  // Where the database reads the ledger's store from, as `landingLedger` tells it for the ledger
+  // the app appends to; one of the reconciliation's own when omitted.
   readonly landing?: Landing;
   readonly intentions: ForgetIntentions;
   readonly retentionDue: RetentionDueFunction;

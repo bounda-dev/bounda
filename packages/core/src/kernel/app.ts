@@ -1026,7 +1026,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       watching?.onForgetLedger(ledger);
       if (ledger.close !== undefined) opened.unshift(ledger.close.bind(ledger));
       // Read when a write is appended, by then the checkpoints below exist.
-      const landed = landingLedger({ ledger, checkpoints: () => watchedCheckpoints(), clock });
+      const landed = landingLedger({
+        ledger,
+        checkpoints: () => watchedCheckpoints(),
+        clock,
+        raises: () => !tenantForgotten(),
+      });
       forgetLedger = {
         config: ledgerConfig,
         store: boundForgetLedger({

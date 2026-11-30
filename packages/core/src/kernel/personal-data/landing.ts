@@ -2,18 +2,14 @@ import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts"
 import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
 
-/**
- * The checkpoint row that keeps the highest landing the database has read of any ledger store:
- * every write the app appends lands past it, so none lands below what the database read already,
- * though the store is new or the writer's clock runs behind. It goes back with a restored copy.
- */
+// The checkpoint row that keeps the highest landing the database has read of any ledger store:
+// every write the app appends lands past it, so none lands below what the database read already,
+// though the store is new or the writer's clock runs behind. It goes back with a restored copy.
 export const FORGET_LEDGER_LANDED = "forget-ledger:landed";
 
-/**
- * The mark that tells a ledger's store apart from every other: a random value raised the first
- * time an app reads the store, and a higher one when a restore makes it read a store whose reads
- * lag again from the first. The highest value raised is the store's.
- */
+// The mark that tells a ledger's store apart from every other: a random value raised the first
+// time an app reads the store, and a higher one when a restore makes it read a store whose reads
+// lag again from the first. The highest value raised is the store's.
 export const FORGET_LEDGER_STORE_MARK = "forget-ledger:store";
 
 export interface ScopedForgetLedgerFunction {
@@ -92,11 +88,9 @@ export interface LandedRowOfFunction {
   (store: number): string;
 }
 
-/**
- * The checkpoint row that keeps where the last write the database has read of the store `store`
- * tells landed: a store the database never read, as one a ledger moved to, reads from the first,
- * and a store that the instances of another configuration read never moves it.
- */
+// The checkpoint row that keeps where the last write the database has read of the store `store`
+// tells landed: a store the database never read, as one a ledger moved to, reads from the first,
+// and a store that the instances of another configuration read never moves it.
 export const landedRowOf: LandedRowOfFunction = (store) => `${FORGET_LEDGER_LANDED}@${store}`;
 
 const storeOf = (raised: readonly ForgetLedgerMark[]): number | null =>
@@ -106,9 +100,7 @@ export interface LandedRowInFunction {
   (ledger: Pick<ForgetLedger, "readMark">): Promise<string | null>;
 }
 
-/**
- * The row of the store the ledger keeps its entries in, `null` for one with no mark yet.
- */
+// The row of the store the ledger keeps its entries in, `null` for one with no mark yet.
 export const landedRowIn: LandedRowInFunction = async (ledger) => {
   const store = storeOf(await ledger.readMark(FORGET_LEDGER_STORE_MARK));
   return store === null ? null : landedRowOf(store);
@@ -121,10 +113,8 @@ export interface LandedCursorOfFunction {
   ): Promise<number>;
 }
 
-/**
- * Where the last write the database has read of the ledger's store landed, `0` for a store it
- * never read or one that has no mark yet.
- */
+// Where the last write the database has read of the ledger's store landed, `0` for a store it
+// never read or one that has no mark yet.
 export const landedCursorOf: LandedCursorOfFunction = async (ledger, checkpoints) => {
   if (checkpoints === null) return 0;
   const row = await landedRowIn(ledger);
@@ -140,24 +130,18 @@ const randomStore = (bits: 32 | 40): number => {
 };
 
 export interface Landing {
-  /**
-   * The row of the ledger's store, its mark raised first if it has none; `null` when the store
-   * has none and refuses one, as a frozen tenant's does: the database then reads it from the
-   * first, and keeps nothing of where.
-   */
+  // The row of the ledger's store, its mark raised first if it has none; `null` when the store
+  // has none and refuses one, as a frozen tenant's does: the database then reads it from the
+  // first, and keeps nothing of where.
   row(): Promise<string | null>;
-  /**
-   * Raises a value above every one the store's mark holds, so the database reads it from the
-   * first: what a restore found does on a ledger whose reads lag, where the copy may hold a
-   * cursor past writes made after it was taken and before another copy was put back.
-   */
+  // Raises a value above every one the store's mark holds, so the database reads it from the
+  // first: what a restore found does on a ledger whose reads lag, where the copy may hold a
+  // cursor past writes made after it was taken and before another copy was put back.
   renew(): Promise<void>;
-  /**
-   * The highest landing a reconciliation of this instance may move the store's row to now, on a
-   * ledger whose reads lag: none for `visibilityDelayMs` after the instance started, as a write of
-   * an instance before it may not show yet, and none past where a write of its own landed until
-   * `visibilityDelayMs` after it settled. `Infinity` on any other ledger.
-   */
+  // The highest landing a reconciliation of this instance may move the store's row to now, on a
+  // ledger whose reads lag: none for `visibilityDelayMs` after the instance started, as a write of
+  // an instance before it may not show yet, and none past where a write of its own landed until
+  // `visibilityDelayMs` after it settled. `Infinity` on any other ledger.
   cap(): number;
 }
 
@@ -170,17 +154,23 @@ export interface LandingLedgerArgs {
   readonly ledger: ForgetLedger;
   readonly checkpoints: () => Pick<CheckpointStore, "get">;
   readonly clock: Clock;
+  // Whether the store's mark may be raised: never once the tenant is known forgotten, whose
+  // ledger keeps no mark.
+  readonly raises?: () => boolean;
 }
 
 export interface LandingLedgerFunction {
   (args: LandingLedgerArgs): LandingLedger;
 }
 
-/**
- * The ledger whose appends land past the highest landing the database has read, and what tells
- * where the database reads its store from.
- */
-export const landingLedger: LandingLedgerFunction = ({ ledger, checkpoints, clock }) => {
+// The ledger whose appends land past the highest landing the database has read, and what tells
+// where the database reads its store from.
+export const landingLedger: LandingLedgerFunction = ({
+  ledger,
+  checkpoints,
+  clock,
+  raises = () => true,
+}) => {
   const delayMs = ledger.visibilityDelayMs ?? 0;
   const startedAt = clock.now().getTime();
   // The highest value this instance raised, which a store whose reads lag may not show yet.
@@ -239,10 +229,11 @@ export const landingLedger: LandingLedgerFunction = ({ ledger, checkpoints, cloc
       row: async () => {
         const value = await known();
         if (value > 0) return landedRowOf(value);
+        if (!raises()) return null;
         return raise(0).then(landedRowOf, () => null);
       },
       renew: async () => {
-        await raise(await known());
+        if (raises()) await raise(await known());
       },
       cap: () => {
         if (appends === null) return Number.POSITIVE_INFINITY;

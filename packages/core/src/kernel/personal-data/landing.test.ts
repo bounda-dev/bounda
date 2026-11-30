@@ -433,3 +433,25 @@ describe("the value a store's mark is raised to", () => {
     expect(await landing.row()).toBe(landedRowOf(1_001 + 2 ** 32));
   });
 });
+
+describe("the store of a forgotten tenant", () => {
+  it("raises no mark once the tenant is known forgotten, read from the first, and renews nothing", async () => {
+    const inner = createMemoryForgetLedgers().ledgerOf("acme");
+    let forgotten = true;
+    const { landing } = landingLedger({
+      ledger: inner,
+      checkpoints: checkpointsAt({}),
+      clock: createFixedClock(AT),
+      raises: () => !forgotten,
+    });
+    expect(await landing.row()).toBeNull();
+    await landing.renew();
+    expect(await inner.readMark(FORGET_LEDGER_STORE_MARK)).toEqual([]);
+    // A mark the store holds already is read all the same.
+    await inner.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 4, raisedAt: AT.toISOString() });
+    expect(await landing.row()).toBe(landedRowOf(4));
+    forgotten = false;
+    await landing.renew();
+    expect(await inner.readMark(FORGET_LEDGER_STORE_MARK)).toHaveLength(2);
+  });
+});
