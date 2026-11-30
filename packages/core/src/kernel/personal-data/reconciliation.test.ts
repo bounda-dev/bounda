@@ -811,8 +811,9 @@ describe("the forget ledger's reconciliation, by landing", () => {
     };
     const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing });
     await append([entry("c-1", "e-1", at(1))]);
-    await reconciliation.restored(true);
     expect(await reconciliation.reconcile(NOW)).toBe(1);
+    await reconciliation.restored(true);
+    await reconciliation.reconcile(NOW);
     expect(asked).toEqual([]);
   });
 

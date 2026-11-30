@@ -355,8 +355,8 @@ describe("the store of a configuration", () => {
       "close",
       "storeId",
       "visibilityDelayMs",
-    ] as const) {
-      expect(plain[member]).toBeUndefined();
+    ]) {
+      expect(Object.keys(plain)).not.toContain(member);
     }
   });
 
