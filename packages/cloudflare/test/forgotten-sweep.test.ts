@@ -241,6 +241,69 @@ describe("sweeping a forgotten tenant's KV forget ledger", () => {
     });
   });
 
+  it("sweeps at once a ledger whose key holds no sweep it can read", async () => {
+    const { namespace, store } = memoryKv();
+    const broken = [null, { sweptAt: T0, every: "an hour" }, { sweptAt: "now", every: 1 }, 7];
+    broken.forEach((metadata, tenant) => {
+      store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}b${tenant}/`, { value: "", metadata });
+      store.set(`${KV_FORGET_LEDGER_ROOT}b${tenant}/1:e-1`, { value: "", metadata: {} });
+    });
+    const swept = await sweepForgottenKvForgetLedger({ namespace, env, now: T0 });
+    expect(swept).toEqual({
+      swept: broken.map((_, tenant) => ({ tenant: `b${tenant}`, removed: 1 })),
+      done: true,
+    });
+  });
+
+  it("lists every page of a ledger over more than one", async () => {
+    const { namespace, store } = memoryKv();
+    const prefix = `${KV_FORGET_LEDGER_ROOT}paged/`;
+    store.set(`${CLEARED_PREFIX}${prefix}`, { value: "", metadata: undefined });
+    for (let index = 0; index < 1_100; index += 1) {
+      store.set(`${prefix}${String(index).padStart(4, "0")}:e-${index}`, {
+        value: "",
+        metadata: {},
+      });
+    }
+    const removed: number[] = [];
+    for (let sweeps = 0; sweeps < 10; sweeps += 1) {
+      const { swept: each, done } = await sweepForgottenKvForgetLedger({
+        namespace,
+        env,
+        now: T0 + 1 + sweeps,
+      });
+      removed.push(...each.map(({ removed: count }) => count));
+      if (done) break;
+    }
+    // Two pages of its entries listed, then its landings and its marks, and its key written again.
+    expect(removed[0]).toBe(250 - 1 - 4 - 1);
+    expect(removed.reduce((total, count) => total + count, 0)).toBe(1_100);
+    expect([...store.keys()].filter((name) => name.startsWith(prefix))).toEqual([]);
+  });
+
+  it("looks at as many ledgers as fit within what one invocation may do, and no more", async () => {
+    const { namespace, store, operations } = memoryKv();
+    // The first with a key to remove, so the operations reach the bound exactly.
+    store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}a/`, { value: "", metadata: undefined });
+    store.set(`${KV_FORGET_LEDGER_ROOT}a/1:e-1`, { value: "", metadata: {} });
+    for (let tenant = 0; tenant < 80; tenant += 1) {
+      store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}t${String(tenant).padStart(2, "0")}/`, {
+        value: "",
+        metadata: undefined,
+      });
+    }
+    expect(await sweepForgottenKvForgetLedger({ namespace, env, now: T0 })).toEqual({
+      swept: [{ tenant: "a", removed: 1 }],
+      done: false,
+    });
+    expect(operations()).toBe(250);
+    const looked = [...store.entries()].filter(
+      ([name, { metadata }]) =>
+        name.startsWith(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}t`) && metadata !== undefined,
+    ).length;
+    expect(looked).toBe(61);
+  });
+
   it("records a tenant it could not sweep as failed, sweeps the others, and rejects with the first failure", async () => {
     const { namespace, store } = memoryKv();
     for (const tenant of ["a", "b"]) {
@@ -336,7 +399,74 @@ describe("the Worker's schedule and the forgotten tenants' KV forget ledgers", (
   });
 });
 
-// KV in memory, every list consistent, counting the operations made.
+describe("the Worker's schedule, its sweeps of forgotten tenants' KV forget ledgers told apart", () => {
+  const workerOf = (personalData: object, logger = recordingLogger) =>
+    createWorker({
+      config: {
+        storage: cloudflare({ binding: "LEDGER_STORE" }),
+        runtime: { personalData },
+      } as Parameters<typeof createWorker>[0]["config"],
+      tenantOf: () => "acme",
+      logger,
+    });
+  const run = (worker: ReturnType<typeof createWorker>, bindings: object) =>
+    worker.scheduled?.(
+      {} as ScheduledController,
+      { ...env, ...bindings } as unknown as Cloudflare.Env,
+      createExecutionContext(),
+    );
+
+  it("sweeps a ledger named only among formerForgetLedgers as a former one, and logs nothing when nothing was due", async () => {
+    const { namespace, store } = memoryKv();
+    store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}left/`, { value: "", metadata: undefined });
+    store.set(`${KV_FORGET_LEDGER_ROOT}left/1:e-1`, { value: "", metadata: {} });
+    logs.info.length = 0;
+    const worker = workerOf({ formerForgetLedgers: [kvForgetLedger({ binding: "LEFT" })] });
+    await run(worker, { LEFT: namespace });
+    const cleared = logs.info.filter(
+      ([message, fields]) =>
+        message === "personal data accessed" &&
+        (fields as { operation: string }).operation === "clearForgetLedger",
+    );
+    expect(cleared).toEqual([
+      [
+        "personal data accessed",
+        expect.objectContaining({ detail: { namedBy: "left", former: true } }),
+      ],
+    ]);
+    logs.info.length = 0;
+    await run(worker, { LEFT: namespace });
+    expect(logs.info).toEqual([]);
+  });
+
+  it("logs a ledger it could not sweep, sweeps the others, and rejects once all were tried", async () => {
+    const { namespace, store } = memoryKv();
+    store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}other/`, {
+      value: "",
+      metadata: undefined,
+    });
+    store.set(`${KV_FORGET_LEDGER_ROOT}other/1:e-1`, { value: "", metadata: {} });
+    const down = {
+      ...namespace,
+      list: () => Promise.reject(new Error("KV is down")),
+    } as unknown as KVNamespace;
+    logs.error.length = 0;
+    const worker = workerOf({
+      forgetLedger: { store: kvForgetLedger({ binding: "DOWN" }) },
+      formerForgetLedgers: [kvForgetLedger({ binding: "OTHER" })],
+    });
+    await expect(run(worker, { DOWN: down, OTHER: namespace })).rejects.toThrow("KV is down");
+    expect(logs.error).toEqual([
+      [
+        "bounda worker could not sweep a forget ledger's forgotten tenants",
+        expect.objectContaining({ binding: "DOWN", errorName: "Error" }),
+      ],
+    ]);
+    expect(store.has(`${KV_FORGET_LEDGER_ROOT}other/1:e-1`)).toBe(false);
+  });
+});
+
+// KV in memory, every list consistent, counting the operations made.// KV in memory, every list consistent, counting the operations made.
 function memoryKv() {
   const store = new Map<string, { value: string; metadata: unknown }>();
   let made = 0;

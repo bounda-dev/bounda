@@ -664,9 +664,10 @@ export interface KvForgetLedgerBindingOfFunction {
   (value: unknown): string | null;
 }
 
-// The binding of a ledger `kvForgetLedger` defined, `null` for any other.
+// The binding of a ledger `kvForgetLedger` defined, `null` for any other value: a `WeakMap` holds
+// no primitive.
 export const kvForgetLedgerBindingOf: KvForgetLedgerBindingOfFunction = (value) =>
-  typeof value === "object" && value !== null ? (bindings.get(value) ?? null) : null;
+  bindings.get(value as object) ?? null;
 
 export const isKvNamespace = (value: unknown): value is KVNamespace =>
   typeof value === "object" &&
