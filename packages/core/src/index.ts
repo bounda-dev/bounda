@@ -136,6 +136,13 @@ export {
   personalDataInventory,
 } from "./kernel/personal-data/inventory.ts";
 export type {
+  ForgetLedgerClearLogOfArgs,
+  ForgetLedgerClearLogOfFunction,
+  ForgetLedgerClearRecord,
+  RecordForgetLedgerClear,
+} from "./kernel/personal-data/ledger-clear-log.ts";
+export { forgetLedgerClearLogOf } from "./kernel/personal-data/ledger-clear-log.ts";
+export type {
   ForgetLedgerExpiryLogOfArgs,
   ForgetLedgerExpiryLogOfFunction,
   ForgetLedgerExpiryRecord,

@@ -50,9 +50,7 @@ get today. Each item says why, so nobody discovers it the hard way:
   disclosure whose writes KV did not take within the ledger's `timeout`, as it loses one KV never
   takes; without a restore the `forget-ledger` subscriber copies the forgettings, restrictions and
   redactions again. Nothing but the put itself records such a write outside the restored storage,
-  so no record written before it would outlive the reset either. Such a put landing after a
-  [forgotten tenant](/guides/personal-data/#forgetting-a-tenant)'s object cleared its ledger
-  stays too, naming whom it names, until KV expires it under `keepFor`, or for good without. Strict
+  so no record written before it would outlive the reset either. Strict
   or not, a key KV lists more than that minute after it was put, which Cloudflare allows, is read
   only if the database has not read past it, less the minute, by the time KV lists it. Use
   `durableObjectForgetLedger` where none of this is acceptable: its keeper numbers each write as it

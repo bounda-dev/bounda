@@ -300,7 +300,14 @@ restarts. A
 forgotten tenant's object deletes its keys once its recipients are told and a minute has passed
 since the forgetting, waking for it, so every key written before is listed; KV deletes one key a
 call, so each wake deletes a batch within the operations one invocation may make, and a larger
-ledger is cleared over several wakes, each going on from what the last one left. KV cannot check
+ledger is cleared over several wakes, each going on from what the last one left. The clear leaves
+a key saying so, from which the `scheduled` of `createWorker` sweeps the ledger on every run of
+its cron trigger, as `sweepForgottenKvForgetLedger` does from a Worker of your own: a put still
+under way when an object of the tenant was reset may land after the clear, and the sweep removes
+whatever lands there, looking again an hour after the clear, twice as long after each sweep that
+found nothing, up to a day, and at the next run after one that found something; each tenant it
+leaves with nothing again is recorded as `clearForgetLedger`. Give the Worker of an app on a KV
+ledger a cron trigger for it, as often as you can afford, such as hourly. KV cannot check
 one key in the same step as it writes another, so its
 [fence](/guides/personal-data/#freezing-a-tenant), a key of its own a clear leaves, is kept by the
 tenant's object, the one writer of its ledger: it refuses an append or a raised mark under the fence

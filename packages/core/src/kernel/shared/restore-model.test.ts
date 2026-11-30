@@ -1113,9 +1113,11 @@ const createWorld = (
 
   // What a look by `instance` can prove, read before it looks: a start reads the ledger's entries
   // too, a pass what the instance remembers.
+  // `refused`: the pass runs while the database refuses every commit, which its own action set.
   const proofFor = async (
     instance: Instance,
     kindOfLook: "start" | "pass",
+    refused = false,
   ): Promise<string | null> => {
     if (open.length === 0) return null;
     if (countedInPlace(snapshotOf(db))) return "the count the adapter made in place";
@@ -1133,7 +1135,7 @@ const createWorld = (
       live?.owed === true &&
       viewOf(live) === "shown" &&
       readable() &&
-      !refusing
+      !refused
     ) {
       return "what was written before its start, once its reads show it";
     }
@@ -1220,11 +1222,17 @@ const createWorld = (
     live.memory = memoryOf();
   };
 
-  const pass = async (instance: Instance): Promise<void> => {
+  const pass = async (instance: Instance, refused = false): Promise<void> => {
     const live = instances[instance];
     if (live === null || live === undefined) return;
     orphansSeen();
-    const passProof = await proofFor(instance, "pass");
+    // What an instance owes is on KV alone, where one object runs at a time: no other action
+    // refuses commits while its pass runs, so whether the pass's reconciliation commits is its own
+    // action's to say, never an interleaving's.
+    if (kind === "kv" && refusing && !refused) {
+      violations.push("on KV a pass ran while another action refused every commit");
+    }
+    const passProof = await proofFor(instance, "pass", refused);
     // A pass whose reconciliation reads the ledger through, after a restore it found, on a round,
     // or at last after the start's failed, is a look that reads the entries, as a start's is:
     // those written before the pass, the commits it appends again first among them, against the
@@ -1711,7 +1719,7 @@ const createWorld = (
       case "retainUncommitted": {
         failNextCommit();
         try {
-          await pass(action.instance);
+          await pass(action.instance, true);
         } finally {
           commitAgain();
         }
