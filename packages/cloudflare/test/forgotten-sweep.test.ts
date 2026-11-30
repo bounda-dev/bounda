@@ -255,6 +255,26 @@ describe("sweeping a forgotten tenant's KV forget ledger", () => {
     });
   });
 
+  it("reads a key whose sweep is not two numbers as never swept, and writes it a sweep anew", async () => {
+    const { namespace, store } = memoryKv();
+    const broken = [
+      { sweptAt: T0, every: "an hour" },
+      { sweptAt: "now", every: CLEARED_SWEEP_MAX_MS },
+    ];
+    broken.forEach((metadata, tenant) => {
+      store.set(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}n${tenant}/`, { value: "", metadata });
+    });
+    expect(await sweepForgottenKvForgetLedger({ namespace, env, now: T0 })).toEqual({
+      swept: [],
+      done: true,
+    });
+    expect(
+      broken.map(
+        (_, tenant) => store.get(`${CLEARED_PREFIX}${KV_FORGET_LEDGER_ROOT}n${tenant}/`)?.metadata,
+      ),
+    ).toEqual(broken.map(() => ({ sweptAt: T0, every: CLEARED_SWEEP_FIRST_MS })));
+  });
+
   it("lists every page of a ledger over more than one", async () => {
     const { namespace, store } = memoryKv();
     const prefix = `${KV_FORGET_LEDGER_ROOT}paged/`;
