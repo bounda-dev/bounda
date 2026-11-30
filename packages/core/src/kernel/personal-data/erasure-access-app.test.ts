@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
@@ -508,11 +509,11 @@ describe("the access log of the operations that change personal data", () => {
 
 describe("the access log of a ledger that erases its entries on its own", () => {
   it("records when what each append wrote goes only with keepFor, and of a ledger without prune", async () => {
-    const recorded = async (keepFor: string | undefined, prunes: boolean) => {
+    const recorded = async (keepFor: "30d" | undefined, prunes: boolean) => {
       const ledgers = createMemoryForgetLedgers();
-      const store = defineForgetLedger(({ tenant }) => {
+      const store = defineForgetLedger(({ tenant }): ForgetLedger => {
         const { prune, ...rest } = ledgers.ledgerOf(tenant);
-        return prunes ? { ...rest, prune } : rest;
+        return prunes && prune !== undefined ? { ...rest, prune } : rest;
       });
       const accesses: PersonalDataAccess[] = [];
       const { app } = await createTestApp({
