@@ -2495,7 +2495,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // Run before a pass of the dispatcher, which then projects what it committed again.
       deferred.push(async () => {
         await startRestores();
-        await reconciliation?.reconcile(clock.now());
+        const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
+        if (unsettled && !foundAtStart) await reconciliation?.restored(false);
+        const thawed = await reconciliation?.reconcile(clock.now());
+        if (unsettled && typeof thawed === "number") {
+          await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
+        }
         await restores.settled();
         // A step of its own, right after this one, so a declaration that fails is made again
         // alone.

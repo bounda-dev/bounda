@@ -705,6 +705,36 @@ describe("a database restored while the app was stopped", () => {
     expect((await after.app.status()).restoresFound).toBe(1);
   });
 
+  it("is reconciled as after a restore once a tenant frozen at the next start thaws", async () => {
+    const { store, ledgerAdapter, runtime, row } = await foundByAFailedStart();
+    const storage = await store.adapter.createStorage();
+    await storage.fence.set({
+      state: "frozen",
+      tenant: DEFAULT_TENANT,
+      since: START.toISOString(),
+    });
+    await storage.close();
+    await (await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "019a6b1e-0000-7000-8000-000000000002",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+    const { app } = await start({ adapter: store.adapter, runtime });
+    expect(row()).toEqual({ position: 1 });
+    await app.unfreezeTenant(DEFAULT_TENANT);
+    await app.runUntilIdle();
+    const forgotten = (await app.events.read({ limit: 100 }))
+      .filter((event) => event.type === "PersonalDataForgotten")
+      .map((event) => event.aggregateId);
+    expect(forgotten).toEqual(["c-1"]);
+    expect(row()).toBeUndefined();
+  });
+
   it("says so when the start that found a restore could not keep it for the next, and fails with the ledger", async () => {
     const { row, logger } = await foundByAFailedStart({ keeping: false });
     expect(row()).toBeUndefined();
