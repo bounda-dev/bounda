@@ -642,8 +642,9 @@ const recordsOf = (
             withheld: [],
           },
         ]),
-    // A tenant's entries stay in a former ledger until pruned or its tenant forgotten.
-    ...formersOf(ledger?.store ?? null, formerForgetLedgers).map((former) => ({
+    // A tenant's entries stay in a former ledger until pruned or its tenant forgotten. The ledger in
+    // force is never among them: `resolveConfig` refuses it.
+    ...formersOf(null, formerForgetLedgers).map((former) => ({
       name: "forget-ledger" as const,
       where: "former-forget-ledgers",
       location: former.location ?? null,
@@ -743,7 +744,7 @@ const unlocated = (
             through: declaredThrough(forgetLedger.store, "defineForgetLedger"),
           },
         ]),
-    ...formersOf(forgetLedger?.store ?? null, formerForgetLedgers).map((former) => ({
+    ...formersOf(null, formerForgetLedgers).map((former) => ({
       path: `runtime.personalData.formerForgetLedgers[${formerForgetLedgers.indexOf(former)}]`,
       declared: former,
       through: declaredThrough(former, "defineForgetLedger"),

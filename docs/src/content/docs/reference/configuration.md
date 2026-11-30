@@ -384,8 +384,11 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   app applies, for `bounda forget-ledger apply`; `forgetTenant` records again the disclosures each
   holds that the database lost, and clears the tenant's entries in each once every recipient is
   told. No location is checked, since a store named to be emptied must open wherever it is; the
-  record of processing lists each. See
-  [keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short).
+  record of processing lists each. One that is the ledger in force, the same definition or an
+  adapter of the same kind and options, or an adapter pointed at the storage's own database, fails
+  the configuration with `ConfigurationError`; two definitions of one store that tell it apart only
+  by `storeId`, as two `kvForgetLedger({ binding })` with one binding do, are read once when a walk
+  opens them. See [moving the ledger](/guides/personal-data/#moving-the-ledger).
 
 ### Dead letters
 

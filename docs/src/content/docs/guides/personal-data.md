@@ -3586,7 +3586,9 @@ forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger-v2.db" }), keepFor
 formerForgetLedgers: [sqlite({ path: "./ledger/forget-ledger.db" })],
 ```
 
-The app never opens a former ledger when it starts, and no reconciliation reads it. Every command
+A former ledger that is the ledger in force, or an adapter pointed at the storage's own database,
+fails the configuration with `ConfigurationError`. The app never opens a former ledger when it
+starts, and no reconciliation reads it. Every command
 that walks the stores reaches it as a store the configuration no longer names: `bounda forget-ledger
 prune --all-tenants` prunes it past each tenant's `keepFor`, and fails while it holds an entry no
 app applies, which `bounda forget-ledger stranded` lists and `bounda forget-ledger apply` applies

@@ -67,12 +67,10 @@ const reached = async (left: LedgersLeft) =>
   );
 
 describe("the forget ledgers' stores left behind", () => {
-  it("are, without the project, the tenant's former stores, each once and none the named one, opened for the tenant", async () => {
+  it("are, without the project, the tenant's former stores, each once, opened for the tenant", async () => {
     const named = storeHolding("acme");
     const former = storeHolding("acme", "globex");
-    const config = resolveConfig(
-      ledgerConfig(named.source, [named.source, former.source, former.source]),
-    );
+    const config = resolveConfig(ledgerConfig(named.source, [former.source, former.source]));
     const left = await reachLedgersLeft({
       project: undefined,
       config,

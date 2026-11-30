@@ -377,6 +377,40 @@ describe("resolveConfig", () => {
         runtime: { personalData: { formerForgetLedgers: forgetLedger } },
       }),
     ).toContain("runtime.personalData.formerForgetLedgers");
+    expect(
+      message({
+        storage: memory(),
+        runtime: {
+          personalData: {
+            forgetLedger: { store: forgetLedger },
+            formerForgetLedgers: [forgetLedger],
+          },
+        },
+      }),
+    ).toBe(
+      "runtime.personalData.formerForgetLedgers[0] is the ledger in force, runtime.personalData.forgetLedger.store: name only the ledgers the entries were kept in before",
+    );
+    const storage = memory();
+    expect(
+      message({
+        storage,
+        runtime: { personalData: { formerForgetLedgers: [formerLedger, storage] } },
+      }),
+    ).toBe(
+      "runtime.personalData.formerForgetLedgers[1] points at the storage's own database, where no forget ledger was ever kept: remove it",
+    );
+    // Another memory store, and another definition, are other stores.
+    expect(() =>
+      resolveConfig({
+        storage,
+        runtime: {
+          personalData: {
+            forgetLedger: { store: forgetLedger },
+            formerForgetLedgers: [memory(), formerLedger],
+          },
+        },
+      }),
+    ).not.toThrow();
     for (const store of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
       expect(
         message({ storage: sqlite, runtime: { personalData: { forgetLedger: { store } } } }),

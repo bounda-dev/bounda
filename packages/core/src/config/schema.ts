@@ -35,6 +35,7 @@ import {
   DEFAULT_SNAPSHOT_VERSION,
   DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS,
 } from "./defaults.ts";
+import { checkFormerLedgers } from "./former-ledgers.ts";
 import { checkLocations } from "./locations.ts";
 import type {
   Config,
@@ -276,6 +277,11 @@ export const resolveConfig: ResolveConfigFunction = (config) => {
   for (const definition of [parsed.storage, ...Object.values(parsed.readModels ?? {})]) {
     definition.check?.(config);
   }
+  checkFormerLedgers({
+    storage: parsed.storage,
+    forgetLedger: parsed.runtime?.personalData?.forgetLedger?.store,
+    formerForgetLedgers: parsed.runtime?.personalData?.formerForgetLedgers ?? [],
+  });
   checkLocations({
     storage: parsed.storage,
     readModels: parsed.readModels ?? {},

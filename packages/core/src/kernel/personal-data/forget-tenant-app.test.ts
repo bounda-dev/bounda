@@ -1252,8 +1252,12 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
     ]);
   });
 
-  it("are cleared from the former stores of a configuration that names no ledger in force, and never twice from the one in force named again", async () => {
-    const named = memory();
+  it("are cleared from the former stores of a configuration that names no ledger in force, and never twice from the one in force defined again", async () => {
+    const inForce = createMemoryForgetLedgers();
+    // Two definitions of one store, told apart by its storeId once opened.
+    const definedOver = () =>
+      defineForgetLedger(({ tenant }) => ({ ...inForce.ledgerOf(tenant), storeId: "in-force" }));
+    const named = definedOver();
     for (const forgetLedger of [undefined, { store: named }]) {
       // A store of its own each time: the first forgetting fenced the tenant out of its own.
       const former = createMemoryForgetLedgers();
@@ -1268,7 +1272,7 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
             personalData: {
               ...(forgetLedger === undefined ? {} : { forgetLedger }),
               formerForgetLedgers:
-                forgetLedger === undefined ? [formerLedger] : [named, formerLedger],
+                forgetLedger === undefined ? [formerLedger] : [definedOver(), formerLedger],
             },
           },
         },

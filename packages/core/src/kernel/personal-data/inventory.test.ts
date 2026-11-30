@@ -1130,7 +1130,7 @@ describe("personalDataInventory", () => {
     ).toEqual(["tenant-keys", "former-tenant-keys"]);
   });
 
-  it("lists every ledger a tenant's entries were kept in before, once, none the ledger in force, kept as long as it keeps them", () => {
+  it("lists every ledger a tenant's entries were kept in before, once, kept as long as the ledger in force keeps them", () => {
     const ledgerOf = () => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
     const inForce = defineForgetLedger(ledgerOf);
     const placed = defineForgetLedger(ledgerOf, { location: "eu" });
@@ -1144,7 +1144,7 @@ describe("personalDataInventory", () => {
       ledgers({
         personalData: {
           forgetLedger: { store: inForce, keepFor: "35d" },
-          formerForgetLedgers: [inForce, placed, unplaced, placed],
+          formerForgetLedgers: [placed, unplaced, placed],
         },
       }),
     ).toEqual([
@@ -1188,6 +1188,9 @@ describe("personalDataInventory", () => {
 
   it("reports each store of personal data that declares no location, by what declares it", () => {
     const ledgerInForce = defineForgetLedger(() =>
+      createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
+    );
+    const ledgerFormer = defineForgetLedger(() =>
       createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
     );
     const members = {
@@ -1284,11 +1287,8 @@ describe("personalDataInventory", () => {
             tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore),
             formerTenantKeys: [defineTenantKeyStore(createMemoryTenantKeyStore)],
             forgetLedger: { store: ledgerInForce },
-            // The ledger in force named again is reported once.
-            formerForgetLedgers: [
-              ledgerInForce,
-              defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
-            ],
+            // Named twice, reported once.
+            formerForgetLedgers: [ledgerFormer, ledgerFormer],
           },
         },
       }),
