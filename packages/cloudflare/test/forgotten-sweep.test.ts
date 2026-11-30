@@ -3,15 +3,14 @@ import { env } from "cloudflare:workers";
 import type { OnPersonalDataAccessArgs, Registry } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
 import { cloudflare } from "../src/definition.ts";
+import { createKvForgetLedger, kvForgetLedger } from "../src/forget-ledger.ts";
+import { sweepForgottenKvForgetLedger } from "../src/forgotten-sweep.ts";
 import {
   CLEARED_PREFIX,
   CLEARED_SWEEP_FIRST_MS,
   CLEARED_SWEEP_MAX_MS,
-  createKvForgetLedger,
   KV_FORGET_LEDGER_ROOT,
-  kvForgetLedger,
-} from "../src/forget-ledger.ts";
-import { sweepForgottenKvForgetLedger } from "../src/forgotten-sweep.ts";
+} from "../src/kv-ledger-layout.ts";
 import { createWorker } from "../src/worker.ts";
 import { quietRegistry } from "./app.ts";
 import { logs, recordingLogger } from "./logs.ts";
@@ -171,6 +170,27 @@ describe("sweeping a forgotten tenant's KV forget ledger", () => {
       now: T0 + 2 * CLEARED_SWEEP_MAX_MS,
     });
     expect((await keysOf(env.FORGET_LEDGER, prefix)).length).toBe(2);
+  });
+
+  it("leaves its key behind the clear of a ledger its own object fenced, though KV still shows the fence before", async () => {
+    const tenant = `stale ${crypto.randomUUID()}`;
+    const prefix = `${KV_FORGET_LEDGER_ROOT}${encodeURIComponent(tenant)}/`;
+    const stale = {
+      get: (name: string) =>
+        name.startsWith("bounda/forget-ledger-fences/")
+          ? Promise.resolve(null)
+          : env.FORGET_LEDGER.get(name),
+      list: (options?: KVNamespaceListOptions) => env.FORGET_LEDGER.list(options),
+      delete: (name: string) => env.FORGET_LEDGER.delete(name),
+      put: (...args: Parameters<KVNamespace["put"]>) => env.FORGET_LEDGER.put(...args),
+    } as unknown as KVNamespace;
+    const ledger = createKvForgetLedger({ namespace: stale, prefix });
+    await ledger.fence.set({ state: "forgotten", tenant, since: new Date(T0).toISOString() });
+    expect(await ledger.clear()).toBe(true);
+    expect(await sweepOf(env.FORGET_LEDGER, prefix)).toEqual({
+      sweptAt: expect.any(Number),
+      every: CLEARED_SWEEP_FIRST_MS,
+    });
   });
 
   it("names the tenant by the prefix itself when it is not one kvForgetLedger writes, or does not decode", async () => {

@@ -26,6 +26,16 @@ import {
   type TenantFence,
 } from "@bounda-dev/core/adapter";
 import { defineForgetLedger, type ForgetLedgerDefinition } from "@bounda-dev/core/config";
+import {
+  boundTo,
+  CLEARED_PREFIX,
+  CLEARED_SWEEP_FIRST_MS,
+  type ClearedSweep,
+  isKvNamespace,
+  KV_FORGET_LEDGER_ROOT,
+  landedPrefixOf,
+  MARKS_PREFIX,
+} from "./kv-ledger-layout.ts";
 import { type KvPlacementOptions, keptInKv, kvPlacementOf, kvStoreId } from "./kv-placement.ts";
 import { workersLogger } from "./logger.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT } from "./worker-runtime.ts";
@@ -50,16 +60,7 @@ const KEY = /^(\d+)([:~])(.*)$/s;
 // name, as `encodeURIComponent` writes it, starts with `%l`.
 const LANDED_KEY = /^(\d+)([:~])(.*)$/s;
 // Below the thousand operations a Worker's invocation may make, with its lists.
-export const KV_CLEAR_BATCH = 500;
-export const MARKS_PREFIX = "bounda/forget-ledger-marks/";
-// A key for each forgotten tenant's ledger its clear emptied, `<prefix>` after it: what a put still
-// under way when the object was reset lands under after it is removed by
-// `sweepForgottenKvForgetLedger`. Its metadata says when that last looked, `CLEARED_SWEEP`.
-export const CLEARED_PREFIX = "bounda/forget-ledger-cleared/";
-// How long after a clear its ledger is first looked at again, doubling each time nothing landed,
-// up to a day.
-export const CLEARED_SWEEP_FIRST_MS = 60 * 60_000;
-export const CLEARED_SWEEP_MAX_MS = 24 * 60 * 60_000;
+const KV_CLEAR_BATCH = 500;
 // A mark keeps a key for each value and time raised, the value counting down from the largest a
 // value may be, so the highest lists first, and for each value the earliest time: a raise writes its
 // own key and never one another raise wrote. Any value a generation, a count or a time reaches
@@ -216,10 +217,7 @@ const isRestriction = (value: unknown): value is LedgerRestriction =>
   typeof Reflect.get(value, "payload") === "object" &&
   Reflect.get(value, "payload") !== null;
 
-/**
- * Where every object's entries live, each under its own name.
- */
-export const KV_FORGET_LEDGER_ROOT = "bounda/forget-ledger/";
+export { KV_FORGET_LEDGER_ROOT } from "./kv-ledger-layout.ts";
 
 // When an entry kept `keepForMs` expires, in seconds as KV takes it; `null` once it is past.
 const expirationOf = (forgottenAt: string, keepForMs: number, now: number): number | null => {
@@ -305,11 +303,6 @@ export interface CreateKvForgetLedgerFunction {
  * That leaves the oldest entries last, out of reach of a prune, so with `keepForMs` each key
  * expires on its own instead, and an entry already past it is not written.
  */
-// Where the copy of each entry under where it landed is kept, for a ledger keeping its own under
-// `prefix`.
-export const landedPrefixOf = (prefix: string): string =>
-  `${KV_FORGET_LEDGER_ROOT}%landed/${prefix}`;
-
 export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   namespace,
   prefix,
@@ -618,7 +611,7 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
       if (names.length > KV_CLEAR_BATCH) return false;
       // A forgotten tenant's, whose fence KV holds: a put of an object reset with it under way may
       // land after, which the sweep removes from then on.
-      if ((await storedFence()).state === "forgotten") {
+      if ((await currentFence()).state === "forgotten") {
         const metadata: ClearedSweep = { sweptAt: Date.now(), every: CLEARED_SWEEP_FIRST_MS };
         await namespace.put(`${CLEARED_PREFIX}${prefix}`, "", { metadata });
       }
@@ -649,31 +642,6 @@ export type KvForgetLedgerOptions = KvPlacementOptions & {
 export interface KvForgetLedgerFunction {
   (options: KvForgetLedgerOptions): ForgetLedgerDefinition;
 }
-
-// The metadata of a cleared ledger's key: when the sweep last looked, and how long it waits until
-// it looks again.
-export interface ClearedSweep {
-  readonly sweptAt: number;
-  readonly every: number;
-}
-
-// The binding each `kvForgetLedger` names, by the definition it returns.
-const bindings = new WeakMap<object, string>();
-
-export interface KvForgetLedgerBindingOfFunction {
-  (value: unknown): string | null;
-}
-
-// The binding of a ledger `kvForgetLedger` defined, `null` for any other value: a `WeakMap` holds
-// no primitive.
-export const kvForgetLedgerBindingOf: KvForgetLedgerBindingOfFunction = (value) =>
-  bindings.get(value as object) ?? null;
-
-export const isKvNamespace = (value: unknown): value is KVNamespace =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof Reflect.get(value, "put") === "function" &&
-  typeof Reflect.get(value, "list") === "function";
 
 /**
  * A forget ledger in a Workers KV namespace, for `runtime.personalData.forgetLedger.store` of an app on
@@ -722,7 +690,7 @@ export const kvForgetLedger: KvForgetLedgerFunction = ({ binding, ...placement }
       kvPlacementOf(placement, "runtime.personalData.forgetLedger.store"),
     ),
   );
-  bindings.set(definition, binding);
+  boundTo(definition, binding);
   return definition;
 };
 

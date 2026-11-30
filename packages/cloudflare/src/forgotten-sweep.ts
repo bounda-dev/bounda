@@ -7,7 +7,7 @@ import {
   KV_FORGET_LEDGER_ROOT,
   landedPrefixOf,
   MARKS_PREFIX,
-} from "./forget-ledger.ts";
+} from "./kv-ledger-layout.ts";
 import { workersLogger } from "./logger.ts";
 
 // The operations one sweep makes at most, lists and deletes, well within the thousand one
