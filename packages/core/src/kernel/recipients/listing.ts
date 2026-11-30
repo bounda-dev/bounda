@@ -41,6 +41,9 @@ interface Identity {
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+const identityText = ({ kind, country, transfer }: PersonRecipient): string =>
+  JSON.stringify([kind, country, transferText(transfer)]);
+
 const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
   disclosed: 0,
   presumed: 1,
@@ -233,7 +236,9 @@ const recipientsFrom = ({
     (a, b) =>
       byText(a.port, b.port) ||
       STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
-      byText(a.name, b.name),
+      byText(a.name, b.name) ||
+      byText(a.firstDisclosedAt ?? "", b.firstDisclosedAt ?? "") ||
+      byText(identityText(a), identityText(b)),
   );
 };
 

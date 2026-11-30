@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { type AdapterDefinition, isAdapterDefinition } from "../../adapter/adapter-definition.ts";
+import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
 import type { DataLocation, LegalRegime } from "../../modules/data-location.ts";
@@ -33,7 +34,12 @@ import {
   type FieldClassification,
   schemaOf,
 } from "./classification.ts";
-import { EXEMPTION_ARTICLES, type ExportedErasureExemption } from "./export.ts";
+import {
+  EXEMPTION_ARTICLES,
+  type ExportedErasureExemption,
+  type ExportedWithheld,
+} from "./export.ts";
+import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { looksPersonal, looksSpecial } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
 import type { TenantKeySource } from "./tenant-key-source.ts";
@@ -231,9 +237,25 @@ export interface InventoryRecord {
    * otherwise.
    */
   readonly keptFor: string | null;
+  /**
+   * Each field a person's export holds back of an entry sealed under someone else too, when the
+   * entry holds it, as the entry's `withheld` names it there (article 15(4)); none for a record
+   * whose entries it never holds back.
+   */
+  readonly withheld: readonly ExportedWithheld[];
 }
 
 export interface InventoryNotPersonal {
+  readonly kind: InventoryHolderKind;
+  readonly name: string;
+  readonly field: string;
+}
+
+/**
+ * A field that carries no mark: one that cannot hold text, which needs none, a moment of a process
+ * state, or one the findings name.
+ */
+export interface InventoryUnmarked {
   readonly kind: InventoryHolderKind;
   readonly name: string;
   readonly field: string;
@@ -245,7 +267,7 @@ export interface InventoryNotPersonal {
  * `looks-special`, a personal field whose name says special categories of data (article 9) or
  * criminal data (article 10), in a category that does not declare them; `unmarkable`, text a mark
  * cannot reach (a payload that is not an object, or an object that keeps keys it does not
- * declare); `no-basis`, personal fields in the default category, which declares no legal basis;
+ * declare); `no-basis`, a personal field in the default category, which declares no legal basis;
  * `error-text`, logs that carry the text of errors, which may quote personal data; `no-location`,
  * a store of personal data, or the key wrapper, that declares no `location`, so the record cannot
  * say whether it is a transfer out of the European Economic Area (article 30(1)(e)).
@@ -272,7 +294,7 @@ export interface InventoryFinding {
 /**
  * The version of the format a `PersonalDataInventory` is written in, as its `version` says.
  */
-export const PERSONAL_DATA_INVENTORY_VERSION: 1 = 1;
+export const PERSONAL_DATA_INVENTORY_VERSION: 2 = 2;
 
 /**
  * The record of processing activities of article 30 of the GDPR, as far as the app's code and
@@ -283,7 +305,8 @@ export interface PersonalDataInventory {
   /**
    * The version of the format the inventory is written in, which a reader checks before it reads
    * anything else: one that changes what a list holds, or adds one, is a new one. An inventory
-   * without it was written before Bounda numbered the format.
+   * without it was written before Bounda numbered the format. Version 2 adds `unmarked` and each
+   * record's `withheld`, and reports each personal field without a basis on its own.
    */
   readonly version: typeof PERSONAL_DATA_INVENTORY_VERSION;
   readonly categories: readonly InventoryCategory[];
@@ -299,6 +322,11 @@ export interface PersonalDataInventory {
    * Fields marked `notPersonal`: decided, and listed for whoever reviews the record.
    */
   readonly notPersonal: readonly InventoryNotPersonal[];
+  /**
+   * Every other field: with the person and the personal fields of `holders` and `notPersonal`,
+   * the record lists each field of every event, command, process state and read model once.
+   */
+  readonly unmarked: readonly InventoryUnmarked[];
   /**
    * Whether keys are wrapped under a master key the configuration names, and a tenant key store
    * kept apart; `false` for a storage that brings its own, as `memory()` does.
@@ -329,6 +357,7 @@ const msText = (ms: number | null): string | null =>
 interface Collected {
   readonly holders: InventoryHolder[];
   readonly notPersonal: InventoryNotPersonal[];
+  readonly unmarked: InventoryUnmarked[];
   readonly findings: InventoryFinding[];
 }
 
@@ -347,6 +376,9 @@ const review = (
   for (const field of fields) {
     if (field.mark === "not-personal") {
       collected.notPersonal.push({ kind, name: holder, field: field.name });
+    }
+    if (field.mark === "instant" || field.mark === null) {
+      collected.unmarked.push({ kind, name: holder, field: field.name });
     }
     if (field.mark !== null) continue;
     const word = looksPersonal(field.name);
@@ -435,7 +467,7 @@ const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
   field.clear ? "clear" : field.isIndexed || field.isUnique ? "sealed-indexed" : "sealed";
 
 const collect = (registry: Registry, config: ResolvedConfig): Collected => {
-  const collected: Collected = { holders: [], notPersonal: [], findings: [] };
+  const collected: Collected = { holders: [], notPersonal: [], unmarked: [], findings: [] };
   const storage = keptIn(config.storage);
   for (const [aggregate, entry] of Object.entries(registry.aggregates)) {
     const snapshots = config.forAggregate(aggregate).snapshot !== null;
@@ -488,7 +520,7 @@ const collect = (registry: Registry, config: ResolvedConfig): Collected => {
       person: person ?? null,
       fields: personal.map(([field, definition]) => ({
         name: field,
-        category: definition.category ?? "default",
+        category: definition.category ?? DEFAULT_PERSONAL_CATEGORY,
         sealing: sealingOf(definition),
       })),
       stores: ["read-model"],
@@ -529,6 +561,9 @@ const formersOf = (
     (former, index) => former !== tenantKeys && formerTenantKeys.indexOf(former) === index,
   );
 
+const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
+  fields.map((field) => ({ field, ...WITHHELD_FOR_OTHERS }));
+
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
@@ -543,27 +578,30 @@ const recordsOf = (
     forgetLedger: ledger,
   } = config.runtime.personalData;
   return [
-    { name: "personal-keys", ...storage, keptFor: null },
-    { name: "persons", ...storage, keptFor: null },
-    { name: "forgettings", ...storage, keptFor: null },
+    { name: "personal-keys", ...storage, keptFor: null, withheld: [] },
+    { name: "persons", ...storage, keptFor: null, withheld: [] },
+    { name: "forgettings", ...storage, keptFor: null, withheld: [] },
     {
       name: "remembered-answers",
       ...storage,
       keptFor: msText(config.runtime.commands.idempotencyKeyLifetimeMs),
+      withheld: heldBack(ANSWER_FIELDS),
     },
     {
       name: "dead-letters",
       ...storage,
       keptFor: msText(config.runtime.deadLetters.retentionMs),
+      withheld: heldBack(TEXT_FIELDS),
     },
     {
       name: "subscriber-failures",
       ...storage,
       keptFor: msText(config.runtime.subscriberFailures.retentionMs),
+      withheld: heldBack(TEXT_FIELDS),
     },
     ...(recipients.length === 0
       ? []
-      : [{ name: "disclosures" as const, ...storage, keptFor: null }]),
+      : [{ name: "disclosures" as const, ...storage, keptFor: null, withheld: [] }]),
     ...(keyWrapper === null
       ? []
       : [
@@ -573,6 +611,7 @@ const recordsOf = (
             location: keyWrapper.location ?? null,
             transfer: transferOf(keyWrapper),
             keptFor: null,
+            withheld: [],
           },
         ]),
     ...(tenantKeys === null
@@ -584,6 +623,7 @@ const recordsOf = (
             location: tenantKeys.location ?? null,
             transfer: transferOf(tenantKeys),
             keptFor: null,
+            withheld: [],
           },
         ]),
     // A copy of a tenant's key stays in a former store until it is removed.
@@ -593,6 +633,7 @@ const recordsOf = (
       location: former.location ?? null,
       transfer: transferOf(former),
       keptFor: null,
+      withheld: [],
     })),
     ...(ledger === null
       ? []
@@ -603,6 +644,7 @@ const recordsOf = (
             location: ledger.store.location ?? null,
             transfer: transferOf(ledger.store),
             keptFor: msText(ledger.keepForMs),
+            withheld: [],
           },
         ]),
     ...(registry.audit === undefined
@@ -614,6 +656,7 @@ const recordsOf = (
             location: null,
             transfer: null,
             keptFor: null,
+            withheld: [],
           },
           {
             name: "host-log" as const,
@@ -621,6 +664,7 @@ const recordsOf = (
             location: null,
             transfer: null,
             keptFor: null,
+            withheld: [],
           },
         ]),
   ];
@@ -745,14 +789,16 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
       });
     }
   }
-  const unbased = counts.get("default") ?? 0;
-  if (unbased > 0) {
-    findings.push({
-      kind: "no-basis",
-      holder: null,
-      field: null,
-      message: `${unbased} personal field${unbased === 1 ? " is" : "s are"} in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give each field one`,
-    });
+  for (const holder of collected.holders) {
+    for (const field of holder.fields) {
+      if (field.category !== DEFAULT_PERSONAL_CATEGORY) continue;
+      findings.push({
+        kind: "no-basis",
+        holder: holder.name,
+        field: field.name,
+        message: `${holder.name}: field "${field.name}" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one`,
+      });
+    }
   }
   if (resolved.runtime.telemetry.errorText === "include") {
     findings.push({
@@ -789,6 +835,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     recipients,
     records: recordsOf(registry, resolved, recipients),
     notPersonal: collected.notPersonal,
+    unmarked: collected.unmarked,
     security: {
       masterKey: resolved.runtime.personalData.keyWrapper !== null,
       tenantKeys: resolved.runtime.personalData.tenantKeys !== null,

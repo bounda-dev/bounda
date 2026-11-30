@@ -144,7 +144,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       await storage.close();
     });
 
-    it("reads the counts of forgotten persons by recipient, a transfer or category of none as empty, and each disclosure's transfer as kept", async () => {
+    it("reads the counts of forgotten persons by recipient, a transfer or category of none as empty, and each disclosure's transfer as kept, none as empty, under a key that holds it", async () => {
       const adapter = await create();
       const storage = await adapter.createStorage();
       const transfer = {
@@ -195,13 +195,17 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         { ...counted, transfer: "", category: "" },
         { ...counted, transfer: text, category: "contact", persons: 2 },
       ]);
+      const disclosures = tableOf(inspected, "bounda_disclosures");
+      expect([...disclosures.key].sort()).toEqual(
+        ["category", "country", "kind", "person", "port", "recipient", "transfer"].sort(),
+      );
       expect(
-        [...tableOf(inspected, "bounda_disclosures").rows]
+        [...disclosures.rows]
           .sort((a, b) => String(a.person).localeCompare(String(b.person)))
           .map(({ person, transfer: kept }) => ({ person, transfer: kept })),
       ).toEqual([
         { person: "c-1", transfer: text },
-        { person: "c-2", transfer: null },
+        { person: "c-2", transfer: "" },
       ]);
       await storage.close();
     });

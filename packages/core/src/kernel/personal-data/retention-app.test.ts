@@ -9,6 +9,8 @@ import type { ReactionForgetFunction } from "../../modules/policy.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PERSONAL_DATA_ACCESS_UNRECORDED } from "./access.ts";
 import { RETENTION_SUBSCRIBER } from "./retention.ts";
 
 const DAY = 86_400_000;
@@ -247,6 +249,54 @@ describe("retention", () => {
         },
       },
     ]);
+  });
+
+  it("forgets everyone past the retention when the access log's hook fails, logging each record it could not take", async () => {
+    const adapter = memory();
+    const { logger, entries } = createRecordingLogger("omit");
+    const { app, clock } = await createTestApp({
+      registry,
+      config: retention,
+      adapter,
+      logger,
+      onPersonalDataAccess: ({ access }) => {
+        if (access.operation === "forget") throw new Error("audit sink down");
+      },
+    });
+    stops.push(() => app.stop());
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: { customerId: string }) => Promise<unknown>
+    >;
+    await commands.touchCustomer?.({ customerId: "c-1" });
+    await commands.touchCustomer?.({ customerId: "c-2" });
+    await app.runUntilIdle();
+    clock.set(new Date(clock.now().getTime() + 31 * DAY));
+    expect(await app.runUntilIdle()).toMatchObject({ idle: true });
+    const forgettings = (await app.events.read({ limit: 1000 })).filter(
+      ({ type }) => type === "PersonalDataForgotten",
+    );
+    expect(forgettings.map(({ aggregateId }) => aggregateId).sort()).toEqual(["c-1", "c-2"]);
+    const storage = await adapter.createStorage();
+    expect(await storage.personalKeys.get("c-1", "default")).toBeNull();
+    expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
+    const unrecorded = entries.filter(({ message }) => message === PERSONAL_DATA_ACCESS_UNRECORDED);
+    expect(unrecorded.map(({ level, fields }) => [level, fields?.access])).toEqual(
+      forgettings.map(({ id }) => [
+        "error",
+        expect.objectContaining({
+          operation: "forget",
+          outcome: "ok",
+          detail: expect.objectContaining({ eventId: id, reason: "retention" }),
+        }),
+      ]),
+    );
+    // Nothing else went wrong: the sweep took the hook's failure as no failure of its own.
+    expect(entries.filter(({ level }) => level === "error").map(({ message }) => message)).toEqual([
+      PERSONAL_DATA_ACCESS_UNRECORDED,
+      PERSONAL_DATA_ACCESS_UNRECORDED,
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
   });
 
   it("never moves a test's clock to a retention deadline, which nextDueAt still names", async () => {

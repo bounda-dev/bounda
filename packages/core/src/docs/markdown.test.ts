@@ -234,6 +234,106 @@ describe("rewriteLinks", () => {
     ).toThrow("guides/sagas.md: no heading for the link /getting-started/#");
   });
 
+  it("checks and points the destinations of reference definitions as those of inline links", () => {
+    const body = [
+      "See [testing][t], [below][b], [start][s] and [GitHub][g].",
+      "",
+      '[t]: /guides/testing/#doubles "Testing"',
+      "[b]: #doubles",
+      "   [s]: </getting-started/>",
+      "[g]: https://github.com/bounda-dev/bounda#readme",
+    ].join("\n");
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
+      [
+        "See [testing][t], [below][b], [start][s] and [GitHub][g].",
+        "",
+        '[t]: ./testing.md#doubles "Testing"',
+        "[b]: #doubles",
+        "   [s]: <../getting-started/index.md>",
+        "[g]: https://github.com/bounda-dev/bounda#readme",
+      ].join("\n"),
+    );
+    for (const [definition, error] of [
+      ["[t]: /guides/testing/#gone", "no heading for the link /guides/testing/#gone"],
+      ["[b]: #gone", "no heading for the link #gone"],
+      ["[x]: </guides/gone/>", "no page for the link /guides/gone/"],
+    ] as const) {
+      expect(() => rewriteLinks({ page: page(definition), pages, site: SITE })).toThrow(
+        `guides/sagas.md: ${error}`,
+      );
+    }
+  });
+
+  it("checks the anchor of an HTML link, to another page or the same, in either quotes", () => {
+    const body = `<a href="/guides/testing/#doubles">\n<a href='#doubles'>\n<a href="https://x.dev/#y">`;
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
+      `<a href="./testing.md#doubles">\n<a href='#doubles'>\n<a href="https://x.dev/#y">`,
+    );
+    for (const [link, error] of [
+      ['<a href="/guides/testing/#gone">', "no heading for the link /guides/testing/#gone"],
+      ["<a href='#gone'>", "no heading for the link #gone"],
+    ] as const) {
+      expect(() => rewriteLinks({ page: page(link), pages, site: SITE })).toThrow(
+        `guides/sagas.md: ${error}`,
+      );
+    }
+  });
+
+  it("refuses a relative link, which the site resolves against the page's own path, in every form", () => {
+    for (const link of [
+      "[a](testing.md#doubles)",
+      "[a](../concepts/how-it-runs/)",
+      "[a]: testing.md#doubles",
+      '<a href="testing.md#doubles">',
+      '<img src="flow.svg" />',
+    ]) {
+      expect(() => rewriteLinks({ page: page(link), pages, site: SITE }), link).toThrow(
+        "is relative, which the site resolves against the page's own path; write its site path",
+      );
+    }
+    expect(() => rewriteLinks({ page: page("[a](testing.md)"), pages, site: SITE })).toThrow(
+      "guides/sagas.md: the link testing.md is relative",
+    );
+    const external = "[mail](mailto:a@b.dev), [cdn](//cdn.dev/x.js), [ftp](FTP://x.dev/a)";
+    expect(rewriteLinks({ page: page(external), pages, site: SITE })).toBe(external);
+  });
+
+  it("reads a footnote's definition as no link, and an attribute whose name ends in href as none", () => {
+    const body =
+      'A claim.[^1]\n\n[^1]: Article 44 of the GDPR.\n<div data-href="local" hx-src="x"></div>';
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(body);
+  });
+
+  it("checks and points an inline destination written in angle brackets", () => {
+    expect(rewriteLinks({ page: page("[a](</guides/testing/#doubles>)"), pages, site: SITE })).toBe(
+      "[a](<./testing.md#doubles>)",
+    );
+    expect(() =>
+      rewriteLinks({ page: page("[a](</guides/testing/#gone>)"), pages, site: SITE }),
+    ).toThrow("guides/sagas.md: no heading for the link /guides/testing/#gone");
+  });
+
+  it("ends a code span with its paragraph, so a backtick left open hides no link after it", () => {
+    expect(() =>
+      rewriteLinks({
+        page: page("Press the ` key.\n\nSee [gone](#gone) and `code`."),
+        pages,
+        site: SITE,
+      }),
+    ).toThrow("no heading for the link #gone");
+  });
+
+  it("leaves links in inline code as written, before and after it and across lines", () => {
+    const body =
+      'Write `[a](b.md)` or ``[c](d.md)`x`` and `<a href="e">\nf`, not [real](/guides/testing/).';
+    expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
+      'Write `[a](b.md)` or ``[c](d.md)`x`` and `<a href="e">\nf`, not [real](./testing.md).',
+    );
+    expect(() =>
+      rewriteLinks({ page: page("`code` then [gone](#gone)"), pages, site: SITE }),
+    ).toThrow("no heading for the link #gone");
+  });
+
   it("reads an anchor written encoded as its heading's, and leaves one in code unread", () => {
     const body = "[us](/guides/testing/#%C3%BCber-uns)\n```md\n[gone](#gone)\n```";
     expect(rewriteLinks({ page: page(body), pages, site: SITE })).toBe(
@@ -269,6 +369,166 @@ describe("headingAnchors", () => {
     ]);
   });
 
+  it("names setext headings, of one line or several, and headings indented or quoted as the site does", () => {
+    const body = [
+      "Top",
+      "===",
+      "",
+      "Two",
+      "lines",
+      "---",
+      "",
+      "   ### Indented",
+      "> ## Quoted",
+      ">## Close",
+      "    ## Code, indented four",
+      "",
+      "After a break",
+      "",
+      "---",
+      "",
+      "- an item",
+      "lazily continued",
+      "---",
+      "",
+      "| a |",
+      "---",
+      "",
+      "***",
+      "Under a break",
+      "---",
+      "",
+      ":::note",
+      "In an aside",
+      "---",
+      ":::",
+      "#hash",
+      "===",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "top",
+      "twolines",
+      "indented",
+      "quoted",
+      "close",
+      "under-a-break",
+      "in-an-aside",
+      "hash",
+    ]);
+  });
+
+  it("starts a setext heading only from the paragraph right above it, its lines trimmed", () => {
+    const body = [
+      "## Atx",
+      "---",
+      "",
+      "Para",
+      "   ",
+      "---",
+      "Under",
+      "===",
+      "===",
+      "",
+      "Text a break ends",
+      "___",
+      "Broken",
+      "---",
+      "",
+      "  Indented",
+      " paragraph",
+      "===",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "atx",
+      "under",
+      "broken",
+      "indentedparagraph",
+    ]);
+  });
+
+  it("names headings in blockquotes and list items, setext ones only when their underline is in the same place", () => {
+    const body = [
+      "> Quoted",
+      "> ---",
+      "",
+      "> Not quoted",
+      "---",
+      "",
+      "- Item",
+      "  ---",
+      "",
+      "1. ## In a list",
+      "",
+      "- Outer",
+      "  - Inner",
+      "    ===",
+      "",
+      "- Lazy",
+      "continued",
+      "---",
+      "",
+      "> - Quoted item",
+      ">   ---",
+      "",
+      "* * *",
+      "Under a break",
+      "---",
+      "",
+      "- Lazily",
+      " continued",
+      "  ---",
+      "",
+      "> Quoted and",
+      "lazy",
+      "> ===",
+      "",
+      "> - Left",
+      "",
+      "    Code",
+      "    ---",
+      "",
+      "- Code in it",
+      "",
+      "      Code",
+      "  Out of the code",
+      "  ---",
+      "",
+      "Text",
+      "    indented on",
+      "---",
+      "",
+      "| a |",
+      "    | b |",
+      "---",
+      "",
+      "Before HTML",
+      "<div>",
+      "    indented in it",
+      "In it too",
+      "---",
+      "",
+      "    Code",
+      "---",
+    ].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([
+      "quoted",
+      "item",
+      "in-a-list",
+      "inner",
+      "quoted-item",
+      "under-a-break",
+      "lazilycontinued",
+      "quoted-andlazy",
+      "out-of-the-code",
+      "textindented-on",
+    ]);
+  });
+
+  it("starts no setext heading inside code, nor from a line a code block ends", () => {
+    const body = ["```", "Code", "---", "```", "---", "Text", "```", "---", "```"].join("\n");
+    expect([...headingAnchors({ path: "a.md", body })]).toEqual([]);
+  });
+
   it("refuses two headings of one anchor, which every link to it would reach the first of", () => {
     expect(() =>
       headingAnchors({ path: "guides/a.md", body: "## Restores\n\n### Restores\n" }),
@@ -276,6 +536,9 @@ describe("headingAnchors", () => {
     expect(() => headingAnchors({ path: "a.md", body: "## `Exit` codes\n## Exit codes" })).toThrow(
       "#exit-codes",
     );
+    expect(() =>
+      headingAnchors({ path: "a.md", body: "Exit codes\n---\n\n## Exit codes" }),
+    ).toThrow("#exit-codes");
   });
 });
 

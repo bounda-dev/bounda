@@ -1524,7 +1524,9 @@ A notice to a recipient names no one either, whatever it told of.
 A change is done once it commits, so a hook that throws cannot undo it: the record it failed to
 take goes to the app's logger at `error`, under `personal data access unrecorded`, as `{ access,
 errorName, errorCode }`, with the hook's error named as every log line names one, quoted only
-under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`. A call then
+under [`runtime.telemetry.errorText`](/reference/observability/#error-text) or `BOUNDA_ERROR_TEXT`,
+and counted in [`bounda.access_log.unrecorded`](/reference/observability/#who-opened-personal-data)
+for an alert to catch. A call then
 rejects with the hook's error, the change made, as a dead letter's `retry` does; work of the runtime goes on, since an erasure that waited on an audit sink would keep data
 past its time. A refused call changed nothing: its record failing only rejects it.
 `removeStaleTenantKeys`, which runs outside an app, takes the `registry` whose `app/audit.ts`
@@ -1772,14 +1774,19 @@ recipient by hand and discard the letter.
 
 ### What a disclosure keeps
 
-The first disclosure of each category of a person to a recipient is recorded with the recipient's
-identity then, its name, kind and country, and the transfer it rested on then: out of the European
-Economic Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and
-any partial adequacy decision. It is kept as it was: a later disclosure of the same category moves
-only its last time, and a change of the lists, a country that leaves or joins the area, an article
-renumbered, a decision amended or struck down, leaves what each past disclosure rested on. So
-`recipientsOf`, the export and the tenant's export tell each transfer under what allowed it when it
-was made (articles 15(2) and 30(1)(e)).
+Each disclosure of a category of a person to a recipient is recorded with the recipient's identity
+then, its name, kind and country, and the transfer it rested on then: out of the European Economic
+Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and any
+partial adequacy decision. A later disclosure under the same identity and transfer moves only the
+last time of the one recorded; one under another, the recipient moved to another country, its
+declaration resting on another safeguard, or a decision adopted for its country since, is recorded
+beside it, from its own first time, so every transfer the person's data went through stays on the
+record. Each is kept as it was: a change of the lists, a country that leaves or joins the area, an
+article renumbered, a decision amended or struck down, leaves what each past disclosure rested on.
+So `recipientsOf`, the export and the tenant's export list a recipient once under each identity and
+transfer, each under what allowed it when it was made, with its first and last time (articles 15(2)
+and 30(1)(e)), and a forgetting counts the person under each of them for the [tenant's
+export](#handing-a-tenant-back).
 
 A database written before disclosures kept their transfer held the safeguard alone, and their
 exports took the rest from the lists of the version that read them. The storage's thirteenth
@@ -1788,12 +1795,15 @@ version on SQLite, its fourteenth on PostgreSQL, gives each disclosure kept so, 
 lists of the version that migrates it, what its exports showed until then, once, and keeps it from
 then on. A row whose country or safeguard no version of Bounda records fails the migration, which
 leaves the tables as they were, rather than lose it: correct or remove it, then start again.
+The storage's fourteenth version on SQLite, its fifteenth on PostgreSQL, tells the disclosures kept
+until then apart by the recipient's identity and transfer too, each as it was; before it, each
+person, port, recipient and category kept one.
 
 ### Disclosures and restores
 
 With a [forget ledger](#backups), the first disclosure of each category of a person to a recipient
-goes to the ledger before the port is called, with the recipient's identity and the transfer it
-rests on then, so a restore that loses it records it again at the next reconciliation, with the
+under each identity and transfer goes to the ledger before the port is called, with the recipient's
+identity and the transfer it rests on then, so a restore that loses it records it again at the next reconciliation, with the
 transfer the ledger kept, unless a forgetting of that category came after it. Without one, once the
 database is known to have gone back, by `bounda restored` or the restore watch, every recipient is
 presumed to hold the data of every person whose data existed then.
@@ -2159,7 +2169,9 @@ bounda personal-data inventory --markdown > record-of-processing.md
 It reads the registry and `bounda.config.ts`, as `bounda rebuild` loads them, and opens no
 database. As JSON it is what `personalDataInventory` returns, `version` first: the version of its
 format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a list holds, or adds
-one, raises, and which a record printed before Bounda numbered the format lacks. The record lists:
+one, raises, and which a record printed before Bounda numbered the format lacks. Version 2 adds the
+fields left unmarked and what an export holds back of each record, and names each field without a
+basis in a finding of its own. The record lists:
 
 - each [category](#categories), with its basis, the [special categories of data and the criminal
   data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
@@ -2195,7 +2207,8 @@ one, raises, and which a record printed before Bounda numbered the format lacks.
   [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) has passed
   since the subscriber got past it or the app stopped running it, each with the error
   text encrypted under everyone whose data the work read and [held back](#someone-elses-data) from
-  an export when that is more than one person, what went to each recipient, the
+  an export when that is more than one person, which each record's `withheld` names as the export
+  does, what went to each recipient, the
   [master key](#a-master-key), the [tenant key store](#the-tenant-key-store) and each
   [former one](#moving-a-tenants-key-to-another-store), the [forget ledger](#the-forget-ledger) for its
   `keepFor` and no longer than until its tenant is [forgotten](#forgetting-a-tenant) and every
@@ -2204,7 +2217,10 @@ one, raises, and which a record printed before Bounda numbered the format lacks.
   `storage`'s jurisdiction, the transfer, its regime, safeguard and article;
 - whether a [master key](#a-master-key), a [tenant key store](#the-tenant-key-store) and a forget
   ledger are configured;
-- the fields marked `notPersonal`.
+- the fields marked `notPersonal`, and every other field, in `unmarked`: one that cannot hold text,
+  which needs no mark, a moment of a process state, or one the findings below name. With the person
+  and the personal fields of each holder, that is every field of every event, command, process state
+  and read model, once, for whoever judges what each purpose needs.
 
 What it cannot know is the controller's to add: who the controller, its representative and its
 data protection officer are, which categories of persons each person id stands for, and the
@@ -2223,8 +2239,9 @@ so a CI step fails on it:
   [declare them](#special-categories-and-criminal-data);
 - text no mark reaches: a payload or a state that is not an object, or an object that keeps keys it
   does not declare, as `z.looseObject` and `.catchall()` do, which does not compile either;
-- personal fields in the default category, which declares no legal basis, purpose or source, so
-  a person's export cannot tell them: declare [categories](#categories) and give each field one;
+- each personal field in the default category, which declares no legal basis, purpose or source,
+  so a person's export cannot tell it, named with what holds it: declare
+  [categories](#categories) and give each field one;
 - [`runtime.telemetry.errorText: "include"`](/reference/observability/#error-text), which puts the
   text of errors, personal data included, in logs no forgetting reaches;
 - a store of personal data, the storage, a read model in `readModels`, the tenant key store or the
@@ -2966,8 +2983,8 @@ nothing left counts no more. A port no longer declared counts what was recorded 
 not what it was only presumed to hold, which has no identity left. The counts hold no person and no
 time: the earliest or latest disclosure of a forgotten person is that person's own, which the
 forgetting erased (see [the GDPR reference](/reference/gdpr/#erasure-article-17)). With a [forget
-ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient is
-also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
+ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient under
+each identity and transfer is also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
 identity and country then and the `transfer` it rested on as the ledger kept it when it was first
 recorded, `null` in the European Economic Area: its `safeguard`, `article`, `regime` and `partialAdequacy` of that day,
 never derived again from what the country is now.
