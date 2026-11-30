@@ -42,7 +42,7 @@ export interface CreateBoundaArgs {
    * request refused before an object serves it, for a tenant `tenant` does not name or an actor
    * `actor` does not. Left out, or without `app/audit.ts`, the records go to `logger` at `info`.
    */
-  readonly registry?: Pick<Registry, "audit"> | undefined;
+  readonly registry?: Registry | undefined;
 }
 
 export interface CreateBoundaFunction {

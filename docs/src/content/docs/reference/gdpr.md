@@ -176,7 +176,7 @@ answers every item of article 15(1) from what the app declares, nothing written 
 | confirmation that data is processed, and the data | every record that names the person, with the category of each field, and `held` per category |
 | (a) the purposes | each category's `purposes`, with its `basis` and, for special or criminal data, its `special` condition or `criminal` authority |
 | (b) the categories of data | `categories`, with the special categories of data each holds |
-| (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, each `transfer` with its safeguard, article and legal regime, and `transfers`, the stores kept out of `storage`'s jurisdiction with their regime and safeguard |
+| (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, a recipient once under each transfer the data went through, each `transfer` with its safeguard, article and legal regime, and `transfers`, the stores kept out of `storage`'s jurisdiction with their regime and safeguard |
 | (d) how long it is kept | each category's `retention`, `keptUntil` and `restrictedUntil` |
 | (e) rectification, erasure, restriction and objection | `rights` |
 | (f) the complaint to a supervisory authority | `rights`, `complaint` |
@@ -292,7 +292,8 @@ person is gone (recital 26), and an erasure under article 17 leaves nothing of t
   identity recorded then; presumed to hold data it was never recorded to receive, it has no
   identity left to count under, and only the forgetting's event names it.
 
-The forget ledger keeps each first disclosure of a person to a recipient, with the person, only to
+The forget ledger keeps each first disclosure of a person to a recipient under each identity and
+transfer, with the person, only to
 tell the recipient after a restore, and only until it is pruned past `keepFor`.
 
 **Exceptions, 17(3).** A category an [exemption](/guides/personal-data/#categories) applies to
@@ -359,9 +360,17 @@ kept: a call of `forget`, from a client, the CLI or a policy or process; each fo
 retention commits; `forgetTenant`; a hand application of the forget ledger, `forgetAgain` and
 `applyAgain`, entries reached in another tenant's store included, refused while the ledger cannot
 be reconciled first, and each reconciliation that commits forgettings again after a restore, the
-one a record of a hand application tells on a copy taken before it included; and each
+one a record of a hand application tells on a copy taken before it included; each
 stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes,
-saying whether it moved the tenant's only record first. A call refused before it erased
+saying whether it moved the tenant's only record first;
+and what goes without a person being asked about: each prune of the forget ledger past `keepFor`,
+`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
+its own, recorded as each entry is written with when it goes, each pass of the retention
+of dead letters and of subscriber failures that removed any, the older versions of a tenant's key
+`retireTenantKeys` destroys, and the keys a reseal destroys. A tenant's forgetting is recorded once
+whatever process dies: when its call dies before it records it, the first instance that settles it
+once the call's claim ran out records it as that call's actor
+([recorded once](/guides/personal-data/#a-forgetting-recorded-once)). A call refused before it erased
 anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
 left to the store and the forget ledger to finish. The log is kept apart from the database for this
 reason too: a restore takes the database back to before an erasure, and the record stays. Each
@@ -656,16 +665,21 @@ export and `recipientsOf` tell the person where their data went, by the legal re
 and on what it rests, with the article and any partial decision, 15(2), and the record of
 processing lists every transfer the same way, naming what the controller verifies of the recipient
 on a partial decision. A tenant's export sums the recipients of every person in it, once under each
-identity a disclosure was recorded with, and counts under the same identities those of persons
-forgotten before, for the controller it is handed back to, 28(3)(g). The database
-[keeps each disclosure](/guides/personal-data/#what-a-disclosure-keeps), and the
+identity and transfer a disclosure was recorded with, and counts under the same identities and
+transfers those of persons forgotten before, for the controller it is handed back to, 28(3)(g). The
+database [keeps each disclosure](/guides/personal-data/#what-a-disclosure-keeps), and the
 [forget ledger](/guides/personal-data/#the-forget-ledger) its copy, with the transfer it rested on
-when it was first recorded, its safeguard, article, regime and partial decision as they were that
-day, and `recipientsOf`, the export and a tenant's export hand them over so, as do the counts of
-forgotten persons: a transfer is lawful or not when it is made, article 44, so a country that later
-leaves or joins the European Economic Area, an article renumbered, or a decision amended or struck
-down does not change what allowed it, what the person is told of it under 15(2), nor what the
-record of 30(1)(e) says of it, and the accountability of 5(2) rests on what was true then. A
+when it was recorded, its safeguard, article, regime and partial decision as they were that day,
+and keeps every transfer apart: a later disclosure to the recipient under another identity or
+transfer, another country, another safeguard, or a decision adopted since, is recorded beside the
+first, so the person is told of every transfer their data went through, 15(2), each with when it
+was first and last made. `recipientsOf`, the export and a tenant's export hand them over so, as do
+the counts of forgotten persons: a transfer is lawful or not when it is made, article 44, so a
+country that later leaves or joins the European Economic Area, an article renumbered, or a decision
+amended or struck down does not change what allowed it, what the person is told of it under 15(2),
+nor what the recorded disclosure says of it, and the accountability of 5(2) rests on what was true
+then. The record of processing describes the transfers the app makes now, 30(1)(e), from the
+declarations; the disclosures recorded hold the ones it made. A
 disclosure recorded before Bounda kept its transfer takes the one its country and safeguard name as
 Bounda reads them: in a database, the store's and the ledger's, once, as it is migrated, and kept
 from then on; in Workers KV, which holds no versions, as it is read.

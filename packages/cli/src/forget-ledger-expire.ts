@@ -4,7 +4,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { KvLedgerKey, KvLedgerPut } from "@bounda-dev/cloudflare/forget-ledger";
+import type {
+  KvLedgerKey,
+  KvLedgerPut,
+  KvTenantExpiry,
+} from "@bounda-dev/cloudflare/forget-ledger";
 
 const run = promisify(execFile);
 
@@ -67,8 +71,13 @@ export interface WranglerTarget {
 // The KV ledger's own package lays its keys out, so the plan comes from it.
 export type KvLedgerModule = Pick<
   typeof import("@bounda-dev/cloudflare/forget-ledger"),
-  "KV_FORGET_LEDGER_ROOT" | "planKvForgetLedgerExpiry"
+  "KV_FORGET_LEDGER_ROOT" | "planKvForgetLedgerExpiry" | "kvExpiryByTenant"
 >;
+
+// Records what the expiry gave one tenant's entries, however it went.
+export interface RecordTenantExpiry {
+  (expiry: KvTenantExpiry, outcome: "ok" | "failed", error: unknown): Promise<void>;
+}
 
 export interface ExpireKvLedgerArgs {
   readonly wrangler: Wrangler;
@@ -77,6 +86,7 @@ export interface ExpireKvLedgerArgs {
   readonly keepForMs: number;
   readonly target: WranglerTarget;
   readonly now: number;
+  readonly record: RecordTenantExpiry;
 }
 
 export interface KvLedgerExpired {
@@ -110,6 +120,7 @@ export const expireKvLedger: ExpireKvLedgerFunction = async ({
   keepForMs,
   target,
   now,
+  record,
 }) => {
   const where = [
     target.local ? "--local" : "--remote",
@@ -154,6 +165,34 @@ export const expireKvLedger: ExpireKvLedgerFunction = async ({
     ]);
     if (holdsEntry(value)) expire.push({ ...put, value });
   }
+  // Each tenant's record tried, whatever the others' did; the first failure rejects.
+  const recordEach = async (outcome: "ok" | "failed", error: unknown): Promise<void> => {
+    const unrecorded: unknown[] = [];
+    for (const expiry of ledger.kvExpiryByTenant({ expire, remove })) {
+      await record(expiry, outcome, error).catch((failure: unknown) => {
+        unrecorded.push(failure);
+      });
+    }
+    if (unrecorded.length > 0) throw unrecorded[0];
+  };
+  try {
+    await written(wrangler, binding, where, expire, remove);
+  } catch (error) {
+    // The write's error, not a record's, which the access log logged already.
+    await recordEach("failed", error).catch(() => undefined);
+    throw error;
+  }
+  await recordEach("ok", undefined);
+  return { expired: expire.length, removed: remove.length };
+};
+
+const written = async (
+  wrangler: Wrangler,
+  binding: string,
+  where: readonly string[],
+  expire: readonly KvLedgerPut[],
+  remove: readonly string[],
+): Promise<void> => {
   const directory = await mkdtemp(join(tmpdir(), "bounda-forget-ledger-"));
   try {
     if (expire.length > 0) {
@@ -169,5 +208,4 @@ export const expireKvLedger: ExpireKvLedgerFunction = async ({
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-  return { expired: expire.length, removed: remove.length };
 };

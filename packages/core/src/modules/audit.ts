@@ -21,7 +21,8 @@ interface AccessRecord<Outcome extends string = AccessOutcome> {
   readonly persons: readonly string[];
   /**
    * How many persons in all, more than `persons` holds when it was cut short; in the record of a
-   * change, how many persons it changed.
+   * change, how many persons it changed; 0 in that of a prune, a purge or keys destroyed, whose
+   * `detail` counts what it removed.
    */
   readonly personCount: number;
   /**
@@ -337,11 +338,20 @@ export interface RedactAccess extends AccessRecord<CallOutcome> {
  * A call of `forgetTenant`. `eventId` is the `TenantForgotten` it appended, or the one an earlier
  * call did; `keyCopies` how many copies of the tenant's key it removed, left, and how many
  * tenants it could not reach looking for them. `detail` is `null` for a call refused or failed.
+ *
+ * A call that destroyed the tenant's key and recorded nothing, as one whose process died before
+ * it did, is recorded by the first instance of the tenant's app that settles the forgetting once
+ * the call no longer holds it, as it starts or in its background work, as that call's actor, `takenOver` `true`, with the copies that
+ * instance removed: whichever processes die and however many instances settle it, a forgetting is
+ * recorded once, but for a process that dies after the hook took the record and before the tenant
+ * key store says so, or a tenant key store that does not answer then, whose record is taken again,
+ * with the same `eventId`.
  */
 export interface ForgetTenantAccess extends AccessRecord<CallOutcome> {
   readonly operation: "forgetTenant";
   readonly detail: {
     readonly eventId: string;
+    readonly takenOver: boolean;
     readonly keyCopies: {
       readonly removed: number;
       readonly refused: number;
@@ -430,6 +440,94 @@ export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
+ * A prune of a tenant's forget ledger past `keepFor`: a call of `pruneTenantForgetLedger`, which
+ * `bounda forget-ledger prune` runs, as whoever it names; the prune of the app's periodic
+ * reconciliation, and that of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null`,
+ * each recorded only when it removed an entry. `entries` is how many it removed, `before` the time
+ * no entry left is older than, and `named` whether the store is the one the configuration names.
+ * `detail` is `null` for a call refused or failed.
+ */
+export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "pruneForgetLedger";
+  readonly detail: {
+    readonly before: string;
+    readonly entries: number;
+    readonly named: boolean;
+  } | null;
+}
+
+/**
+ * Entries of a forget ledger that erases them on its own, as Workers KV does, given the expiration
+ * `keepFor` sets: recorded as the store takes them, since it erases each then with no code running
+ * to record it. Each append the app makes, `actor` `null`, one record for the entries it wrote,
+ * an intention and its committed copy each;
+ * and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` reach, as
+ * whoever runs them, `removed` counting those already past `keepFor`, removed at once. `entries` is
+ * how many were given an expiration, the first of them to go at `expiresFrom` and the last at
+ * `expiresUntil`, `null` with none, as the app asks it: Workers KV takes whole seconds, and a
+ * minute at the soonest, so it may erase one that much later. `failed` when the write rejected once it may have landed, as
+ * one given up for the ledger's timeout goes on behind, with what it was writing; `detail` is
+ * `null` for a call refused.
+ */
+export interface ForgetLedgerExpiryAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "expireForgetLedger";
+  readonly detail: {
+    readonly entries: number;
+    readonly expiresFrom: string | null;
+    readonly expiresUntil: string | null;
+    readonly removed: number;
+  } | null;
+}
+
+/**
+ * A pass of the retention of dead letters that removed any: the resolved letters past
+ * `runtime.deadLetters.retention`, and the held ones no restriction keeps any longer, `actor`
+ * `null`.
+ */
+export interface DeadLettersPurgeAccess extends AccessRecord {
+  readonly operation: "purgeDeadLetters";
+  readonly detail: {
+    readonly letters: number;
+  };
+}
+
+/**
+ * A pass of the retention of subscriber failures that removed any, `actor` `null`.
+ */
+export interface SubscriberFailuresPurgeAccess extends AccessRecord {
+  readonly operation: "purgeSubscriberFailures";
+  readonly detail: {
+    readonly failures: number;
+  };
+}
+
+/**
+ * A call of `retireTenantKeys`: how many versions of the tenant's key it destroyed, and keys of
+ * its database files, with what was wrapped or encrypted under them. `detail` is `null` for a call
+ * refused or failed.
+ */
+export interface RetireTenantKeysAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "retireTenantKeys";
+  readonly detail: {
+    readonly versions: number;
+    readonly files: number;
+  } | null;
+}
+
+/**
+ * Keys a reseal destroyed, `actor` `null`: the persons' keys it replaced, once everything sealed
+ * under them is sealed again, and then the database's previous key, once the last answer filed
+ * under it expired. One record each.
+ */
+export interface ResealAccess extends AccessRecord {
+  readonly operation: "reseal";
+  readonly detail: {
+    readonly personKeys: number;
+    readonly databaseKeys: number;
+  };
+}
+
+/**
  * One record of the access log: an operation that handed out or changed personal data, who called
  * it and whose data it read.
  */
@@ -453,7 +551,13 @@ export type PersonalDataAccess =
   | ForgetAgainAccess
   | ApplyAgainAccess
   | ReconciliationAccess
-  | TenantKeyCopyAccess;
+  | TenantKeyCopyAccess
+  | ForgetLedgerPruneAccess
+  | ForgetLedgerExpiryAccess
+  | DeadLettersPurgeAccess
+  | SubscriberFailuresPurgeAccess
+  | RetireTenantKeysAccess
+  | ResealAccess;
 
 /**
  * What `onPersonalDataAccess` receives: the record, and the host's environment and store name as a
@@ -472,8 +576,9 @@ export interface OnPersonalDataAccessArgs {
  * however it ends: after it read and before it settles, whether it hands its result out or
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
  * Called too once per call that changes it, `forget`, `restrict`, `unrestrict`, `redact`,
- * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, `removeKeyCopies`, after
- * it changed it or as it is refused, and once per change the runtime makes on its own. Never sampled. The operation
+ * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, `removeKeyCopies`,
+ * `retireTenantKeys`, `pruneTenantForgetLedger`, after it changed it or as it is refused, and once
+ * per change the runtime makes on its own. Never sampled. The operation
  * waits for it and rejects with what it throws, handing nothing out, since data handed out
  * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
  * app's logger at `error` instead, and work of the runtime goes on. Without `app/audit.ts`, each

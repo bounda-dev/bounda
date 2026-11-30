@@ -246,6 +246,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: CUTOFF,
+      entries: 2,
       unapplied: false,
     });
     expect(await kept(ledger)).toEqual(["e-3"]);
@@ -272,11 +273,11 @@ describe("pruning a forget ledger with no app running", () => {
     };
     // The database lacks what the older applied: kept, as a copy taken before it lacks it.
     expect(await pruned(["e-2"])).toEqual({
-      result: { before: at(2), unapplied: true },
+      result: { before: at(2), entries: 0, unapplied: true },
       kept: ["r-1", "r-2"],
     });
     expect(await pruned(["e-1"])).toEqual({
-      result: { before: CUTOFF, unapplied: false },
+      result: { before: CUTOFF, entries: 1, unapplied: false },
       kept: ["r-2"],
     });
   });
@@ -294,6 +295,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: at(3),
+      entries: 1,
       unapplied: true,
     });
     expect(await kept(ledger)).toEqual(["e-2", "e-3", "e-4"]);
@@ -318,6 +320,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: at(2 + (FORGET_LEDGER_REREAD_MS - 1) / DAY),
+      entries: 1,
       unapplied: true,
     });
     expect(await kept(ledger)).toEqual(["e-2", "e-3"]);
@@ -336,7 +339,7 @@ describe("pruning a forget ledger with no app running", () => {
           now: NOW,
           followed,
         }),
-      ).toEqual({ before: CUTOFF, unapplied: false });
+      ).toEqual({ before: CUTOFF, entries: 1, unapplied: false });
       expect(await kept(ledger)).toEqual(["e-2"]);
     }
   });
@@ -353,7 +356,7 @@ describe("pruning a forget ledger with no app running", () => {
         now: NOW,
         followed: false,
       }),
-    ).toEqual({ before: at(3), unapplied: true });
+    ).toEqual({ before: at(3), entries: 1, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-2", "e-3", "e-4"]);
   });
 
@@ -370,7 +373,7 @@ describe("pruning a forget ledger with no app running", () => {
         followed: false,
         pageSize: 1,
       }),
-    ).toEqual({ before: at(2), unapplied: true });
+    ).toEqual({ before: at(2), entries: 3, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-4"]);
   });
 
@@ -391,6 +394,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: at(2 + FORGET_LEDGER_REREAD_MS / DAY),
+      entries: 1,
       unapplied: true,
     });
     expect(await kept(ledger)).toEqual(["A-2"]);
@@ -403,7 +407,7 @@ describe("pruning a forget ledger with no app running", () => {
     const { withStorage } = opening(database({ landed: (first?.landed ?? 0) + 1 }));
     expect(
       await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
-    ).toEqual({ before: at(3), unapplied: true });
+    ).toEqual({ before: at(3), entries: 1, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-3", "e-2"]);
     // Once the cursor passed every one of them, up to keepFor.
     const read = (await ledger.readLanded?.({ limit: 10 })) ?? [];
@@ -418,7 +422,7 @@ describe("pruning a forget ledger with no app running", () => {
         keepForMs: KEEP_FOR_MS,
         now: NOW,
       }),
-    ).toEqual({ before: CUTOFF, unapplied: false });
+    ).toEqual({ before: CUTOFF, entries: 1, unapplied: false });
     expect(await kept(ledger)).toEqual(["e-2"]);
   });
 
@@ -439,7 +443,7 @@ describe("pruning a forget ledger with no app running", () => {
     );
     expect(
       await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
-    ).toEqual({ before: at(4), unapplied: true });
+    ).toEqual({ before: at(4), entries: 2, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-3", "e-2", "e-1", "e-cut", "e-young"]);
   });
 
@@ -449,7 +453,7 @@ describe("pruning a forget ledger with no app running", () => {
     const { withStorage } = opening(database({ landed: (first?.landed ?? 0) + 1 }));
     expect(
       await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
-    ).toEqual({ before: CUTOFF, unapplied: false });
+    ).toEqual({ before: CUTOFF, entries: 1, unapplied: false });
     expect(await kept(ledger)).toEqual(["e-cut", "e-young"]);
   });
 
@@ -467,7 +471,7 @@ describe("pruning a forget ledger with no app running", () => {
         followed: false,
         named: (work) => work(named),
       }),
-    ).toEqual({ before: at(3), unapplied: true });
+    ).toEqual({ before: at(3), entries: 0, unapplied: true });
   });
 
   it("removes up to keepFor when the cursor stands past it", async () => {
@@ -483,6 +487,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: CUTOFF,
+      entries: 1,
       unapplied: false,
     });
     expect(await kept(ledger)).toEqual(["e-2", "e-3"]);
@@ -500,7 +505,7 @@ describe("pruning a forget ledger with no app running", () => {
         now: NOW,
         pageSize: 2,
       }),
-    ).toEqual({ before: at(2), unapplied: true });
+    ).toEqual({ before: at(2), entries: 3, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-4"]);
   });
 
@@ -516,7 +521,7 @@ describe("pruning a forget ledger with no app running", () => {
         now: NOW,
         pageSize: 1,
       }),
-    ).toEqual({ before: at(3), unapplied: true });
+    ).toEqual({ before: at(3), entries: 2, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-3"]);
   });
 
@@ -531,6 +536,7 @@ describe("pruning a forget ledger with no app running", () => {
           fence: ledger.fence,
           prune: async ({ before }) => {
             prunes.push(before);
+            return 0;
           },
         },
         forgotten: unknown,
@@ -538,7 +544,7 @@ describe("pruning a forget ledger with no app running", () => {
         keepForMs: KEEP_FOR_MS,
         now: NOW,
       }),
-    ).toEqual({ before: at(3), unapplied: true });
+    ).toEqual({ before: at(3), entries: 0, unapplied: true });
     expect(prunes).toEqual([]);
   });
 
@@ -554,7 +560,7 @@ describe("pruning a forget ledger with no app running", () => {
         now: NOW,
         pageSize: 2,
       }),
-    ).toEqual({ before: CUTOFF, unapplied: false });
+    ).toEqual({ before: CUTOFF, entries: 4, unapplied: false });
     expect(await kept(ledger)).toEqual([]);
   });
 
@@ -570,7 +576,7 @@ describe("pruning a forget ledger with no app running", () => {
           keepForMs: KEEP_FOR_MS,
           now: NOW,
         }),
-      ).toEqual({ before: CUTOFF, unapplied: false });
+      ).toEqual({ before: CUTOFF, entries: 0, unapplied: false });
       expect(opened.times).toBe(0);
       expect(await kept(ledger)).toEqual(entries.map(({ eventId }) => eventId));
     }
@@ -589,6 +595,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: CUTOFF,
+      entries: 1,
       unapplied: false,
     });
     expect(opened.times).toBe(0);
@@ -606,7 +613,7 @@ describe("pruning a forget ledger with no app running", () => {
         keepForMs: KEEP_FOR_MS,
         now: NOW,
       }),
-    ).toEqual({ before: CUTOFF, unapplied: false });
+    ).toEqual({ before: CUTOFF, entries: 1, unapplied: false });
     expect(opened.times).toBe(0);
     expect(await kept(ledger)).toEqual(["e-2"]);
   });
@@ -624,6 +631,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: CUTOFF,
+      entries: 1,
       unapplied: false,
     });
     expect(await kept(ledger)).toEqual(["e-2"]);
@@ -642,6 +650,7 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({
       before: at(3),
+      entries: 0,
       unapplied: true,
     });
     expect(await kept(ledger)).toEqual(["e-1", "e-2"]);
@@ -656,11 +665,11 @@ describe("pruning a forget ledger with no app running", () => {
       lastAt: at(3),
     };
     for (const [differing, expected] of [
-      [{}, { before: CUTOFF, unapplied: false }],
-      [{ port: "other" }, { before: at(3), unapplied: true }],
-      [{ recipient: "Other Mail" }, { before: at(3), unapplied: true }],
-      [{ kind: "controller" }, { before: at(3), unapplied: true }],
-      [{ country: "FR" }, { before: at(3), unapplied: true }],
+      [{}, { before: CUTOFF, entries: 1, unapplied: false }],
+      [{ port: "other" }, { before: at(3), entries: 0, unapplied: true }],
+      [{ recipient: "Other Mail" }, { before: at(3), entries: 0, unapplied: true }],
+      [{ kind: "controller" }, { before: at(3), entries: 0, unapplied: true }],
+      [{ country: "FR" }, { before: at(3), entries: 0, unapplied: true }],
       [
         {
           transfer: {
@@ -670,9 +679,9 @@ describe("pruning a forget ledger with no app running", () => {
             partialAdequacy: null,
           },
         },
-        { before: at(3), unapplied: true },
+        { before: at(3), entries: 0, unapplied: true },
       ],
-      [{ category: "billing" }, { before: at(3), unapplied: true }],
+      [{ category: "billing" }, { before: at(3), entries: 0, unapplied: true }],
     ] as const) {
       const ledger = await ledgerWith([
         entry("1", 3, { disclosure: DISCLOSURE, committed: false }),
@@ -703,11 +712,11 @@ describe("pruning a forget ledger with no app running", () => {
         payload: { categories, expired },
       }) as unknown as StoredEvent;
     for (const [events, expected] of [
-      [[forgetting(at(2), ["contact"])], { before: CUTOFF, unapplied: false }],
-      [[forgetting(at(2), [], ["contact"])], { before: CUTOFF, unapplied: false }],
-      [[forgetting(at(3), ["contact"])], { before: CUTOFF, unapplied: false }],
-      [[forgetting(at(4), ["contact"])], { before: at(3), unapplied: true }],
-      [[forgetting(at(2), ["billing"])], { before: at(3), unapplied: true }],
+      [[forgetting(at(2), ["contact"])], { before: CUTOFF, entries: 1, unapplied: false }],
+      [[forgetting(at(2), [], ["contact"])], { before: CUTOFF, entries: 1, unapplied: false }],
+      [[forgetting(at(3), ["contact"])], { before: CUTOFF, entries: 1, unapplied: false }],
+      [[forgetting(at(4), ["contact"])], { before: at(3), entries: 0, unapplied: true }],
+      [[forgetting(at(2), ["billing"])], { before: at(3), entries: 0, unapplied: true }],
     ] as const) {
       const ledger = await ledgerWith([
         entry("1", 3, { disclosure: DISCLOSURE, committed: false }),
@@ -756,8 +765,8 @@ const pruneIntention = async (
   });
 };
 
-const REMOVED = { before: CUTOFF, unapplied: false };
-const KEPT = { before: at(3), unapplied: true };
+const REMOVED = { before: CUTOFF, entries: 1, unapplied: false };
+const KEPT = { before: at(3), entries: 0, unapplied: true };
 
 describe("pruning intentions nothing applies, with no app running", () => {
   it("removes a forgetting's intention when the person holds no key it covers and names, as the app's categories read it", async () => {

@@ -13,10 +13,13 @@ import {
   type EncryptedFileStatus,
   type FailedTenantKey,
   FILE_ENCRYPTION_RETRY_MS,
+  type ForgetLedgerPruneLogOfArgs,
+  type ForgetLedgerPruneRecord,
   type ForgetLedgerStore,
   type ForgetLedgerTenants,
   type ForgetTenantOptions,
   type FrozenTenantStatus,
+  forgetLedgerPruneLogOf,
   inspectTenantKeys,
   type ListForgetLedgerTenantsArgs,
   type ListTenantsUnderPreviousMasterArgs,
@@ -33,6 +36,7 @@ import {
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
   pruneTenantForgetLedger,
+  type RecordForgetLedgerPrune,
   type RefusedStaleTenantKey,
   type Registry,
   type RemovedStaleTenantKeys,
@@ -84,6 +88,7 @@ import type {
   TenantForgetting,
   TenantKeyRecord,
   TenantKeyStore,
+  UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "@bounda-dev/core/adapter";
 import {
@@ -107,6 +112,7 @@ import {
   configForTenant,
   defineConfig,
   defineTenantKeyStore,
+  type ErrorText,
   type ForgetLedgerSource,
   masterKey,
   type ProjectConfig,
@@ -391,6 +397,12 @@ describe("the tenant key store", () => {
       readonly at: string;
       readonly eventId: string;
       readonly files?: readonly StoredFileKey[];
+      readonly unrecorded?: UnrecordedForgetting;
+    }>();
+    expectTypeOf<UnrecordedForgetting>().toEqualTypeOf<{
+      readonly actor: string | null;
+      readonly claimedBy: string;
+      readonly claimedUntil: string;
     }>();
     expectTypeOf<TenancyStore["get"]>().toEqualTypeOf<() => Promise<Tenancy | null>>();
     expectTypeOf<Tenancy["forgottenAt"]>().toEqualTypeOf<string | null>();
@@ -456,17 +468,26 @@ describe("pruning a forget ledger with no app running", () => {
       readonly store?: ForgetLedgerSource;
       readonly through?: string;
       readonly now?: Date;
+      readonly logger: Logger;
+      readonly errorText?: ErrorText | undefined;
+      readonly actor?: string | undefined;
     }>();
     expectTypeOf(pruneTenantForgetLedger).returns.toEqualTypeOf<
       Promise<PrunedTenantForgetLedger>
     >();
     expectTypeOf<PrunedTenantForgetLedger>().toEqualTypeOf<{
       readonly tenant: string;
+      readonly entries: number;
       readonly before: string;
       readonly unapplied: boolean;
       readonly named: boolean;
       readonly stranded: boolean;
     }>();
+    // What records the prunes of a store that prunes itself, as the Cloudflare keeper does.
+    expectTypeOf(forgetLedgerPruneLogOf).parameter(0).toEqualTypeOf<ForgetLedgerPruneLogOfArgs>();
+    expectTypeOf(forgetLedgerPruneLogOf).returns.toEqualTypeOf<RecordForgetLedgerPrune>();
+    expectTypeOf<RecordForgetLedgerPrune>().parameter(0).toEqualTypeOf<ForgetLedgerPruneRecord>();
+    expectTypeOf<RecordForgetLedgerPrune>().returns.toEqualTypeOf<Promise<void>>();
     expectTypeOf(listForgetLedgerTenants).parameter(0).toEqualTypeOf<{
       readonly config: ProjectConfig;
       readonly env?: AppEnv;

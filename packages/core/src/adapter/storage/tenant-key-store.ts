@@ -52,14 +52,27 @@ export interface RetiredFileKey {
 }
 
 /**
+ * The access log's record of a forgetting, until it is taken: who asked for the forgetting,
+ * `null` for nobody, and which instance of the tenant's app takes the record until when, the
+ * one that forgot the tenant first, then any instance once that time passed.
+ */
+export interface UnrecordedForgetting {
+  readonly actor: string | null;
+  readonly claimedBy: string;
+  readonly claimedUntil: string;
+}
+
+/**
  * The forgetting of a tenant: when, and the id of the `TenantForgotten` event that records it, so
  * a database that lacks it, restored from a copy, is given the same one. `files` keeps the keys of
- * its encrypted database files, under the master key, only until its recipients are told.
+ * its encrypted database files, under the master key, only until its recipients are told;
+ * `unrecorded` its record in the access log, until the log took it.
  */
 export interface TenantForgetting {
   readonly at: string;
   readonly eventId: string;
   readonly files?: readonly StoredFileKey[];
+  readonly unrecorded?: UnrecordedForgetting;
 }
 
 /**

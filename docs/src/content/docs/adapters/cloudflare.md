@@ -168,8 +168,10 @@ through, `idFromName`'s, or by its id when it has none; its key wraps the keys o
 its database, and lives outside the object, so that [forgetting the
 tenant](/guides/personal-data/#forgetting-a-tenant) reaches every point-in-time restore of its
 storage too. `durableObjectTenantKeys({ storage })` keeps each tenant's key, wrapped under the master
-key, in a keeper: a Durable Object of its own, the class `createBoundaKeeper({ config })` returns,
-one per tenant, in the [jurisdiction](#data-location) `storage` names:
+key, in a keeper: a Durable Object of its own, the class `createBoundaKeeper({ registry, config })`
+returns, one per tenant, in the [jurisdiction](#data-location) `storage` names. Its `registry` is
+the app's, whose `app/audit.ts` receives the record of each prune the keeper's alarm makes of a
+forget ledger kept there:
 
 ```ts
 // bounda.config.ts
@@ -195,7 +197,7 @@ export default defineConfig({
 import { createBoundaKeeper, createBoundaObject } from "@bounda-dev/cloudflare";
 
 export class Store extends createBoundaObject({ registry, config }) {}
-export class Keeper extends createBoundaKeeper({ config }) {}
+export class Keeper extends createBoundaKeeper({ registry, config }) {}
 ```
 
 ```jsonc

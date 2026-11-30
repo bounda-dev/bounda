@@ -16,6 +16,7 @@ import {
 import type { Storage } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  accessLogContract,
   checkpointStoreContract,
   contractFields,
   deadLetterRetentionContract,
@@ -67,6 +68,7 @@ describe("sqlite adapter in memory", () => {
   tenantExportContract({ create: async () => sqlite({ memory: true }) });
   deadLetterRetentionContract({ create: async () => sqlite({ memory: true }) });
   subscriberFailureRetentionContract({ create: async () => sqlite({ memory: true }) });
+  accessLogContract({ create: async () => sqlite({ memory: true }) });
   checkpointStoreContract({ create: async () => (await openStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });
@@ -445,6 +447,7 @@ describe("sqlite adapter on a file", () => {
       ["storage", 11],
       ["storage", 12],
       ["storage", 13],
+      ["storage", 14],
     ]);
   });
 

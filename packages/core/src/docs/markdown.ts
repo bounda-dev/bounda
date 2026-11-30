@@ -125,13 +125,34 @@ const outsideCode = (body: string, transform: (text: string) => string): string 
   return parts.join("\n");
 };
 
-const LINK = /\]\((\/[^)\s#]*)(#[^)\s]*)?\)/g;
-const SAME_PAGE = /\]\((#[^)\s]*)\)/g;
-const SOURCE = /\b(src|href)="(\/[^"]*)"/g;
+// A code span: a run of backticks, what it holds within its paragraph, and a run of the same length.
+const CODE_SPAN = /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
-// Links between pages become relative file links, so they work from `node_modules`. One to a page
-// that does not exist, or to an anchor no heading of its page has, throws: a broken link fails the
-// build instead of shipping.
+// Inline code is left as written too: `[x](y)` in a sentence about links is not a link.
+const outsideCodeSpans = (text: string, transform: (prose: string) => string): string => {
+  let written = "";
+  let from = 0;
+  for (const span of text.matchAll(CODE_SPAN)) {
+    written += transform(text.slice(from, span.index)) + span[0];
+    from = span.index + span[0].length;
+  }
+  return written + transform(text.slice(from));
+};
+
+// The destination of an inline link or image, maybe in `<>`, with any title after it.
+const INLINE = /(\]\()(<[^>\n]*>|[^)\s]+)((?:[ \t]+"[^"]*")?\))/g;
+// A link reference definition, `[label]: destination "title"`, the destination maybe in `<>`; a
+// footnote's, `[^label]: text`, is none.
+const DEFINITION = /^( {0,3}\[(?!\^)[^\]]+\]:[ \t]*)(<[^>\n]*>|\S+)(.*)$/gm;
+// An attribute of its own, not one whose name ends so, such as `data-href`.
+const ATTRIBUTE = /(?<![\w-])(src|href)=(["'])(.*?)\2/g;
+// A destination that leaves the site: by its scheme, such as `https:` or `mailto:`, or its host.
+const EXTERNAL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+// Links between pages become relative file links, so they work from `node_modules`, in inline links,
+// reference definitions and HTML attributes alike. One to a page that does not exist, to an anchor
+// no heading of its page has, or relative, which the site resolves against the page's own path,
+// throws: a broken link fails the build instead of shipping.
 export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
   const from = posix.dirname(page.path);
   const anchored = (target: string, anchor: string, link: string): void => {
@@ -141,30 +162,67 @@ export const rewriteLinks: RewriteLinksFunction = ({ page, pages, site }) => {
       throw new Error(`${page.path}: no heading for the link ${link}`);
     }
   };
-  const toFile = (url: string, anchor = ""): string => {
+  const toFile = (url: string, anchor: string, link: string): string => {
     if (/\.[a-z0-9]+$/i.test(url)) return `${site}${url}`;
     const target = pagePathOf({ url, pages });
     if (target === undefined) throw new Error(`${page.path}: no page for the link ${url}`);
-    anchored(target, anchor, `${url}${anchor}`);
+    anchored(target, anchor, link);
     const relative = posix.relative(from, target);
     return relative.startsWith(".") ? relative : `./${relative}`;
   };
-  return outsideCode(page.body, (text) =>
+  const destination = (link: string): string => {
+    if (EXTERNAL.test(link)) return link;
+    const hash = link.indexOf("#");
+    const url = hash === -1 ? link : link.slice(0, hash);
+    const anchor = hash === -1 ? "" : link.slice(hash);
+    if (url === "") {
+      anchored(page.path, anchor, link);
+      return link;
+    }
+    if (!url.startsWith("/")) {
+      throw new Error(
+        `${page.path}: the link ${link} is relative, which the site resolves against the page's own path; write its site path, such as /guides/testing/`,
+      );
+    }
+    return `${toFile(url, anchor, link)}${anchor}`;
+  };
+  const bracketed = (link: string): string =>
+    link.startsWith("<") ? `<${destination(link.slice(1, -1))}>` : destination(link);
+  const inProse = (text: string): string =>
     text
-      .replace(LINK, (_, url: string, anchor = "") => `](${toFile(url, anchor)}${anchor})`)
-      .replace(SAME_PAGE, (link, anchor: string) => {
-        anchored(page.path, anchor, anchor);
-        return link;
-      })
-      .replace(SOURCE, (_, attribute: string, url: string) => `${attribute}="${toFile(url)}"`),
-  );
+      .replace(
+        INLINE,
+        (_, open: string, link: string, rest: string) => `${open}${bracketed(link)}${rest}`,
+      )
+      .replace(
+        ATTRIBUTE,
+        (_, attribute: string, quote: string, link: string) =>
+          `${attribute}=${quote}${destination(link)}${quote}`,
+      );
+  // Definitions are read over whole lines, before code spans: none starts inside one.
+  const defined = (text: string): string =>
+    text.replace(
+      DEFINITION,
+      (_, label: string, link: string, rest: string) => `${label}${bracketed(link)}${rest}`,
+    );
+  return outsideCode(page.body, (text) => outsideCodeSpans(defined(text), inProse));
 };
 
 export interface HeadingAnchorsFunction {
   (page: Pick<Page, "path" | "body">): ReadonlySet<string>;
 }
 
-const HEADING = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+// Up to three spaces before it, as CommonMark allows.
+const HEADING = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+const QUOTE = /^ {0,3}>[ \t]?/;
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(?=\S)/;
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+// A line that starts a block of its own, so no setext heading's text: a table or HTML.
+const BLOCK = /^ {0,3}[|<]/;
+// Code indented four spaces, which cannot interrupt a paragraph nor another block.
+const INDENTED = /^(?: {4}|\t)/;
+const CONTAINER = /^ *:::/;
 
 // What a heading reads as text: its links' text, without the marks of emphasis nor the tags of
 // HTML, and its code as written, `<name>` in it text; the slug drops the backticks.
@@ -181,20 +239,84 @@ const headingText = (heading: string): string =>
     )
     .join("");
 
+interface ListItem {
+  // The markers of the blockquotes it is in.
+  readonly quotes: string;
+  // How far its content is indented.
+  readonly indent: number;
+}
+
+interface Paragraph {
+  // The blockquotes and list item it started in, where its underline has to be; `null` for a block
+  // of another kind, whose lines that follow continue it and which no underline makes a heading.
+  readonly container: string | null;
+  readonly lines: string[];
+}
+
+// A line that can only go on with a paragraph's text.
+const prose = (content: string): boolean =>
+  ![LIST_ITEM, THEMATIC_BREAK, SETEXT, HEADING, BLOCK, CONTAINER, INDENTED].some((block) =>
+    block.test(content),
+  );
+
 // The anchors the site gives a page's headings, as Astro names them: `github-slugger` over each
 // heading's text. Two headings of one anchor throw: Astro numbers the second, and every link written
 // to the anchor lands on the first; with none repeated, no anchor takes a number.
 export const headingAnchors: HeadingAnchorsFunction = ({ path, body }) => {
   const anchors = new Set<string>();
+  const add = (heading: string): void => {
+    const anchor = slug(headingText(heading));
+    if (anchors.has(anchor)) {
+      throw new Error(`${path}: two headings make the anchor #${anchor}; name one apart`);
+    }
+    anchors.add(anchor);
+  };
   outsideCode(body, (text) => {
+    let item: ListItem | null = null;
+    let open: Paragraph | null = null;
     for (const line of text.split("\n")) {
-      const heading = HEADING.exec(line)?.[1];
-      if (heading === undefined) continue;
-      const anchor = slug(headingText(heading));
-      if (anchors.has(anchor)) {
-        throw new Error(`${path}: two headings make the anchor #${anchor}; name one apart`);
+      let content = line;
+      let quotes = "";
+      for (let quote = QUOTE.exec(content); quote !== null; quote = QUOTE.exec(content)) {
+        content = content.slice(quote[0].length);
+        quotes += ">";
       }
-      anchors.add(anchor);
+      const blank = content.trim() === "";
+      const indent = content.length - content.trimStart().length;
+      const outside = item !== null && (item.quotes !== quotes || (!blank && indent < item.indent));
+      // A paragraph's text may go on lazily outside the blockquotes and the list item it is in.
+      if (outside && open?.container != null && prose(content)) {
+        open.lines.push(content.trim());
+        continue;
+      }
+      if (outside) item = null;
+      const base: number = item?.indent ?? 0;
+      content = content.slice(base);
+      const marker = THEMATIC_BREAK.test(content) ? null : LIST_ITEM.exec(content);
+      if (marker !== null) {
+        item = { quotes, indent: base + marker[0].length };
+        content = content.slice(marker[0].length);
+        open = null;
+      }
+      const container = JSON.stringify([quotes, item?.indent]);
+      const heading = HEADING.exec(content)?.[1];
+      if (heading !== undefined) {
+        add(heading);
+        open = null;
+      } else if (blank || CONTAINER.test(content)) {
+        open = null;
+      } else if (SETEXT.test(content) && open !== null && open.container === container) {
+        add(open.lines.join("\n"));
+        open = null;
+      } else if (THEMATIC_BREAK.test(content)) {
+        open = null;
+      } else if (BLOCK.test(content)) {
+        open = { container: null, lines: [] };
+      } else if (open === null) {
+        if (!INDENTED.test(content)) open = { container, lines: [content.trim()] };
+      } else {
+        open.lines.push(content.trim());
+      }
     }
     return text;
   });

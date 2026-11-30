@@ -118,7 +118,7 @@ describe("openDatabaseKey", () => {
       ...store,
       rewrap: async (...rewrap: Parameters<typeof store.rewrap>) => {
         const done = await store.rewrap(...rewrap);
-        retired.push(...(await tenantKeys.retire()));
+        retired.push(...(await tenantKeys.retire()).versions);
         return done;
       },
     };

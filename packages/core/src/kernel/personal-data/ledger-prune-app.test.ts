@@ -8,17 +8,19 @@ import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forg
 import type { Config, ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { DurationInput } from "../../contracts/duration.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { OnPersonalDataAccessArgs, PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
-import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { forgetLedgerPruneLogOf, pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
 import { masterKey } from "./master-key.ts";
 import { FORGET_LEDGER_LANDED } from "./reconciliation.ts";
@@ -108,6 +110,207 @@ const entriesOf = async (ledger: ForgetLedger): Promise<readonly string[]> =>
   (await ledger.read({ limit: 100 })).map(({ personId }) => personId);
 
 describe("pruning a tenant's forget ledger with no app running", () => {
+  it("records each prune in the access log, as whoever ran it, refused or failed included, naming no one", async () => {
+    const storage = memory();
+    const ledgerAdapter = memory();
+    const config = configOf(storage, ledgerAdapter, "30d");
+    const app = await start(config);
+    await app.forget("ana");
+    await app.stop();
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const accesses: PersonalDataAccess[] = [];
+    const audited = {
+      ...registry,
+      audit: {
+        onPersonalDataAccess: ({ access }: { access: PersonalDataAccess }) => {
+          accesses.push(access);
+        },
+        onHostRejection: () => undefined,
+      },
+    } as Registry;
+    const pruned = await pruneTenantForgetLedger({
+      logger: silentLogger,
+      registry: audited,
+      config,
+      now: LATER,
+      actor: "ops-1",
+    });
+    expect(pruned).toMatchObject({ entries: 1, named: true });
+    expect(await entriesOf(ledger)).toEqual([]);
+    // Nothing left: recorded all the same, as a call.
+    await pruneTenantForgetLedger({ logger: silentLogger, registry: audited, config, now: LATER });
+    // An actor `as` refuses, named nowhere.
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: audited,
+        config,
+        now: LATER,
+        actor: "",
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    // Without keepFor, refused before anything opens.
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: audited,
+        config: configOf(storage, ledgerAdapter),
+        actor: "ops-1",
+      }),
+    ).rejects.toBeInstanceOf(ConfigurationError);
+    // A prune that fails once sent may have removed some: a forgotten tenant's ledger is pruned
+    // past keepFor alone.
+    await ledger.append([entry("bo", "e-bo", START)]);
+    await ledger.fence.set({
+      state: "forgotten",
+      tenant: DEFAULT_TENANT,
+      since: START.toISOString(),
+    });
+    const down = new Error("the ledger is down");
+    const failing = configOf(
+      storage,
+      defineForgetLedger(async (args) => {
+        const inner = await ledgerAdapter.createForgetLedger(args);
+        return { ...inner, prune: () => Promise.reject(down) };
+      }),
+      "30d",
+    );
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: audited,
+        config: failing,
+        now: LATER,
+        actor: "ops-1",
+      }),
+    ).rejects.toBe(down);
+    const record = (
+      actor: string | null,
+      outcome: string,
+      detail: unknown,
+      errorName: string | null = null,
+    ) =>
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        actor,
+        persons: [],
+        personCount: 0,
+        outcome,
+        errorName,
+        detail,
+      });
+    expect(accesses).toEqual([
+      record("ops-1", "ok", {
+        before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+        entries: 1,
+        named: true,
+      }),
+      record(null, "ok", {
+        before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+        entries: 0,
+        named: true,
+      }),
+      record(null, "refused", null, "ValidationError"),
+      record("ops-1", "refused", null, "ConfigurationError"),
+      record("ops-1", "failed", null, "Error"),
+    ]);
+  });
+
+  it("logs a record its hook fails to take at error, naming the hook's error without its text unless told", async () => {
+    const ledgerAdapter = memory();
+    const config = configOf(memory(), ledgerAdapter, "30d");
+    const failing = {
+      ...registry,
+      audit: {
+        onPersonalDataAccess: () => {
+          throw new Error("sink at secret.example");
+        },
+        onHostRejection: () => undefined,
+      },
+    } as Registry;
+    const unrecorded = async (errorText?: "include") => {
+      const { logger, entries } = createRecordingLogger("include");
+      await expect(
+        pruneTenantForgetLedger({
+          logger,
+          registry: failing,
+          config,
+          now: LATER,
+          ...(errorText === undefined ? {} : { errorText }),
+        }),
+      ).rejects.toThrow("sink at secret.example");
+      return entries.filter(({ level }) => level === "error").map(({ fields }) => fields);
+    };
+    expect(await unrecorded()).toEqual([
+      expect.not.objectContaining({ errorMessage: expect.anything() }),
+    ]);
+    expect(await unrecorded("include")).toEqual([
+      expect.objectContaining({ errorMessage: "sink at secret.example" }),
+    ]);
+  });
+
+  it("records what a ledger pruning itself removed, through forgetLedgerPruneLogOf, and refuses a registry without the hook", async () => {
+    const received: OnPersonalDataAccessArgs[] = [];
+    const record = forgetLedgerPruneLogOf({
+      registry: {
+        ...registry,
+        audit: {
+          onPersonalDataAccess: (args: OnPersonalDataAccessArgs) => {
+            received.push(args);
+          },
+          onHostRejection: () => undefined,
+        },
+      } as Registry,
+      logger: silentLogger,
+      clock: createFixedClock(LATER),
+    });
+    await record({ env: { E: "1" }, tenant: "acme", before: START.toISOString(), entries: 0 });
+    await record({ env: { E: "1" }, tenant: "acme", before: START.toISOString(), entries: 2 });
+    expect(received).toEqual([
+      {
+        env: { E: "1" },
+        tenant: "acme",
+        logger: expect.anything(),
+        access: {
+          operation: "pruneForgetLedger",
+          actor: null,
+          persons: [],
+          personCount: 0,
+          at: LATER.toISOString(),
+          outcome: "ok",
+          errorName: null,
+          errorCode: null,
+          restricted: null,
+          detail: { before: START.toISOString(), entries: 2, named: true },
+        },
+      },
+    ]);
+    expect(() =>
+      forgetLedgerPruneLogOf({
+        registry: { ...registry, audit: {} } as unknown as Registry,
+        logger: silentLogger,
+      }),
+    ).toThrow("app/audit.ts does not export onPersonalDataAccess");
+  });
+
+  it("refuses a registry whose app/audit.ts does not export onPersonalDataAccess, pruning nothing", async () => {
+    const ledgerAdapter = memory();
+    const config = configOf(memory(), ledgerAdapter, "30d");
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await ledger.append([entry("bo", "e-bo", START)]);
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: { ...registry, audit: {} } as unknown as Registry,
+        config,
+        now: LATER,
+      }),
+    ).rejects.toThrow(
+      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+    );
+    expect(await entriesOf(ledger)).toEqual(["bo"]);
+  });
+
   it("keeps what the database has yet to apply until an app of the tenant applies it, then removes it", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
@@ -125,9 +328,12 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     // A forgetting the database lost, as a copy restored while the app was stopped did.
     await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
 
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toEqual({
       tenant: DEFAULT_TENANT,
       before: new Date(START.getTime() - DAY).toISOString(),
+      entries: 0,
       unapplied: true,
       named: true,
       stranded: false,
@@ -135,9 +341,12 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect(await entriesOf(ledger)).toEqual(["cy", "ana"]);
 
     await start(config).then((app) => app.stop());
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toEqual({
       tenant: DEFAULT_TENANT,
       before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      entries: 2,
       unapplied: false,
       named: true,
       stranded: false,
@@ -176,9 +385,12 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect((await inner.fence.read()).state).toBe("open");
     await inner.append([entry("ana", "e-ana", new Date(START.getTime() - DAY))]);
     opened = 0;
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toEqual({
       tenant: DEFAULT_TENANT,
       before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      entries: 1,
       unapplied: false,
       named: true,
       stranded: false,
@@ -209,7 +421,9 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       },
     };
     const env = { PRUNE_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(7))) };
-    expect(await pruneTenantForgetLedger({ registry, config, env, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, env, now: LATER }),
+    ).toMatchObject({
       unapplied: true,
     });
     expect(closed).toEqual(["tenant keys"]);
@@ -224,6 +438,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       await ledger.append([entry("ana", "e-ana", START)]);
       expect(
         await pruneTenantForgetLedger({
+          logger: silentLogger,
           registry,
           config: configOf(adapter, ledgerAdapter, "30d"),
           now: LATER,
@@ -231,6 +446,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       ).toEqual({
         tenant: DEFAULT_TENANT,
         before: START.toISOString(),
+        entries: 0,
         unapplied: true,
         named: true,
         stranded: false,
@@ -252,7 +468,13 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     }
     const config = configOf(memory(), ledgerAdapter, "30d");
     expect(
-      await pruneTenantForgetLedger({ registry, config, tenant: "acme", now: LATER }),
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        tenant: "acme",
+        now: LATER,
+      }),
     ).toMatchObject({
       tenant: "acme",
       unapplied: false,
@@ -270,6 +492,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     await ledger.append([entry("ana", "e-ana", START)]);
     expect(
       await pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(adapter, ledgerAdapter, "30d"),
         now: LATER,
@@ -277,6 +500,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     ).toEqual({
       tenant: DEFAULT_TENANT,
       before: START.toISOString(),
+      entries: 0,
       unapplied: true,
       named: true,
       stranded: false,
@@ -317,11 +541,13 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       ],
     ];
     for (const [config, message] of cases) {
-      await expect(pruneTenantForgetLedger({ registry, config })).rejects.toThrow(message);
+      await expect(
+        pruneTenantForgetLedger({ logger: silentLogger, registry, config }),
+      ).rejects.toThrow(message);
       await expect(listForgetLedgerTenants({ config })).rejects.toThrow(message);
-      await expect(pruneTenantForgetLedger({ registry, config })).rejects.toBeInstanceOf(
-        ConfigurationError,
-      );
+      await expect(
+        pruneTenantForgetLedger({ logger: silentLogger, registry, config }),
+      ).rejects.toBeInstanceOf(ConfigurationError);
     }
     expect(closed).toEqual(["expiring", "expiring", "expiring"]);
   });
@@ -354,7 +580,9 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       })),
       "30d",
     );
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({
       unapplied: true,
     });
     expect(closed).toEqual(["storage", "ledger"]);
@@ -414,7 +642,9 @@ describe("pruning, with the app's registry, the intentions only the app decides"
     await ledger.append([
       intention("ana", "redaction-ana", START, { redaction: { events: [target] } }),
     ]);
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({
       before: START.toISOString(),
       unapplied: true,
     });
@@ -423,7 +653,9 @@ describe("pruning, with the app's registry, the intentions only the app decides"
     await app.redact("ana", { events: [target] } as never);
     await app.runUntilIdle();
     await app.stop();
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({
       before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
       unapplied: false,
     });
@@ -452,7 +684,9 @@ describe("pruning, with the app's registry, the intentions only the app decides"
       const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
       await ledger.append([intention("ana", "retention-ana", START, { reason: "retention" })]);
       const now = new Date(START.getTime() + idle * DAY);
-      expect(await pruneTenantForgetLedger({ registry, config, now })).toMatchObject({
+      expect(
+        await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now }),
+      ).toMatchObject({
         unapplied: expected,
       });
     }
@@ -472,6 +706,7 @@ describe("pruning, with the app's registry, the intentions only the app decides"
     ] as const) {
       await expect(
         pruneTenantForgetLedger({
+          logger: silentLogger,
           registry: refused as Registry,
           config: configOf(memory(), ledgerAdapter, "30d"),
           now: LATER,
@@ -515,21 +750,40 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       unapplied: true,
       named: false,
     };
-    expect(await pruneTenantForgetLedger({ registry, config, store: before, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
+    ).toEqual({
       ...kept,
+      entries: 0,
       stranded: false,
     });
     expect(await entriesOf(left)).toEqual(["cy", "ana"]);
     // bob still holds his key: his forgetting, lost the same way, is applied by no app.
     await left.append([entry("bob", "lost-bob", new Date(START.getTime() - DAY / 2))]);
-    expect(await pruneTenantForgetLedger({ registry, config, store: before, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
+    ).toEqual({
       ...kept,
+      entries: 0,
       stranded: true,
     });
     expect(await entriesOf(left)).toEqual(["cy", "bob", "ana"]);
     // Where the database reads it, the same store prunes it as read past.
     expect(
       await pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(memory(), before, "30d"),
         now: LATER,
@@ -542,9 +796,18 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     // bob's forgetting, lost by a copy restored once the ledger moved.
     const lost = entry("bob", "lost-bob", new Date(START.getTime() + 60 * 60_000));
     await left.append([lost]);
-    expect(await pruneTenantForgetLedger({ registry, config, store: before, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
+    ).toEqual({
       tenant: DEFAULT_TENANT,
       before: lost.forgottenAt,
+      entries: 1,
       unapplied: true,
       named: false,
       stranded: true,
@@ -552,11 +815,18 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     expect(await entriesOf(left)).toEqual(["bob"]);
     await named.append([lost]);
     expect(
-      await pruneTenantForgetLedger({ registry, config, store: before, now: LATER }),
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
     ).toMatchObject({ unapplied: true, named: false, stranded: false });
     // A database without Bounda's tables reads all the ledger it names.
     expect(
       await pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(memory(), now, "30d"),
         store: before,
@@ -569,15 +839,30 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     const read = await database.checkpointStore.get(FORGET_LEDGER_LANDED);
     await database.checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
     expect(
-      await pruneTenantForgetLedger({ registry, config, store: before, now: LATER }),
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
     ).toMatchObject({ unapplied: true, named: false, stranded: true });
     await database.checkpointStore.set(FORGET_LEDGER_LANDED, read);
 
     // Once applied, it goes.
     await start(config).then((app) => app.stop());
-    expect(await pruneTenantForgetLedger({ registry, config, store: before, now: LATER })).toEqual({
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
+    ).toEqual({
       tenant: DEFAULT_TENANT,
       before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      entries: 1,
       unapplied: false,
       named: false,
       stranded: false,
@@ -591,6 +876,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       defineForgetLedger(({ tenant }) => adapter.createForgetLedger({ tenant }));
     const pruned = (named: ForgetLedgerSource, store: ForgetLedgerSource) =>
       pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(memory(), named, "30d"),
         store,
@@ -617,6 +903,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
     ]);
     expect(
       await pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(memory(), named, "30d"),
         store: left,
@@ -635,6 +922,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       try {
         expect(
           await pruneTenantForgetLedger({
+            logger: silentLogger,
             registry,
             config: configOf(memory(), first.adapter, "30d"),
             store: second.adapter,
@@ -662,7 +950,13 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       "30d",
     );
     await expect(
-      pruneTenantForgetLedger({ registry, config, store: before, now: LATER }),
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
     ).rejects.toThrow("the ledger is gone");
     expect(await entriesOf(left)).toEqual(["cy", "ana"]);
   });
@@ -688,9 +982,9 @@ describe("pruning beside a storage only its host opens", () => {
         },
       },
     };
-    await expect(pruneTenantForgetLedger({ registry, config })).rejects.toThrow(
-      /opened only by its host/,
-    );
+    await expect(
+      pruneTenantForgetLedger({ logger: silentLogger, registry, config }),
+    ).rejects.toThrow(/opened only by its host/);
     expect(closed).toEqual(["ledger"]);
   });
 });
@@ -947,6 +1241,7 @@ describe("a tenant's entries in a store its definition opens only for another te
     });
     const prune = () =>
       pruneTenantForgetLedger({
+        logger: silentLogger,
         config: configFor("beta"),
         registry,
         tenant: "beta",
@@ -957,6 +1252,7 @@ describe("a tenant's entries in a store its definition opens only for another te
     expect(await prune()).toEqual({
       tenant: "beta",
       before: lost("bob").forgottenAt,
+      entries: 0,
       unapplied: true,
       named: false,
       stranded: true,
@@ -994,6 +1290,7 @@ describe("a tenant's entries in a store its definition opens only for another te
     expect(await prune()).toEqual({
       tenant: "beta",
       before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
+      entries: 1,
       unapplied: false,
       named: false,
       stranded: false,
@@ -1025,6 +1322,7 @@ describe("a tenant's entries in a store its definition opens only for another te
       ]);
       await expect(
         pruneTenantForgetLedger({
+          logger: silentLogger,
           config: configFor("beta"),
           registry,
           tenant: "beta",
@@ -1046,6 +1344,7 @@ describe("a tenant's entries in a store its definition opens only for another te
     ]) {
       expect(
         await pruneTenantForgetLedger({
+          logger: silentLogger,
           config: configFor("beta"),
           registry,
           tenant: "beta",

@@ -6,6 +6,7 @@ import {
   readTenantExport,
   type TenantExportPart,
   tenantExportJsonLines,
+  UNWRAPPED_KEY_TTL_MS,
 } from "@bounda-dev/core";
 import { createSqliteAdapter } from "@bounda-dev/core/adapter/sqlite";
 import { masterKey } from "@bounda-dev/core/config";
@@ -847,6 +848,70 @@ describe("a Bounda Durable Object", () => {
     ]);
   });
 
+  it("records on its alarm, once the call's claim ran out, a forgetting whose call died once it destroyed the key", async () => {
+    const stub = sliced();
+    const store = connect<typeof registry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "no bell" });
+    // As a call whose process died once it destroyed the key, holding the record for a while.
+    const key = `bounda/tenant-keys/${stub.id.toString()}`;
+    const stored = (await env.TENANT_KEYS.get(key, "json")) as {
+      readonly revision: number;
+      readonly record: string;
+    };
+    const { files: _, ...record } = JSON.parse(stored.record) as Record<string, unknown>;
+    const at = clock.now();
+    const heldUntil = new Date(at.getTime() + UNWRAPPED_KEY_TTL_MS + 60_000);
+    await env.TENANT_KEYS.put(
+      key,
+      JSON.stringify({
+        revision: stored.revision + 1,
+        record: JSON.stringify({
+          ...record,
+          keys: [],
+          forgotten: {
+            at: at.toISOString(),
+            eventId: "e-dead",
+            unrecorded: {
+              actor: "dpo-1",
+              claimedBy: "dead",
+              claimedUntil: heldUntil.toISOString(),
+            },
+          },
+        }),
+      }),
+    );
+    // The object reads its key again and finds the tenant forgotten.
+    clock.advance(UNWRAPPED_KEY_TTL_MS);
+    logs.info.length = 0;
+    expect(
+      await rejection(
+        store.commands.placeOrder({ orderId: "o-2", total: 1, customer: "bob", note: "x" }),
+      ),
+    ).toMatchObject({ code: "TENANT_FORGOTTEN" });
+    const forgettings = () =>
+      logs.info.flatMap(([message, fields]) =>
+        message === "personal data accessed" &&
+        (fields as { operation: string }).operation === "forgetTenant"
+          ? [fields]
+          : [],
+      );
+    await runAlarm(stub);
+    expect(forgettings()).toEqual([]);
+    // Armed, so the object wakes for it asleep.
+    expect(
+      await runInDurableObject(stub, (_object, state) => state.storage.getAlarm()),
+    ).not.toBeNull();
+    clock.advance(60_000);
+    for (let pass = 0; pass < 5; pass += 1) await runAlarm(stub);
+    expect(forgettings()).toEqual([
+      expect.objectContaining({
+        actor: "dpo-1",
+        outcome: "ok",
+        detail: expect.objectContaining({ eventId: "e-dead", takenOver: true }),
+      }),
+    ]);
+  });
+
   it("acts as the actor connect(...).as() sends, on the events of its commands and of forget", async () => {
     const { stub, store } = open();
     const user = store.as("user-1");
@@ -919,7 +984,7 @@ describe("a Bounda Durable Object", () => {
     outage.projection = false;
     const status = await store.status();
     expect(status.schema).toEqual([
-      { database: "storage", scope: "storage", version: 13, latest: 13 },
+      { database: "storage", scope: "storage", version: 14, latest: 14 },
       { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
     ]);
     expect(status.subscriberFailures).toContainEqual(

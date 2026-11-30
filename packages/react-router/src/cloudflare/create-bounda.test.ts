@@ -200,6 +200,8 @@ describe("createBounda on Cloudflare: the host log", () => {
         return user;
       },
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {},
           onHostRejection: (args) => {

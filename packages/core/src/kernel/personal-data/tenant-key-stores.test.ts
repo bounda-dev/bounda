@@ -409,6 +409,8 @@ describe("removeStaleTenantKeys", () => {
       tenant: "hooli",
       actor: "ops-9",
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access, tenant }) => {
             records.push({ tenant, access });
@@ -605,6 +607,8 @@ describe("removeStaleTenantKeys", () => {
         env,
         tenant: "hooli",
         registry: {
+          aggregates: {},
+          readModels: {},
           audit: {
             onPersonalDataAccess: () => {
               throw new Error("audit sink down");
@@ -639,6 +643,8 @@ describe("removeStaleTenantKeys", () => {
       tenant: "hooli",
       only: ["acme"],
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {
             throw new Error("audit sink down");
@@ -661,7 +667,11 @@ describe("removeStaleTenantKeys", () => {
         config,
         env,
         tenant: "hooli",
-        registry: { audit: { onHostRejection: () => undefined } as never },
+        registry: {
+          aggregates: {},
+          readModels: {},
+          audit: { onHostRejection: () => undefined } as never,
+        },
       }),
     ).rejects.toThrow(
       new ConfigurationError(
@@ -875,6 +885,8 @@ describe("removeStaleTenantKeys", () => {
       despiteLostKeys: true,
       despiteForgetting: false,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access, tenant }) => {
             outcomes.push([tenant, access.outcome, access.detail]);
@@ -1624,6 +1636,8 @@ describe("the only record of a tenant, in stores its configuration does not name
       config: apart.config,
       env,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access }) => {
             outcomes.push([access.outcome, access.detail]);
@@ -1752,6 +1766,8 @@ describe("the only record of a tenant, in stores its configuration does not name
       ),
       env,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access }) => {
             outcomes.push([access.outcome, access.detail]);
@@ -1800,6 +1816,8 @@ describe("the only record of a tenant, in stores its configuration does not name
       ),
       env,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access }) => {
             moves.push([access.outcome, access.detail]);
@@ -2005,6 +2023,8 @@ describe("a copy of a tenant's forgetting while the store its configuration name
     const { old, current, config } = await madeAnew();
     const outcomes: [string, unknown][] = [];
     const registry = {
+      aggregates: {},
+      readModels: {},
       audit: {
         onPersonalDataAccess: ({ access }: { access: PersonalDataAccess }) => {
           outcomes.push([access.outcome, access.detail]);

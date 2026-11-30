@@ -121,8 +121,8 @@ export interface ForgetLedgerEntry {
   readonly redaction?: LedgerRedaction;
   /**
    * Present on an entry that records a disclosure to a recipient rather than a forgetting, whose
-   * `eventId` is derived from the person, the port, the recipient and the category, `forgottenAt`
-   * is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
+   * `eventId` is derived from the person, the port, the recipient's name, kind and country, the
+   * transfer and the category, `forgottenAt` is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
    * holds data of has to outlive a restore, so it is told when they are forgotten.
    */
   readonly disclosure?: LedgerDisclosure;
@@ -268,11 +268,12 @@ export interface ForgetLedger {
    */
   readonly visibilityDelayMs?: number;
   /**
-   * Removes the entries older than `before`, which the runtime calls with every periodic
-   * reconciliation when `keepFor` is set, and `pruneTenantForgetLedger` with no app running. A store that expires entries on its own leaves it out
-   * and expires each entry `keepForMs` after its `forgottenAt` instead.
+   * Removes the entries older than `before`, and resolves to how many it removed, which the access
+   * log records: what the runtime calls with every periodic reconciliation when `keepFor` is set,
+   * and `pruneTenantForgetLedger` with no app running. A store that expires entries on its own
+   * leaves it out and expires each entry `keepForMs` after its `forgottenAt` instead.
    */
-  prune?(args: PruneForgetLedgerArgs): Promise<void>;
+  prune?(args: PruneForgetLedgerArgs): Promise<number>;
   /**
    * Every tenant whose entries the ledger's store holds, this ledger's own and others', in
    * code-unit order: what `pruneTenantForgetLedger` reads to reach every tenant of a store that

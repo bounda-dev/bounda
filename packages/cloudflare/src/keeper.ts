@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { ConfigurationError } from "@bounda-dev/core";
+import {
+  ConfigurationError,
+  forgetLedgerPruneLogOf,
+  type Logger,
+  type Registry,
+} from "@bounda-dev/core";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -20,6 +25,7 @@ import type { Config } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import { cloudflareStorageOf } from "./definition.ts";
 import { checkObjectJurisdiction } from "./jurisdiction.ts";
+import { workersLogger } from "./logger.ts";
 import { type RpcOutcome, settle } from "./outcome.ts";
 
 // The name of the keeper that lists the tenants; every other keeper is one tenant's, named by
@@ -63,7 +69,7 @@ export interface BoundaKeeperMethods {
     tenant: string,
     args: ReadLandedForgetLedgerArgs,
   ): Promise<RpcOutcome<readonly LandedForgetLedgerEntry[]>>;
-  pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<null>>;
+  pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<number>>;
   readLedgerMark(tenant: string, name: string): Promise<RpcOutcome<readonly ForgetLedgerMark[]>>;
   raiseLedgerMark(tenant: string, name: string, mark: ForgetLedgerMark): Promise<RpcOutcome<null>>;
   pruneLedgerMarks(tenant: string, name: string, before: string): Promise<RpcOutcome<null>>;
@@ -83,8 +89,8 @@ export interface BoundaKeeperMethods {
    */
   retainLedger(tenant: string, keepForMs: number | null): Promise<RpcOutcome<null>>;
   /**
-   * Removes the tenant's entries past the time `retainLedger` set, and arms itself for the next.
-   * Called by the platform.
+   * Removes the tenant's entries past the time `retainLedger` set, records the removal in the
+   * access log, and arms itself for the next. Called by the platform.
    */
   alarm(): Promise<void>;
 }
@@ -132,6 +138,16 @@ export interface CreateBoundaKeeperArgs {
    * to as every tenant's object does.
    */
   readonly config: Config;
+  /**
+   * The app's registry, whose `app/audit.ts` receives the record of each prune of a forget ledger
+   * the keeper's alarm makes, as the tenant's own object records its own.
+   */
+  readonly registry: Registry;
+  /**
+   * Where the records go without `app/audit.ts`, and a record its hook fails to take. Defaults to
+   * Workers Logs, as a Bounda object's.
+   */
+  readonly logger?: Logger;
 }
 
 export interface CreateBoundaKeeperFunction {
@@ -147,14 +163,20 @@ export interface CreateBoundaKeeperFunction {
  * safeguard; restoring a tenant's object to an earlier time leaves its keeper as it is. Use it
  * through `durableObjectTenantKeys` and `durableObjectForgetLedger`. With `keepFor`, a keeper
  * removes each entry of its ledger once past it on its own alarm, its tenant's object asleep or
- * not. Throws `ConfigurationError` for a configuration `cloudflare()` refuses, such as one whose
+ * not, and records each removal in the access log of `registry`. Throws `ConfigurationError` for a configuration `cloudflare()` refuses, such as one whose
  * tenant key store or forget ledger is kept elsewhere without a safeguard. A keeper created in
  * another jurisdiction than its store names, or reached by a name the stores never give, refuses
- * every call with `ConfigurationError`.
+ * every call with `ConfigurationError`. Throws `ConfigurationError` too when the registry's
+ * `app/audit.ts` does not export `onPersonalDataAccess`.
  */
-export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
+export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
+  config,
+  registry,
+  logger = workersLogger,
+}) => {
   const { binding, jurisdiction } = cloudflareStorageOf(config).options;
   const { keys, ledger } = keeperJurisdictions(config, jurisdiction);
+  const recordPrune = forgetLedgerPruneLogOf({ registry, logger });
   return class BoundaKeeper extends DurableObject implements BoundaKeeperMethods {
     #keys: Promise<TenantKeyStore> | undefined;
     #ledger: Promise<ForgetLedger> | undefined;
@@ -295,10 +317,16 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
 
     override async alarm(): Promise<void> {
       // Only a tenant's keeper arms an alarm: any other refuses it, as it refuses its ledger.
-      const ledger = await this.#forgetLedger(String(this.ctx.id.name).slice(TENANT_KEEPER.length));
+      const tenant = String(this.ctx.id.name).slice(TENANT_KEEPER.length);
+      const ledger = await this.#forgetLedger(tenant);
       const keepForMs = await this.ctx.storage.get<number>(KEEP_FOR_KEY);
       if (keepForMs !== undefined) {
-        await ledger.prune?.({ before: new Date(Date.now() - keepForMs).toISOString() });
+        const before = new Date(Date.now() - keepForMs).toISOString();
+        // A keeper's ledger, in its own SQLite, always prunes.
+        const entries = await (ledger.prune as NonNullable<ForgetLedger["prune"]>).call(ledger, {
+          before,
+        });
+        await recordPrune({ env: this.env, tenant, before, entries });
       }
       await this.#armExpiry(ledger);
     }
@@ -320,12 +348,15 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({ config }) => {
       });
     }
 
-    pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<null>> {
+    pruneLedger(tenant: string, args: PruneForgetLedgerArgs): Promise<RpcOutcome<number>> {
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
-        await ledger.prune?.(args);
+        const removed = await (ledger.prune as NonNullable<ForgetLedger["prune"]>).call(
+          ledger,
+          args,
+        );
         await this.#armExpiry(ledger);
-        return null;
+        return removed;
       });
     }
 

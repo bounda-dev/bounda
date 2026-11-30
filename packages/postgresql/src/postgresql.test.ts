@@ -19,6 +19,7 @@ import {
 import type { SchemaScopeName, Storage } from "@bounda-dev/core/adapter";
 import { type SqlExecutor, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  accessLogContract,
   checkpointStoreContract,
   contractFields,
   deadLetterRetentionContract,
@@ -210,6 +211,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
   tenantExportContract({ create: async () => fresh() });
   deadLetterRetentionContract({ create: async () => fresh() });
   subscriberFailureRetentionContract({ create: async () => fresh() });
+  accessLogContract({ create: async () => fresh() });
   checkpointStoreContract({ create: async () => (await openStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });
@@ -1267,7 +1269,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         "CREATE INDEX dead_letters_read_persons_idx ON public.dead_letters USING gin (read_persons jsonb_path_ops)",
         "CREATE INDEX dead_letters_resolved_idx ON public.dead_letters USING btree (resolved_at, id) WHERE (resolved_at IS NOT NULL)",
         "CREATE INDEX dead_letters_state_person_idx ON public.dead_letters USING btree (state_person) WHERE (state_person IS NOT NULL)",
-        "CREATE UNIQUE INDEX disclosures_pkey ON public.disclosures USING btree (person, port, recipient, category)",
+        "CREATE UNIQUE INDEX disclosures_pkey ON public.disclosures USING btree (person, port, recipient, kind, country, transfer, category)",
         "CREATE UNIQUE INDEX events_aggregate_type_aggregate_id_version_key ON public.events USING btree (aggregate_type, aggregate_id, version)",
         "CREATE UNIQUE INDEX events_id_key ON public.events USING btree (id)",
         'CREATE INDEX events_person_idx ON public.events USING btree (person, "position")',

@@ -421,6 +421,7 @@ describe("the forget ledger bound by its timeout", () => {
         },
         prune: async ({ before }) => {
           calls.push(`prune ${before}`);
+          return 0;
         },
         close: async () => {
           calls.push("close");
@@ -486,7 +487,7 @@ describe("the forget ledger bound by its timeout", () => {
             answer = resolve;
           }),
         read: () => Promise.reject(new Error("down")),
-        prune: () => new Promise<void>(() => undefined),
+        prune: () => new Promise<number>(() => undefined),
       },
       timeoutMs: 500,
       clock,

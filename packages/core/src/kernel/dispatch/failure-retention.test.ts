@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NewSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
+import type { RecordAccessArgs } from "../personal-data/access.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { HOLD_MS } from "../personal-data/hold.ts";
@@ -33,6 +34,8 @@ const setUp = async (subscribers: readonly string[] = ["projection:orders", "pol
   const clock = createFixedClock(start);
   const keys = keysOver(personalKeys);
   const { logger, entries: logs } = createRecordingLogger();
+  const accesses: RecordAccessArgs<"purgeSubscriberFailures">[] = [];
+  const hook = { fails: false };
   const retention = createSubscriberFailureRetention({
     store,
     persons,
@@ -41,6 +44,10 @@ const setUp = async (subscribers: readonly string[] = ["projection:orders", "pol
     retentionMs: 7 * DAY,
     clock,
     logger,
+    recordAccess: async (args) => {
+      if (hook.fails) throw new Error("sink down");
+      accesses.push(args as unknown as RecordAccessArgs<"purgeSubscriberFailures">);
+    },
   });
   const fail = (subscriber: string, at: Date, overrides: Partial<NewSubscriberFailure> = {}) =>
     store.record(failure(subscriber, at, overrides));
@@ -67,6 +74,8 @@ const setUp = async (subscribers: readonly string[] = ["projection:orders", "pol
     keys,
     clock,
     logs,
+    accesses,
+    hook,
     retention,
     fail,
     resolved,
@@ -79,6 +88,52 @@ const subscribersOf = async (store: { list(): Promise<readonly { subscriber: str
   (await store.list()).map(({ subscriber }) => subscriber);
 
 describe("the retention of subscriber failures", () => {
+  it("records each pass that removed failures in the access log, naming no one, and no other", async () => {
+    const { accesses, retention, resolved } = await setUp();
+    await resolved("policies", start);
+    await resolved("projection:orders", start);
+    expect(await retention.sweep(later(7 * DAY - 1))).toBe(0);
+    expect(accesses).toEqual([]);
+    expect(await retention.sweep(later(7 * DAY))).toBe(2);
+    expect(accesses).toEqual([
+      {
+        operation: "purgeSubscriberFailures",
+        detail: { failures: 2 },
+        actor: undefined,
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        error: undefined,
+      },
+    ]);
+  });
+
+  it("records a pass that failed once it removed failures as failed, with what it removed by then", async () => {
+    const { store, accesses, retention, resolved } = await setUp();
+    await resolved("policies", start);
+    await resolved("projection:orders", start);
+    const remove = store.remove.bind(store);
+    const failure = new Error("store down");
+    let removals = 0;
+    store.remove = async (...args) => {
+      removals += 1;
+      if (removals > 1) throw failure;
+      return remove(...args);
+    };
+    expect(await retention.sweep(later(7 * DAY))).toBe(0);
+    expect(accesses).toEqual([
+      expect.objectContaining({ detail: { failures: 1 }, outcome: "failed", error: failure }),
+    ]);
+  });
+
+  it("goes on when the hook fails to take a record", async () => {
+    const { store, hook, retention, resolved } = await setUp();
+    hook.fails = true;
+    await resolved("policies", start);
+    expect(await retention.sweep(later(7 * DAY))).toBe(1);
+    expect(await store.list()).toEqual([]);
+  });
+
   it("names no time and purges nothing while every failure is of a subscriber still stuck on it", async () => {
     const { store, retention, fail } = await setUp();
     await fail("projection:orders", start);
@@ -401,6 +456,7 @@ describe("the retention of subscriber failures", () => {
       retentionMs: 7 * DAY,
       clock,
       logger: createRecordingLogger().logger,
+      recordAccess: async () => undefined,
     });
     const due = later(7 * DAY);
     expect(await Promise.all([retention.sweep(due), other.sweep(due)])).toEqual([1, 0]);

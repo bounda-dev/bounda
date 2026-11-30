@@ -593,6 +593,40 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(recorded.filter((each) => each === "c-3")).toEqual([]);
   });
 
+  it("applies a disclosure under a transfer the store holds none of, beside the one it holds, and nothing for that one", async () => {
+    const storage = memory();
+    const opened = await storage.createStorage();
+    await opened.transact((transaction) =>
+      transaction.recipients.disclose(
+        [{ person: "c-1", ...DISCLOSURE }],
+        new Date(LOST.getTime() - DAY).toISOString(),
+      ),
+    );
+    await opened.close();
+    const { app } = await start(storage, memory());
+    const later: LedgerDisclosure = {
+      ...DISCLOSURE,
+      transfer: {
+        ...(DISCLOSURE.transfer as NonNullable<LedgerDisclosure["transfer"]>),
+        regime: "US",
+      },
+    };
+    const entries = [
+      disclosing("c-1"),
+      { ...disclosing("c-1"), eventId: "later", disclosure: later },
+    ];
+    expect(
+      (await app.applyAgain(entries)).map(({ eventId, outcome }) => [eventId, outcome]),
+    ).toEqual([
+      ["disclosure-c-1", "held"],
+      ["later", "applied"],
+    ]);
+    expect((await disclosuresOf(storage, "c-1")).map(({ transfer }) => transfer)).toEqual([
+      DISCLOSURE.transfer,
+      later.transfer,
+    ]);
+  });
+
   it("records each call in the access log, naming no one: who applied them, and what it did of each kind", async () => {
     const { logger, entries: logged } = createRecordingLogger();
     const { app, register } = await start(memory(), memory(), logger);
