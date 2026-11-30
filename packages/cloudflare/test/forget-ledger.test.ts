@@ -987,7 +987,7 @@ describe("a KV put still under way when its object is reset by a restore", () =>
       },
     });
     const now = vi.spyOn(Date, "now").mockReturnValue(T0);
-    await runInDurableObject(stub, async (_instance, objectState) => {
+    const forgotten = await runInDurableObject(stub, async (_instance, objectState) => {
       const app = await createApp({
         registry: quietRegistry,
         config: configOf("HELD", objectState.storage),
@@ -1007,9 +1007,13 @@ describe("a KV put still under way when its object is reset by a restore", () =>
         clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      await forgetting;
+      const outcome = await forgetting;
       kv.reset();
       copyTables(objectState.storage, true);
+      return outcome;
+    }).catch((error: unknown) => {
+      now.mockRestore();
+      throw error;
     });
     // The next object, on the restored storage, with KV as every other object reaches it.
     const next = async <T>(work: (app: ObjectApp) => Promise<T>) =>
@@ -1033,56 +1037,66 @@ describe("a KV put still under way when its object is reset by a restore", () =>
           | { note: string | null }
           | undefined
       )?.note;
-    // Whether an entry of the ledger names the person, under where it landed.
-    const ledgerNames = async (person: string): Promise<boolean> =>
+    // Whether an entry of the ledger names the person, under where it landed, among the keys `kept`.
+    const ledgerNames = async (
+      person: string,
+      kept: (name: string) => boolean = entryKey,
+    ): Promise<boolean> =>
       (
         await env.FORGET_LEDGER.list<{ personId: string }>({
           prefix: `${KV_FORGET_LEDGER_ROOT}%landed/${KV_FORGET_LEDGER_ROOT}${tenant}/`,
         })
-      ).keys.some(({ metadata }) => metadata?.personId === person);
-    return { kv, next, noteOf, ledgerNames, now };
+      ).keys.some(({ name, metadata }) => kept(name) && metadata?.personId === person);
+    return { kv, next, noteOf, ledgerNames, now, forgotten };
   };
 
   it("applies, when strict, a forgetting whose committed copy was still under way, from the intention KV took before the commit, however late the copy lands", async () => {
-    const { kv, next, noteOf, now } = await scenario({
+    const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
       tenant: `reset-strict-${crypto.randomUUID()}`,
       strict: true,
       held: committedKey,
     });
     try {
-      expect(kv.held()).toBeGreaterThan(0);
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
       const outcome = await next(async (app) => {
         now.mockReturnValue(T0 + 2 * KV_LIST_DELAY_MS);
         await app.forget("bob");
         clock.advance(KV_LIST_DELAY_MS + 1);
         await app.runUntilIdle();
+        // The restore the marks tell is found a minute after the start, and the store read from the
+        // first again on the round after: by then the intention alone forgot ada.
+        clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
+        await app.runUntilIdle();
+        const before = await noteOf(app, "ada");
         // The copy lands only now, below where the database has read.
         await kv.land();
         clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
         await app.runUntilIdle();
         return {
+          before,
           ada: await noteOf(app, "ada"),
           bob: await noteOf(app, "bob"),
+          landed: await ledgerNames("ada", committedKey),
           forgotten: (await app.events.read({ limit: 100 })).filter(
             (event) => event.type === "PersonalDataForgotten",
           ).length,
         };
       });
       // Each forgotten once: the copy landed late adds nothing to what its intention applied.
-      expect(outcome).toEqual({ ada: null, bob: null, forgotten: 2 });
+      expect(outcome).toEqual({ before: null, ada: null, bob: null, landed: true, forgotten: 2 });
     } finally {
       now.mockRestore();
     }
   });
 
   it("applies, when not strict, a forgetting whose writes were still under way, once they land before the database read past them", async () => {
-    const { kv, next, noteOf, now } = await scenario({
+    const { kv, next, noteOf, now, forgotten } = await scenario({
       tenant: `reset-landed-${crypto.randomUUID()}`,
       strict: false,
       held: entryKey,
     });
     try {
-      expect(kv.held()).toBeGreaterThan(0);
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
       const outcome = await next(async (app) => {
         const before = await noteOf(app, "ada");
         await kv.land();
@@ -1097,12 +1111,13 @@ describe("a KV put still under way when its object is reset by a restore", () =>
   });
 
   it("leaves, when not strict, a forgetting whose writes land only after the database read past where they land, as one the ledger never took", async () => {
-    const { kv, next, noteOf, ledgerNames, now } = await scenario({
+    const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
       tenant: `reset-unread-${crypto.randomUUID()}`,
       strict: false,
       held: entryKey,
     });
     try {
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
       const outcome = await next(async (app) => {
         now.mockReturnValue(T0 + 2 * KV_LIST_DELAY_MS);
         await app.forget("bob");

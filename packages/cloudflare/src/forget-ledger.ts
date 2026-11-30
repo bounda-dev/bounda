@@ -645,8 +645,8 @@ const isKvNamespace = (value: unknown): value is KVNamespace =>
  * forgetting made in the last minute before a restore is applied by then, and `app.restored()`
  * called within that minute of a start, where it would count nothing, resolves only after it. A read
  * hands out no entry put after a write of the object's own still under way; one still under way when
- * the object is reset, as a restore of its storage resets it, may land later than the next object
- * read past it, and is never read: an app that is not strict loses to a restore what KV did not take
+ * the object is reset, as a restore of its storage resets it, may land after the next object has
+ * read past it, and is then never read: an app that is not strict loses to a restore what KV did not take
  * within the ledger's `timeout`, a strict one nothing. A binding missing from
  * the object's `env` fails its start with `ConfigurationError`, and so does opening it outside a
  * Worker. KV holds its keys to no

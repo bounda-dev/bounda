@@ -834,16 +834,18 @@ const createWorld = (
     const store = ledger.store();
     return store === 0 ? 0 : rowOf(db, landedRowOf(store));
   };
-  // On KV, where the database had read the store to when a read first could show each write that
+  // On KV, the lowest the database had read the store to at a look that could show each write that
   // landed once its object no longer held it under way, by entry and landing: one that landed past
-  // a delay below it is never read, as nothing holds the database's reads behind it. Taken before
-  // each look reads.
+  // a delay below it at every such look was never read, as nothing held the database's reads behind
+  // it. Taken as each look starts.
   const orphansShown = new Map<string, number>();
   const orphanKey = (eventId: string, landed: number): string => `${eventId}@${landed}`;
   const orphansSeen = (): void => {
+    const cursor = landedNow();
     for (const { eventId, landed, showsAt } of ledger.orphans()) {
+      if (showsAt > now) continue;
       const key = orphanKey(eventId, landed);
-      if (showsAt <= now && !orphansShown.has(key)) orphansShown.set(key, landedNow());
+      orphansShown.set(key, Math.min(orphansShown.get(key) ?? cursor, cursor));
     }
   };
   // Whether the entry stands in the ledger as a write that landed once its object no longer held
@@ -1611,6 +1613,7 @@ const createWorld = (
       }
       case "applyStranded": {
         if (live === null || live === undefined) return;
+        orphansSeen();
         const storage = await adapter.createStorage();
         let listed: readonly ForgetLedgerEntry[];
         try {
@@ -1750,7 +1753,6 @@ const createWorld = (
 
   const run = async (action: Action): Promise<void> => {
     if (action.kind === "ledger" && action.mode !== "up") answered = false;
-    orphansSeen();
     elapse(1);
     await step(action);
     trace.push(state());
@@ -1859,6 +1861,7 @@ const createWorld = (
         if (transient) await startInstance(action.instance);
         const live = instances[action.instance];
         if (live == null) return;
+        orphansSeen();
         unlooked = null;
         // A declaration reads the database and the marks. On KV, one that would count nothing
         // before its reads show every mark raised before its start waits until they do.
