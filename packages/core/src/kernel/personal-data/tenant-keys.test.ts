@@ -195,7 +195,7 @@ describe("openTenantKeys", () => {
       (await at.store.get("acme"))?.keys.find((version) => version.kid === kid)?.fingerprint;
     const firstFingerprint = await fingerprintOf(first.kid);
     at.clock.advance(1_000);
-    expect(await keys.retire()).toEqual([first.kid]);
+    expect(await keys.retire()).toEqual({ versions: [first.kid], files: 0 });
     expect(keys.knows(first.kid)).toBe(false);
     expect(await keys.keyOf(first.kid)).toBeNull();
     // What tells a copy that still holds it from another lineage of keys.
@@ -203,14 +203,14 @@ describe("openTenantKeys", () => {
       { kid: first.kid, fingerprint: firstFingerprint, at: "2026-01-01T00:00:02.000Z" },
     ]);
     const revision = (await at.store.get("acme"))?.revision;
-    expect(await keys.retire()).toEqual([]);
+    expect(await keys.retire()).toEqual({ versions: [], files: 0 });
     expect((await at.store.get("acme"))?.revision).toBe(revision);
     expect(await keys.keyOf("unknown")).toBeNull();
     // Each retire adds to those retired before, oldest first.
     const third = await keys.rotate();
     const secondFingerprint = await fingerprintOf(second);
     at.clock.advance(1_000);
-    expect(await keys.retire()).toEqual([second]);
+    expect(await keys.retire()).toEqual({ versions: [second], files: 0 });
     expect(await at.store.get("acme")).toMatchObject({
       keys: [{ kid: third }],
       retiredKeys: [
@@ -219,6 +219,50 @@ describe("openTenantKeys", () => {
       ],
     });
     expect((await at.store.get("acme"))?.retiredFiles).toBeUndefined();
+  });
+
+  it("hands the record of a forgetting to one claimant at a time, until its claim runs out or it gives it up, and drops it once recorded", async () => {
+    const at = world();
+    const keys = await open(at);
+    const now = new Date("2026-01-02T00:00:00.000Z");
+    const later = (ms: number) => new Date(now.getTime() + ms);
+    const claim = (by: string, when: Date, eventId = "e-1") =>
+      keys.claimForgettingRecord({ eventId, by, now: when, until: later(60_000) });
+    // Nothing to record before a forgetting, nor to settle.
+    expect(await claim("a", now)).toEqual({ heldUntil: null });
+    const before = (await at.store.get("acme"))?.revision;
+    await keys.settleForgettingRecord("a", true);
+    expect((await at.store.get("acme"))?.revision).toBe(before);
+    await keys.forget({
+      at: now.toISOString(),
+      eventId: "e-1",
+      unrecorded: { actor: "dpo-1", claimedBy: "a", claimedUntil: later(30_000).toISOString() },
+    });
+    // Another forgetting's record, or one held by another until later.
+    expect(await claim("b", now, "e-2")).toEqual({ heldUntil: null });
+    expect(await claim("b", later(29_999))).toEqual({ heldUntil: later(30_000) });
+    // The one that holds it takes it again, its claim moved on.
+    expect(await claim("a", later(1))).toEqual({
+      claimed: { actor: "dpo-1", claimedBy: "a", claimedUntil: later(60_000).toISOString() },
+    });
+    // Given up, another takes it at once.
+    await keys.settleForgettingRecord("a", false);
+    expect(await claim("b", later(2))).toEqual({
+      claimed: { actor: "dpo-1", claimedBy: "b", claimedUntil: later(60_000).toISOString() },
+    });
+    // A claim another holds now is left as it is.
+    await keys.settleForgettingRecord("a", true);
+    expect((await at.store.get("acme"))?.forgotten?.unrecorded).toMatchObject({ claimedBy: "b" });
+    // Past its claim, anyone takes it.
+    expect(await claim("c", later(60_000))).toMatchObject({ claimed: { claimedBy: "c" } });
+    await keys.settleForgettingRecord("c", true);
+    expect((await at.store.get("acme"))?.forgotten).toEqual({
+      at: now.toISOString(),
+      eventId: "e-1",
+    });
+    expect(await claim("c", later(60_001))).toEqual({ heldUntil: null });
+    await keys.settleForgettingRecord("c", false);
+    expect((await at.store.get("acme"))?.forgotten?.unrecorded).toBeUndefined();
   });
 
   it("keeps no trace of the keys once forgotten, retired ones included", async () => {

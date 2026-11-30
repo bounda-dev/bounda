@@ -10,7 +10,7 @@ import type { Config, TenantConfigArgs } from "../../config/types.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { createRecordingLogger } from "../test-support.ts";
-import type { RecordAccess, RecordAccessArgs } from "./access.ts";
+import type { LedgerClearRecord } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource, physicalStoreOf } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import {
@@ -317,21 +317,17 @@ describe("the disclosures the stores left hold", () => {
 
 describe("clearing the stores left of a forgotten tenant", () => {
   const recorder = () => {
-    const records: RecordAccessArgs<"clearForgetLedger">[] = [];
-    const recordAccess = (async (args: RecordAccessArgs<"clearForgetLedger">) => {
+    const records: LedgerClearRecord[] = [];
+    const recordClear = async (args: LedgerClearRecord) => {
       records.push(args);
-      throw new Error("audit sink down");
-    }) as RecordAccess;
-    return { records, recordAccess };
+    };
+    return { records, recordClear };
   };
   const record = (namedBy: string, former: boolean, outcome: string, error?: unknown) => ({
-    operation: "clearForgetLedger",
-    detail: { namedBy, former },
-    actor: undefined,
-    persons: [],
-    personCount: 0,
     outcome,
     error,
+    namedBy,
+    former,
   });
 
   it("raises the tenant's fence in each before it clears it, and records each clear", async () => {
@@ -349,7 +345,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
         return true;
       },
     });
-    const { records, recordAccess } = recorder();
+    const { records, recordClear } = recorder();
     closings = 0;
     const again = await clearLedgersLeft({
       left: async () => ({
@@ -362,7 +358,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
       tenant: "acme",
       forgetting: FORGETTING,
       now: AT,
-      recordAccess,
+      recordClear,
       logger: createRecordingLogger().logger,
     });
     expect(again).toBeNull();
@@ -379,7 +375,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
 
   it("goes on past a store it cannot clear, and asks again at the earliest of what each needs", async () => {
     const failure = new Error("store down");
-    const { records, recordAccess } = recorder();
+    const { records, recordClear } = recorder();
     const recording = createRecordingLogger();
     let lagged = 0;
     const run = (now: Date) =>
@@ -405,7 +401,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
         tenant: "acme",
         forgetting: FORGETTING,
         now,
-        recordAccess,
+        recordClear,
         logger: recording.logger,
       });
     expect(await run(later(5))).toEqual(later(6));
@@ -425,12 +421,12 @@ describe("clearing the stores left of a forgotten tenant", () => {
   it("holds when the stores cannot be reached, or a tenant's could not be listed, clearing the rest", async () => {
     const failure = new Error("down");
     const recording = createRecordingLogger();
-    const { records, recordAccess } = recorder();
+    const { records, recordClear } = recorder();
     const args = {
       tenant: "acme",
       forgetting: FORGETTING,
       now: AT,
-      recordAccess,
+      recordClear,
       logger: recording.logger,
     };
     expect(

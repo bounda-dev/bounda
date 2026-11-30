@@ -419,7 +419,7 @@ import config from "../bounda.config.ts";
 
 export class Store extends createBoundaObject({ registry, config }) {}
 // Each tenant's key and forget ledger, apart from its store: see the adapter's tenant keys.
-export class Keeper extends createBoundaKeeper({ config }) {}
+export class Keeper extends createBoundaKeeper({ registry, config }) {}
 
 const handler = createRequestHandler(
   () => import("virtual:react-router/server-build"),

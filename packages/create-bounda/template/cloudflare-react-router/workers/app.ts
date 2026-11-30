@@ -13,7 +13,7 @@ export class Store extends createBoundaObject({ registry, config }) {}
  * The Durable Object class bound as KEEPER in wrangler.jsonc: each tenant's key and forget ledger,
  * outside the tenant's object and in the same jurisdiction.
  */
-export class Keeper extends createBoundaKeeper({ config }) {}
+export class Keeper extends createBoundaKeeper({ registry, config }) {}
 
 const handler = createRequestHandler(
   () => import("virtual:react-router/server-build"),

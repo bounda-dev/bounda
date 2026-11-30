@@ -677,10 +677,12 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
     },
     prune: async ({ before }) => {
       await prepared();
-      await db.run(`DELETE FROM ${table} WHERE "tenant" = ${p(1)} AND "forgotten_at" < ${p(2)}`, [
-        tenant,
-        before,
-      ]);
+      return (
+        await db.all(
+          `DELETE FROM ${table} WHERE "tenant" = ${p(1)} AND "forgotten_at" < ${p(2)} RETURNING "event_id"`,
+          [tenant, before],
+        )
+      ).length;
     },
     tenants: async () => {
       await prepared();

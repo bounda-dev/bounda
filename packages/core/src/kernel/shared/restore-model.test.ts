@@ -565,9 +565,10 @@ const createModelLedger = (
     ...(kind === "sql"
       ? {
           // What a prune removes landed no longer: a write that lands it again lands it then.
-          prune: (args: PruneForgetLedgerArgs) =>
-            write(async () => {
-              await inner.prune?.(args);
+          prune: async (args: PruneForgetLedgerArgs) => {
+            let removed = 0;
+            await write(async () => {
+              removed = (await inner.prune?.(args)) ?? 0;
               const kept = new Set(
                 (await inner.read({ limit: Number.MAX_SAFE_INTEGER })).map(
                   ({ eventId }) => eventId,
@@ -576,7 +577,9 @@ const createModelLedger = (
               for (const eventId of [...committedAt.keys()]) {
                 if (!kept.has(eventId)) committedAt.delete(eventId);
               }
-            }),
+            });
+            return removed;
+          },
         }
       : {}),
   };

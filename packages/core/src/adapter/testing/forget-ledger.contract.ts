@@ -362,18 +362,20 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await readAll(ledger, 25)).toEqual(many);
     });
 
-    it("prunes the entries older than a time, the rest and other tenants' left as they were", async (context) => {
+    it("prunes the entries older than a time, the rest and other tenants' left as they were, and says how many it removed", async (context) => {
       if (ledger.prune === undefined) context.skip("the ledger expires entries on its own");
       const other = await ledgerFor("tenant-b");
       const entries = [1, 2, 3].map((minute) => entry(`c-${minute}`, `e-${minute}`, minute));
       await ledger.append(entries);
       await other.append(entries);
-      await ledger.prune?.({ before: (entries[1] as ForgetLedgerEntry).forgottenAt });
+      expect(await ledger.prune?.({ before: (entries[1] as ForgetLedgerEntry).forgottenAt })).toBe(
+        1,
+      );
       expect(await ledger.read({ limit: 10 })).toEqual(entries.slice(1));
       expect(await other.read({ limit: 10 })).toEqual(entries);
-      await ledger.prune?.({ before: entry("c-0", "e-0", 0).forgottenAt });
+      expect(await ledger.prune?.({ before: entry("c-0", "e-0", 0).forgottenAt })).toBe(0);
       expect(await ledger.read({ limit: 10 })).toEqual(entries.slice(1));
-      await ledger.prune?.({ before: entry("c-9", "e-9", 9).forgottenAt });
+      expect(await ledger.prune?.({ before: entry("c-9", "e-9", 9).forgottenAt })).toBe(2);
       expect(await ledger.read({ limit: 10 })).toEqual([]);
       await ledger.append([entries[0] as ForgetLedgerEntry]);
       expect(await ledger.read({ limit: 10 })).toEqual(entries.slice(0, 1));
@@ -758,8 +760,8 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
           tenant: "tenant-a",
           forgetting: LONG_AGO,
           now: new Date(),
-          recordAccess: async ({ outcome, detail }) => {
-            records.push([outcome, detail]);
+          recordClear: async ({ outcome, namedBy, former }) => {
+            records.push([outcome, { namedBy, former }]);
           },
           logger: silentLogger,
         });

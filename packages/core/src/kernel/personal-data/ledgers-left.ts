@@ -6,7 +6,7 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { discloseAgain } from "../recipients/again.ts";
-import type { RecordAccess } from "./access.ts";
+import type { RecordLedgerClear } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import {
   type ForgetLedgerSource,
@@ -215,7 +215,7 @@ export interface ClearLedgersLeftArgs {
   readonly tenant: string;
   readonly forgetting: TenantForgetting;
   readonly now: Date;
-  readonly recordAccess: RecordAccess;
+  readonly recordClear: RecordLedgerClear;
   readonly logger: Logger;
 }
 
@@ -235,7 +235,7 @@ export const clearLedgersLeft: ClearLedgersLeftFunction = async ({
   tenant,
   forgetting,
   now,
-  recordAccess,
+  recordClear,
   logger,
 }) => {
   const hold = new Date(now.getTime() + HOLD_MS);
@@ -259,15 +259,7 @@ export const clearLedgersLeft: ClearLedgersLeftFunction = async ({
   }
   for (const { namedBy, former, open } of reached.stores) {
     const record = (outcome: "ok" | "failed", error: unknown) =>
-      recordAccess({
-        operation: "clearForgetLedger",
-        detail: { namedBy, former },
-        actor: undefined,
-        persons: [],
-        personCount: 0,
-        outcome,
-        error,
-      }).catch(() => undefined);
+      recordClear({ outcome, error, namedBy, former });
     try {
       const opened = await open();
       try {

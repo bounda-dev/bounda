@@ -359,9 +359,17 @@ kept: a call of `forget`, from a client, the CLI or a policy or process; each fo
 retention commits; `forgetTenant`; a hand application of the forget ledger, `forgetAgain` and
 `applyAgain`, entries reached in another tenant's store included, refused while the ledger cannot
 be reconciled first, and each reconciliation that commits forgettings again after a restore, the
-one a record of a hand application tells on a copy taken before it included; and each
-stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes,
-and each forget ledger's store a forgotten tenant's entries are cleared from. A call refused before it erased
+one a record of a hand application tells on a copy taken before it included; each
+stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes;
+and what goes without a person being asked about: each prune of the forget ledger past `keepFor`,
+`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
+its own, recorded as each entry is written with when it goes, each pass of the retention
+of dead letters and of subscriber failures that removed any, the older versions of a tenant's key
+`retireTenantKeys` destroys, the keys a reseal destroys, and each forget ledger's store a forgotten
+tenant's entries are cleared from. A tenant's forgetting is recorded once
+whatever process dies: when its call dies before it records it, the first instance that settles it
+once the call's claim ran out records it as that call's actor
+([recorded once](/guides/personal-data/#a-forgetting-recorded-once)). A call refused before it erased
 anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
 left to the store and the forget ledger to finish. The log is kept apart from the database for this
 reason too: a restore takes the database back to before an erasure, and the record stays. Each
