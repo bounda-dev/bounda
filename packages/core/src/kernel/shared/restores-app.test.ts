@@ -735,6 +735,99 @@ describe("a database restored while the app was stopped", () => {
     expect(row()).toBeUndefined();
   });
 
+  it("keeps the row while the thaw cannot read the ledger, and gives a young entry its grace at a thaw no failed start preceded", async () => {
+    const { store, row } = await foundByAFailedStart();
+    const freeze = async (adapter: Adapter) => {
+      const storage = await adapter.createStorage();
+      await storage.fence.set({
+        state: "frozen",
+        tenant: DEFAULT_TENANT,
+        since: START.toISOString(),
+      });
+      await storage.close();
+    };
+    await freeze(store.adapter);
+    const failing: RuntimeConfig = {
+      personalData: {
+        forgetLedger: {
+          store: defineForgetLedger(async () => {
+            const down = () => Promise.reject(new Error("ledger is down"));
+            return {
+              append: down,
+              read: down,
+              readLanded: down,
+              readMark: async () => [],
+              raiseMark: async () => undefined,
+              clear: async () => true,
+              fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+            };
+          }),
+        },
+      },
+    };
+    const logger = recordingLogger();
+    const { app: down } = await start({ adapter: store.adapter, runtime: failing, logger });
+    await down.unfreezeTenant(DEFAULT_TENANT).catch(() => undefined);
+    await down.runUntilIdle().catch(() => undefined);
+    expect(row()).toEqual({ position: 1 });
+    await down.stop();
+
+    // Another database, frozen at a start no failed start preceded.
+    const other = createNodeSqliteAdapter(
+      join(mkdtempSync(join(tmpdir(), "bounda-thaw-")), "store.db"),
+    );
+    const ledgerAdapter = memory();
+    const plain: RuntimeConfig = { personalData: { forgetLedger: { store: ledgerAdapter } } };
+    const first = await start({ adapter: other.adapter, runtime: plain });
+    await register(first.app, "c-1");
+    await first.app.runUntilIdle();
+    await first.app.stop();
+    await freeze(other.adapter);
+    await (await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "019a6b1e-0000-7000-8000-000000000003",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+    const { app } = await start({ adapter: other.adapter, runtime: plain });
+    await app.unfreezeTenant(DEFAULT_TENANT);
+    await app.runUntilIdle();
+    // Young, it may be a forgetting still committing: left for its grace.
+    expect(
+      (await app.events.read({ limit: 100 })).filter(
+        (event) => event.type === "PersonalDataForgotten",
+      ),
+    ).toEqual([]);
+  });
+
+  it("thaws a tenant of an app with no ledger, frozen at the start, without a failure", async () => {
+    const adapter = createNodeSqliteAdapter(
+      join(mkdtempSync(join(tmpdir(), "bounda-thaw-plain-")), "store.db"),
+    ).adapter;
+    const storage = await adapter.createStorage();
+    await storage.fence.set({
+      state: "frozen",
+      tenant: DEFAULT_TENANT,
+      since: START.toISOString(),
+    });
+    await storage.close();
+    const logger = recordingLogger();
+    const app = await createApp({
+      registry: { aggregates: {}, readModels: {} },
+      config: { storage: adapter },
+      clock: createFixedClock(START),
+      logger,
+    });
+    stops.push(() => app.stop());
+    await app.unfreezeTenant(DEFAULT_TENANT);
+    await app.runUntilIdle();
+    expect(logger.logged.filter(({ level }) => level === "error")).toEqual([]);
+  });
+
   it("says so when the start that found a restore could not keep it for the next, and fails with the ledger", async () => {
     const { row, logger } = await foundByAFailedStart({ keeping: false });
     expect(row()).toBeUndefined();
