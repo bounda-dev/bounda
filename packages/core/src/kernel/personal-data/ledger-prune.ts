@@ -20,6 +20,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
+import { RESTORE_COVERED } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { accessLogOf, ledgerPruneRecorder, recordedChange } from "./access.ts";
@@ -201,18 +202,24 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
 // gives it, and no restore count reads it: the database holds what it records, or, for a
 // disclosure, the forgetting since that removed it. An intention whose commit the database lacks
 // may never have happened: it is left as is when the reconciliation would apply nothing of it,
-// and the database stands where it was written or further.
+// and the database stands where it was written or further. A commit it lacks tells a restore,
+// unless written by the time the latest restore was counted: it is left as is too when the
+// reconciliation would apply nothing of it.
 const leftAsIs = async (
   storage: AppliedStorage,
   entry: ForgetLedgerEntry,
   stand: () => Promise<DatabaseStand>,
+  covered: () => Promise<number>,
   rules: ReconciliationRules,
   now: Date,
 ): Promise<boolean> => {
   if (await heldEntry(storage, entry)) return true;
   if (entry.disclosure === undefined) {
-    if (entry.committed !== false) return false;
-    if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) return false;
+    if (entry.committed !== false) {
+      if (Date.parse(entry.forgottenAt) > (await covered())) return false;
+    } else if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) {
+      return false;
+    }
   }
   return !(await appliesNow(storage, entry, rules, now));
 };
@@ -383,6 +390,12 @@ const oldestUnapplied = async (
       return read;
     };
   };
+  // Read once: a restore counted beside the prune moves it later, which would only let more go.
+  let coveredRead: Promise<number> | undefined;
+  const covered = (): Promise<number> => {
+    coveredRead ??= storage.checkpointStore.get(RESTORE_COVERED);
+    return coveredRead;
+  };
   const { readLanded } = ledger;
   if (followed && readLanded !== undefined) {
     const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
@@ -393,7 +406,7 @@ const oldestUnapplied = async (
         if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
           continue;
         }
-        if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, applied, now)))
+        if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, covered, applied, now)))
           before = entry.forgottenAt;
       }
     }
@@ -409,7 +422,7 @@ const oldestUnapplied = async (
     const stand = standAfter();
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
-      if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, applied, now))) {
+      if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, covered, applied, now))) {
         return { before: entry.forgottenAt };
       }
     }
@@ -708,11 +721,16 @@ const pruneOpened = async ({
       (!opened.given && storeOf(opened.source) === storeOf(opened.named)) ||
       physicalStoreOf(ledger, opened.source) === physicalStoreOf(await namedLedger(), opened.named);
     let rules: ReconciliationRules | undefined;
+    // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
+    // entry landed late would read as applied.
+    const { readLanded, visibilityDelayMs } = ledger;
     const pruning = {
       read: ledger.read.bind(ledger),
       readMark: ledger.readMark.bind(ledger),
       fence: ledger.fence,
       prune: prune.bind(ledger),
+      ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(ledger) }),
+      ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
     };
     // Told before anything goes, so a ledger the configuration names that cannot be read prunes
     // nothing.

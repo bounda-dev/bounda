@@ -159,6 +159,54 @@ describe("scheduled command worker", () => {
     expect(steps.at(-1)).toBe("restored false");
   });
 
+  it("declares and settles a restore its periodic reconciliation tells before it claims anything or the retention forgets anyone", async () => {
+    const steps: string[] = [];
+    let undone = 1;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      restores: {
+        start: async () => null,
+        settled: async () => {
+          steps.push("settled");
+        },
+        check: async () => null,
+        declare: async () => {
+          steps.push("declare");
+          return { first: true, counted: true };
+        },
+        flush: async () => undefined,
+        found: async () => 0,
+        reached: async () => ({ generation: 0, position: 0 }),
+        saw: () => undefined,
+      },
+      reconciliation: {
+        reconcile: async () => 0,
+        drain: async () => 0,
+        sweep: async () => {
+          steps.push("sweep");
+          return 0;
+        },
+        nextDueAt: () => null,
+        reconciled: () => true,
+        status: async () => ({}) as never,
+        undone: () => undone,
+        past: () => 0,
+        declared: () => {
+          undone = 0;
+        },
+        restored: async () => undefined,
+      },
+    });
+    const { scheduler } = harness.storage;
+    const nextDueAt = scheduler.nextDueAt.bind(scheduler);
+    vi.spyOn(scheduler, "nextDueAt").mockImplementation((args) => {
+      steps.push("claim");
+      return nextDueAt(args);
+    });
+    await harness.worker.runOnce();
+    expect(steps).toEqual(["sweep", "declare", "settled", "claim"]);
+  });
+
   it("declares nothing a reconciliation found without a restore watch to count it", async () => {
     const steps: string[] = [];
     const { logger, entries } = createRecordingLogger("omit");

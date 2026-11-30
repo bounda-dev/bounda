@@ -95,9 +95,9 @@ const eventOf = (entry: ForgetLedgerEntry): string => appliedEntryOf(entry).even
 // An operator prunes the ledger with no app (`bounda forget-ledger prune`), at any moment, with a
 // `keepFor` of nothing, so only what the database has applied bounds it: what the ledger proves of
 // the database must read the same after a prune as before, and a prune removes only entries the
-// database holds the event of or will not read again, and intentions nothing can apply: the
-// database stands where they were written or further, and the person holds no key in force they
-// name, or, for a redaction's, no event the redaction reaches holds a value their keys open, or,
+// database holds the event of or will not read again, and intentions and commits nothing can
+// apply: the database stands where an intention was written or further, a commit was written by
+// the time the latest restore was counted, and the person holds no key in force they name, or, for a redaction's, no event the redaction reaches holds a value their keys open, or,
 // for a retention's, the retention would not forget them now, as the retention says. The ledger
 // moves to another store now and then, its entries with it: the store it left keeps them, which
 // no app reads, and the prune removes there only what the database holds or nothing applies,
@@ -478,11 +478,13 @@ const createModelLedger = (
     kind === "sql"
       ? []
       : entriesIn(new Map([...kv.view(shownOnly)].filter(([key]) => key.startsWith(`${prefix}/`))));
-  // Every entry with where it landed, or, on KV, what a read shows of them now.
-  const landedOf = async (shownOnly: boolean): Promise<readonly LandedForgetLedgerEntry[]> =>
-    kind === "sql"
-      ? (inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER }) ?? [])
-      : [...entriesOf(shownOnly)].sort(byLanding);
+  // Every entry with where it landed, or, on KV, what a read shows of them now: none put after a
+  // write still under way.
+  const landedOf = async (shownOnly: boolean): Promise<readonly LandedForgetLedgerEntry[]> => {
+    if (kind === "sql") return (await inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER })) ?? [];
+    const horizon = shownOnly ? Math.min(...underWay, Number.POSITIVE_INFINITY) : Infinity;
+    return [...entriesOf(shownOnly)].filter((entry) => entry.landed < horizon).sort(byLanding);
+  };
   // Appends as a writer whose clock runs `skew` ahead of the model's, or behind it.
   const appendAs = (
     skew: number,
@@ -537,11 +539,8 @@ const createModelLedger = (
         return (
           (await inner.readLanded?.({ ...(after === undefined ? {} : { after }), limit })) ?? []
         );
-      const horizon = Math.min(...underWay, Number.POSITIVE_INFINITY);
       return (await landedOf(true))
-        .filter(
-          (entry) => entry.landed < horizon && (after === undefined || byLanding(entry, after) > 0),
-        )
+        .filter((entry) => after === undefined || byLanding(entry, after) > 0)
         .slice(0, limit);
     },
     readMark: async (name) => {
@@ -876,8 +875,11 @@ const createWorld = (
   // What a running instance read or committed that the copy lacks.
   // A count past what it read was moved by another instance, which counted a restore of a copy
   // without its newest event as well as one taken after: the event lost tells it nothing more.
-  // The same count, counted later than the copy says, is a count the copy lacks.
+  // The same count, counted later than the copy says, is a count the copy lacks. A copy counted
+  // later than it read, whatever count it holds, as one that could not read the ledger's takes a
+  // lower one, reads as another instance's count of a copy that lacked what it read.
   const remembers = (memory: Memory, copy: Snapshot): boolean => {
+    if (copy.covered > memory.covered) return false;
     if (memory.generation > copy.generation || memory.restores > copy.restores) return true;
     if (memory.restores === copy.restores && memory.covered > copy.covered) return true;
     const { witness } = memory;
@@ -1280,14 +1282,15 @@ const createWorld = (
         [ledger.ledger, true],
         [former, false],
       ] as const) {
-        const { prune: removes } = target;
+        const { prune: removes, readLanded } = target;
         if (removes === undefined) continue;
         await pruneAsApplied({
           ledger: {
-            read: target.read,
-            readMark: target.readMark,
+            read: target.read.bind(target),
+            readMark: target.readMark.bind(target),
             fence: target.fence,
-            prune: removes,
+            prune: removes.bind(target),
+            ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(target) }),
           },
           forgotten: async () => false,
           withStorage: (work) => work(storage),
@@ -1339,16 +1342,18 @@ const createWorld = (
     );
   };
 
-  // An intention whose commit the database lacks that nothing applies: the database stands where
-  // it was written or further, and the person holds no key in force it names, or, for a
-  // redaction's, nothing is left for it to seal, or, for a retention's, the retention would not
-  // forget them now, as the retention decides.
+  // An entry whose event the database lacks that nothing applies: for an intention, the database
+  // stands where it was written or further, for a commit, the latest restore counted tells it,
+  // written by then; and the person holds no key in force it names, or, for a redaction's,
+  // nothing is left for it to seal, or, for a retention's, the retention would not forget them
+  // now, as the retention decides.
   const inapplicable = async (entry: ForgetLedgerEntry): Promise<boolean> => {
-    if (entry.committed !== false) return false;
     const { reached } = entry;
     const current = snapshotOf(db);
     const last = current.events.at(-1)?.position ?? 0;
-    if (
+    if (entry.committed !== false) {
+      if (Date.parse(entry.forgottenAt) > current.covered) return false;
+    } else if (
       reached !== undefined &&
       (reached.generation > current.generation || reached.position > last)
     ) {
@@ -3654,6 +3659,133 @@ const COUNTEREXAMPLES: readonly {
       { kind: "release" },
     ],
     counted: 1,
+  },
+  {
+    name: "counts on KV a copy taken before a recount and the move past a mark left behind, which the instance that made both remembers",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      { kind: "declare", instance: 0 },
+      restore(0, ["pass", "pass"]),
+      restore(0, ["stop", "pass"]),
+      { kind: "together", first: by("start", 0), second: by("write", 1) },
+      { kind: "tick" },
+      { kind: "tick" },
+      { kind: "backUp", slot: 1 },
+      { kind: "together", first: by("pass", 0), second: by("pass", 0) },
+      restore(1, ["pass", "pass"]),
+      { kind: "together", first: by("pass", 0), second: by("redactUncommitted", 0) },
+    ],
+    lags: [3],
+    counted: 4,
+  },
+  {
+    name: "counts on KV a copy of the count a start made, put back after a pass recounted it and moved past the stop's mark",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      by("write", 0),
+      { kind: "declare", instance: 0 },
+      restore(1, ["stop", "pass"]),
+      by("start", 1),
+      { kind: "backUp", slot: 1 },
+      { kind: "tick" },
+      { kind: "tick" },
+      by("pass", 1),
+      restore(1, ["pass", "pass"]),
+      { kind: "release" },
+    ],
+    lags: [3],
+    counted: 4,
+  },
+  {
+    name: "counts once on SQL a copy one instance counted with fewer restores than another read, the ledger dropping the count it could not read",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      by("start", 1),
+      by("write", 0),
+      { kind: "declare", instance: 1 },
+      by("touch", 0),
+      { kind: "declare", instance: 1 },
+      { kind: "ledger", mode: "dropping" },
+      restore(0, ["pass", "pass"]),
+    ],
+    counted: 3,
+  },
+  {
+    name: "counts nothing on KV for a stop after the generation went past a mark left behind, its reads not showing that move yet",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      restore(1, ["stop", "pass"]),
+      { kind: "together", first: by("retainUncommitted", 0), second: by("start", 0) },
+      { kind: "together", first: by("crash", 0), second: by("pass", 0) },
+      { kind: "declare", instance: 0 },
+      by("start", 1),
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      { kind: "tick" },
+      restore(1, ["pass", "pass"]),
+      { kind: "backUpThenApply", slot: 0, instance: 1 },
+      { kind: "backUp", slot: 1 },
+      restore(1, ["pass", "stop"]),
+    ],
+    lags: [0, 5003, 5003, 4],
+    counted: 2,
+  },
+  {
+    name: "keeps through a prune with no app a committed redaction landed late, which the reconciliation still reads though timed before what it applied",
+    kind: "sql",
+    actions: [
+      { kind: "ledger", mode: "commitsDown" },
+      by("write", 0),
+      { kind: "backUp", slot: 1 },
+      { kind: "together", first: by("pass", 0), second: by("redactRetried", 0) },
+      { kind: "age" },
+      { kind: "ledger", mode: "up" },
+      by("forget", 0),
+      { kind: "restoreInPlace", slot: 1, round: ["pass", "pass"] },
+      { kind: "prune" },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts on KV at the declaration a forgetting a copy lost that landed past a write still under way, which no start reads before it lands",
+    kind: "kv",
+    actions: [
+      { kind: "ledger", mode: "dropping" },
+      { kind: "together", first: by("write", 0), second: by("start", 0) },
+      by("forgetRetried", 0),
+      by("write", 0),
+      { kind: "ledger", mode: "up" },
+      { kind: "backUp", slot: 1 },
+      by("forget", 0),
+      restore(1, ["crash", "pass"]),
+      { kind: "declare", instance: 0 },
+    ],
+    lags: [0],
+    counted: 1,
+  },
+  {
+    name: "counts at the pass that reads it an intention written past where a copy stands, before the retention appends where the copy lost an event",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      by("start", 1),
+      restore(1, ["pass", "pass"]),
+      { kind: "together", first: { kind: "prune" }, second: by("write", 0) },
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      by("touch", 1),
+      { kind: "together", first: by("forgetUncommitted", 0), second: by("strand", 0) },
+      { kind: "age" },
+      restore(1, ["pass", "stop"]),
+      { kind: "tick" },
+    ],
+    counted: 3,
   },
 ];
 

@@ -3534,7 +3534,8 @@ bounda forget-ledger prune --all-tenants
 ```
 
 It removes an entry older than `keepFor` only once the tenant's database no longer needs it: once
-the database's reconciliation has read past it, or the database holds what it records. An entry the
+the database's reconciliation has read past it, in the order the ledger took its writes, so an
+entry that landed late stays until it reads it, or the database holds what it records. An entry the
 database has yet to apply stays, as one a copy restored while the app was stopped lacks, so that
 copy is still forgotten again at its next start, after which the next prune removes it; the command
 says when it kept one. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does.
@@ -3549,7 +3550,9 @@ and configuration: the database stands where the intention was written or furthe
 restore, and the person holds no key it covers and names, as the app's categories read them, or,
 for a forgetting for inactivity, the retention would not forget them now; for a change of
 restrictions, the database holds a later change; for a redaction, no field it names holds a value
-the person's keys still open, as the app's aggregates mark them. So the command loads the registry
+the person's keys still open, as the app's aggregates mark them. A commit the database lacks goes
+the same way once nothing can apply it, if written by the time the latest restore it counted was,
+which that restore lost and which tells no other. So the command loads the registry
 `bounda generate` writes, as every command that reads the app's modules does.
 
 `--tenant` names one tenant. `--all-tenants` prunes every tenant whose entries a ledger's store
@@ -3601,8 +3604,8 @@ the store left behind, that something would still apply, as the reconciliation d
 the ledger the configuration names lacks, or holds from before what its reconciliation reads
 again, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
-any more, a later change of the person's restrictions held, say, stays there for the restore it
-tells, and the command says nothing of it.
+any more, a later change of the person's restrictions held, say, stays there while it tells a
+restore, written after the latest one the database counted, and the command says nothing of it.
 
 To apply them again, list the tenant's entries no app applies, and apply the list:
 
@@ -3759,12 +3762,14 @@ Under the running app, every instance moves a counter in `bounda_checkpoints` on
 it wrote, at most every five seconds, and remembers what it read: a copy holds less, and the
 first instance to see it counts the restore in another row, with the time it counted it, which
 every other instance then sees changed, even when the count, made while the ledger could not say
-the latest, took a number already counted. An idle instance writes nothing, so neither does its
+the latest, took a number already counted, or a lower one. An idle instance writes nothing, so neither does its
 watch. Every instance also watches the newest event it read, or committed as a forgetting, at its
 position: events are only ever appended, so a copy that lost it is found at once, even one taken
 in the five seconds before the counter moved. A pass that finds a restore reconciles the ledger before the dispatcher delivers
 anything or the worker claims anything, so a scheduled command of someone the copy brought back
-never runs. [Backups and restores](/guides/backups/) has the steps for each engine. With a forget ledger the
+never runs; a worker's pass also runs its periodic reconciliation first, so a restore the ledger
+tells is handled before anything is claimed or the retention forgets anyone, whose forgetting would
+otherwise append an event where the copy lost one and hide it. [Backups and restores](/guides/backups/) has the steps for each engine. With a forget ledger the
 counter is also raised in the ledger, as a mark outside the database, which is how a start tells
 a copy restored while the app was stopped, and every pass reads it, before the database, so a
 copy another instance told the ledger of is found by one that saw nothing of what it lost, and
@@ -3793,7 +3798,8 @@ appended again before every look for a restore and at stop, and a mark it did no
 again on the next look, so a ledger down for a while tells a copy taken before as soon as it is
 back. A mark raised before the latest restore counted, which that count could not read, or which
 landed only after it, is what that restore left behind: the generation goes past it, counting
-nothing. A forgetting never depends on the mark: what
+nothing, and what the instance read before the copy came back is still compared with the database
+as the copy left it. A forgetting never depends on the mark: what
 a restore that goes unseen leaves is waits, which end on their own within an hour.
 
 On Workers KV, `kvForgetLedger`, a read may show a write up to a minute late, its

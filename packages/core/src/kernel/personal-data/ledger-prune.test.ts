@@ -17,7 +17,7 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { RESTORE_GENERATION } from "../shared/restores.ts";
+import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import {
@@ -113,6 +113,8 @@ interface DatabaseArgs {
   readonly keys?: readonly HeldPersonalKey[];
   readonly generation?: number;
   readonly position?: number;
+  // When the latest restore it counted was counted, in milliseconds.
+  readonly covered?: number;
   // The events of the app's aggregates it holds.
   readonly stored?: readonly StoredEvent[];
   // When `p-1` was last active as the retention recorded it, and whether it is restricted.
@@ -140,6 +142,7 @@ const database = ({
   keys = [],
   generation = 0,
   position = 0,
+  covered = 0,
   stored = [],
   person,
   restrictions = [],
@@ -153,7 +156,9 @@ const database = ({
             ? landed
             : name === RESTORE_GENERATION
               ? generation
-              : 0,
+              : name === RESTORE_COVERED
+                ? covered
+                : 0,
     },
     eventStore: {
       // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s.
@@ -704,6 +709,19 @@ describe("pruning a forget ledger with no app running", () => {
     }
   });
 
+  it("removes a committed disclosure a forgetting of its category came after, however late it was written, as it holds no event to tell a restore by", async () => {
+    const forgetting = {
+      type: "PersonalDataForgotten",
+      timestamp: at(2),
+      payload: { categories: ["contact"], expired: [] },
+    } as unknown as StoredEvent;
+    const ledger = await ledgerWith([entry("1", 3, { disclosure: DISCLOSURE })]);
+    const { withStorage } = opening(database({ events: [forgetting] }));
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: CUTOFF, unapplied: false, entries: 1 });
+  });
+
   it("removes a disclosure a forgetting of its category came after, which told the recipient", async () => {
     const forgetting = (
       timestamp: string,
@@ -791,6 +809,18 @@ describe("pruning intentions nothing applies, with no app running", () => {
       [{ categories: [] }, [key("f-1")], REMOVED],
     ] as const) {
       expect(await pruneIntention(intention, { keys })).toEqual(expected);
+    }
+  });
+
+  it("removes a commit the database lacks that nothing applies once the latest restore counted tells it, and keeps it while it tells a restore or something applies", async () => {
+    for (const [args, expected] of [
+      [{ covered: Date.parse(at(2)) }, REMOVED],
+      // Written at the time that restore was counted: what it lost.
+      [{ covered: Date.parse(at(3)) }, REMOVED],
+      [{ covered: Date.parse(at(4)) }, KEPT],
+      [{ covered: Date.parse(at(2)), keys: [key("f-1")] }, KEPT],
+    ] as const) {
+      expect(await pruneIntention({ committed: undefined }, args)).toEqual(expected);
     }
   });
 
