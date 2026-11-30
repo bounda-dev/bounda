@@ -1,6 +1,7 @@
 ---
 "@bounda-dev/core": minor
 "@bounda-dev/cli": minor
+"@bounda-dev/cloudflare": minor
 ---
 
 The forget ledger is required for every app that declares personal data, and it is always strict.

@@ -3995,7 +3995,9 @@ const COUNTEREXAMPLES: readonly {
       by("pass", 0),
     ],
     lags: [0],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "applies a forgetting the ledger took only later into a store it moved to without its entries, once it lands there, not by when it landed in the store left",
