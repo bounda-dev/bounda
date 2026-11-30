@@ -1131,7 +1131,9 @@ describe("the forget ledger's periodic reconciliation", () => {
     const some = await periodic({ prune: async () => 3, keepForMs: 60_000 });
     await some.reconciliation.reconcile(NOW);
     await some.reconciliation.sweep(later(EVERY));
-    expect(some.accesses).toEqual([record("ok", { before, entries: 3, named: true })]);
+    expect(some.accesses).toEqual([
+      record("ok", { before, entries: 3, named: true, former: false }),
+    ]);
     const down = new Error("given up on");
     const recording = createRecordingLogger();
     const rejecting = await periodic({

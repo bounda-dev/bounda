@@ -52,8 +52,11 @@ get today. Each item says why, so nobody discovers it the hard way:
   `durableObjectForgetLedger` where none of this is acceptable: its keeper numbers each write as it
   commits, which every read sees at once, and refuses one behind its fence.
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
-  left, which no app of the tenant reads: `bounda forget-ledger prune --all-tenants` prunes them
-  there and names a tenant whose database has not applied one that something still applies,
+  left, which the app's reconciliation reads only while the configuration names it among
+  `formerForgetLedgers`, from the cursor the database keeps of it: an entry there from before that
+  cursor, as one landed below it, and every entry of a store the configuration does not name, no
+  app reads. `bounda forget-ledger prune --all-tenants` prunes them there and names a tenant whose
+  database has not applied one that something still applies,
   [`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
   lists them and `bounda forget-ledger apply` applies them again, but by hand. A copy taken between
   an entry's time and when it was applied again needs nothing by hand: the ledger keeps the record
@@ -65,10 +68,10 @@ get today. Each item says why, so nobody discovers it the hard way:
   your own that picks a store by tenant without it leaves them unreached, named by the commands
   but neither listed nor pruned. A store no configuration names any more, as `forgetLedger.store`
   or among `formerForgetLedgers`, is not reached at all: name the store a ledger moved from among
-  `formerForgetLedgers` until it holds nothing. Move a ledger with its entries. On Cloudflare no
-  command applies by hand what a store left behind holds, since `bounda forget-ledger stranded`
-  and `apply` open the tenant's database, which only its object opens: there, move a ledger with
-  its entries, or its entries the object's database lacks after a restore are applied by nothing. A copy is a store of its own, read from its first entry, when the
+  `formerForgetLedgers` until it holds nothing. On Cloudflare no command applies by hand what a
+  store left behind holds, since `bounda forget-ledger stranded` and `apply` open the tenant's
+  database, which only its object opens: there, name every store a ledger moved from among
+  `formerForgetLedgers`, whose entries the object's reconciliation applies. A copy is a store of its own, read from its first entry, when the
   configuration names it otherwise than the store it was copied from, as an adapter with other
   options or a definition whose `storeId` is other text: the mark that tells a store apart
   (`forget-ledger:store`) is kept under a name of the configuration's. A copy reached through the

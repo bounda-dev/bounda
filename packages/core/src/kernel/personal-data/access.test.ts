@@ -389,7 +389,10 @@ describe("the records of what goes without a person asking", () => {
   it("logs at error each one the hook fails to take, as a change it is", async () => {
     const { record, entries, down } = failingLog();
     const changes = [
-      ["pruneForgetLedger", { before: "2026-02-01T00:00:00.000Z", entries: 2, named: true }],
+      [
+        "pruneForgetLedger",
+        { before: "2026-02-01T00:00:00.000Z", entries: 2, named: true, former: false },
+      ],
       ["purgeDeadLetters", { letters: 2 }],
       ["purgeSubscriberFailures", { failures: 2 }],
       ["retireTenantKeys", { versions: 1, files: 0 }],
@@ -442,7 +445,7 @@ describe("the records of what goes without a person asking", () => {
         persons: [],
         personCount: 0,
         outcome: "ok",
-        detail: { before, entries: 3, named: true },
+        detail: { before, entries: 3, named: true, former: false },
       }),
       expect.objectContaining({
         operation: "pruneForgetLedger",

@@ -46,6 +46,7 @@ describe("restoring a libSQL file in the clear under a running app", () => {
       return {
         storage: sqlite({ path, encrypt: false }),
         forgetLedger: sqlite({ path: fresh("ledger") }),
+        formerForgetLedger: sqlite({ path: fresh("former") }),
         // An online copy, as a backup tool takes it while the app runs.
         backUp: async () => {
           await client.execute(`VACUUM INTO '${copy}'`);
@@ -71,6 +72,7 @@ describe("restoring a libSQL file in the clear beside the lost one", () => {
       return {
         storage: sqlite({ path, encrypt: false }),
         forgetLedger: sqlite({ path: fresh("ledger") }),
+        formerForgetLedger: sqlite({ path: fresh("former") }),
         backUp: async () => {
           await clientOf(path).execute(`VACUUM INTO '${copy}'`);
         },
@@ -104,6 +106,7 @@ describe("restoring a libSQL file encrypted under its tenant's key beside the lo
       return {
         storage: sqlite({ path }),
         forgetLedger: sqlite({ path: fresh("ledger") }),
+        formerForgetLedger: sqlite({ path: fresh("former") }),
         backUp: async () => {
           await copyWithLog(path, copy);
         },
@@ -126,6 +129,7 @@ describe("restoring a libSQL file encrypted under its tenant's key under a runni
       return {
         storage: sqlite({ path }),
         forgetLedger: sqlite({ path: fresh("ledger") }),
+        formerForgetLedger: sqlite({ path: fresh("former") }),
         backUp: async () => {
           await copyWithLog(path, copy);
         },

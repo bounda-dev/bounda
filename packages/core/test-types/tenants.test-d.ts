@@ -499,6 +499,7 @@ describe("pruning a forget ledger with no app running", () => {
       readonly before: string;
       readonly unapplied: boolean;
       readonly named: boolean;
+      readonly former: boolean;
       readonly stranded: boolean;
     }>();
     // What records the prunes of a store that prunes itself, as the Cloudflare keeper does.

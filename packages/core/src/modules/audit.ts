@@ -443,9 +443,10 @@ export interface TenantKeyCopyAccess extends AccessRecord<CallOutcome> {
  * A prune of a tenant's forget ledger past `keepFor`: a call of `pruneTenantForgetLedger`, which
  * `bounda forget-ledger prune` runs, as whoever it names; the prune of the app's periodic
  * reconciliation, and that of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null`,
- * each recorded only when it removed an entry. `entries` is how many it removed, `before` the time
- * no entry left is older than, and `named` whether the store is the one the configuration names.
- * `detail` is `null` for a call refused or failed.
+ * each recorded only when it removed an entry, one record a store, each former store the app
+ * reads included. `entries` is how many it removed, `before` the time no entry left is older than,
+ * `named` whether the store is the one the configuration names, and `former` whether it names it
+ * among `formerForgetLedgers`. `detail` is `null` for a call refused or failed.
  */
 export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
   readonly operation: "pruneForgetLedger";
@@ -453,6 +454,7 @@ export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
     readonly before: string;
     readonly entries: number;
     readonly named: boolean;
+    readonly former: boolean;
   } | null;
 }
 

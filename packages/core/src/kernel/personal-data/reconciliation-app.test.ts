@@ -211,6 +211,361 @@ const LOST = new Date(START.getTime() - FORGET_LEDGER_GRACE_MS - 60_000);
 const opened = async (ledgerAdapter: Adapter): Promise<ForgetLedger> =>
   ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
 
+describe("the stores a forget ledger was kept in before", () => {
+  it("are reconciled at the start when the configuration names them alone, beside the ledger memory() brings, and the restore they tell is counted", async () => {
+    const storage = memory();
+    const { register, app: first } = await start({ storage, forgetLedger: memory() });
+    await register("c-1");
+    await register("c-2");
+    await first.stop();
+    const former = memory();
+    await (await opened(former)).append([entry("c-1", "lost-c-1", LOST)]);
+    const clock = createFixedClock(START);
+    const { logs, logger } = recording();
+    const app = await createApp({
+      registry,
+      config: { storage, runtime: { personalData: { formerForgetLedgers: [former] } } },
+      ids: createSequentialIdGenerator({ prefix: "formers-alone-" }),
+      clock,
+      logger,
+    });
+    stops.push(() => app.stop());
+    const forgettings = (await app.events.read({ limit: 1000 })).filter(
+      (event) => event.type === "PersonalDataForgotten",
+    );
+    expect(forgettings.map(({ id, aggregateId }) => [aggregateId, id])).toEqual([
+      ["c-1", "lost-c-1"],
+    ]);
+    expect((await app.status()).restoresFound).toBe(1);
+    expect(logs.filter(([level]) => level === "error")).toEqual([]);
+  });
+
+  it("fail the start while one cannot be opened, and are tried again at the reconciliation after one that could not read them", async () => {
+    const storage = memory();
+    let reachable = false;
+    let down = false;
+    const former = defineForgetLedger(async ({ tenant }) => {
+      if (!reachable) throw new Error("the former store is unreachable");
+      const inner = await memory().createForgetLedger({ tenant });
+      const failing = () => Promise.reject(new Error("the former store is down"));
+      return {
+        ...inner,
+        read: (args) => (down ? failing() : inner.read(args)),
+        readLanded: (args) =>
+          down ? failing() : (inner.readLanded?.(args) ?? Promise.resolve([])),
+      };
+    });
+    const config = {
+      storage,
+      runtime: {
+        personalData: {
+          forgetLedger: { store: memory(), reconcileEvery: "1m" as const },
+          formerForgetLedgers: [former],
+        },
+      },
+    };
+    await expect(
+      createApp({ registry, config, clock: createFixedClock(START) }),
+    ).rejects.toMatchObject({ name: "ForgetLedgerUnreconciledError" });
+    reachable = true;
+    const clock = createFixedClock(START);
+    const { logs, logger } = recording();
+    const app = await createApp({ registry, config, clock, logger });
+    stops.push(() => app.stop());
+    expect((await app.status()).forgetLedger).toMatchObject({ reconciled: true });
+    down = true;
+    clock.advance(60_000);
+    await app.runUntilIdle();
+    expect((await app.status()).forgetLedger).toMatchObject({ reconciled: false });
+    expect(
+      logs.some(
+        ([level, message]) =>
+          level === "error" && message.startsWith("forget ledger could not be reconciled"),
+      ),
+    ).toBe(true);
+    down = false;
+    clock.advance(HOLD_MS);
+    await app.runUntilIdle();
+    expect((await app.status()).forgetLedger).toMatchObject({ reconciled: true });
+  });
+});
+
+// Turns of the event loop, for what a fixed clock's timer set off to settle.
+const turns = async (): Promise<void> => {
+  for (let turn = 0; turn < 30; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
+describe("the former stores an app reads", () => {
+  it("are opened once each with the ledger's keepFor, their store marked, the ledger in force named again read only as the ledger, and closed when the app stops", async () => {
+    const storage = memory();
+    const now = memory();
+    const before = memory();
+    const created: (number | undefined)[] = [];
+    let closed = 0;
+    const former = defineForgetLedger(async (args) => {
+      created.push(args.keepForMs);
+      const ledger = await before.createForgetLedger(args);
+      return {
+        ...ledger,
+        close: async () => {
+          closed += 1;
+        },
+      };
+    });
+    let readAgain = 0;
+    const again = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await now.createForgetLedger({ tenant });
+      const readLanded = ledger.readLanded as NonNullable<ForgetLedger["readLanded"]>;
+      return {
+        ...ledger,
+        readLanded: async (args) => {
+          readAgain += 1;
+          return readLanded.call(ledger, args);
+        },
+      };
+    });
+    const app = await createApp({
+      registry,
+      config: {
+        storage,
+        runtime: {
+          personalData: {
+            forgetLedger: { store: now, keepFor: "30d" },
+            formerForgetLedgers: [former, again],
+          },
+        },
+      },
+      clock: createFixedClock(START),
+    });
+    expect(created).toEqual([30 * 24 * 60 * 60_000]);
+    expect(readAgain).toBe(0);
+    expect(await landedRowIn(await opened(before))).not.toBeNull();
+    await app.stop();
+    expect(closed).toBe(1);
+  });
+
+  it("are pruned past keepFor in the periodic reconciliation, as the database applied them, each prune recorded as a former store's", async () => {
+    const storage = memory();
+    const before = memory();
+    const { register, app: first } = await start({
+      storage,
+      forgetLedger: before,
+      options: { keepFor: "1d" },
+    });
+    await register("c-1");
+    await register("c-2");
+    await first.forget("c-1");
+    await first.stop();
+    const left = await opened(before);
+    expect((await left.read({ limit: 10 })).length).toBeGreaterThan(0);
+    // c-2's forgetting, its commit never heard of, landed below where the database read the store:
+    // no reconciliation reads it, the database lacks it, and c-2's key is what it would take.
+    const lost: ForgetLedgerEntry = {
+      ...entry("c-2", "lost-c-2", new Date(START.getTime() + 60_000)),
+      committed: false,
+    };
+    await left.append([lost]);
+    const landed = (await left.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    const row = await landedRowIn(left);
+    await (await storage.createStorage()).checkpointStore.set(row as string, landed + 1);
+    const clock = createFixedClock(START);
+    const { logs, logger } = recording();
+    const app = await createApp({
+      registry,
+      config: {
+        storage,
+        runtime: {
+          personalData: {
+            forgetLedger: { store: memory(), keepFor: "1d" },
+            formerForgetLedgers: [before],
+          },
+        },
+      },
+      clock,
+      logger,
+    });
+    stops.push(() => app.stop());
+    clock.advance(2 * 24 * 60 * 60_000);
+    await app.runUntilIdle();
+    // What the database holds goes; what it lacks and something applies stays.
+    expect(await (await opened(before)).read({ limit: 10 })).toEqual([lost]);
+    expect(
+      logs
+        .filter(([, message]) => message === PERSONAL_DATA_ACCESSED)
+        .map(([, , fields]) => fields as PersonalDataAccess)
+        .filter(({ operation }) => operation === "pruneForgetLedger")
+        .map(({ outcome, detail }) => [outcome, detail]),
+    ).toEqual([
+      ["ok", { before: lost.forgottenAt, entries: expect.any(Number), named: false, former: true }],
+    ]);
+  });
+
+  it("are closed when a start fails for one that cannot be opened", async () => {
+    let closed = 0;
+    const reachable = defineForgetLedger(async ({ tenant }) => ({
+      ...(await memory().createForgetLedger({ tenant })),
+      close: async () => {
+        closed += 1;
+      },
+    }));
+    const unreachable = defineForgetLedger(async () => {
+      throw new Error("the former store is unreachable");
+    });
+    await expect(
+      createApp({
+        registry,
+        config: {
+          storage: memory(),
+          runtime: {
+            personalData: {
+              forgetLedger: { store: memory() },
+              formerForgetLedgers: [reachable, unreachable],
+            },
+          },
+        },
+        clock: createFixedClock(START),
+      }),
+    ).rejects.toMatchObject({ name: "ForgetLedgerUnreconciledError" });
+    expect(closed).toBe(1);
+  });
+
+  it("are given up on after the ledger's timeout, which fails the start", async () => {
+    const hanging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await memory().createForgetLedger({ tenant })),
+      readLanded: () => new Promise(() => undefined),
+    }));
+    const clock = createFixedClock(START);
+    const { logs, logger } = recording();
+    let settled = false;
+    const starting = createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: {
+          personalData: {
+            forgetLedger: { store: memory(), timeout: "1s" },
+            formerForgetLedgers: [hanging],
+          },
+        },
+      },
+      clock,
+      logger,
+    }).finally(() => {
+      settled = true;
+    });
+    void starting.catch(() => undefined);
+    // However slowly the start reaches its wait, a second of then ends it, well within the
+    // default timeout.
+    for (let waits = 0; waits < 20 && !settled; waits += 1) {
+      await turns();
+      clock.advance(1_000);
+      await turns();
+    }
+    await expect(starting).rejects.toMatchObject({
+      code: "FORGET_LEDGER_UNRECONCILED",
+      cause: { code: "FORGET_LEDGER_TIMEOUT", timeoutMs: 1_000 },
+    });
+    expect(
+      logs.some(
+        ([level, message]) =>
+          level === "error" && message.startsWith("forget ledger could not be reconciled"),
+      ),
+    ).toBe(true);
+  });
+
+  it("named alone, by an app that declares no personal data, are waited for as long as a ledger's default timeout, fail its start as a ledger in force does, and are reconciled before anything is applied by hand", async () => {
+    // Nothing marked, no category: the one kind of app that may name former stores alone.
+    const plain = { aggregates: {}, readModels: {} } as Registry;
+    const hanging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await memory().createForgetLedger({ tenant })),
+      readLanded: () => new Promise(() => undefined),
+    }));
+    const clock = createFixedClock(START);
+    let settled = false;
+    const starting = createApp({
+      registry: plain,
+      config: { storage: memory(), runtime: { personalData: { formerForgetLedgers: [hanging] } } },
+      clock,
+    }).finally(() => {
+      settled = true;
+    });
+    void starting.catch(() => undefined);
+    await turns();
+    clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS - 1);
+    await turns();
+    expect(settled).toBe(false);
+    // However slowly the start reaches its wait, and the former store's call its timeout, both
+    // end within two default timeouts of then.
+    for (let waits = 0; waits < 30 && !settled; waits += 1) {
+      await turns();
+      clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS / 10);
+      await turns();
+    }
+    await expect(starting).rejects.toMatchObject({
+      code: "FORGET_LEDGER_UNRECONCILED",
+      cause: { code: "FORGET_LEDGER_TIMEOUT", timeoutMs: DEFAULT_FORGET_LEDGER_TIMEOUT_MS },
+    });
+
+    const unreachable = defineForgetLedger(async () => {
+      throw new Error("the former store is unreachable");
+    });
+    await expect(
+      createApp({
+        registry: plain,
+        config: {
+          storage: memory(),
+          runtime: { personalData: { formerForgetLedgers: [unreachable] } },
+        },
+        clock: createFixedClock(START),
+      }),
+    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNRECONCILED" });
+
+    const reachable = await createApp({
+      registry: plain,
+      config: { storage: memory(), runtime: { personalData: { formerForgetLedgers: [memory()] } } },
+      clock: createFixedClock(START),
+    });
+    stops.push(() => reachable.stop());
+    expect(await reachable.applyAgain([])).toEqual([]);
+    expect((await reachable.status()).forgetLedger).toMatchObject({ reconciled: true });
+  });
+
+  it("leave the ledger in force's row behind a write of the app's own that its reads may not show yet", async () => {
+    const storage = memory();
+    const kept = memory();
+    const lagging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await kept.createForgetLedger({ tenant })),
+      visibilityDelayMs: 60_000,
+    }));
+    const clock = createFixedClock(START);
+    const app = await createApp({
+      registry,
+      config: {
+        storage,
+        runtime: {
+          personalData: { forgetLedger: { store: lagging }, formerForgetLedgers: [memory()] },
+        },
+      },
+      clock,
+    });
+    stops.push(() => app.stop());
+    clock.advance(60_001);
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: { customerId: string; name: string }) => Promise<unknown>
+    >;
+    await commands.registerCustomer?.({ customerId: "c-1", name: "name of c-1" });
+    await app.forget("c-1");
+    expect(await app.applyAgain([])).toEqual([]);
+    const ledger = await opened(kept);
+    const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    const row = await landedRowIn(ledger);
+    expect(row).not.toBeNull();
+    const read = await (await storage.createStorage()).checkpointStore.get(row as string);
+    expect(read).toBeLessThan(landed);
+  });
+});
+
 describe("the forget ledger", () => {
   it("receives every forgetting the store holds, those from before it was configured included", async () => {
     const storage = memory();

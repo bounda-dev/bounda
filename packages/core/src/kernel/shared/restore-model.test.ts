@@ -38,7 +38,11 @@ import {
   reconciliationRulesOf,
   strandedEntries,
 } from "../personal-data/ledger-prune.ts";
-import { reconciledReadsOf } from "../personal-data/reconciled-reads.ts";
+import {
+  eitherReads,
+  formerReadsOf,
+  reconciledReadsOf,
+} from "../personal-data/reconciled-reads.ts";
 import {
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_LAST_RUN,
@@ -800,6 +804,9 @@ const createWorld = (
   scheduler?: fc.Scheduler,
   lags: readonly number[] = [],
   skews: readonly number[] = [],
+  // Whether every instance's configuration names the store the ledger last moved from among
+  // `formerForgetLedgers`, which its reconciliation then reads as it reads the ledger.
+  named = false,
 ) => {
   const skewOf = skewsOf(skews);
   // While two instances act at once, the scheduler decides in which order each call to the ledger
@@ -813,8 +820,39 @@ const createWorld = (
   const copies = mkdtempSync(join(tmpdir(), "bounda-restore-model-"));
   const keys = createEphemeralKeys();
   const ledger = createModelLedger(kind, gate, () => now, lagsOf(lags));
-  // The store the ledger last moved from, which no app reads.
-  const former = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+  // The store the ledger last moved from, of the ledger's kind, a store anew at each move: read by
+  // the instances of a world that names it, by no app in any other.
+  const formerLags = lagsOf(lags);
+  // One no app reads shows every write at once.
+  const storeLeft = () => createModelLedger(named ? kind : "sql", gate, () => now, formerLags);
+  let left = storeLeft();
+  // Whichever store it is now, as the configuration names it.
+  const former: ForgetLedger = {
+    ...(named && kind === "kv" ? { visibilityDelayMs: KV_DELAY_MS } : {}),
+    append: (entries, options) => left.ledger.append(entries, options),
+    read: (args) => left.ledger.read(args),
+    readLanded: (args) =>
+      (left.ledger.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(left.ledger, args),
+    readMark: (name) => left.ledger.readMark(name),
+    raiseMark: (name, mark) => left.ledger.raiseMark(name, mark),
+    pruneMarks: (name, before) =>
+      (left.ledger.pruneMarks as NonNullable<ForgetLedger["pruneMarks"]>).call(
+        left.ledger,
+        name,
+        before,
+      ),
+    clear: () => left.ledger.clear(),
+    fence: {
+      read: () => left.ledger.fence.read(),
+      set: (fence) => left.ledger.fence.set(fence),
+    },
+    ...(!named || kind === "sql"
+      ? {
+          prune: (args: PruneForgetLedgerArgs) =>
+            (left.ledger.prune as NonNullable<ForgetLedger["prune"]>).call(left.ledger, args),
+        }
+      : {}),
+  };
   // The configuration of an instance whose clock runs `skew` ahead of the model's: its ledger's
   // writes land by that clock, and it holds those under way in `underWay`.
   const configOf = (skew: number, underWay = new Set<number>()): Config => ({
@@ -828,6 +866,7 @@ const createWorld = (
           store: defineForgetLedger(() => ledger.forWriter(skew, underWay)),
           reconcileEvery: RECONCILE_EVERY_MS,
         },
+        ...(named ? { formerForgetLedgers: [defineForgetLedger(() => former)] } : {}),
       },
       policies: { retry: { strategy: "none" } },
     },
@@ -836,6 +875,11 @@ const createWorld = (
   // Where the database last read the store the ledger keeps its entries in, as its row says.
   const landedNow = (): number => {
     const store = ledger.store();
+    return store === 0 ? 0 : rowOf(db, landedRowOf(store));
+  };
+  // And the store the ledger last moved from.
+  const formerLandedNow = (): number => {
+    const store = left.store();
     return store === 0 ? 0 : rowOf(db, landedRowOf(store));
   };
   // On KV, the lowest the database had read the store to at a look that could show each write that
@@ -1012,11 +1056,30 @@ const createWorld = (
     if (!readable()) return false;
     const current = snapshotOf(db);
     if (markProves(view, current)) return true;
+    if (entries === "none") return false;
     return (
-      entries !== "none" &&
-      (await entriesProve(readFromCursor(await ledger.landed(entries === "shown"))))
+      (await entriesProve(readFromCursor(await ledger.landed(entries === "shown")))) ||
+      (await formerProves(entries === "shown"))
     );
   };
+
+  // What a look of a world that names it reads of the store the ledger last moved from proves: its
+  // entries past the database's row of that store, read after the ledger.
+  const formerProves = async (
+    shownOnly: boolean,
+    cursor = formerLandedNow(),
+    current: Snapshot = snapshotOf(db),
+    covered = lineage.covered,
+    before = Number.POSITIVE_INFINITY,
+  ): Promise<boolean> =>
+    named &&
+    (await entriesProve(
+      readFromCursor(await left.landed(shownOnly), cursor, former).filter(
+        ({ forgottenAt }) => Date.parse(forgottenAt) < before,
+      ),
+      current,
+      covered,
+    ));
 
   // What a reconciliation reads of the ledger: what landed since the last write the database read
   // landed, its landed cursor, which a copy brings back as it held it, from a delay before on KV,
@@ -1024,8 +1087,9 @@ const createWorld = (
   const readFromCursor = (
     entries: readonly LandedForgetLedgerEntry[],
     cursor = landedNow(),
+    store: Pick<ForgetLedger, "visibilityDelayMs"> = ledger.ledger,
   ): readonly LandedForgetLedgerEntry[] => {
-    const from = landedReadFrom(cursor, ledger.ledger);
+    const from = landedReadFrom(cursor, store);
     return from === undefined ? entries : entries.filter((entry) => byLanding(entry, from) > 0);
   };
 
@@ -1249,6 +1313,7 @@ const createWorld = (
     const before = snapshotOf(db);
     const coveredBefore = lineage.covered;
     const cursorBefore = landedNow();
+    const formerCursorBefore = formerLandedNow();
     const committedBefore = new Set(
       (await ledger.entries(true))
         .filter(({ committed }) => committed !== false)
@@ -1260,7 +1325,7 @@ const createWorld = (
       readableBefore &&
       (await live.app.getLag()).forgetLedger?.reconciled === true &&
       rowOf(db, FORGET_LEDGER_LAST_RUN) >= now &&
-      (await entriesProve(
+      ((await entriesProve(
         readFromCursor(
           (
             await ledger.landed(true)
@@ -1278,16 +1343,12 @@ const createWorld = (
         ),
         before,
         coveredBefore,
-      ));
+      )) ||
+        (await formerProves(true, formerCursorBefore, before, coveredBefore, now)));
     looked(passProof ?? (readThrough ? "the entries its reconciliation read" : null));
-    // A restore the pass found it handles before its retention runs; one the entries its round
-    // of reconciliation read tell, after.
-    if (settledAfter) {
-      lineage = {
-        ...lineage,
-        handled: passProof === null ? headNow() : handledBy(now, before),
-      };
-    }
+    // A restore the pass found it handles before its retention runs, and so one the entries its
+    // reconciliation read tell, which runs first in the pass.
+    if (settledAfter) lineage = { ...lineage, handled: handledBy(now, before) };
     settledAfter = false;
     live.memory = memoryOf();
     if (readableBefore && now >= live.startedAt + KV_DELAY_MS) live.judged = true;
@@ -1312,6 +1373,18 @@ const createWorld = (
     }
     // What was applied again by hand before then, which a copy restored since may lack, as the
     // model knows it apart from what the ledger holds.
+    // Of the store the ledger last moved from, which a world that names it reads after the ledger:
+    // one moved to since holds only what landed after.
+    if (named) {
+      // Written by then: one landed at the anchor's moment came after the look, as a strand beside
+      // a start.
+      for (const entry of await left.committedBy(anchor - 1)) {
+        if (held.has(eventOf(entry)) || !(await pending(entry))) continue;
+        violations.push(
+          `${entry.eventId}, landed in the store left by ${anchor}, is not applied at ${now}`,
+        );
+      }
+    }
     for (const [eventId, { entry, at }] of handApplied) {
       if (at > anchor || ledger.upSince() >= at) continue;
       if (held.has(eventId) || !(await pending(entry))) continue;
@@ -1356,6 +1429,15 @@ const createWorld = (
 
   const holdingNow = (): readonly string[] => [...snapshotOf(db).holding].sort();
 
+  // When a forgetting stranded in the store left was made: a while ago, and, in a world that names
+  // that store, never within an instance's skew of the latest restore counted, so the clock of the
+  // instance that counted it tells the same as the model whether it came after.
+  const strandedAt = (): number => {
+    const at = now - STRANDED_AGO_MS;
+    if (!named || Math.abs(at - lineage.covered) > SKEW_MS) return at;
+    return lineage.covered - SKEW_MS - 1;
+  };
+
   // While a commit is refused, nothing can be applied, and a reconciliation that failed for it
   // waits out its hold.
   let refusing = false;
@@ -1376,8 +1458,7 @@ const createWorld = (
     db.exec(`DROP TRIGGER IF EXISTS temp."model_fail_commit"`);
   };
 
-  const formerEntries = (): Promise<readonly ForgetLedgerEntry[]> =>
-    former.read({ limit: Number.MAX_SAFE_INTEGER });
+  const formerEntries = (): Promise<readonly ForgetLedgerEntry[]> => left.entries();
 
   // The operator's prune, with no app, at the model's time: of the ledger, and of the store it
   // left, which the database does not follow.
@@ -1641,11 +1722,21 @@ const createWorld = (
             rules: () => rules,
             now: new Date(now),
             ledger: former,
-            named: ledger.ledger,
-            reads: await reconciledReadsOf({
-              ledger: ledger.ledger,
-              checkpoints: storage.checkpointStore,
-            }),
+            named: false,
+            // As `bounda forget-ledger stranded` reads them: what the app reads of a store its
+            // configuration names among the former ones is not stranded.
+            reads: await (async () => {
+              const reads = await reconciledReadsOf({
+                ledger: ledger.ledger,
+                checkpoints: storage.checkpointStore,
+              });
+              return named
+                ? eitherReads(
+                    reads,
+                    await formerReadsOf({ ledger: former, checkpoints: storage.checkpointStore }),
+                  )
+                : reads;
+            })(),
             limit: Number.POSITIVE_INFINITY,
           });
         } catch {
@@ -1666,7 +1757,8 @@ const createWorld = (
           (await proofFor(action.instance, "pass")) ??
           (readable() &&
           open.length > 0 &&
-          (await entriesProve(readFromCursor(await ledger.landed(kind === "kv"))))
+          ((await entriesProve(readFromCursor(await ledger.landed(kind === "kv")))) ||
+            (await formerProves(kind === "kv")))
             ? "the entries its reconciliation read before applying by hand"
             : null);
         const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
@@ -1713,15 +1805,22 @@ const createWorld = (
         const person = holding[action.person % Math.max(1, holding.length)];
         if (person === undefined) return;
         strands += 1;
+        const at = strandedAt();
         await former.append([
           {
             personId: person,
             categories: null,
             eventId: `strand-${strands}`,
-            forgottenAt: new Date(now - STRANDED_AGO_MS).toISOString(),
+            forgottenAt: new Date(at).toISOString(),
             reason: "requested",
           },
         ]);
+        // Written by an app the database went back from since: a going back, unless the latest
+        // restore counted came after, which a look of a world that names the store proves.
+        if (named && at > lineage.covered) {
+          open.push({ replaced: snapshotOf(db), copy: snapshotOf(db), remembered: new Set() });
+          goingBacks += 1;
+        }
         return;
       }
       case "retainUncommitted": {
@@ -1791,12 +1890,23 @@ const createWorld = (
       case "move":
       case "moveBare": {
         const records = await recordsHeld();
-        await former.clear();
+        left = storeLeft();
         await former.append(await ledger.entries());
+        // In a world that names it, the store left before is named no more: what an instance's
+        // start owed of it, no read will show.
+        if (named && action.kind === "move") {
+          for (const live of instances) {
+            if (live?.owed !== true) continue;
+            live.owed =
+              markProves("whole", snapshotOf(db)) ||
+              (await entriesProve(readFromCursor(await ledger.landed(false))));
+          }
+        }
         if (action.kind === "moveBare") {
           await ledger.dropEntries();
           // On KV, what an instance's start owed its entries is in the store left, which no app
-          // reads: the marks, which moved with the ledger, are all its reads will show.
+          // reads, or which a world that names it reads as written there now, once its reads show
+          // that: the marks, which moved with the ledger, are all that tells it before.
           for (const live of instances) {
             if (live?.owed === true) live.owed = markProves("whole", snapshotOf(db));
           }
@@ -2028,6 +2138,10 @@ const createWorld = (
         keys: fingerprints?.length,
       })),
       marks: ledger.marks(),
+      left: (await left.entries()).map(({ fingerprints, ...entry }) => ({
+        ...entry,
+        keys: fingerprints?.length,
+      })),
     });
 
   return {
@@ -2186,8 +2300,9 @@ const runModel = async (
   scheduler?: fc.Scheduler,
   lags: readonly number[] = [],
   skews: readonly number[] = [],
+  named = false,
 ): Promise<ModelRun> => {
-  const world = createWorld(kind, scheduler, lags, skews);
+  const world = createWorld(kind, scheduler, lags, skews, named);
   try {
     await world.run({ kind: "start", instance: 0 });
     for (const action of actions) await world.run(action);
@@ -2198,7 +2313,7 @@ const runModel = async (
 };
 
 // Each run draws new traces. A failure prints its seed and its shrunk trace: `BOUNDA_MODEL_SEED`
-// runs that seed again, `BOUNDA_MODEL_REPLAY='{"kind":"kv","actions":[…],"lags":[…],"skews":[…]}'` the trace
+// runs that seed again, `BOUNDA_MODEL_REPLAY='{"kind":"kv","actions":[…],"lags":[…],"skews":[…],"named":true}'` the trace
 // alone, with `BOUNDA_MODEL_LOG=1` for what the instances logged; pin it in `COUNTEREXAMPLES` once
 // fixed. `BOUNDA_MODEL_RUNS` and `BOUNDA_MODEL_LENGTH` search wider: the traces of a run are a
 // dozen actions long at most, as fast-check sizes them, and as long as `BOUNDA_MODEL_LENGTH` says
@@ -2218,8 +2333,10 @@ describe("restore counting, against its model", () => {
           fc.array(fc.nat(KV_DELAY_MS), { maxLength: 16, ...SIZE }),
           // How far ahead of the model's clock, or behind it, each instance's clock runs, in turn.
           fc.array(fc.integer({ min: -SKEW_MS, max: SKEW_MS }), { maxLength: 8, ...SIZE }),
-          async (actions, scheduler, lags, skews) => {
-            const result = await runModel(kind, actions, scheduler, lags, skews);
+          // Whether the configuration names the store the ledger last moved from.
+          fc.boolean(),
+          async (actions, scheduler, lags, skews, named) => {
+            const result = await runModel(kind, actions, scheduler, lags, skews, named);
             expect(result.violations, result.trace.join("\n")).toEqual([]);
             expect(result.counted, result.trace.join("\n")).toBe(result.expected);
             if (result.answered) storedAsCounted(result);
@@ -2266,6 +2383,8 @@ const COUNTEREXAMPLES: readonly {
   readonly lags?: readonly number[];
   // How far each instance's clock runs ahead of the model's; none when left out.
   readonly skews?: readonly number[];
+  // Whether the configuration names the store the ledger last moved from; not when left out.
+  readonly named?: boolean;
   readonly counted: number;
 }[] = [
   {
@@ -3923,6 +4042,149 @@ const COUNTEREXAMPLES: readonly {
     ],
     counted: 3,
   },
+  // A configuration that names the store the ledger moved from among `formerForgetLedgers`: its
+  // reconciliation reads it as it reads the ledger, at a start and at a pass.
+  ...(["sql", "kv"] as const).flatMap((kind) => [
+    {
+      name: `applies at the next start, on a copy taken before it, a forgetting kept only in the store a bare move left, and counts the restore it tells (${kind} ledger, store named)`,
+      kind,
+      named: true,
+      actions: [
+        by("write", 0),
+        by("write", 0),
+        { kind: "backUp" as const, slot: 0 },
+        by("forget", 0, 0),
+        { kind: "moveBare" as const },
+        by("stop", 0),
+        restore(0, ["stop", "stop"]),
+        by("start", 1),
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        by("pass", 1),
+      ],
+      counted: 1,
+    },
+    {
+      name: `applies at a pass, under the running instance, a forgetting kept only in the store a bare move left, on a copy taken before it (${kind} ledger, store named)`,
+      kind,
+      named: true,
+      actions: [
+        by("write", 0),
+        { kind: "backUp" as const, slot: 0 },
+        by("forget", 0, 0),
+        { kind: "moveBare" as const },
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        restore(0, ["pass", "pass"]),
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        by("pass", 0),
+      ],
+      counted: 1,
+    },
+    {
+      name: `applies, and counts as a going back, a forgetting stranded in the store left after the latest restore counted (${kind} ledger, store named)`,
+      kind,
+      named: true,
+      actions: [
+        by("write", 0),
+        by("strand", 0, 0),
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        { kind: "tick" as const },
+        by("pass", 0),
+        by("stop", 0),
+        by("start", 1),
+      ],
+      counted: 1,
+    },
+    {
+      name: `counts the going back a hand application's reconciliation finds by a forgetting stranded in the store left, before anything is applied by hand (${kind} ledger, store named)`,
+      kind,
+      named: true,
+      actions: [
+        { kind: "together" as const, first: { kind: "prune" as const }, second: by("write", 0) },
+        by("strand", 0, 0),
+        {
+          kind: "together" as const,
+          first: by("applyStranded", 0),
+          second: by("forgetRetried", 0, 0),
+        },
+      ],
+      counted: 1,
+    },
+  ]),
+  {
+    name: "keeps through a prune with no app a record of a hand application made after the latest restore counted, which tells the restore of a copy taken before it, though the entry it applied is older",
+    kind: "sql",
+    actions: [
+      { kind: "declare", instance: 0 },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "together", first: by("pass", 0), second: by("write", 0) },
+      by("strand", 0, 0),
+      { kind: "backUpThenApply", slot: 1, instance: 0 },
+      restore(0, ["stop", "pass"]),
+      { kind: "prune" },
+    ],
+    counted: 2,
+  },
+  {
+    name: "owes nothing on KV of a store left that a move replaced before the reads showed it (store named)",
+    kind: "kv",
+    named: true,
+    actions: [
+      by("write", 0),
+      { kind: "together", first: by("forgetUncommitted", 0, 0), second: by("strand", 0, 0) },
+      { kind: "backUp", slot: 1 },
+      restore(1, ["crash", "pass"]),
+      by("start", 1),
+      { kind: "move" },
+      { kind: "backUpThenApply", slot: 0, instance: 1 },
+      { kind: "release" },
+    ],
+    counted: 0,
+  },
+  {
+    name: "leaves to a later look a forgetting stranded in the store left beside a start, after it read (store named)",
+    kind: "sql",
+    named: true,
+    actions: [
+      by("write", 0),
+      { kind: "together", first: by("start", 1), second: by("strand", 0, 0) },
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts a declaration made after the retention of the pass whose reconciliation told a restore, which handled it before the retention forgot anyone (store named)",
+    kind: "sql",
+    named: true,
+    actions: [
+      { kind: "together", first: by("write", 0), second: by("write", 0) },
+      { kind: "backUp", slot: 0 },
+      by("strand", 0, 0),
+      { kind: "age" },
+      restore(0, ["pass", "pass"]),
+      { kind: "declare", instance: 0 },
+    ],
+    counted: 2,
+  },
+  {
+    name: "counts on KV a declaration made after the retention of the pass a stranded forgetting told a restore at, handled before the retention forgot anyone (store named)",
+    kind: "kv",
+    named: true,
+    actions: [
+      { kind: "together", first: by("write", 0), second: by("forget", 1, 0) },
+      { kind: "together", first: by("start", 0), second: by("write", 0) },
+      { kind: "together", first: by("start", 0), second: by("strand", 0, 0) },
+      { kind: "age" },
+      by("pass", 0),
+      { kind: "declare", instance: 0 },
+    ],
+    counted: 2,
+  },
   {
     name: "counts nothing by entries owed at a start that a pass cannot commit again while the database refuses every commit, and once for the copy put back after it",
     kind: "kv",
@@ -4030,9 +4292,9 @@ const COUNTEREXAMPLES: readonly {
 ];
 
 describe("restore counting, the counterexamples its model found", () => {
-  for (const { name, kind, actions, lags, skews, counted } of COUNTEREXAMPLES) {
+  for (const { name, kind, actions, lags, skews, named, counted } of COUNTEREXAMPLES) {
     it(name, async () => {
-      const result = await runModel(kind, actions, undefined, lags, skews);
+      const result = await runModel(kind, actions, undefined, lags, skews, named);
       const trace = result.trace.join("\n");
       expect(result.violations, trace).toEqual([]);
       expect(result.expected, trace).toBe(counted);
@@ -4264,13 +4526,16 @@ describe("pruning, with the app's registry, what only the app decides, against t
 
 describe.runIf(process.env.BOUNDA_MODEL_REPLAY !== undefined)("a counterexample replayed", () => {
   it("counts as the model says", async () => {
-    const { kind, actions, lags, skews } = JSON.parse(process.env.BOUNDA_MODEL_REPLAY ?? "{}") as {
+    const { kind, actions, lags, skews, named } = JSON.parse(
+      process.env.BOUNDA_MODEL_REPLAY ?? "{}",
+    ) as {
       kind: "sql" | "kv";
       actions: Action[];
       lags?: number[];
       skews?: number[];
+      named?: boolean;
     };
-    const result = await runModel(kind, actions, undefined, lags, skews);
+    const result = await runModel(kind, actions, undefined, lags, skews, named);
     expect(result.violations, result.trace.join("\n")).toEqual([]);
     expect(result.counted, result.trace.join("\n")).toBe(result.expected);
     if (result.answered) storedAsCounted(result);

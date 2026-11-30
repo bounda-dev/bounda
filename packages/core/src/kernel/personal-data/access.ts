@@ -272,6 +272,9 @@ export interface LedgerPruneRecord {
   readonly before: string;
   // How many entries it removed; a prune that rejected may have removed some it cannot tell.
   readonly entries: number;
+  // Whether it pruned a store the configuration names among `formerForgetLedgers`, rather than
+  // the ledger in force.
+  readonly former?: boolean;
 }
 
 // Records a prune of the forget ledger the runtime made on its own; never rejects.
@@ -286,11 +289,11 @@ export interface LedgerPruneRecorderFunction {
 // Work of the runtime: a record the hook fails to take is logged, and the work goes on.
 export const ledgerPruneRecorder: LedgerPruneRecorderFunction =
   (recordAccess) =>
-  async ({ outcome, error, before, entries }) => {
+  async ({ outcome, error, before, entries, former = false }) => {
     if (outcome === "ok" && entries === 0) return;
     await recordAccess?.({
       operation: "pruneForgetLedger",
-      detail: outcome === "ok" ? { before, entries, named: true } : null,
+      detail: outcome === "ok" ? { before, entries, named: !former, former } : null,
       actor: undefined,
       persons: [],
       personCount: 0,
