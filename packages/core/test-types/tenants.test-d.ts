@@ -13,10 +13,13 @@ import {
   type EncryptedFileStatus,
   type FailedTenantKey,
   FILE_ENCRYPTION_RETRY_MS,
+  type ForgetLedgerPruneLogOfArgs,
+  type ForgetLedgerPruneRecord,
   type ForgetLedgerStore,
   type ForgetLedgerTenants,
   type ForgetTenantOptions,
   type FrozenTenantStatus,
+  forgetLedgerPruneLogOf,
   inspectTenantKeys,
   type ListForgetLedgerTenantsArgs,
   type ListTenantsUnderPreviousMasterArgs,
@@ -33,9 +36,12 @@ import {
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
   pruneTenantForgetLedger,
+  type RecordForgetLedgerPrune,
   type RefusedStaleTenantKey,
   type Registry,
   type RemovedStaleTenantKeys,
+  type RemovedTenantKeyCopy,
+  type RemoveKeyCopiesOptions,
   type RemoveStaleTenantKeysArgs,
   type RewrappedTenantKeys,
   type RewrapTenantKeysArgs,
@@ -82,6 +88,7 @@ import type {
   TenantForgetting,
   TenantKeyRecord,
   TenantKeyStore,
+  UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "@bounda-dev/core/adapter";
 import {
@@ -105,6 +112,7 @@ import {
   configForTenant,
   defineConfig,
   defineTenantKeyStore,
+  type ErrorText,
   type ForgetLedgerSource,
   masterKey,
   type ProjectConfig,
@@ -389,6 +397,12 @@ describe("the tenant key store", () => {
       readonly at: string;
       readonly eventId: string;
       readonly files?: readonly StoredFileKey[];
+      readonly unrecorded?: UnrecordedForgetting;
+    }>();
+    expectTypeOf<UnrecordedForgetting>().toEqualTypeOf<{
+      readonly actor: string | null;
+      readonly claimedBy: string;
+      readonly claimedUntil: string;
     }>();
     expectTypeOf<TenancyStore["get"]>().toEqualTypeOf<() => Promise<Tenancy | null>>();
     expectTypeOf<Tenancy["forgottenAt"]>().toEqualTypeOf<string | null>();
@@ -454,17 +468,26 @@ describe("pruning a forget ledger with no app running", () => {
       readonly store?: ForgetLedgerSource;
       readonly through?: string;
       readonly now?: Date;
+      readonly logger: Logger;
+      readonly errorText?: ErrorText | undefined;
+      readonly actor?: string | undefined;
     }>();
     expectTypeOf(pruneTenantForgetLedger).returns.toEqualTypeOf<
       Promise<PrunedTenantForgetLedger>
     >();
     expectTypeOf<PrunedTenantForgetLedger>().toEqualTypeOf<{
       readonly tenant: string;
+      readonly entries: number;
       readonly before: string;
       readonly unapplied: boolean;
       readonly named: boolean;
       readonly stranded: boolean;
     }>();
+    // What records the prunes of a store that prunes itself, as the Cloudflare keeper does.
+    expectTypeOf(forgetLedgerPruneLogOf).parameter(0).toEqualTypeOf<ForgetLedgerPruneLogOfArgs>();
+    expectTypeOf(forgetLedgerPruneLogOf).returns.toEqualTypeOf<RecordForgetLedgerPrune>();
+    expectTypeOf<RecordForgetLedgerPrune>().parameter(0).toEqualTypeOf<ForgetLedgerPruneRecord>();
+    expectTypeOf<RecordForgetLedgerPrune>().returns.toEqualTypeOf<Promise<void>>();
     expectTypeOf(listForgetLedgerTenants).parameter(0).toEqualTypeOf<{
       readonly config: ProjectConfig;
       readonly env?: AppEnv;
@@ -617,7 +640,9 @@ describe("the copies of tenants' keys across tenant key stores", () => {
         readonly files: readonly string[];
       };
     }>();
-    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<"forgotten" | "holds" | "differs" | "lacks">();
+    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<
+      "forgotten" | "anew" | "holds" | "differs" | "lacks"
+    >();
     expectTypeOf<FailedTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly error: unknown;
@@ -630,16 +655,25 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf<RemoveStaleTenantKeysArgs["despiteLostKeys"]>().toEqualTypeOf<
       boolean | undefined
     >();
+    expectTypeOf<RemoveStaleTenantKeysArgs["despiteForgetting"]>().toEqualTypeOf<
+      boolean | undefined
+    >();
     expectTypeOf(removeStaleTenantKeys).returns.toEqualTypeOf<Promise<RemovedStaleTenantKeys>>();
     expectTypeOf<RemovedStaleTenantKeys>().toEqualTypeOf<{
-      readonly removed: readonly StaleTenantKey[];
+      readonly removed: readonly RemovedTenantKeyCopy[];
       readonly refused: readonly RefusedStaleTenantKey[];
       readonly unreached: readonly UnreachedTenant[];
+    }>();
+    expectTypeOf<RemovedTenantKeyCopy>().toExtend<StaleTenantKey>();
+    expectTypeOf<Omit<RemovedTenantKeyCopy, keyof StaleTenantKey>>().toEqualTypeOf<{
+      readonly moved: boolean;
     }>();
     expectTypeOf<RefusedStaleTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly namedBy: string;
       readonly former: boolean;
+      readonly moved: boolean;
+      readonly named: NamedTenantKeys | null;
       readonly error: unknown;
     }>();
   });
@@ -660,8 +694,11 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly TenantKeySource[]
     >();
     expectTypeOf<BoundaApp["removeKeyCopies"]>().toEqualTypeOf<
-      () => Promise<RemovedStaleTenantKeys>
+      (options?: RemoveKeyCopiesOptions) => Promise<RemovedStaleTenantKeys>
     >();
+    expectTypeOf<RemoveKeyCopiesOptions>().toEqualTypeOf<{
+      readonly despiteForgetting?: boolean;
+    }>();
     expectTypeOf(listTenantsWithKeyCopies)
       .parameter(0)
       .toEqualTypeOf<ListTenantsWithKeyCopiesArgs>();

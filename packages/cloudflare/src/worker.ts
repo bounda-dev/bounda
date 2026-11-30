@@ -214,7 +214,8 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * object whose tenant's key is still under a previous master key, so a rotation of the master key
  * reaches the tenants whose objects sleep, and has every tenant a store of `formerTenantKeys`
  * holds a record of remove the copies of its key there, through its own object, the one writer of
- * its record, as `removeKeyCopies` does. There is no authentication and no operator
+ * its record, as `removeKeyCopies` does, moving first into the store in force the only record of
+ * a tenant it holds none of. There is no authentication and no operator
  * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `app/audit.ts` does not export `onHostRejection`, when
  * `storage` is not `cloudflare()` or for a `consistency` it does not know.
  */
@@ -305,16 +306,12 @@ export const createWorker: CreateWorkerFunction = ({
             ...errorFields({ error, errorText }),
           });
         }
-        // Its object would make the tenant anew: the copy stays, for an operator to judge.
-        for (const tenant of only) {
-          log().error("bounda worker found the only copy of a tenant's key in a former store", {
-            tenant,
-          });
-        }
+        // An object whose store in force holds no record of its tenant moves the copy there when
+        // it starts, before it removes the copies.
         let removed = 0;
-        let left = only.length;
+        let left = 0;
         const failed = await reach<RemovedStaleTenantKeys>(
-          tenants,
+          [...tenants, ...only],
           (tenant) => unwrap(objectOf(tenant).removeKeyCopies()),
           "bounda worker could not remove the copies of a tenant's key",
           (tenant, copies) => {
@@ -326,12 +323,15 @@ export const createWorker: CreateWorkerFunction = ({
                 tenant,
                 refused: copies.refused.length,
                 unreached: copies.unreached.length,
+                // What the store in force held against each copy left: `anew` for a forgetting.
+                named: copies.refused.map(({ named }) => named),
               });
             }
           },
         );
         log().info("bounda worker swept the former tenant key stores", {
-          tenants: tenants.length,
+          tenants: tenants.length + only.length,
+          only: only.length,
           removed,
           left,
           failed,

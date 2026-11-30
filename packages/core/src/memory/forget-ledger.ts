@@ -86,9 +86,13 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
             .slice(0, limit)
             .map((entry) => ({ ...entry })),
         prune: async ({ before }) => {
+          let removed = 0;
           for (const [eventId, entry] of entries) {
-            if (entry.forgottenAt < before) entries.delete(eventId);
+            if (entry.forgottenAt >= before) continue;
+            entries.delete(eventId);
+            removed += 1;
           }
+          return removed;
         },
         tenants: async () =>
           [...byTenant]

@@ -42,6 +42,10 @@ export interface ForgottenRunner {
   getLag(): Promise<AppLag>;
   status(): Promise<AppStatus>;
   deadLetters(actor: string | undefined): DeadLetters;
+  /**
+   * The forgetting's record was taken here, by the call that made it: nothing is left to record.
+   */
+  forgettingRecorded(): void;
 }
 
 export interface CreateForgottenRunnerArgs {
@@ -70,6 +74,14 @@ export interface CreateForgottenRunnerArgs {
    * Runs before each pass until the discharge went through.
    */
   readonly retain: (now: Date) => Promise<void>;
+  /**
+   * Records the forgetting when the call that made it recorded nothing, as one whose process died
+   * does, once no one else holds it: resolves `null` once nothing is left to record, or to when to
+   * try again. Never rejects.
+   */
+  readonly recordForgetting: (now: Date) => Promise<Date | null>;
+  // When it is due first, as the start found it; `null` with nothing left to record.
+  readonly recordAt: Date | null;
   /**
    * Whether the forget ledger holds nothing of the tenant, `null` without one.
    */
@@ -103,6 +115,8 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
   lowered,
   discharge,
   retain,
+  recordForgetting,
+  recordAt: firstRecordAt,
   ledgerCleared,
   fileKeysDestroyed,
   pendingRetries,
@@ -112,6 +126,13 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
   errorText,
   tracer,
 }) => {
+  // When the forgetting's record is next tried, `null` once nothing is left to record.
+  let recordAt: number | null = firstRecordAt?.getTime() ?? null;
+  const recordDue = async (): Promise<void> => {
+    const now = clock.now();
+    if (recordAt === null || now.getTime() < recordAt) return;
+    recordAt = (await recordForgetting(now))?.getTime() ?? null;
+  };
   let discharged = false;
   // When the discharge that did not go through all the way is due again.
   let dischargeAt: Date | null = null;
@@ -152,6 +173,7 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
         discharged = false;
         dischargeAt = null;
       }
+      await recordDue();
       if (!discharged) await retain(clock.now());
       await dischargeOnceTold();
     },
@@ -189,7 +211,14 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
       }
       return false;
     },
-    nextDueAt: async () => (discharged ? null : dischargeAt),
+    forgettingRecorded: () => {
+      recordAt = null;
+    },
+    nextDueAt: async () => {
+      const due = discharged ? null : dischargeAt;
+      if (recordAt === null) return due;
+      return due === null || recordAt < due.getTime() ? new Date(recordAt) : due;
+    },
     getLag,
     status: () =>
       readAppStatus({
@@ -240,7 +269,7 @@ export interface ForgottenAppArgs {
   readonly forgetting: TenantForgetting;
   readonly tenant: string;
   // The copies of the tenant's key its forgetting left, each recorded.
-  readonly removeKeyCopies: () => Promise<RemovedStaleTenantKeys>;
+  readonly removeKeyCopies: BoundaApp["removeKeyCopies"];
   // The same, as `forgetTenant` tries them again, counted in its own record.
   readonly copiesOfForgetting: () => Promise<RemovedStaleTenantKeys>;
   readonly recordAccess: RecordAccess;
@@ -320,6 +349,7 @@ export const forgottenApp = <R extends Registry>({
               const keyCopies = await copiesOfForgetting();
               report.changed({
                 eventId: forgetting.eventId,
+                takenOver: false,
                 keyCopies: {
                   removed: keyCopies.removed.length,
                   refused: keyCopies.refused.length,

@@ -10,7 +10,11 @@ import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
 import { configForTenant } from "../../config/define-config.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
+import {
+  ConfigurationError,
+  TenantForgottenError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type {
@@ -25,6 +29,7 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten, expectTenantForgotten } from "../../testing/index.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { HOST_REJECTED } from "../host-log.ts";
+import { LEASE_MS } from "../shared/lease.ts";
 import { GENERATION_INTERVAL_MS, RESTORE_MARK } from "../shared/restores.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
@@ -34,6 +39,7 @@ import { HOLD_MS } from "./hold.ts";
 import { masterKey } from "./master-key.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
+import { UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
 interface CustomerRow {
   readonly customerId: string;
@@ -471,7 +477,11 @@ describe("forgetTenant", () => {
       outcome: "ok",
       errorName: null,
       errorCode: null,
-      detail: { eventId: forgotten.eventId, keyCopies: { removed: 0, refused: 0, unreached: 0 } },
+      detail: {
+        eventId: forgotten.eventId,
+        takenOver: false,
+        keyCopies: { removed: 0, refused: 0, unreached: 0 },
+      },
     };
     expect(records).toEqual([refused, refused, { ...done, actor: "ops-1" }, done]);
   });
@@ -525,8 +535,150 @@ describe("forgetTenant", () => {
       {
         outcome: "ok",
         errorName: null,
-        detail: { eventId: settled.eventId, keyCopies: { removed: 0, refused: 0, unreached: 0 } },
+        detail: {
+          eventId: settled.eventId,
+          takenOver: false,
+          keyCopies: { removed: 0, refused: 0, unreached: 0 },
+        },
       },
+    ]);
+  });
+
+  it("leaves the record its hook failed to take to the next pass, which takes it over as the call's actor", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    let fails = true;
+    const recording = createRecordingLogger();
+    const { app, clock } = await createTestApp({
+      registry,
+      logger: recording.logger,
+      onPersonalDataAccess: ({ access }) => {
+        if (access.operation === "forgetTenant" && fails) {
+          fails = false;
+          throw new Error("sink down");
+        }
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(
+      app.as("dpo-1").forgetTenant("default", { despiteLegalObligations: true }),
+    ).rejects.toThrow("sink down");
+    expect(recording.entries).toContainEqual(
+      expect.objectContaining({ level: "error", message: "personal data access unrecorded" }),
+    );
+    const taken = () => accesses.filter(({ operation }) => operation === "forgetTenant");
+    expect(taken()).toEqual([]);
+    // Not before a hold has passed.
+    await app.runUntilIdle();
+    expect(taken()).toEqual([]);
+    clock.advance(HOLD_MS);
+    await app.runUntilIdle();
+    expect(taken()).toEqual([
+      expect.objectContaining({
+        actor: "dpo-1",
+        outcome: "ok",
+        detail: expect.objectContaining({ takenOver: true }),
+      }),
+    ]);
+    clock.advance(HOLD_MS);
+    await app.runUntilIdle();
+    expect(taken()).toHaveLength(1);
+  });
+
+  it("records the call, and has the record dropped once the store answers, when the tenant key store does not answer its claim", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const store = createMemoryTenantKeyStore();
+    // Down for the one put that claims the record, after the forgetting.
+    let down = false;
+    let claimedOnce = false;
+    const refusedClaims: string[] = [];
+    const flaky: TenantKeyStore = {
+      ...store,
+      put: async (tenant, record, expected) => {
+        if (down && record.forgotten?.unrecorded !== undefined) {
+          down = false;
+          refusedClaims.push(record.forgotten.unrecorded.claimedBy);
+          throw new Error("the store is down");
+        }
+        const written = await store.put(tenant, record, expected);
+        // Down for the claim that follows the forgetting's own write.
+        if (record.keys.length === 0 && expected !== null && !claimedOnce) {
+          claimedOnce = true;
+          down = record.forgotten?.unrecorded !== undefined;
+        }
+        return written;
+      },
+    };
+    const { app, clock } = await createTestApp({
+      registry,
+      config: {
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "KEY" }),
+            tenantKeys: defineTenantKeyStore(() => flaky),
+          },
+        },
+      },
+      env: { KEY: randomKey() },
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await app.as("dpo-1").forgetTenant("default", { despiteLegalObligations: true });
+    clock.advance(LEASE_MS);
+    await app.runUntilIdle();
+    expect(accesses.filter(({ operation }) => operation === "forgetTenant")).toEqual([
+      expect.objectContaining({
+        actor: "dpo-1",
+        detail: expect.objectContaining({ takenOver: false }),
+      }),
+    ]);
+    expect(refusedClaims).toHaveLength(1);
+    expect((await store.get(DEFAULT_TENANT))?.forgotten?.unrecorded).toBeUndefined();
+  });
+
+  it("records a call that found the tenant forgotten by another as one more call, and takes nothing over", async () => {
+    const adapter = memory();
+    const open = async () => {
+      const accesses: PersonalDataAccess[] = [];
+      const { app, clock } = await createTestApp({
+        registry,
+        adapter,
+        onPersonalDataAccess: ({ access }) => {
+          accesses.push(access);
+        },
+      });
+      stops.push(() => app.stop());
+      return {
+        app,
+        clock,
+        forgettings: () => accesses.filter(({ operation }) => operation === "forgetTenant"),
+      };
+    };
+    const one = await open();
+    const two = await open();
+    await register(one.app, "c-1");
+    const first = await one.app
+      .as("dpo-1")
+      .forgetTenant("default", { despiteLegalObligations: true });
+    // The other has not read the forgetting yet, and writes its own.
+    const second = await two.app
+      .as("dpo-2")
+      .forgetTenant("default", { despiteLegalObligations: true });
+    expect(second.eventId).toBe(first.eventId);
+    one.clock.advance(LEASE_MS);
+    two.clock.advance(LEASE_MS);
+    await Promise.all([one.app.runUntilIdle(), two.app.runUntilIdle()]);
+    const takenOver = (access: PersonalDataAccess) =>
+      (access.detail as { takenOver: boolean }).takenOver;
+    expect(one.forgettings().map((access) => [access.actor, takenOver(access)])).toEqual([
+      ["dpo-1", false],
+    ]);
+    expect(two.forgettings().map((access) => [access.actor, takenOver(access)])).toEqual([
+      ["dpo-2", false],
     ]);
   });
 
@@ -904,6 +1056,7 @@ describe("forgetTenant in an app given the project", () => {
             named: "forgotten",
             lost: { versions: [kid], files: [] },
             retired: { versions: [], files: [] },
+            moved: false,
           },
         ],
         refused: [],
@@ -924,11 +1077,19 @@ describe("forgetTenant in an app given the project", () => {
     ).toEqual([
       [
         "forgetTenant",
-        { eventId: first.eventId, keyCopies: { removed: 0, refused: 1, unreached: 0 } },
+        {
+          eventId: first.eventId,
+          takenOver: false,
+          keyCopies: { removed: 0, refused: 1, unreached: 0 },
+        },
       ],
       [
         "forgetTenant",
-        { eventId: first.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
+        {
+          eventId: first.eventId,
+          takenOver: false,
+          keyCopies: { removed: 1, refused: 0, unreached: 0 },
+        },
       ],
     ]);
     await app.stop();
@@ -1015,7 +1176,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
       const { revision: _, ...record } = held;
       await old.put(DEFAULT_TENANT, { ...record, keys: change(record.keys) as never }, null);
     };
-    return { old, current, start, copyKey, entries };
+    return { old, current, storage: config.storage, env, start, copyKey, entries };
   };
 
   it("are removed by the tenant's own app, the one writer of its record, once its own store holds the key", async () => {
@@ -1049,6 +1210,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
           named: "holds",
           lost: { versions: [], files: [] },
           retired: { versions: [], files: [] },
+          moved: false,
         },
       ],
       refused: [],
@@ -1058,7 +1220,13 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(again).toEqual({ removed: [], refused: [], unreached: [] });
     expect(await old.get(DEFAULT_TENANT)).toBeNull();
     // Each copy judged is recorded, as the runtime's work, naming no one.
-    const judged = { namedBy: DEFAULT_TENANT, former: true, despiteLostKeys: false };
+    const judged = {
+      namedBy: DEFAULT_TENANT,
+      former: true,
+      despiteLostKeys: false,
+      despiteForgetting: false,
+      moved: false,
+    };
     expect(
       entries
         .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
@@ -1114,16 +1282,105 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(
       records.map((fields) => [fields?.operation, fields?.actor, fields?.outcome, fields?.detail]),
     ).toEqual([
-      ["forgetTenant", null, "ok", { eventId: again.eventId, keyCopies: expect.any(Object) }],
+      [
+        "forgetTenant",
+        null,
+        "ok",
+        { eventId: again.eventId, takenOver: false, keyCopies: expect.any(Object) },
+      ],
       ["removeKeyCopies", null, "ok", expect.objectContaining({ named: "forgotten" })],
       ["forgetTenant", null, "refused", null],
       [
         "forgetTenant",
         "ops-1",
         "ok",
-        { eventId: again.eventId, keyCopies: { removed: 1, refused: 0, unreached: 0 } },
+        {
+          eventId: again.eventId,
+          takenOver: false,
+          keyCopies: { removed: 1, refused: 0, unreached: 0 },
+        },
       ],
     ]);
+  });
+
+  it("are removed by the instance that takes over the record of a forgetting whose call died, counted in it", async () => {
+    const { old, current, start, copyKey, entries } = world();
+    const first = await start();
+    await first.stop();
+    await copyKey();
+    // The call that forgot the tenant died once it destroyed the key, its claim run out.
+    const held = await current.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no record");
+    const { revision, files: _, ...record } = held;
+    await current.put(
+      DEFAULT_TENANT,
+      {
+        ...record,
+        keys: [],
+        forgotten: {
+          at: "2026-01-01T00:00:00.000Z",
+          eventId: "e-dead",
+          unrecorded: {
+            actor: "dpo-1",
+            claimedBy: "dead",
+            claimedUntil: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      },
+      revision,
+    );
+    await start();
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => [fields?.operation, fields?.actor, fields?.detail]),
+    ).toEqual([
+      [
+        "forgetTenant",
+        "dpo-1",
+        {
+          eventId: "e-dead",
+          takenOver: true,
+          keyCopies: { removed: 1, refused: 0, unreached: 0 },
+        },
+      ],
+    ]);
+  });
+
+  it("leave a copy of the tenant's forgetting while its own store holds a live record, unless told", async () => {
+    const { old, start, copyKey, entries } = world();
+    const app = await start();
+    // Its forgetting, from before the tenant was made anew.
+    await copyKey(() => []);
+    const held = await old.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no copy");
+    const { revision, ...copy } = held;
+    await old.put(
+      DEFAULT_TENANT,
+      { ...copy, forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-0" } },
+      revision,
+    );
+    const kept = await app.removeKeyCopies();
+    expect(kept.removed).toEqual([]);
+    expect(String(kept.refused[0]?.error)).toContain("holds its forgetting");
+    const removed = await app.removeKeyCopies({ despiteForgetting: true });
+    expect(removed.removed.map(({ named }) => named)).toEqual(["anew"]);
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "removeKeyCopies")
+        .map((fields) => [
+          fields?.outcome,
+          (fields?.detail as { despiteForgetting: boolean } | undefined)?.despiteForgetting,
+        ]),
+    ).toEqual([
+      ["refused", false],
+      ["ok", true],
+    ]);
+    await register(app, "c-1");
   });
 
   it("are not looked for without a former store, the own store opened no more", async () => {
@@ -1150,11 +1407,13 @@ describe("the copies of the tenant's key in the stores its own configuration nam
   });
 
   it("name the tenant unreached when a former store cannot be opened, and go on with the others", async () => {
-    const { old, current, copyKey } = world();
+    const { old, current, storage, env, start, copyKey } = world();
+    // Its record in the store in force: the start reads no former store.
+    await (await start()).stop();
     const app = await createApp({
       registry,
       config: {
-        storage: memory(),
+        storage,
         runtime: {
           personalData: {
             keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
@@ -1168,7 +1427,7 @@ describe("the copies of the tenant's key in the stores its own configuration nam
           },
         },
       },
-      env: { BOUNDA_MASTER_KEY: randomKey() },
+      env,
     });
     stops.push(() => app.stop());
     await copyKey();
@@ -1177,6 +1436,118 @@ describe("the copies of the tenant's key in the stores its own configuration nam
     expect(copies.unreached).toEqual([
       { tenant: DEFAULT_TENANT, error: new Error("store unavailable") },
     ]);
+  });
+});
+
+describe("the only record of the tenant's key in a store its own configuration names before", () => {
+  type ByEmail = (payload: { readonly email: string }) => Promise<unknown>;
+
+  const moved = async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    const leaving: TenantKeyStore = { ...old, oneWriterPerTenant: true };
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    const { logger, entries } = createRecordingLogger();
+    const adapter = memory();
+    const configOf = (formerTenantKeys: readonly ReturnType<typeof defineTenantKeyStore>[]) => ({
+      storage: adapter,
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+          tenantKeys: defineTenantKeyStore(() => current),
+          formerTenantKeys,
+        },
+      },
+    });
+    const start = async (formers = [defineTenantKeyStore(() => leaving)]): Promise<BoundaApp> => {
+      const app = await createApp({ registry, config: configOf(formers), env, logger });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const first = await start([]);
+    await register(first, "c-1");
+    await first.runUntilIdle();
+    await first.stop();
+    // A move by hand that never copied the record: the store the tenant left holds it alone.
+    const held = await current.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no record");
+    const { revision, ...record } = held;
+    await old.put(DEFAULT_TENANT, record, null);
+    await current.remove(DEFAULT_TENANT, revision);
+    return { old, current, record, start, entries };
+  };
+
+  it("moves into the store in force when the tenant's app starts, its data opening with the same key, and is recorded", async () => {
+    const { old, current, record, start, entries } = await moved();
+    const app = await start();
+    expect(
+      await (app.queries as unknown as { byEmail: ByEmail }).byEmail({ email: "c-1@example.com" }),
+    ).toMatchObject({ customerId: "c-1", email: "c-1@example.com" });
+    expect(await current.get(DEFAULT_TENANT)).toEqual({ ...record, revision: 1 });
+    expect(await old.get(DEFAULT_TENANT)).toBeNull();
+    expect(
+      entries
+        .filter(({ message }) => message === PERSONAL_DATA_ACCESSED)
+        .map(({ fields }) => fields)
+        .filter((fields) => fields?.operation === "removeKeyCopies")
+        .map((fields) => [fields?.actor, fields?.outcome, fields?.detail]),
+    ).toEqual([
+      [
+        null,
+        "ok",
+        {
+          namedBy: DEFAULT_TENANT,
+          former: true,
+          despiteLostKeys: false,
+          despiteForgetting: false,
+          moved: true,
+          named: "holds",
+          lost: { versions: 0, files: 0 },
+          retired: { versions: 0, files: 0 },
+        },
+      ],
+    ]);
+    await register(app, "c-2");
+  });
+
+  it("refuses the start while a former store cannot be read or the copies hold different keys, making no key anew", async () => {
+    const { old, current, record, start } = await moved();
+    const down = defineTenantKeyStore(() => {
+      throw new Error("store unavailable");
+    });
+    const refusal = await start([down, defineTenantKeyStore(() => old)]).catch(
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(ConfigurationError);
+    expect(String(refusal)).toBe(
+      "ConfigurationError: The tenant key store holds no key for tenant default, and a store runtime.personalData.formerTenantKeys names may hold it, which could not be moved there, as the error's cause says",
+    );
+    expect((refusal as Error).cause).toEqual(new Error("store unavailable"));
+    // Another lineage of keys in a second former store: neither is taken for the other.
+    const other = createMemoryTenantKeyStore();
+    await other.put(
+      DEFAULT_TENANT,
+      { ...record, keys: record.keys.map((key) => ({ ...key, fingerprint: "another" })) },
+      null,
+    );
+    const diverging = await start([
+      defineTenantKeyStore(() => old),
+      defineTenantKeyStore(() => other),
+    ]).catch((error: unknown) => error);
+    expect(String((diverging as Error).cause)).toContain("hold different keys");
+    expect(await current.get(DEFAULT_TENANT)).toBeNull();
+    expect(await old.get(DEFAULT_TENANT)).toEqual({ ...record, revision: 1 });
+  });
+
+  it("opens no former store when the store in force holds the tenant's record", async () => {
+    const { start } = await moved();
+    await (await start()).stop();
+    let opened = 0;
+    const counted = defineTenantKeyStore(() => {
+      opened += 1;
+      return createMemoryTenantKeyStore();
+    });
+    await start([counted]);
+    expect(opened).toBe(0);
   });
 });
 
@@ -1225,6 +1596,105 @@ describe("a forgotten tenant's writes from an instance that has not heard of it"
         .then((storage) => storage.eventStore.readAll({ afterPosition: 0, limit: 100 })),
     ).toEqual(events);
     await expectTenantForgotten(one.app);
+  });
+});
+
+describe("retireTenantKeys", () => {
+  it("records a call a freeze refuses as refused, before it changes anything", async () => {
+    const accesses: PersonalDataAccess[] = [];
+    const { app, clock } = await createTestApp({
+      registry,
+      onPersonalDataAccess: ({ access }) => {
+        accesses.push(access);
+      },
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await app.rotateTenantKey();
+    clock.advance(2 * UNWRAPPED_KEY_TTL_MS);
+    await app.runUntilIdle();
+    await app.freezeTenant("default");
+    await expect(app.as("ops-1").retireTenantKeys()).rejects.toMatchObject({
+      code: "TENANT_FROZEN",
+    });
+    expect(accesses.filter(({ operation }) => operation === "retireTenantKeys")).toEqual([
+      expect.objectContaining({
+        actor: "ops-1",
+        outcome: "refused",
+        errorName: "TenantFrozenError",
+        detail: null,
+      }),
+    ]);
+  });
+});
+
+describe("the record of a forgetting whose call died", () => {
+  it("says once that it cannot be recorded when the tenant key store no longer holds the record", async () => {
+    const store = createMemoryTenantKeyStore();
+    const recording = createRecordingLogger();
+    const config = {
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "KEY" }),
+          tenantKeys: defineTenantKeyStore(() => store),
+        },
+      },
+    };
+    const env = { KEY: randomKey() };
+    const adapter = memory();
+    const first = await createTestApp({ registry, adapter, config, env });
+    await register(first.app, "c-1");
+    await first.app.stop();
+    // As a call whose process died once it destroyed the key, holding the record for a while.
+    const held = await store.get(DEFAULT_TENANT);
+    if (held === null) throw new Error("no record");
+    const { revision, files: _, ...record } = held;
+    const at = first.clock.now();
+    await store.put(
+      DEFAULT_TENANT,
+      {
+        ...record,
+        keys: [],
+        forgotten: {
+          at: at.toISOString(),
+          eventId: "e-dead",
+          unrecorded: {
+            actor: "dpo-1",
+            claimedBy: "dead",
+            claimedUntil: new Date(at.getTime() + LEASE_MS).toISOString(),
+          },
+        },
+      },
+      revision,
+    );
+    const { app, clock } = await createTestApp({
+      registry,
+      adapter,
+      config,
+      env,
+      now: at,
+      logger: recording.logger,
+    });
+    stops.push(() => app.stop());
+    const current = await store.get(DEFAULT_TENANT);
+    await store.remove(DEFAULT_TENANT, current?.revision ?? 0);
+    // What else reads the record fails too, as it would without the record.
+    clock.advance(LEASE_MS);
+    await app.runUntilIdle().catch(() => undefined);
+    clock.advance(LEASE_MS);
+    await app.runUntilIdle().catch(() => undefined);
+    expect(
+      recording.entries.filter(({ message }) => message.includes("could not be recorded")),
+    ).toEqual([
+      expect.objectContaining({
+        level: "error",
+        message: "the tenant's forgetting could not be recorded: its record cannot be read",
+        fields: expect.objectContaining({
+          tenant: DEFAULT_TENANT,
+          errorName: "ConfigurationError",
+        }),
+      }),
+    ]);
   });
 });
 

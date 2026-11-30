@@ -23,7 +23,7 @@ import { configForObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
 import { cloudflare, cloudflareStorageOf } from "../src/definition.ts";
 import { kvForgetLedger } from "../src/forget-ledger.ts";
-import { keeperJurisdictions } from "../src/keeper.ts";
+import { createBoundaKeeper, keeperJurisdictions } from "../src/keeper.ts";
 import {
   DEFAULT_KEEPER_BINDING,
   durableObjectForgetLedger,
@@ -33,6 +33,7 @@ import { kvTenantKeys } from "../src/tenant-keys.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/worker-runtime.ts";
 import { quietRegistry } from "./app.ts";
 import { clock } from "./clock.ts";
+import { logs } from "./logs.ts";
 import { keptConfig, keptWorker } from "./test-worker.ts";
 
 const storage = cloudflare();
@@ -364,6 +365,20 @@ describe("the forget ledger in keeper objects", () => {
     expect(await tables("directory")).toContain("bounda_keeper_tenants");
   });
 
+  it("refuses, as it is created, a registry whose app/audit.ts does not export onPersonalDataAccess", () => {
+    expect(() =>
+      createBoundaKeeper({
+        config: { storage: cloudflare() },
+        registry: { ...quietRegistry, audit: { onHostRejection: () => undefined } } as never,
+      }),
+    ).toThrow(
+      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+    );
+    expect(() =>
+      createBoundaKeeper({ config: { storage: cloudflare() }, registry: quietRegistry }),
+    ).not.toThrow();
+  });
+
   it("removes each entry once past keepFor on the keeper's own alarm, the tenant's object asleep", async () => {
     const tenant = `${fresh()}kept-for`;
     const own = keeper(`tenant:${tenant}`);
@@ -388,8 +403,24 @@ describe("the forget ledger in keeper objects", () => {
     await keptFor.append([entry("e-old", at(now - 120_000)), entry("e-new", at(now - 30_000))]);
     // Past already: armed for at once.
     expect(await alarm()).toBeLessThanOrEqual(Date.now());
+    logs.info.length = 0;
     await runInDurableObject(own, (object) => object.alarm());
     expect(await keptFor.read({ limit: 10 })).toEqual([entry("e-new", at(now - 30_000))]);
+    // Recorded in the access log, as work of the runtime that names no one.
+    const pruned = () =>
+      logs.info.flatMap(([message, fields]) =>
+        message === "personal data accessed" ? [fields] : [],
+      );
+    expect(pruned()).toEqual([
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        actor: null,
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        detail: { before: expect.any(String), entries: 1, named: true },
+      }),
+    ]);
     expect(await alarm()).toBe(now + 30_000);
     await keptFor.prune?.({ before: at(now) });
     expect(await alarm()).toBeNull();
@@ -401,6 +432,8 @@ describe("the forget ledger in keeper objects", () => {
     expect(await alarm()).toBeNull();
     await runInDurableObject(own, (object) => object.alarm());
     expect(await forGood.read({ limit: 10 })).toEqual([entry("e-older", at(now - 120_000))]);
+    // An alarm that removed nothing records nothing.
+    expect(pruned()).toHaveLength(1);
   });
 
   it("tells the keeper how long to keep the entries again after a call that failed before it", async () => {
@@ -583,9 +616,10 @@ describe("a keeper object", () => {
       entry("e-1", "2026-01-01T00:00:00.000Z"),
       entry("e-2", "2026-02-01T00:00:00.000Z"),
     ]);
+    // Resolves to how many entries it removed.
     expect(await own.pruneLedger(tenant, { before: "2026-01-15T00:00:00.000Z" })).toEqual({
       ok: true,
-      value: null,
+      value: 1,
     });
     expect(await own.readLedger(tenant, { limit: 10 })).toEqual({
       ok: true,

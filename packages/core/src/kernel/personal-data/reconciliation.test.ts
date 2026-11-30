@@ -17,7 +17,7 @@ import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { createRecordingLogger, withoutLedger } from "../test-support.ts";
-import type { RecordAccess } from "./access.ts";
+import type { RecordAccess, RecordAccessArgs } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -924,6 +924,8 @@ describe("the forget ledger's periodic reconciliation", () => {
   } = {}) => {
     const storage = await memory().createStorage();
     const { ledger, reads } = recordingLedger([]);
+    const accesses: RecordAccessArgs<"pruneForgetLedger">[] = [];
+    const hook = { fails: false };
     let left = failures;
     const reconciliation = createForgetLedgerReconciliation({
       recipients: NO_RECIPIENTS,
@@ -953,11 +955,15 @@ describe("the forget ledger's periodic reconciliation", () => {
       batchSize: 10,
       reconcileEveryMs: EVERY,
       keepForMs,
+      recordAccess: async (args) => {
+        if (hook.fails) throw new Error("sink down");
+        accesses.push(args as unknown as RecordAccessArgs<"pruneForgetLedger">);
+      },
     });
     const fail = (times: number): void => {
       left = times;
     };
-    return { storage, reconciliation, reads, fail };
+    return { storage, reconciliation, reads, fail, accesses, hook };
   };
 
   const later = (milliseconds: number): Date => new Date(NOW.getTime() + milliseconds);
@@ -1083,6 +1089,7 @@ describe("the forget ledger's periodic reconciliation", () => {
     const pruned: string[] = [];
     const prune: ForgetLedger["prune"] = async ({ before }) => {
       pruned.push(before);
+      return 0;
     };
     const { reconciliation } = await periodic({ prune, keepForMs: 60_000, failures: 1 });
     expect(await reconciliation.reconcile(NOW)).toEqual({ failed: new Error("down") });
@@ -1104,6 +1111,46 @@ describe("the forget ledger's periodic reconciliation", () => {
     await keeping.reconciliation.reconcile(NOW);
     await keeping.reconciliation.sweep(later(EVERY));
     expect(pruned).toHaveLength(1);
+  });
+
+  it("records a prune that removed entries, or that rejected, in the access log, and one that removed none nowhere", async () => {
+    const before = new Date(NOW.getTime() + EVERY - 60_000).toISOString();
+    const record = (outcome: string, detail: unknown, error: unknown = undefined) => ({
+      operation: "pruneForgetLedger",
+      detail,
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome,
+      error,
+    });
+    const none = await periodic({ prune: async () => 0, keepForMs: 60_000 });
+    await none.reconciliation.reconcile(NOW);
+    await none.reconciliation.sweep(later(EVERY));
+    expect(none.accesses).toEqual([]);
+    const some = await periodic({ prune: async () => 3, keepForMs: 60_000 });
+    await some.reconciliation.reconcile(NOW);
+    await some.reconciliation.sweep(later(EVERY));
+    expect(some.accesses).toEqual([record("ok", { before, entries: 3, named: true })]);
+    const down = new Error("given up on");
+    const recording = createRecordingLogger();
+    const rejecting = await periodic({
+      prune: () => Promise.reject(down),
+      keepForMs: 60_000,
+      logger: recording.logger,
+    });
+    await rejecting.reconciliation.reconcile(NOW);
+    await rejecting.reconciliation.sweep(later(EVERY));
+    expect(rejecting.accesses).toEqual([record("failed", null, down)]);
+    expect(recording.entries).toContainEqual(
+      expect.objectContaining({ level: "error", message: "forget ledger could not be pruned" }),
+    );
+    // A hook that fails to take it leaves the reconciliation as it was.
+    const unrecorded = await periodic({ prune: async () => 1, keepForMs: 60_000 });
+    unrecorded.hook.fails = true;
+    await unrecorded.reconciliation.reconcile(NOW);
+    expect(await unrecorded.reconciliation.sweep(later(EVERY))).toBe(0);
+    expect(unrecorded.accesses).toEqual([]);
   });
 });
 

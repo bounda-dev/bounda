@@ -2,6 +2,7 @@ import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { RESTORE_MARK } from "../shared/restores.ts";
+import type { RecordLedgerPrune } from "./access.ts";
 import { HOLD_MS } from "./hold.ts";
 
 /**
@@ -39,6 +40,8 @@ export interface CreateForgottenLedgerArgs {
   readonly reconcileEveryMs: number;
   readonly tenant: string;
   readonly logger: Logger;
+  // Where each prune is recorded, as the reconciliation's: one that removed none is not.
+  readonly recordPrune: RecordLedgerPrune;
 }
 
 export interface CreateForgottenLedgerFunction {
@@ -51,6 +54,7 @@ export const createForgottenLedger: CreateForgottenLedgerFunction = ({
   reconcileEveryMs,
   tenant,
   logger,
+  recordPrune,
 }) => {
   let retainedAt = Number.NEGATIVE_INFINITY;
   return {
@@ -60,14 +64,19 @@ export const createForgottenLedger: CreateForgottenLedgerFunction = ({
       const at = now.getTime();
       if (at - retainedAt < reconcileEveryMs) return;
       retainedAt = at;
+      const before = new Date(at - keepForMs).toISOString();
+      let entries: number;
       try {
-        await prune.call(ledger, { before: new Date(at - keepForMs).toISOString() });
+        entries = await prune.call(ledger, { before });
       } catch (error) {
         logger.error("the forgotten tenant's forget ledger could not be pruned", {
           tenant,
           error,
         });
+        await recordPrune({ outcome: "failed", error, before, entries: 0 });
+        return;
       }
+      await recordPrune({ outcome: "ok", error: undefined, before, entries });
     },
     clear: async (forgetting, now) => {
       // Nothing is appended for the tenant after its forgetting: once that is shown, all is.

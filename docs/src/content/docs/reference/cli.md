@@ -897,12 +897,15 @@ retired Wn3eT1aaK8sL0dXy: a backup with keys wrapped under them opens nothing pe
 ```
 
 `retire` refuses while a key is still wrapped under an older version, and until twice the key
-cache's time after the version in force was created.
+cache's time after the version in force was created. Each call is recorded in the [access
+log](/guides/personal-data/#erasures-restrictions-and-redactions) as `retireTenantKeys`, as
+`--actor`, with how many versions and file keys it destroyed.
 
 `rotate --reseal` [recovers from a full compromise](/guides/personal-data/#recovering-from-a-full-compromise)
 of the database, the tenant key store and the master key: besides the new version, the worker
 replaces every key that seals personal data and the database's key, seals everything again under
-the new ones and destroys the old. `bounda status` names the step under way on its `reseal` line;
+the new ones and destroys the old, each destruction recorded in the access log as `reseal`.
+`bounda status` names the step under way on its `reseal` line;
 `rotate` and `retire` are refused until the old keys are destroyed, and `rotate --reseal` until it
 is complete.
 
@@ -948,8 +951,13 @@ key when [`createWorker`'s `scheduled`](/adapters/cloudflare/#rotating-the-maste
 `rewrap-master` runs and after: the tenants whose key, in any store, is under a previous master key
 of their own configuration's, and every copy of a tenant's key in a store its configuration no
 longer names, with what the store it names holds of it. It exits with `2` while a tenant's stores
-could not be listed or its record read, naming each, since what they hold is unknown, and while a
-forgotten tenant's key has a copy left:
+could not be listed or its record read, naming each, since what they hold is unknown, while a
+forgotten tenant's key has a copy left, while a tenant's only record is in such a store, which
+`remove-stale`, or the tenant's app when it starts, moves, and while a copy holds the forgetting of a
+tenant the store its configuration names holds a live record of, a tenant
+[forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store). `--json` prints what it read as one
+object, `{ stores, underPreviousMaster, stale, failed, unreached }`, each tenant not read with its
+`errorName`, `errorCode` and `errorMessage` as the logs carry them, and exits as the text does:
 
 ```bash
 bounda tenant-key status
@@ -963,9 +971,14 @@ acme: a copy of its key in the tenant key store default's configuration names; t
 
 `remove-stale` removes [those copies](/guides/personal-data/#moving-a-tenants-key-to-another-store),
 every tenant's or those it names, once the store each tenant's configuration names holds every
-version and file key the copy holds, or retired it, or holds the tenant's forgetting. The only copy
-of a key is never removed; one holding keys the named store neither holds nor retired is removed
-only with `--despite-lost-keys`; one in a store each tenant's own writer alone writes, as KV is, is
+version and file key the copy holds, or retired it, or holds the tenant's forgetting. A tenant's
+only record is never removed: it moves first into the store its configuration names, its
+forgetting before any other copy, or else a copy holding every key the others hold, and none while
+copies hold different keys or a store could not be listed; it is then removed from where it was.
+One holding keys the named store neither holds nor retired is removed only with
+`--despite-lost-keys`; one holding the tenant's forgetting while the named store holds a live record
+of it only with `--despite-forgetting`, for a tenant meant to live again, a tenant that is not being
+forgotten again instead; one in a store each tenant's own writer alone writes, as KV is, is
 named and left for the tenant's own app to remove; and one in what turns out to be the named store
 itself, told apart only as two definitions, is left too. A copy in a store named among
 `formerTenantKeys` says so:
@@ -988,10 +1001,18 @@ removed acme's copy in the tenant key store default's configuration names
 1 stale copy(ies) removed; none is left
 ```
 
+A tenant's only record moved says so, and its record says `moved`:
+
+```
+moved globex's only record from the tenant key store default's configuration names among its former ones into the store its own configuration names, and removed it there
+```
+
 | Option | Meaning |
 | --- | --- |
+| `--json` | `status` prints what it read as JSON |
 | `[tenants...]` | The tenants whose copies `remove-stale` removes; every tenant's without any |
 | `--despite-lost-keys` | `remove-stale` removes too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more |
+| `--despite-forgetting` | `remove-stale` removes too a copy holding the tenant's forgetting while the named store holds a live record of it, the tenant made anew: only for a tenant meant to live again |
 
 Every one takes `--root`, `--config`, `--registry`, `--error-text` and `--tenant`, which for
 `rewrap-master`, `status` and `remove-stale` names the tenant to start from; `rotate`, `retire` and
@@ -1012,7 +1033,10 @@ bounda forget-ledger expire --binding FORGET_LEDGER --keep-for 35d
 It runs the project's own wrangler, logged in to the account: it lists every object's keys under
 the ledger, writes again with their expiration those that expire later than `keepFor` after their
 forgetting or never, and removes those already past it, through `wrangler kv bulk`. A key that is
-not an entry of the ledger is never touched. It prints what it changed:
+not an entry of the ledger is never touched. What it gives each tenant's entries is recorded in the
+[access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
+`expireForgetLedger`, through the project's `app/audit.ts`, as `--actor`, and as `failed` when
+wrangler failed once it may have written some. It prints what it changed:
 
 ```
 gave 1204 entries the expiration keepFor sets; removed 37 already past it
@@ -1025,10 +1049,13 @@ gave 1204 entries the expiration keepFor sets; removed 37 already past it
 | `--local` | The local state of `wrangler dev` instead of the deployed namespace |
 | `--env <name>`, `--wrangler-config <path>`, `--persist-to <dir>` | As wrangler takes `--env`, `--config` and `--persist-to` |
 | `--root <dir>` | The project's root, where wrangler is installed |
+| `--config <file>`, `--registry <file>` | The project's configuration and generated registry, whose `app/audit.ts` receives the records |
+| `--actor <id>` | Who runs it, named in each record |
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
 
-Exit codes: `0` done, `1` bad arguments, `2` wrangler failed, is not installed, or
-`@bounda-dev/cloudflare` is not; the failure is printed as [error text](#error-text) says.
+Exit codes: `0` done, `1` bad arguments, `2` the project or its registry did not load, wrangler
+failed, is not installed, `@bounda-dev/cloudflare` is not, or `app/audit.ts` refused a record; the
+failure is printed as [error text](#error-text) says.
 
 ## `bounda forget-ledger prune`
 
@@ -1064,12 +1091,15 @@ one `storeId`, as an adapter's do, so a configuration that defines its ledger an
 over one database is visited once, not once per tenant. A tenant's entries in a store its own
 definition does not open for it, as one that picks a store by tenant holds after the tenant moved,
 are reached through the ledger of the tenant whose configuration opened that store, by its
-`forTenant`, and pruned there, never another tenant's. It prints one line per tenant and store:
+`forTenant`, and pruned there, never another tenant's. Each prune of a tenant in a store is
+recorded in the [access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
+`pruneForgetLedger`, with how many entries it removed, as `--actor`, refused or failed ones
+included. It prints one line per tenant and store:
 
 ```
-acme: removed the entries before 2026-10-26T03:00:00.000Z
-globex: removed the entries before 2026-09-14T08:12:40.511Z; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts
-initech: removed the entries before 2026-10-26T03:00:00.000Z from a store its configuration no longer names
+acme: removed 12 entries before 2026-10-26T03:00:00.000Z
+globex: removed 0 entries before 2026-09-14T08:12:40.511Z; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts
+initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its configuration no longer names
 ```
 
 An entry kept in a store the configuration no longer names that something would still apply, and
@@ -1081,6 +1111,7 @@ again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bou
 | --- | --- |
 | `--all-tenants` | Every tenant whose entries a ledger's store the configuration names holds, each through its own configuration, in every store that holds them: from `--tenant`, or `default`, the tenants each reached tenant's ledger and tenant key store list, and those the `tenants` export of `bounda.config.ts` names, until none is new |
 | `--tenant <name>` | The tenant to prune, as [which tenant](#which-tenant) says |
+| `--actor <id>` | Who prunes, named in the access log record of each prune |
 | `--root <dir>`, `--config <file>`, `--registry <file>` | As every command that loads the project takes them |
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
 
@@ -1201,7 +1232,7 @@ and `app.retireTenantKeys()`, each on an app booted with `boot({ tenant })`, and
 `rewrapTenantKeys({ config: projectConfig, env, tenants: await tenants() })` for `rewrap-master`,
 `inspectTenantKeys` with the same arguments for `status`, and `removeStaleTenantKeys`, with `only`
 and `despiteLostKeys` besides, for `remove-stale`. `bounda forget-ledger prune` is
-`pruneTenantForgetLedger({ config, registry, env, tenant })` from `@bounda-dev/core`, on the
+`pruneTenantForgetLedger({ config, registry, env, tenant, logger, errorText, actor })` from `@bounda-dev/core`, on the
 configuration and registry `loadProject` resolves for the tenant, and `--all-tenants` runs it for
 each tenant `listForgetLedgerTenants({ config: projectConfig, env, tenants: await tenants() })`
 lists, in each of the `stores` that hold its entries, given as `store`, with its `through`, unless

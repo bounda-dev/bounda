@@ -63,7 +63,7 @@ export interface HostLogOfArgs {
    * The project's registry: its `app/audit.ts` receives the records. Left out, or without
    * `app/audit.ts`, they go to `logger` at `info`, under `HOST_REJECTED`.
    */
-  readonly registry?: Pick<Registry, "audit"> | undefined;
+  readonly registry?: Registry | undefined;
   /**
    * What `onHostRejection` receives as `env`: `process.env`, or the Worker's.
    */

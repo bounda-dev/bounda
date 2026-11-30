@@ -261,13 +261,15 @@ describe("the files' keys through the tenant's key", () => {
     const opened = await keys();
     await opened.rotate();
     clock.advance(1_000);
-    await opened.retire();
+    expect((await opened.retire()).files).toBe(0);
     expect((await record()).files).toHaveLength(2);
 
     await opened.rotate();
     await confirmInForce((await files()).forDatabase("app.db"));
     const dropped = (await record()).files?.slice(1).map(({ database, id }) => ({ database, id }));
-    await opened.retire();
+    // How many it destroyed, as the access log records them.
+    expect((await opened.retire()).files).toBe(dropped?.length);
+    expect(dropped?.length).toBeGreaterThan(0);
     const retired = await record();
     expect(retired.files).toHaveLength(1);
     expect(retired.files?.[0]?.wrappedBy).toBe(retired.keys[0]?.kid);

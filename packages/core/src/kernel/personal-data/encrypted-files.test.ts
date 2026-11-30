@@ -3,6 +3,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import type { FileKeyAccess } from "../../adapter/storage/encrypted-file.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
@@ -203,6 +204,90 @@ describe("withEncryptedFiles", () => {
     ).rejects.toThrow("the work failed");
     expect(closed()).toBe(2);
     expect(await records.get("default")).not.toBeNull();
+  });
+
+  it("refuses to make a tenant's record anew while a store formerTenantKeys names holds it, and reads them no more once the store in force holds one", async () => {
+    const storage = encrypting("app.db");
+    const { source, records, closed } = storeOf();
+    const [old, empty] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await old.put("acme", { store: "s-1", keys: [], forgotten: null }, null);
+    let formerClosed = 0;
+    const former = (store: TenantKeyStore) =>
+      defineTenantKeyStore(() => ({
+        ...store,
+        close: async () => {
+          formerClosed += 1;
+        },
+      }));
+    const keyWrapper = masterKey({ from: "MASTER" });
+    const config = {
+      storage: storage.adapter,
+      runtime: {
+        personalData: {
+          keyWrapper,
+          tenantKeys: source,
+          formerTenantKeys: [former(empty), former(old)],
+        },
+      },
+    };
+    await expect(
+      withEncryptedFiles({ config, env, tenant: "acme", work: async () => "done" }),
+    ).rejects.toThrow(
+      new ConfigurationError(
+        "The tenant key store holds no key for tenant acme, and a store runtime.personalData.formerTenantKeys names holds it: start the tenant's app, which moves it, or run bounda tenant-key remove-stale acme first",
+      ),
+    );
+    expect(await records.get("acme")).toBeNull();
+    expect([formerClosed, closed()]).toEqual([2, 1]);
+    // A tenant no former store holds is made as ever, after which none is read for it again.
+    for (const _ of [1, 2]) {
+      expect(
+        await withEncryptedFiles({ config, env, tenant: "globex", work: async () => "done" }),
+      ).toBe("done");
+    }
+    expect(formerClosed).toBe(4);
+    expect(await records.get("globex")).not.toBeNull();
+    // A former store that cannot be opened may hold it.
+    const down = defineTenantKeyStore(() => {
+      throw new Error("store unavailable");
+    });
+    await expect(
+      withEncryptedFiles({
+        config: {
+          ...config,
+          runtime: { personalData: { ...config.runtime.personalData, formerTenantKeys: [down] } },
+        },
+        env,
+        tenant: "initech",
+        work: async () => "done",
+      }),
+    ).rejects.toThrow("store unavailable");
+    expect(await records.get("initech")).toBeNull();
+    // A former store that gives nothing to close.
+    const unclosable = defineTenantKeyStore(() => createMemoryTenantKeyStore());
+    expect(
+      await withEncryptedFiles({
+        config: {
+          ...config,
+          runtime: {
+            personalData: { ...config.runtime.personalData, formerTenantKeys: [unclosable] },
+          },
+        },
+        env,
+        tenant: "umbrella",
+        work: async () => "done",
+      }),
+    ).toBe("done");
+    // A start that moved the record out of the former stores already reads none of them again.
+    await openEncryptedFiles({
+      ...(await args()),
+      tenant: "acme",
+      formersRead: true,
+      config,
+      tenantKeys: source,
+    });
+    expect(formerClosed).toBe(4);
+    expect(await records.get("acme")).not.toBeNull();
   });
 
   it("runs on the configuration as it is for a storage without factories", async () => {

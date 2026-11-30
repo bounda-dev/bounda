@@ -36,6 +36,7 @@ import type {
   DeadLetterAccess,
   DeadLetterKind,
   DeadLetterRetentionStatus,
+  DeadLettersPurgeAccess,
   DecidedDispatch,
   DeclaredErasureExemption,
   DispatchOptions,
@@ -72,7 +73,9 @@ import type {
   FieldTypesOfRow,
   ForgetAccess,
   ForgetAgainAccess,
+  ForgetLedgerExpiryAccess,
   ForgetLedgerLag,
+  ForgetLedgerPruneAccess,
   ForgetLedgerReconciliationStatus,
   ForgetOptions,
   ForgetsPersonalData,
@@ -157,6 +160,7 @@ import type {
   RejectionCodeOf,
   RemovedDeadLetter,
   RemoveStaleTenantKeysArgs,
+  ResealAccess,
   ResealStatus,
   ResealStep,
   RestoreDeclaration,
@@ -169,6 +173,7 @@ import type {
   RestrictOptions,
   RetentionInput,
   RetentionStatus,
+  RetireTenantKeysAccess,
   RowOf,
   ScheduledDispatch,
   SchemaStatus,
@@ -185,6 +190,7 @@ import type {
   SubscriberFailureRetentionStatus,
   SubscriberFailureStatus,
   SubscriberFailures,
+  SubscriberFailuresPurgeAccess,
   SubscriberLag,
   Table,
   TenantKeyCopyAccess,
@@ -204,6 +210,9 @@ import {
   checkActor,
   ERASURE_EXEMPTIONS,
   fieldBuilder,
+  forgetLedgerExpiryLogOf,
+  forgetLedgerPruneLogOf,
+  hostLogOf,
   idempotencyKeyFor,
   isUnreadable,
   MAX_ACCESS_PERSONS,
@@ -212,6 +221,7 @@ import {
   PERSONAL_DATA_FORGOTTEN_REASONS,
   PERSONAL_DATA_INVENTORY_VERSION,
   personalDataExportJson,
+  removeStaleTenantKeys,
   SPECIAL_CATEGORY_CONDITIONS,
   SPECIAL_CATEGORY_KINDS,
   SPECIFIC_PURPOSES,
@@ -226,6 +236,7 @@ import {
   type SchemaVersion,
   type StoredSubscriberFailure,
 } from "@bounda-dev/core/adapter";
+import type { ProjectConfig } from "@bounda-dev/core/config";
 import { describe, expectTypeOf, it } from "vitest";
 import type { input as ZodInput, output as ZodOutput, ZodString } from "zod";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
@@ -267,6 +278,7 @@ import type { Projection as ProjectOrderPaid } from "./fixtures/order-app/app/re
 import type { Query as CustomerOverview } from "./fixtures/order-app/app/read/order-summary/queries/+types/customer-overview.ts";
 import type { Query as GetOrder } from "./fixtures/order-app/app/read/order-summary/queries/+types/get-order.ts";
 import type { Query as ListUnpaidOrders } from "./fixtures/order-app/app/read/order-summary/queries/+types/list-unpaid-orders.ts";
+import type { registry as inferredRegistry } from "./fixtures/order-app-inferred/.bounda/registry.ts";
 
 type Registry = typeof registry;
 
@@ -849,9 +861,21 @@ describe("personal data", () => {
     >();
     expectTypeOf<AuditModule>().toHaveProperty("onHostRejection");
     expectTypeOf<RecordHostRejection>().returns.toEqualTypeOf<Promise<void>>();
-    expectTypeOf<HostLogOfArgs["registry"]>().toEqualTypeOf<
-      Pick<AnyRegistry, "audit"> | undefined
-    >();
+    expectTypeOf<HostLogOfArgs["registry"]>().toEqualTypeOf<AnyRegistry | undefined>();
+    // A generated registry without app/audit.ts is a registry like any other: each call compiles.
+    const withoutAudit = {} as typeof inferredRegistry;
+    const logger = {} as Logger;
+    expectTypeOf(() => hostLogOf({ registry: withoutAudit, env: {}, logger })).toBeFunction();
+    expectTypeOf(() =>
+      removeStaleTenantKeys({
+        registry: withoutAudit,
+        config: {} as ProjectConfig,
+        env: {},
+        logger,
+      }),
+    ).toBeFunction();
+    expectTypeOf(() => forgetLedgerPruneLogOf({ registry: withoutAudit, logger })).toBeFunction();
+    expectTypeOf(() => forgetLedgerExpiryLogOf({ registry: withoutAudit, logger })).toBeFunction();
     expectTypeOf<PersonalDataAccess["operation"]>().toEqualTypeOf<
       | "query"
       | "command"
@@ -879,6 +903,12 @@ describe("personal data", () => {
       | "reconciliation"
       | "removeStaleTenantKeys"
       | "removeKeyCopies"
+      | "pruneForgetLedger"
+      | "expireForgetLedger"
+      | "purgeDeadLetters"
+      | "purgeSubscriberFailures"
+      | "retireTenantKeys"
+      | "reseal"
     >();
     expectTypeOf<PersonalDataAccess["actor"]>().toEqualTypeOf<string | null>();
     expectTypeOf<PersonalDataAccess["persons"]>().toEqualTypeOf<readonly string[]>();
@@ -1032,8 +1062,39 @@ describe("personal data", () => {
       readonly removedDeadLetters: number;
       readonly recipients: number;
     } | null>();
+    expectTypeOf<ForgetLedgerPruneAccess["detail"]>().toEqualTypeOf<{
+      readonly before: string;
+      readonly entries: number;
+      readonly named: boolean;
+    } | null>();
+    expectTypeOf<ForgetLedgerPruneAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<ForgetLedgerExpiryAccess["detail"]>().toEqualTypeOf<{
+      readonly entries: number;
+      readonly expiresFrom: string | null;
+      readonly expiresUntil: string | null;
+      readonly removed: number;
+    } | null>();
+    expectTypeOf<ForgetLedgerExpiryAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<DeadLettersPurgeAccess["detail"]>().toEqualTypeOf<{
+      readonly letters: number;
+    }>();
+    expectTypeOf<DeadLettersPurgeAccess["outcome"]>().toEqualTypeOf<AccessOutcome>();
+    expectTypeOf<SubscriberFailuresPurgeAccess["detail"]>().toEqualTypeOf<{
+      readonly failures: number;
+    }>();
+    expectTypeOf<RetireTenantKeysAccess["detail"]>().toEqualTypeOf<{
+      readonly versions: number;
+      readonly files: number;
+    } | null>();
+    expectTypeOf<RetireTenantKeysAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<ResealAccess["detail"]>().toEqualTypeOf<{
+      readonly personKeys: number;
+      readonly databaseKeys: number;
+    }>();
+    expectTypeOf<ResealAccess["outcome"]>().toEqualTypeOf<AccessOutcome>();
     expectTypeOf<ForgetTenantAccess["detail"]>().toEqualTypeOf<{
       readonly eventId: string;
+      readonly takenOver: boolean;
       readonly keyCopies: {
         readonly removed: number;
         readonly refused: number;
@@ -1068,13 +1129,14 @@ describe("personal data", () => {
       readonly namedBy: string | null;
       readonly former: boolean | null;
       readonly despiteLostKeys: boolean;
-      readonly named: "forgotten" | "holds" | "differs" | null;
+      readonly despiteForgetting: boolean;
+      readonly moved: boolean | null;
+      readonly named: "forgotten" | "anew" | "holds" | "differs" | null;
       readonly lost: { readonly versions: number; readonly files: number } | null;
       readonly retired: { readonly versions: number; readonly files: number } | null;
     }>();
-    expectTypeOf<RemoveStaleTenantKeysArgs["registry"]>().toEqualTypeOf<
-      Pick<AnyRegistry, "audit"> | undefined
-    >();
+    expectTypeOf<RemoveStaleTenantKeysArgs["registry"]>().toEqualTypeOf<AnyRegistry | undefined>();
+
     expectTypeOf<RemoveStaleTenantKeysArgs["logger"]>().toEqualTypeOf<Logger>();
     expectTypeOf<RemoveStaleTenantKeysArgs["actor"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<AccessOutcome>().toEqualTypeOf<"ok" | "failed">();

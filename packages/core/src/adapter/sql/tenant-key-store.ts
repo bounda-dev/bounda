@@ -8,6 +8,7 @@ import type {
   TenantForgetting,
   TenantKeyRecord,
   TenantKeyStore,
+  UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "../storage/tenant-key-store.ts";
 import type { SqlDialect } from "./dialect.ts";
@@ -102,6 +103,18 @@ const filesOf = (value: unknown): { readonly files?: readonly StoredFileKey[] } 
   return { files: value.map(fileKeyOf) };
 };
 
+const unrecordedOf = (value: unknown): { readonly unrecorded?: UnrecordedForgetting } => {
+  if (value === undefined) return {};
+  const unrecorded = value as Record<string, unknown>;
+  return {
+    unrecorded: {
+      actor: unrecorded.actor === null ? null : textOf(unrecorded.actor, "actor"),
+      claimedBy: textOf(unrecorded.claimedBy, "claimedBy"),
+      claimedUntil: textOf(unrecorded.claimedUntil, "claimedUntil"),
+    },
+  };
+};
+
 const forgettingOf = (value: unknown): TenantForgetting | null => {
   if (value === null || value === undefined) return null;
   const forgetting = value as Record<string, unknown>;
@@ -109,6 +122,7 @@ const forgettingOf = (value: unknown): TenantForgetting | null => {
     at: textOf(forgetting.at, "at"),
     eventId: textOf(forgetting.eventId, "eventId"),
     ...filesOf(forgetting.files),
+    ...unrecordedOf(forgetting.unrecorded),
   };
 };
 
@@ -252,6 +266,15 @@ export const tenantKeyRecordText: TenantKeyRecordTextFunction = ({
             at: forgotten.at,
             eventId: forgotten.eventId,
             ...(forgotten.files === undefined ? {} : { files: forgotten.files.map(fileKeyText) }),
+            ...(forgotten.unrecorded === undefined
+              ? {}
+              : {
+                  unrecorded: {
+                    actor: forgotten.unrecorded.actor,
+                    claimedBy: forgotten.unrecorded.claimedBy,
+                    claimedUntil: forgotten.unrecorded.claimedUntil,
+                  },
+                }),
           },
     ...(files === undefined ? {} : { files: files.map(fileKeyText) }),
     ...(retiredKeys === undefined

@@ -3,6 +3,7 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
+import type { RecordAccessArgs } from "../personal-data/access.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { HOLD_MS } from "../personal-data/hold.ts";
@@ -28,6 +29,9 @@ const setUp = async () => {
   const clock = createFixedClock(start);
   const keys = keysOver(personalKeys);
   const { logger, entries: logs } = createRecordingLogger();
+  const accesses: RecordAccessArgs<"purgeDeadLetters">[] = [];
+  // What the hook does with each record: takes it, unless told to fail.
+  const hook = { fails: false };
   // The app runs every handler but those of `gone`.
   const gone = new Set<string>();
   const create = () =>
@@ -40,6 +44,10 @@ const setUp = async () => {
       retentionMs: 7 * DAY,
       clock,
       logger,
+      recordAccess: async (args) => {
+        if (hook.fails) throw new Error("sink down");
+        accesses.push(args as unknown as RecordAccessArgs<"purgeDeadLetters">);
+      },
     });
   const retention = create();
   const resolve = async (
@@ -70,6 +78,8 @@ const setUp = async () => {
     keys,
     clock,
     logs,
+    accesses,
+    hook,
     retention,
     resolve,
     restrict,
@@ -105,6 +115,72 @@ describe("the retention of dead letters", () => {
     expect(await retention.nextDueAt()).toEqual(later(9 * DAY));
     expect(await retention.sweep(later(30 * DAY))).toBe(1);
     expect(await retention.nextDueAt()).toBeNull();
+  });
+
+  it("records each pass that removed letters in the access log, naming no one, and no other", async () => {
+    const { accesses, retention, resolve, restrict, sealed, persons } = await setUp();
+    await resolve("retried", later(DAY));
+    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await restrict("ana");
+    expect(await retention.sweep(later(8 * DAY - 1))).toBe(0);
+    expect(accesses).toEqual([]);
+    expect(await retention.sweep(later(8 * DAY))).toBe(1);
+    await persons.unrestrict("ana", { categories: null });
+    // The held letter, released once its restriction is lifted, counts in its pass's record.
+    expect(await retention.sweep(later(8 * DAY + HELD_RECHECK_MS))).toBe(1);
+    expect(accesses).toEqual([
+      {
+        operation: "purgeDeadLetters",
+        detail: { letters: 1 },
+        actor: undefined,
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        error: undefined,
+      },
+      expect.objectContaining({ detail: { letters: 1 }, outcome: "ok" }),
+    ]);
+  });
+
+  it("records a pass that failed once it removed letters as failed, with what it removed by then", async () => {
+    const { store, accesses, retention, resolve, sealed, restrict } = await setUp();
+    await resolve("retried", later(DAY));
+    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await restrict("ana");
+    const failure = new Error("store down");
+    store.listHeld = () => Promise.reject(failure);
+    expect(await retention.sweep(later(8 * DAY))).toBe(0);
+    expect(await store.get("retried")).toBeNull();
+    expect(accesses).toEqual([
+      expect.objectContaining({ detail: { letters: 1 }, outcome: "failed", error: failure }),
+    ]);
+  });
+
+  it("purges nothing on a pass that only releases held letters", async () => {
+    const { store, retention, resolve, restrict, sealed, personalKeys } = await setUp();
+    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await restrict("ana");
+    expect(await retention.sweep(later(8 * DAY))).toBe(0);
+    // Its text opens no more, the restriction outliving the key it was sealed under.
+    for (const { key } of await personalKeys.list("ana")) {
+      await personalKeys.remove("ana", key.fingerprint);
+    }
+    const purge = store.purge;
+    let purges = 0;
+    store.purge = (args) => {
+      purges += 1;
+      return purge(args);
+    };
+    expect(await retention.sweep(later(8 * DAY + HELD_RECHECK_MS))).toBe(1);
+    expect(purges).toBe(0);
+  });
+
+  it("goes on when the hook fails to take a record", async () => {
+    const { store, hook, retention, resolve } = await setUp();
+    hook.fails = true;
+    await resolve("retried", later(DAY));
+    expect(await retention.sweep(later(8 * DAY))).toBe(1);
+    expect(await store.get("retried")).toBeNull();
   });
 
   it("purges at most a batch a pass, and leaves the rest due", async () => {

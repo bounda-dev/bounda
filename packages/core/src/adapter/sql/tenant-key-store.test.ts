@@ -110,6 +110,29 @@ describe("parseTenantKeyRecord", () => {
     );
   });
 
+  it("reads back a forgetting's record not yet in the access log, naming the field it lacks", () => {
+    const unrecorded = {
+      actor: "dpo-1",
+      claimedBy: "i-1",
+      claimedUntil: "2026-02-01T00:02:00.000Z",
+    };
+    const text = (record: object) =>
+      JSON.stringify({
+        store: "s-1",
+        keys: [],
+        forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-1", unrecorded: record },
+      });
+    expect(parseTenantKeyRecord(text(unrecorded), 1).forgotten?.unrecorded).toEqual(unrecorded);
+    expect(
+      parseTenantKeyRecord(text({ ...unrecorded, actor: null }), 1).forgotten?.unrecorded,
+    ).toEqual({ ...unrecorded, actor: null });
+    for (const field of ["actor", "claimedBy", "claimedUntil"]) {
+      expect(() => parseTenantKeyRecord(text({ ...unrecorded, [field]: 7 }), 1)).toThrow(
+        new Error(`A tenant key record holds no text in ${field}`),
+      );
+    }
+  });
+
   it("reads back the declarations of recipients a frozen start left, and only what they hold", () => {
     const pending = {
       ...record,

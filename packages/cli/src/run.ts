@@ -7,6 +7,7 @@ import {
   type DeadLetterKind,
   type DeadLetterStatus,
   errorFields,
+  forgetLedgerExpiryLogOf,
   inspectTenantKeys,
   isUnreadable,
   type ListDeadLettersArgs,
@@ -21,6 +22,7 @@ import {
   personalDataInventory,
   pruneTenantForgetLedger,
   RESTRICTION_GROUNDS,
+  type RecordForgetLedgerExpiry,
   type Registry,
   type RestrictionGround,
   type RestrictionNotice,
@@ -77,6 +79,7 @@ import {
   formatKeyCopiesLeft,
   formatRemovedCopy,
   formatTenantKeysStatus,
+  tenantKeysStatusJson,
 } from "./tenant-key-output.ts";
 import { standInWorkersRuntime } from "./workers-runtime.ts";
 
@@ -632,6 +635,9 @@ const runUnrestrict = (
 
 interface ExpireOptions {
   readonly root?: string;
+  readonly config: string;
+  readonly registry: string;
+  readonly actor?: string;
   readonly errorText: boolean;
   readonly binding: string;
   readonly keepFor: number;
@@ -666,8 +672,36 @@ const runExpire = async (
     );
     return EXIT_FAILURE;
   }
+  const errorText = resolveErrorText({
+    forced: options.errorText ? "include" : undefined,
+    env: process.env,
+  });
+  // What each tenant's entries are given goes to the project's access log.
+  let record: RecordForgetLedgerExpiry;
+  try {
+    standInWorkersRuntime();
+    const { registry } = await loadProject({
+      root: rootOf(options, cwd),
+      configPath: options.config,
+      registryPath: options.registry,
+      logger: logTo(stderr),
+    });
+    record = forgetLedgerExpiryLogOf({ registry, logger: logTo(stderr), errorText });
+  } catch (error) {
+    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    return EXIT_FAILURE;
+  }
   try {
     const { expired, removed } = await expireKvLedger({
+      record: ({ tenant, ...detail }, outcome, error) =>
+        record({
+          env: process.env,
+          tenant,
+          actor: options.actor,
+          outcome,
+          error,
+          detail,
+        }),
       wrangler: wrangler(rootOf(options, cwd)),
       ledger,
       binding: options.binding,
@@ -686,11 +720,7 @@ const runExpire = async (
     );
     return EXIT_OK;
   } catch (error) {
-    return failed(
-      stderr,
-      error,
-      resolveErrorText({ forced: options.errorText ? "include" : undefined, env: process.env }),
-    );
+    return failed(stderr, error, errorText);
   }
 };
 
@@ -1250,8 +1280,12 @@ const runRewrapMaster = async (
 // Read-only, across every store the configuration can name: what a rotation of the master key has
 // left, and the copies of keys a move left behind. A copy of a forgotten tenant's key, or a tenant
 // not read, fails it, so a scheduled check sees it.
+interface TenantKeyStatusOptions extends ProjectOptions {
+  readonly json: boolean;
+}
+
 const runTenantKeyStatus = async (
-  options: ProjectOptions,
+  options: TenantKeyStatusOptions,
   cwd: string,
   stdout: Output,
   stderr: Output,
@@ -1261,8 +1295,12 @@ const runTenantKeyStatus = async (
   try {
     const inspection = await inspectTenantKeys(walkOf(project));
     const { out, err } = formatTenantKeysStatus(inspection, project.errorText);
-    for (const each of out) line(stdout, each);
-    for (const each of err) line(stderr, each);
+    if (options.json) {
+      line(stdout, JSON.stringify(tenantKeysStatusJson(inspection, project.errorText), null, 2));
+    } else {
+      for (const each of out) line(stdout, each);
+      for (const each of err) line(stderr, each);
+    }
     return err.length === 0 ? EXIT_OK : EXIT_FAILURE;
   } catch (error) {
     return failed(stderr, error, project.errorText);
@@ -1271,6 +1309,7 @@ const runTenantKeyStatus = async (
 
 interface RemoveStaleOptions extends ActingOptions {
   readonly despiteLostKeys: boolean;
+  readonly despiteForgetting: boolean;
 }
 
 const runRemoveStale = async (
@@ -1287,6 +1326,7 @@ const runRemoveStale = async (
       ...walkOf(project),
       ...(tenants.length === 0 ? {} : { only: tenants }),
       despiteLostKeys: options.despiteLostKeys,
+      despiteForgetting: options.despiteForgetting,
       registry: project.registry,
       logger: logTo(stderr),
       errorText: project.errorText,
@@ -1309,7 +1349,7 @@ const runRemoveStale = async (
   }
 };
 
-interface PruneLedgerOptions extends ProjectOptions {
+interface PruneLedgerOptions extends ActingOptions {
   readonly allTenants: boolean;
 }
 
@@ -1317,12 +1357,13 @@ const KEPT = "kept from then on those older than keepFor its database has not ap
 
 const prunedLine = ({
   tenant,
+  entries,
   before,
   unapplied,
   named,
   stranded,
 }: PrunedTenantForgetLedger): string => {
-  const removed = `${tenant}: removed the entries before ${before}${named ? "" : " from a store its configuration no longer names"}`;
+  const removed = `${tenant}: removed ${entries} entr${entries === 1 ? "y" : "ies"} before ${before}${named ? "" : " from a store its configuration no longer names"}`;
   if (!unapplied) return removed;
   if (stranded) return `${removed}; ${KEPT}`;
   return `${removed}; ${KEPT}: an app of the tenant applies them when it starts${named ? "" : ", from the ledger its configuration names"}`;
@@ -1363,11 +1404,21 @@ const runPruneLedger = async (
   const errorText = resolveErrorText(errorTextArgs(options, config));
   const named = tenant === undefined ? {} : { tenant };
   const { registry } = project;
+  // Each prune recorded in the access log, as whoever runs the command.
+  const recorded = { logger, errorText, actor: options.actor };
   try {
     if (!options.allTenants) {
       line(
         stdout,
-        prunedLine(await pruneTenantForgetLedger({ config, registry, env: process.env, ...named })),
+        prunedLine(
+          await pruneTenantForgetLedger({
+            config,
+            registry,
+            env: process.env,
+            ...named,
+            ...recorded,
+          }),
+        ),
       );
       return EXIT_OK;
     }
@@ -1422,6 +1473,7 @@ const runPruneLedger = async (
             tenant: each,
             // The store the tenant's configuration names, as it resolves it now.
             ...(named.includes(each) ? {} : { store, through }),
+            ...recorded,
           });
           line(stdout, prunedLine(pruned));
           if (pruned.stranded) {
@@ -1849,11 +1901,22 @@ export const runCli: RunCliFunction = async ({
     .option("--wrangler-config <path>", "the wrangler configuration file")
     .option("--persist-to <dir>", "with --local, where wrangler dev keeps its state")
     .option("--root <dir>", "the project's root directory, where wrangler is installed")
+    .option("--config <file>", "configuration module under the root", "bounda.config.ts")
+    .option(
+      "--registry <file>",
+      "generated registry module under the root, whose app/audit.ts receives the access log",
+      ".bounda/registry.ts",
+    )
+    .option(
+      "--actor <id>",
+      "the id of who runs the command, named in the access log record of each tenant's entries",
+      parseActor,
+    )
     .option("--error-text", "print the message of the error the command fails on", false)
     .action(async (options: ExpireOptions) => {
       exitCode = await runExpire(options, cwd, stdout, stderr, wrangler);
     });
-  projectOptions(
+  actingOptions(
     forgetLedger
       .command("prune")
       .description(
@@ -2001,21 +2064,27 @@ export const runCli: RunCliFunction = async ({
     tenantKey
       .command("status")
       .description(
-        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read or a forgotten tenant's key has a copy left",
-      ),
-  ).action(async (options: ProjectOptions) => {
+        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left, a tenant's only record is in such a store, or a forgotten tenant was made anew",
+      )
+      .option("--json", "print what it read as JSON", false),
+  ).action(async (options: TenantKeyStatusOptions) => {
     exitCode = await runTenantKeyStatus(options, cwd, stdout, stderr);
   });
   actingOptions(
     tenantKey
       .command("remove-stale")
       .description(
-        "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the only one is never removed",
+        "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the tenant's only record moves into the store it names first",
       )
       .argument("[tenants...]", "the tenants whose copies to remove (default: every tenant's)")
       .option(
         "--despite-lost-keys",
         "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
+        false,
+      )
+      .option(
+        "--despite-forgetting",
+        "remove too a copy holding the tenant's forgetting while the named store holds a live record of it, made anew since: only for a tenant meant to live again",
         false,
       ),
   ).action(async (tenants: readonly string[], options: RemoveStaleOptions) => {

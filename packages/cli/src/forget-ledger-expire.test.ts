@@ -35,6 +35,9 @@ const fakeWrangler = (listed: unknown, values: Readonly<Record<string, string>> 
   return { wrangler, calls, files };
 };
 
+// Takes no record.
+const unrecorded = async () => undefined;
+
 describe("expiring a KV forget ledger through wrangler", () => {
   it("writes again, with an expiration, the entries kept for good or too long, and removes those past keepFor", async () => {
     const { wrangler, calls, files } = fakeWrangler([
@@ -51,6 +54,7 @@ describe("expiring a KV forget ledger through wrangler", () => {
       keepForMs: 35 * DAY,
       target: { local: false },
       now: NOW,
+      record: unrecorded,
     });
     expect(expired).toEqual({ expired: 2, removed: 1 });
     // The files wrangler read are gone with their directory.
@@ -91,6 +95,68 @@ describe("expiring a KV forget ledger through wrangler", () => {
     ]);
   });
 
+  it("records what it gave each tenant's entries, every tenant tried before the first failure rejects", async () => {
+    const { wrangler } = fakeWrangler([
+      { name: `${ROOT}t/1:e-1`, metadata: metadata(1) },
+      { name: `${ROOT}%landed/t/1:e-1`, metadata: metadata(1) },
+      { name: `${ROOT}u/2:e-2`, metadata: metadata(40) },
+    ]);
+    const records: unknown[] = [];
+    const sink = new Error("sink down");
+    await expect(
+      expireKvLedger({
+        wrangler,
+        ledger,
+        binding: "FORGET_LEDGER",
+        keepForMs: 35 * DAY,
+        target: { local: false },
+        now: NOW,
+        record: async (expiry, outcome) => {
+          records.push([expiry, outcome]);
+          throw sink;
+        },
+      }),
+    ).rejects.toBe(sink);
+    expect(records).toEqual([
+      [
+        {
+          tenant: "t",
+          entries: 1,
+          expiresFrom: new Date(NOW + 34 * DAY).toISOString(),
+          expiresUntil: new Date(NOW + 34 * DAY).toISOString(),
+          removed: 0,
+        },
+        "ok",
+      ],
+      [{ tenant: "u", entries: 0, expiresFrom: null, expiresUntil: null, removed: 1 }, "ok"],
+    ]);
+  });
+
+  it("rejects with wrangler's error, not the record's, when both fail, the tenant recorded as failed", async () => {
+    const { wrangler: listing } = fakeWrangler([{ name: `${ROOT}t/1:e-1`, metadata: metadata(1) }]);
+    const down = new Error("wrangler: not authorized");
+    const wrangler: typeof listing = async (args) => {
+      if (args[1] === "bulk") throw down;
+      return listing(args);
+    };
+    const outcomes: string[] = [];
+    await expect(
+      expireKvLedger({
+        wrangler,
+        ledger,
+        binding: "FORGET_LEDGER",
+        keepForMs: 35 * DAY,
+        target: { local: false },
+        now: NOW,
+        record: async (_expiry, outcome) => {
+          outcomes.push(outcome);
+          throw new Error("sink down");
+        },
+      }),
+    ).rejects.toBe(down);
+    expect(outcomes).toEqual(["failed"]);
+  });
+
   it("writes again with its value a key whose value holds the entry, and leaves alone one gone", async () => {
     const valued = `${ROOT}t/1:e-1`;
     const held = JSON.stringify({ categories: null, fingerprints: ["k-1"] });
@@ -109,6 +175,7 @@ describe("expiring a KV forget ledger through wrangler", () => {
       keepForMs: 35 * DAY,
       target: { local: true },
       now: NOW,
+      record: unrecorded,
     });
     expect(calls[1]).toEqual([
       "kv",
@@ -142,6 +209,7 @@ describe("expiring a KV forget ledger through wrangler", () => {
         keepForMs: DAY,
         target: { local: true, env: "staging", config: "w.jsonc", persistTo: ".state" },
         now: NOW,
+        record: unrecorded,
       }),
     ).toEqual({ expired: 0, removed: 0 });
     expect(calls).toEqual([
@@ -175,6 +243,7 @@ describe("expiring a KV forget ledger through wrangler", () => {
           keepForMs: DAY,
           target: { local: true },
           now: NOW,
+          record: unrecorded,
         }),
       ).rejects.toThrow("wrangler kv key list printed something else than a list of keys");
       expect(calls).toHaveLength(1);
@@ -242,6 +311,7 @@ describe("expiring a KV forget ledger through wrangler", () => {
       keepForMs: 35 * DAY,
       target: { local: true, config, persistTo: join(directory, "state") },
       now,
+      record: unrecorded,
     });
     expect(expired).toEqual({ expired: 1, removed: 1 });
     const listed = JSON.parse(

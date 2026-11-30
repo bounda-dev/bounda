@@ -101,6 +101,60 @@ const keysIn = (store: TenantKeyStore) => ({
   tenantKeys: defineTenantKeyStore(() => store),
 });
 
+describe("an app over a file encrypted under the tenant's keys, its record in a former store", () => {
+  it("moves the record before the file opens, under the key the record keeps, reading each former store once", async () => {
+    const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    const { adapter, handed } = encryptedStorage();
+    const first = await createApp({
+      registry,
+      config: { storage: adapter, runtime: { personalData: keysIn(old) } },
+      env,
+    });
+    await register(first, "c-1");
+    await first.stop();
+    let opened = 0;
+    const former = defineTenantKeyStore(() => {
+      opened += 1;
+      return old;
+    });
+    const app = await createApp({
+      registry,
+      config: {
+        storage: adapter,
+        runtime: { personalData: { ...keysIn(current), formerTenantKeys: [former] } },
+      },
+      env,
+    });
+    stops.push(() => app.stop());
+    await register(app, "c-2");
+    expect(handed).toEqual([expect.any(String), handed[0]]);
+    expect(await old.get("default")).toBeNull();
+    expect((await current.get("default"))?.files).toEqual([
+      expect.objectContaining({ id: handed[0] }),
+    ]);
+    expect(opened).toBe(1);
+
+    // A tenant no store holds a record of: its start reads the former store once, and makes it one.
+    let read = 0;
+    const empty = defineTenantKeyStore(() => {
+      read += 1;
+      return createMemoryTenantKeyStore();
+    });
+    const fresh = createMemoryTenantKeyStore();
+    const made = await createApp({
+      registry,
+      config: {
+        storage: encryptedStorage().adapter,
+        runtime: { personalData: { ...keysIn(fresh), formerTenantKeys: [empty] } },
+      },
+      env,
+    });
+    stops.push(() => made.stop());
+    expect(read).toBe(1);
+    expect(await fresh.get("default")).not.toBeNull();
+  });
+});
+
 describe("an app over a file encrypted under the tenant's keys", () => {
   it("opens the storage through the file's key, which the record keeps", async () => {
     const store = createMemoryTenantKeyStore();

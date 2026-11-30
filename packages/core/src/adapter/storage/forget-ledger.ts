@@ -279,11 +279,12 @@ export interface ForgetLedger {
    */
   readonly visibilityDelayMs?: number;
   /**
-   * Removes the entries older than `before`, which the runtime calls with every periodic
-   * reconciliation when `keepFor` is set, and `pruneTenantForgetLedger` with no app running. A store that expires entries on its own leaves it out
-   * and expires each entry `keepForMs` after its `forgottenAt` instead.
+   * Removes the entries older than `before`, and resolves to how many it removed, which the access
+   * log records: what the runtime calls with every periodic reconciliation when `keepFor` is set,
+   * and `pruneTenantForgetLedger` with no app running. A store that expires entries on its own
+   * leaves it out and expires each entry `keepForMs` after its `forgottenAt` instead.
    */
-  prune?(args: PruneForgetLedgerArgs): Promise<void>;
+  prune?(args: PruneForgetLedgerArgs): Promise<number>;
   /**
    * Every tenant whose entries the ledger's store holds, this ledger's own and others', in
    * code-unit order: what `pruneTenantForgetLedger` reads to reach every tenant of a store that

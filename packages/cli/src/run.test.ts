@@ -1320,10 +1320,34 @@ describe("bounda forget-ledger prune", () => {
     expect(besidesLogs(pruned.stderr)).toBe("");
     expect(pruned.code).toBe(EXIT_OK);
     expect(pruned.stdout).toBe(
-      `${tenant}: removed the entries before ${old}; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts\n`,
+      `${tenant}: removed 0 entries before ${old}; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts\n`,
     );
     expect((await ledger.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual(["e-ghost"]);
     expect(await other.read({ limit: 10 })).toHaveLength(1);
+  });
+
+  it("records each prune in the access log as --actor, with how many entries it removed", async () => {
+    const tenant = tenantOf("audited");
+    const ledger = await ledgerOf(tenant);
+    await ledger.append([ledgerEntry("p-1", "e-1"), ledgerEntry("p-2", "e-2")]);
+    // Forgotten, so its database is never opened, and its entries go past keepFor.
+    await ledger.fence.set({ state: "forgotten", tenant, since: old });
+    const pruned = await cli(
+      ["forget-ledger", "prune", ...config, "--tenant", tenant, "--actor", "ops-1"],
+      fixture,
+    );
+    expect(pruned.code).toBe(EXIT_OK);
+    expect(pruned.stdout).toMatch(new RegExp(`^${tenant}: removed 2 entries before \\S+Z$`, "m"));
+    expect(logged(pruned.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "pruneForgetLedger",
+        actor: "ops-1",
+        persons: [],
+        personCount: 0,
+        outcome: "ok",
+        detail: { before: expect.any(String), entries: 2, named: true },
+      }),
+    ]);
   });
 
   it("prunes every tenant the ledger holds through its own configuration, and goes on past one that fails", async () => {
@@ -1351,7 +1375,7 @@ describe("bounda forget-ledger prune", () => {
 
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.code).toBe(EXIT_FAILURE);
-    expect(pruned.stdout).toMatch(new RegExp(`^${gone}: removed the entries before \\S+Z$`, "m"));
+    expect(pruned.stdout).toMatch(new RegExp(`^${gone}: removed 1 entry before \\S+Z$`, "m"));
     expect(besidesLogs(pruned.stderr)).toMatch(
       new RegExp(
         `^error: the stores ${unloadable}'s configuration names could not be listed: Error\\nerror: ${unkept} could not be pruned: Pruning the forget ledger needs runtime\\.personalData\\.forgetLedger\\.keepFor: without it, entries are kept until their tenant is forgotten\\nerror: ${unloadable} could not be pruned: ${unloadable} has no database\\n2 tenant\\(s\\) not pruned or listed: run again once what failed is fixed\\n$`,
@@ -1367,7 +1391,9 @@ describe("bounda forget-ledger prune", () => {
     expect(besidesLogs(again.stderr)).toBe("");
     expect(again.code).toBe(EXIT_OK);
     expect(again.stdout).not.toContain(gone);
-    expect(again.stdout).toMatch(new RegExp(`^${young}: removed the entries before \\S+Z$`, "m"));
+    expect(again.stdout).toMatch(
+      new RegExp(`^${young}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+    );
     expect(await youngLedger.read({ limit: 10 })).toHaveLength(1);
     for (const tenant of (await goneLedger.tenants?.()) ?? []) {
       await (await ledgerOf(gone, tenant)).clear();
@@ -1395,7 +1421,7 @@ describe("bounda forget-ledger prune", () => {
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.code).toBe(EXIT_FAILURE);
     expect(pruned.stdout).toContain(
-      `${tenant}: removed the entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied\n`,
+      `${tenant}: removed 0 entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied\n`,
     );
     expect(besidesLogs(pruned.stderr)).toContain(
       `error: ${tenant}'s database has not applied entries that no app of the tenant reads: list them with bounda forget-ledger stranded --tenant ${tenant}, and apply them again with bounda forget-ledger apply\n`,
@@ -1412,7 +1438,7 @@ describe("bounda forget-ledger prune", () => {
     await (await named.store.createForgetLedger({ tenant })).append([ledgerEntry("m-1", "e-lost")]);
     const kept = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(kept.stdout).toContain(
-      `${tenant}: removed the entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts, from the ledger its configuration names\n`,
+      `${tenant}: removed 0 entries before ${old} from a store its configuration no longer names; kept from then on those older than keepFor its database has not applied: an app of the tenant applies them when it starts, from the ledger its configuration names\n`,
     );
     expect(besidesLogs(kept.stderr)).not.toContain(tenant);
 
@@ -1422,7 +1448,7 @@ describe("bounda forget-ledger prune", () => {
     const again = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(again.stdout).toMatch(
       new RegExp(
-        `^${tenant}: removed the entries before \\S+Z from a store its configuration no longer names$`,
+        `^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z from a store its configuration no longer names$`,
         "m",
       ),
     );
@@ -1504,7 +1530,7 @@ describe("bounda forget-ledger prune", () => {
     const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...config], fixture);
     expect(pruned.stdout).toMatch(
       new RegExp(
-        `^${tenant}: removed the entries before \\S+Z from a store its configuration no longer names$`,
+        `^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z from a store its configuration no longer names$`,
         "m",
       ),
     );
@@ -1660,7 +1686,9 @@ describe("bounda forget-ledger prune", () => {
       fixture,
     );
     expect(besidesLogs(pruned.stderr)).toBe("");
-    expect(pruned.stdout).toMatch(new RegExp(`^${tenant}: removed the entries before \\S+Z$`, "m"));
+    expect(pruned.stdout).toMatch(
+      new RegExp(`^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+    );
   });
 
   it("visits a store the configuration defines anew for every tenant once, pruning there every tenant it holds", async () => {
@@ -1694,7 +1722,7 @@ describe("bounda forget-ledger prune", () => {
     expect(new Set(lines.map((row) => row.split(":")[0])).size).toBe(lines.length);
     for (const tenant of tenants) {
       expect(lines.filter((row) => row.startsWith(`${tenant}:`))).toEqual([
-        expect.stringMatching(new RegExp(`^${tenant}: removed the entries before \\S+Z$`)),
+        expect.stringMatching(new RegExp(`^${tenant}: removed \\d+ entr(?:y|ies) before \\S+Z$`)),
       ]);
       // Once to tell which store it is, once to prune it there.
       expect(opens.filter((each) => each === tenant)).toHaveLength(2);
@@ -1742,8 +1770,12 @@ describe("bounda forget-ledger prune", () => {
     try {
       const pruned = await cli(["forget-ledger", "prune", "--all-tenants", ...ledgers], fixture);
       expect(pruned.code).toBe(EXIT_FAILURE);
-      expect(pruned.stdout).toMatch(new RegExp(`^${a}: removed the entries before \\S+Z$`, "m"));
-      expect(pruned.stdout).toMatch(new RegExp(`^${b}: removed the entries before \\S+Z$`, "m"));
+      expect(pruned.stdout).toMatch(
+        new RegExp(`^${a}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+      );
+      expect(pruned.stdout).toMatch(
+        new RegExp(`^${b}: removed \\d+ entr(?:y|ies) before \\S+Z$`, "m"),
+      );
       // Each in its own store alone, which holds no other's entries.
       expect(pruned.stdout).not.toContain("no longer names");
       expect(besidesLogs(pruned.stderr)).toBe(
@@ -1854,13 +1886,15 @@ describe("bounda forget-ledger prune", () => {
 
 describe("bounda forget-ledger expire", () => {
   const ROOT = "bounda/forget-ledger/";
+  // A project whose registry the records go to.
+  const project = resolve(import.meta.dirname, "fixtures/rebuild-project");
   const expire = async (argv: readonly string[], listed: unknown = []) => {
     const stdout = capture();
     const stderr = capture();
     const calls: { readonly root: string; readonly args: readonly string[] }[] = [];
     const code = await runCli({
       argv: ["forget-ledger", "expire", ...argv],
-      cwd: "/project",
+      cwd: project,
       stdout,
       stderr,
       wrangler: (root) => async (args) => {
@@ -1889,19 +1923,28 @@ describe("bounda forget-ledger expire", () => {
         "--persist-to",
         ".state",
         "--root",
-        "app",
+        project,
+        "--actor",
+        "ops-1",
       ],
       [{ name: `${ROOT}t/1:e-1`, metadata: old }],
     );
     expect(done).toMatchObject({
       code: EXIT_OK,
       stdout: "gave 0 entries the expiration keepFor sets; removed 1 already past it\n",
-      stderr: "",
     });
-    expect(done.calls.map(({ root }) => root)).toEqual([
-      resolve("/project", "app"),
-      resolve("/project", "app"),
+    expect(besidesLogs(done.stderr)).toBe("");
+    // Recorded in the project's access log, the tenant's entries counted, as --actor.
+    expect(logged(done.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "expireForgetLedger",
+        actor: "ops-1",
+        persons: [],
+        outcome: "ok",
+        detail: { entries: 0, expiresFrom: null, expiresUntil: null, removed: 1 },
+      }),
     ]);
+    expect(done.calls.map(({ root }) => root)).toEqual([project, project]);
     expect(done.calls[0]?.args).toEqual([
       "kv",
       "key",
@@ -1923,15 +1966,38 @@ describe("bounda forget-ledger expire", () => {
       [{ name: `${ROOT}t/1:e-1`, metadata: { ...old, forgottenAt: new Date().toISOString() } }],
     );
     expect(one.code).toBe(EXIT_FAILURE);
-    expect(one.stderr).toBe(
+    // A write that failed may have landed: recorded as failed, with what it was giving.
+    expect(logged(one.stderr, "info", "personal data accessed")).toEqual([
+      expect.objectContaining({
+        operation: "expireForgetLedger",
+        outcome: "failed",
+        errorName: "Error",
+        detail: expect.objectContaining({ entries: 1, removed: 0 }),
+      }),
+    ]);
+    expect(besidesLogs(one.stderr)).toBe(
       "error: Error; its message may quote personal data: run again with --error-text to print it\n",
     );
     const told = await expire(["--binding", "L", "--keep-for", "35d", "--error-text"], one.listed);
-    expect(told.stderr).toBe("error: wrangler: not authorized\n");
+    expect(besidesLogs(told.stderr)).toBe("error: wrangler: not authorized\n");
     expect(one.calls.map(({ root, args }) => [root, args.at(-1)])).toEqual([
-      [resolve("/project"), "--remote"],
-      [resolve("/project"), "--remote"],
+      [project, "--remote"],
+      [project, "--remote"],
     ]);
+  });
+
+  it("refuses, before it reaches wrangler, a project whose registry does not load", async () => {
+    const refused = await expire([
+      "--binding",
+      "L",
+      "--keep-for",
+      "35d",
+      "--registry",
+      "missing.ts",
+    ]);
+    expect(refused.code).toBe(EXIT_FAILURE);
+    expect(refused.stderr).toMatch(/^error: .*missing\.ts/);
+    expect(refused.calls).toEqual([]);
   });
 
   it("says how many it gave an expiration, one or more", async () => {
@@ -1943,7 +2009,7 @@ describe("bounda forget-ledger expire", () => {
     for (const keys of [listed.slice(0, 1), listed]) {
       await runCli({
         argv: ["forget-ledger", "expire", "--binding", "L", "--keep-for", "35d"],
-        cwd: "/project",
+        cwd: project,
         stdout,
         stderr: capture(),
         wrangler: () => async (args) => (args[1] === "key" ? JSON.stringify(keys) : ""),
@@ -1967,7 +2033,7 @@ describe("bounda forget-ledger expire", () => {
   it("documents itself in its help", async () => {
     const parent = await runCli({
       argv: ["forget-ledger", "--help"],
-      cwd: "/project",
+      cwd: project,
       stdout: capture(),
       stderr: capture(),
     });
@@ -1975,7 +2041,7 @@ describe("bounda forget-ledger expire", () => {
     const group = capture();
     await runCli({
       argv: ["forget-ledger", "--help"],
-      cwd: "/project",
+      cwd: project,
       stdout: group,
       stderr: capture(),
     });
@@ -1997,6 +2063,12 @@ describe("bounda forget-ledger expire", () => {
       "with --local, where wrangler dev keeps its state",
       "--root <dir>",
       "the project's root directory, where wrangler is installed",
+      "--config <file>",
+      "configuration module under the root",
+      "--registry <file>",
+      "generated registry module under the root, whose app/audit.ts receives the access log",
+      "--actor <id>",
+      "the id of who runs the command, named in the access log record of each tenant's entries",
       "--error-text",
       "print the message of the error the command fails on",
     ]) {
@@ -2715,8 +2787,9 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       }));
 
       const status = await cli(["tenant-key", "status", ...movedConfig], fixture);
-      expect(besidesLogs(status.stderr)).toBe("");
-      expect(status.code).toBe(EXIT_OK);
+      const onlyLeft = `error: 1 tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store\n`;
+      expect(besidesLogs(status.stderr)).toBe(onlyLeft);
+      expect(status.code).toBe(EXIT_FAILURE);
       const kid = (await (await keysOf(differs)).get(differs))?.keys[0]?.kid;
       expect(status.stdout).toBe(
         [
@@ -2725,10 +2798,28 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
           `${differs}: a copy of its key ${where}, holding versions ${kid}, which the store its own configuration names neither holds nor retired`,
           `${forgotten}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${forgotten}`,
           `${held}: a copy of its key ${where}; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale ${held}`,
-          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it`,
+          `${only}: a copy of its key ${where}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${only}, or start ${only}'s app, which moves it, once its configuration names a tenant key store`,
           "",
         ].join("\n"),
       );
+      // The same, as JSON, and failing the same.
+      const json = await cli(["tenant-key", "status", ...movedConfig, "--json"], fixture);
+      expect(json.code).toBe(EXIT_FAILURE);
+      expect(besidesLogs(json.stderr)).toBe("");
+      const read = JSON.parse(json.stdout) as {
+        stores: number;
+        stale: { tenant: string; named: string; former: boolean }[];
+        failed: unknown[];
+        unreached: unknown[];
+      };
+      expect(read.stores).toBe(2);
+      expect(read.stale.map(({ tenant, named }) => [tenant, named])).toEqual([
+        [differs, "differs"],
+        [forgotten, "holds"],
+        [held, "holds"],
+        [only, "lacks"],
+      ]);
+      expect([read.failed, read.unreached]).toEqual([[], []]);
 
       const live = await recordOf(await firstKeysOf(forgotten), forgotten);
       const forgetting = await cli(
@@ -2757,7 +2848,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         `${forgotten}: a copy of its key ${where}, though it is forgotten: remove it with bounda tenant-key remove-stale ${forgotten}\n`,
       );
       expect(besidesLogs(breach.stderr)).toBe(
-        "error: 1 copy(ies) of forgotten tenants' keys left: remove them with bounda tenant-key remove-stale\n",
+        `error: 1 copy(ies) of forgotten tenants' keys left: remove them with bounda tenant-key remove-stale\n${onlyLeft}`,
       );
 
       const removing = await cli(
@@ -2810,28 +2901,53 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         ["tenant-key", "status", ...movedConfig, "--registry", ".bounda/none.ts"],
         fixture,
       );
-      expect(unregistered.code).toBe(EXIT_OK);
+      // Read without the registry: what fails it is the only record still to move.
+      expect(besidesLogs(unregistered.stderr)).toBe(onlyLeft);
+      expect(unregistered.code).toBe(EXIT_FAILURE);
 
+      const onlyRecord = await recordOf(await firstKeysOf(only), only);
       const refusing = await cli(["tenant-key", "remove-stale", ...movedConfig], fixture);
       expect(refusing.code).toBe(EXIT_FAILURE);
-      expect(refusing.stdout).toBe("");
+      // The only record moves into the store the tenant's configuration names, whole.
+      expect(refusing.stdout).toBe(
+        `moved ${only}'s only record from the tenant key store default's configuration names into the store its own configuration names, and removed it there\n`,
+      );
+      expect(await recordOf(await keysOf(only), only)).toEqual(onlyRecord);
+      expect(await (await firstKeysOf(only)).get(only)).toBeNull();
+      expect(
+        (logged(refusing.stderr, "info", "personal data accessed") as { outcome: string }[]).filter(
+          ({ outcome }) => outcome === "ok",
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          detail: expect.objectContaining({ moved: true, named: "holds" }),
+        }),
+      ]);
       expect(besidesLogs(refusing.stderr)).toBe(
         [
           `error: ${differs}'s copy ${where} was not removed: The copy of tenant ${differs}'s key ${where} holds versions ${kid}, which the store ${differs}'s own configuration names neither holds nor retired: what was encrypted under them opens with nothing else. Remove it despite them only once nothing needs them`,
-          `error: ${only}'s copy ${where} was not removed: The copy of tenant ${only}'s key ${where} is the only one: the store ${only}'s own configuration names holds no record of it, so removing it would leave its data nothing to open with`,
-          "2 copy(ies) not removed or store(s) not listed: run again once what failed is fixed",
+          "1 copy(ies) not removed or store(s) not listed: run again once what failed is fixed",
           "",
         ].join("\n"),
       );
+      // Its app starts on the record moved, its data opening as before.
+      const onlyApp = await createApp({
+        ...(await loaded(only)),
+        env: process.env,
+        logger: silentLogger,
+      });
+      await onlyApp.commands.join({ memberId: "m-2", name: "Bea" });
+      await onlyApp.stop();
 
       const despite = await cli(
         ["tenant-key", "remove-stale", differs, only, ...movedConfig, "--despite-lost-keys"],
         fixture,
       );
-      expect(despite.code).toBe(EXIT_FAILURE);
-      expect(despite.stdout).toBe(`removed ${differs}'s copy ${where}\n`);
-      expect(besidesLogs(despite.stderr)).toContain(
-        `error: ${only}'s copy ${where} was not removed`,
+      expect(besidesLogs(despite.stderr)).toBe("");
+      expect(despite.code).toBe(EXIT_OK);
+      expect(despite.stdout).toBe(
+        `removed ${differs}'s copy ${where}\n1 stale copy(ies) removed; none is left\n`,
       );
 
       // A copy of the forgetting alone, holding no key, opens nothing: named, but not a breach.
@@ -2842,6 +2958,74 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       expect(keyless.stdout).toContain(
         `${forgotten}: a copy of its key ${where}, though it is forgotten`,
       );
+
+      // A tenant forgotten, then made anew: its forgetting in the store it left, a live record in
+      // the one its configuration names.
+      const anew = tenantOf("anew");
+      const anewApp = await createApp({
+        ...(await loaded(anew)),
+        env: process.env,
+        logger: silentLogger,
+      });
+      await anewApp.stop();
+      const left = await firstKeysOf(anew);
+      const anewLive = await recordOf(left, anew);
+      process.env.MOVED_TENANTS = [held, only, differs, forgotten, anew].join(",");
+      await (await keysOf(anew)).put(anew, anewLive, null);
+      const anewForgetting = {
+        ...anewLive,
+        keys: [],
+        forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-anew" },
+      };
+      const before = (await left.get(anew))?.revision ?? 0;
+      expect(await left.put(anew, anewForgetting, before)).toBe(true);
+      const madeAnew = await cli(["tenant-key", "status", ...movedConfig], fixture);
+      expect(madeAnew.code).toBe(EXIT_FAILURE);
+      expect(madeAnew.stdout).toContain(
+        `${anew}: a copy of its key ${where}, holding its forgetting, while the store its own configuration names holds a live record of it, made anew since: forget it with bounda forget-tenant ${anew} if it is not meant to live again, after which the copy goes, or remove the copy with bounda tenant-key remove-stale ${anew} --despite-forgetting\n`,
+      );
+      expect(besidesLogs(madeAnew.stderr)).toBe(
+        "error: 1 tenant(s) forgotten and made anew since, their forgetting in a store their configuration does not name: forget each not meant to live again, or remove its copy with bounda tenant-key remove-stale --despite-forgetting\n",
+      );
+      const anewJson = await cli(["tenant-key", "status", ...movedConfig, "--json"], fixture);
+      expect(anewJson.code).toBe(EXIT_FAILURE);
+      expect(
+        (JSON.parse(anewJson.stdout) as { stale: { tenant: string; named: string }[] }).stale.find(
+          ({ tenant }) => tenant === anew,
+        )?.named,
+      ).toBe("anew");
+      const kept = await cli(["tenant-key", "remove-stale", anew, ...movedConfig], fixture);
+      expect(kept.code).toBe(EXIT_FAILURE);
+      expect(besidesLogs(kept.stderr)).toContain(
+        `error: ${anew}'s copy ${where} was not removed: The copy of tenant ${anew}'s key ${where} holds its forgetting`,
+      );
+      expect(await left.get(anew)).toEqual({ ...anewForgetting, revision: before + 1 });
+      const despiteForgetting = await cli(
+        [
+          "tenant-key",
+          "remove-stale",
+          anew,
+          ...movedConfig,
+          "--despite-forgetting",
+          "--actor",
+          "ops-9",
+        ],
+        fixture,
+      );
+      expect(besidesLogs(despiteForgetting.stderr)).toBe("");
+      expect(despiteForgetting.code).toBe(EXIT_OK);
+      expect(despiteForgetting.stdout).toBe(
+        `removed ${anew}'s copy ${where}\n1 stale copy(ies) removed; none is left\n`,
+      );
+      expect(logged(despiteForgetting.stderr, "info", "personal data accessed")).toEqual([
+        expect.objectContaining({
+          operation: "removeStaleTenantKeys",
+          actor: "ops-9",
+          outcome: "ok",
+          detail: expect.objectContaining({ named: "anew", despiteForgetting: true }),
+        }),
+      ]);
+      expect(await left.get(anew)).toBeNull();
 
       // A tenant the tenants export names whose configuration cannot load: its stores are unread.
       process.env.MOVED_REACH = "broken-reach";
@@ -3005,11 +3189,13 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
     }
     const removing = await cli(["tenant-key", "remove-stale", "--help"], fixture);
     for (const text of [
-      "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the only one is never removed",
+      "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the tenant's only record moves into the store it names first",
       "[tenants...]",
       "the tenants whose copies to remove (default: every tenant's)",
       "--despite-lost-keys",
       "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
+      "--despite-forgetting",
+      "remove too a copy holding the tenant's forgetting while the named store holds a live record of it, made anew since: only for a tenant meant to live again",
     ]) {
       expect(removing.stdout.replace(/\s+/g, " ")).toContain(text);
     }
@@ -3052,7 +3238,7 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
     expect(keys.stdout.replace(/\s+/g, " ")).toContain(
       "rotate the tenant's key and retire its older versions, rewrap every tenant's under a new master key, and look after the tenant key stores",
     );
-    for (const [command, text] of [
+    for (const [command, ...texts] of [
       [
         "rotate",
         "put a new version of the tenant's key in force: the worker rewraps every person's key and the database's key under it",
@@ -3067,11 +3253,12 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       ],
       [
         "status",
-        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read or a forgotten tenant's key has a copy left",
+        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left, a tenant's only record is in such a store, or a forgotten tenant was made anew",
+        "print what it read as JSON",
       ],
     ] as const) {
       const help = await cli(["tenant-key", command, "--help"], fixture);
-      expect(help.stdout.replace(/\s+/g, " ")).toContain(text);
+      for (const text of texts) expect(help.stdout.replace(/\s+/g, " ")).toContain(text);
     }
   });
 });

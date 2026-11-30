@@ -15,7 +15,7 @@ export interface RefuseRequestFunction {
 }
 
 export interface RequestRefusalsArgs {
-  readonly registry: Pick<Registry, "audit"> | undefined;
+  readonly registry: Registry | undefined;
   readonly env: object;
   readonly logger: () => Logger | Promise<Logger>;
 }

@@ -278,7 +278,7 @@ export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (opt
       },
       prune: async (args) => {
         await retain();
-        await unwrap(own.pruneLedger(tenant, args));
+        return unwrap(own.pruneLedger(tenant, args));
       },
       readMark: async (name) => {
         await retain();
