@@ -133,9 +133,12 @@ export interface HeldEntryFunction {
 // Whether the database holds what the entry records: its event, or, for a disclosure, which has
 // none, the disclosure.
 export const heldEntry: HeldEntryFunction = async (storage, entry) => {
-  const { personId, disclosure } = entry;
+  const { personId, forgottenAt, disclosure } = entry;
   if (disclosure !== undefined) {
-    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure);
+    return disclosureHeld(await storage.recipients.disclosures(personId), {
+      forgottenAt,
+      disclosure,
+    });
   }
   const held = await storage.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,

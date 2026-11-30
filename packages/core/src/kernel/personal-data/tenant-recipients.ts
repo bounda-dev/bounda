@@ -113,11 +113,13 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
           persons: 0,
         });
       }
+      // As `recipientsOf` lists a person's: a recipient's transfers from the earliest.
       return listed.sort(
         (a, b) =>
           byText(a.port, b.port) ||
           STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
           byText(a.name, b.name) ||
+          byText(a.firstDisclosedAt ?? "", b.firstDisclosedAt ?? "") ||
           byText(identityOf(a), identityOf(b)),
       );
     },

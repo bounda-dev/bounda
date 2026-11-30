@@ -27,7 +27,14 @@ export interface CreateKeptRecipientStoreFunction {
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
-  byText(a.port, b.port) || byText(a.recipient, b.recipient) || byText(a.category, b.category);
+  byText(a.port, b.port) ||
+  byText(a.recipient, b.recipient) ||
+  byText(a.category, b.category) ||
+  byText(a.firstAt, b.firstAt) ||
+  byText(a.kind, b.kind) ||
+  byText(a.country, b.country) ||
+  // No transfer reads `null`, before any transfer's text, as SQL's `''` does.
+  byText(String(transferText(a.transfer)), String(transferText(b.transfer)));
 
 export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => {
   let disclosures = new Map<string, StoredDisclosure>();
@@ -197,7 +204,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         category: row.category,
         first_at: row.firstAt,
         last_at: row.lastAt,
-        transfer: transferText(row.transfer),
+        transfer: transferText(row.transfer) ?? "",
       })),
     recipientRows: () =>
       [...recipients.values()].map((row) => ({

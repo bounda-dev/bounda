@@ -1,6 +1,7 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
-import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
+import type { StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
+import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -38,21 +39,27 @@ export const forgottenSince: ForgottenSinceFunction = (events, { forgottenAt, di
   });
 
 export interface DisclosureHeldFunction {
-  (held: readonly Disclosure[], disclosure: LedgerDisclosure): boolean;
+  (
+    held: readonly StoredDisclosure[],
+    entry: Pick<ForgetLedgerEntry, "forgottenAt"> & { readonly disclosure: LedgerDisclosure },
+  ): boolean;
 }
 
-// Whether the store holds the disclosure, under the identity it was recorded with. The rest of the
-// transfer is left out: recording it again could not change the one the store kept, and a ledger in
-// Workers KV derives that of an entry written before it kept one as the lists read now.
-export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
+// Whether the store holds the entry's disclosure: under its identity and transfer, or under its
+// identity and safeguard as first recorded when the entry was written, by the same call. A ledger in
+// Workers KV derives the transfer of an entry written before it kept one as the lists read now,
+// which may not be the one the store kept; any other transfer is a disclosure of its own.
+export const disclosureHeld: DisclosureHeldFunction = (held, { forgottenAt, disclosure }) =>
   held.some(
     (each) =>
       each.port === disclosure.port &&
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&
-      (each.transfer?.safeguard ?? null) === (disclosure.transfer?.safeguard ?? null) &&
-      each.category === disclosure.category,
+      each.category === disclosure.category &&
+      (transferText(each.transfer) === transferText(disclosure.transfer) ||
+        ((each.transfer?.safeguard ?? null) === (disclosure.transfer?.safeguard ?? null) &&
+          each.firstAt === forgottenAt)),
   );
 
 /**
@@ -70,7 +77,12 @@ export const discloseAgain: DiscloseAgainFunction = ({ storage, concurrencyRetri
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
       });
-      if (forgottenSince(events, entry)) return false;
+      if (
+        forgottenSince(events, entry) ||
+        disclosureHeld(await transaction.recipients.disclosures(personId), entry)
+      ) {
+        return false;
+      }
       const added = await transaction.recipients.disclose(
         [{ person: personId, ...disclosure }],
         forgottenAt,
