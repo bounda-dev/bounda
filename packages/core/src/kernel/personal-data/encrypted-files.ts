@@ -5,8 +5,10 @@ import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, systemClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { openFileKeys } from "./file-keys.ts";
 import { keySourcesOf } from "./key-hierarchy.ts";
@@ -21,6 +23,9 @@ export interface OpenEncryptedFilesArgs {
   readonly env: AppEnv;
   readonly clock: Clock;
   readonly logger: Logger;
+  // Whether the start moved the tenant's record out of the former stores already, as
+  // `moveFormerTenantKey` does: they are not read again.
+  readonly formersRead?: boolean;
 }
 
 export interface EncryptedFiles {
@@ -55,6 +60,31 @@ interface EncryptingAdapter extends Adapter {
 const encrypting = (definition: AdapterDefinition): definition is EncryptingAdapter =>
   isAdapter(definition) && definition.encryptedFile !== undefined;
 
+// A record made anew while a former store holds the tenant's would leave that copy the only key of
+// what was encrypted before: an app moves it when it starts, before this runs; a tool refuses.
+const refuseFormerRecord = async (
+  store: TenantKeyStore,
+  config: Config,
+  env: AppEnv,
+  tenant: string,
+): Promise<void> => {
+  const { formerTenantKeys } = resolveConfig(config).runtime.personalData;
+  if ((await store.get(tenant)) !== null) return;
+  for (const source of formerTenantKeys) {
+    const former = await openTenantKeyStore({ source, storage: config.storage, env });
+    try {
+      if ((await former.get(tenant)) === null) continue;
+    } finally {
+      await former.close?.();
+    }
+    throw runtimeText(
+      new ConfigurationError(
+        `The tenant key store holds no key for tenant ${tenant}, and a store runtime.personalData.formerTenantKeys names holds it: start the tenant's app, which moves it, or run bounda tenant-key remove-stale ${tenant} first`,
+      ),
+    );
+  }
+};
+
 /**
  * Opens, before anything reads them, the storage's and the read models' files their adapters
  * encrypt under keys of the tenant's, reading the keys from its record and creating it when the
@@ -68,6 +98,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   env,
   clock,
   logger,
+  formersRead = false,
 }) => {
   const adapters = [
     ...new Set([config.storage, ...Object.values(config.readModels ?? {})].filter(encrypting)),
@@ -77,6 +108,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   }
   const store = await openTenantKeyStore({ source: tenantKeys, storage: config.storage, env });
   try {
+    if (!formersRead) await refuseFormerRecord(store, config, env, tenant);
     const databases = [...new Set(adapters.map(({ encryptedFile }) => encryptedFile.database))];
     const keys = await openFileKeys({ store, master, tenant, clock, databases });
     const opened = new Map<AdapterDefinition, Adapter>();
