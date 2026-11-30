@@ -386,10 +386,10 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   return {
     visibilityDelayMs: KV_LIST_DELAY_MS,
     ...(storeId === undefined ? {} : { storeId }),
-    append: (entries) =>
+    append: (entries, { landedAfter = 0 } = {}) =>
       behindFence(async () => {
         const now = Date.now();
-        const landed = now * LANDED_PER_MS;
+        const landed = Math.max(now * LANDED_PER_MS, landedAfter + 1);
         underWay.set(landed, (underWay.get(landed) ?? 0) + 1);
         const put = async (key: string, entry: ForgetLedgerEntry): Promise<void> => {
           const { metadata, value } = storedOf(entry, landed);

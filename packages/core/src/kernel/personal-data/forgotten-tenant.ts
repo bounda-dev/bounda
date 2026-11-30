@@ -25,10 +25,10 @@ import { discloseAgain } from "../recipients/again.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
+import { landedCursorOf } from "./landing.ts";
 import { landedSince, type ReadLedger } from "./reconciled-reads.ts";
 import {
   FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_PAGE,
   FORGET_LEDGER_REREAD_MS,
   landedReadFrom,
@@ -141,7 +141,7 @@ const discloseLostAgain = async ({
   };
   const { readLanded } = ledger;
   if (readLanded !== undefined) {
-    const from = landedReadFrom(await storage.checkpointStore.get(FORGET_LEDGER_LANDED), ledger);
+    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
     const pages = landedSince({ readLanded: readLanded.bind(ledger) }, from);
     for (;;) {
       let next: IteratorResult<readonly ForgetLedgerEntry[]>;
@@ -199,7 +199,7 @@ export interface SettleTenantForgettingArgs {
    * The forget ledger, `null` without one: the disclosures it holds that the database lost are
    * recorded again before the recipients to tell are read.
    */
-  readonly ledger: Pick<ForgetLedger, "read" | "fence"> | null;
+  readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readMark"> | null;
   /**
    * Whether the database may be a copy taken before the forgetting, as for any settling but the
    * forgetting's own: without a ledger to tell what the copy lost, every port of `ports` is

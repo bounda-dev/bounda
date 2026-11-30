@@ -76,9 +76,9 @@ export const expiringLedger: ExpiringLedgerFunction = ({
       error,
     }).catch(() => undefined);
   };
-  const append = async (entries: readonly ForgetLedgerEntry[]): Promise<void> => {
+  const append: ForgetLedger["append"] = async (entries, options) => {
     try {
-      await ledger.append(entries);
+      await ledger.append(entries, options);
     } catch (error) {
       await record("failed", error, entries);
       throw error;

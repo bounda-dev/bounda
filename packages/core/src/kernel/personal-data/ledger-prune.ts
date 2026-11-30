@@ -35,6 +35,7 @@ import {
   storeOf,
 } from "./forget-ledger.ts";
 import { keySourcesOf } from "./key-hierarchy.ts";
+import { landedCursorOf } from "./landing.ts";
 import {
   landedSince,
   type ReadLedger,
@@ -45,7 +46,6 @@ import {
   coverageOf,
   type DatabaseStand,
   dueKeysOf,
-  FORGET_LEDGER_LANDED,
   FORGET_LEDGER_PAGE,
   landedReadFrom,
   standOf,
@@ -97,7 +97,10 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry,
 };
 
 export interface PruneAsAppliedArgs {
-  readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readLanded" | "visibilityDelayMs"> &
+  readonly ledger: Pick<
+    ForgetLedger,
+    "read" | "fence" | "readLanded" | "readMark" | "visibilityDelayMs"
+  > &
     Required<Pick<ForgetLedger, "prune">>;
   // Whether the tenant is known forgotten outside the ledger, as its tenant key store knows it.
   readonly forgotten: () => Promise<boolean>;
@@ -363,7 +366,7 @@ const appliedBefore = async ({
 };
 
 interface OldestUnappliedArgs {
-  readonly ledger: Pick<ForgetLedger, "read" | "readLanded" | "visibilityDelayMs">;
+  readonly ledger: ReadLedger;
   readonly rules: () => ReconciliationRules;
   readonly now: Date;
   readonly followed: boolean;
@@ -395,7 +398,7 @@ const oldestUnapplied = async (
   };
   const { readLanded } = ledger;
   if (followed && readLanded !== undefined) {
-    const from = landedReadFrom(await storage.checkpointStore.get(FORGET_LEDGER_LANDED), ledger);
+    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
     let before: string | null = null;
     for await (const page of landedSince({ readLanded: readLanded.bind(ledger) }, from, pageSize)) {
       const stand = standAfter();
@@ -723,6 +726,7 @@ const pruneOpened = async ({
     const { readLanded, visibilityDelayMs } = ledger;
     const pruning = {
       read: ledger.read.bind(ledger),
+      readMark: ledger.readMark.bind(ledger),
       fence: ledger.fence,
       prune: prune.bind(ledger),
       ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(ledger) }),

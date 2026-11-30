@@ -134,8 +134,8 @@ describe("scheduled command worker", () => {
       return nextDueAt(args);
     });
     expect(await harness.worker.runOnce()).toBe(2);
-    // Settled once reconciled, before anything else the pass does; the periodic reconciliation
-    // comes before anything is claimed too.
+    // Settled once reconciled, before anything else the pass does; the periodic round comes
+    // before anything is claimed too.
     expect(steps.slice(0, 6)).toEqual([
       "check",
       "restored true",
