@@ -4016,6 +4016,17 @@ const COUNTEREXAMPLES: readonly {
     lags: [],
     counted: 2,
   },
+  {
+    name: "counts once a restore a start counted before the ledger it could not read failed it, which a later start reconciles",
+    kind: "sql",
+    actions: [
+      { kind: "ledger", mode: "dropping" },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["stop", "pass"] },
+      { kind: "declare", instance: 0 },
+    ],
+    counted: 1,
+  },
 ];
 
 describe("restore counting, the counterexamples its model found", () => {

@@ -2443,7 +2443,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // for the ledger however long it takes, and fails with it.
     if (reconciling !== null && !frozenAtStart) {
       const forgotten = await reconciling.reconciliation.reconcile(clock.now());
-      if (typeof forgotten !== "number") throw new ForgetLedgerUnreconciledError(forgotten.failed);
+      if (typeof forgotten !== "number") {
+        // A restore the start counted is taken as found, so the next start reconciles it again
+        // without counting it twice.
+        await restores.settled();
+        throw new ForgetLedgerUnreconciledError(forgotten.failed);
+      }
       // The ledger held a committed entry the database lacks, or one written where the database
       // had gone further than it stands: a restore, whatever the mark said.
       await declareUndone();
