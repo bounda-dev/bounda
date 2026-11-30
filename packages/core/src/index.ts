@@ -319,5 +319,5 @@ export type {
   AppRegistry,
   EnvSection,
   Register,
-  RegistryMarksPersonalData,
+  RegistryDeclaresPersonalData,
 } from "./register/index.ts";

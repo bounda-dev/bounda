@@ -9,10 +9,11 @@ import { runtimeText } from "../shared/runtime-text.ts";
 import type { ForgetLedgerSource } from "./forget-ledger.ts";
 
 export interface DeclaresPersonalDataArgs {
-  /**
-   * Whether the registry marks a field `personal()` or `person()`, anywhere.
-   */
+  // Whether the registry marks a field `personal()` or `person()`, anywhere.
   readonly marks: boolean;
+  // Whether a read model projects bounda's `PersonalDataForgotten`, removing what it keeps of a
+  // person.
+  readonly forgets: boolean;
   readonly module: PersonalDataModule | undefined;
 }
 
@@ -20,13 +21,10 @@ export interface DeclaresPersonalDataFunction {
   (args: DeclaresPersonalDataArgs): string | null;
 }
 
-/**
- * What declares personal data in the app, as the start names it, or `null` for an app that
- * declares none: a field marked `personal()` or `person()`, or a category `app/personal-data.ts`
- * declares.
- */
-export const declaresPersonalData: DeclaresPersonalDataFunction = ({ marks, module }) => {
+// What declares personal data in the app, as the start names it, `null` for none.
+export const declaresPersonalData: DeclaresPersonalDataFunction = ({ marks, forgets, module }) => {
   if (marks) return "The registry marks fields personal() or person()";
+  if (forgets) return "A read model projects PersonalDataForgotten";
   const categories: unknown = module?.categories;
   return typeof categories === "object" && categories !== null && Object.keys(categories).length > 0
     ? "app/personal-data.ts declares categories"
@@ -35,14 +33,10 @@ export const declaresPersonalData: DeclaresPersonalDataFunction = ({ marks, modu
 
 export interface WithForgetLedgerInForceArgs {
   readonly config: ResolvedConfig;
-  /**
-   * What `declaresPersonalData` said.
-   */
+  // What `declaresPersonalData` said.
   readonly declared: string | null;
-  /**
-   * The ledger an app that names none keeps, when its data outlives no backup: the storage's own
-   * in memory, or a test app's.
-   */
+  // The ledger an app that names none keeps, when its data outlives no backup: the storage's own
+  // in memory, or a test app's.
   readonly fallback: ForgetLedgerSource | undefined;
 }
 
@@ -50,11 +44,8 @@ export interface WithForgetLedgerInForceFunction {
   (args: WithForgetLedgerInForceArgs): ResolvedConfig;
 }
 
-/**
- * The configuration with the forget ledger the app keeps: the one it names, else, for an app that
- * declares personal data, `fallback`. Refuses an app that declares personal data with neither,
- * since a restored backup would bring back whoever was forgotten after it was taken.
- */
+// A restored backup brings back whoever was forgotten after it was taken: an app that declares
+// personal data keeps the ledger it names, else `fallback`, and is refused with neither.
 export const withForgetLedgerInForce: WithForgetLedgerInForceFunction = ({
   config,
   declared,

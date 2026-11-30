@@ -8,7 +8,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { RestoreUnreconciledError } from "../../contracts/errors.ts";
+import { ForgetLedgerUnreconciledError, RestoreUnreconciledError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -21,7 +21,7 @@ import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "../personal-data/forgotten-tenant.ts";
 import { HOLD_MAX_MS } from "../personal-data/hold.ts";
-import { FORGET_LEDGER_GRACE_MS } from "../personal-data/reconciliation.ts";
+import { FORGET_LEDGER_GRACE_MS, FORGET_LEDGER_RESTORED } from "../personal-data/reconciliation.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "../personal-data/rotation.ts";
 import type { TenantExportPart } from "../personal-data/tenant-export.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
@@ -505,6 +505,68 @@ describe("a database restored while the app was stopped", () => {
     const again = recordingLogger();
     await start({ adapter: store.adapter, runtime, logger: again });
     expect(restarts(again)).toEqual([]);
+  });
+
+  it("is reconciled as after a restore by the start after one that found it and could not read the ledger", async () => {
+    const paths = files();
+    const store = createNodeSqliteAdapter(paths.storage);
+    const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
+    let down = false;
+    const flaky = defineForgetLedger(async () => {
+      const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      return {
+        ...inner,
+        read: async (args) => {
+          if (down) throw new Error("ledger is down");
+          return inner.read(args);
+        },
+        readLanded: async (args) => {
+          if (down) throw new Error("ledger is down");
+          return (await inner.readLanded?.(args)) ?? [];
+        },
+      };
+    });
+    const runtime: RuntimeConfig = { personalData: { forgetLedger: { store: flaky } } };
+    const before = await start({ adapter: store.adapter, runtime });
+    await register(before.app, "c-1");
+    await before.app.runUntilIdle();
+    const copy = copyOf(store.db);
+    await register(before.app, "c-2");
+    before.clock.advance(GENERATION_INTERVAL_MS);
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    restore(store.db, copy);
+    down = true;
+    await expect(start({ adapter: store.adapter, runtime })).rejects.toThrow(
+      ForgetLedgerUnreconciledError,
+    );
+    const row = () =>
+      store.db
+        .prepare(`SELECT "position" FROM "bounda_checkpoints" WHERE "subscriber" = ?`)
+        .get(FORGET_LEDGER_RESTORED);
+    expect(row()).toEqual({ position: 1 });
+    down = false;
+    // An intention the copy lost the commit of, younger than the grace a forgetting still
+    // committing is given: after a restore, nothing is committing it.
+    await (await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "019a6b1e-0000-7000-8000-000000000001",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+    const logger = recordingLogger();
+    const after = await start({ adapter: store.adapter, runtime, logger });
+    expect(restarts(logger)).toEqual([]);
+    const forgotten = (await after.app.events.read({ limit: 100 }))
+      .filter((event) => event.type === "PersonalDataForgotten")
+      .map((event) => event.aggregateId);
+    expect(forgotten).toEqual(["c-1"]);
+    expect(row()).toBeUndefined();
+    expect((await after.app.status()).restoresFound).toBe(1);
   });
 
   it("is found from a forgetting the ledger holds and the copy does not, though the mark reads stale", async () => {

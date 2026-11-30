@@ -45,7 +45,11 @@ const payloadOf =
 // A customer whose event marks its field as `mark` says, and a read model that marks `view`.
 const registryOf = (
   mark: Mark,
-  { view = "none", categories }: { readonly view?: Mark; readonly categories?: object } = {},
+  {
+    view = "none",
+    forgets = false,
+    categories,
+  }: { readonly view?: Mark; readonly forgets?: boolean; readonly categories?: object } = {},
 ): Registry =>
   ({
     aggregates: {
@@ -68,7 +72,7 @@ const registryOf = (
       },
     },
     readModels:
-      view === "none"
+      view === "none" && !forgets
         ? {}
         : {
             directory: {
@@ -76,12 +80,16 @@ const registryOf = (
                 fields: ({ f }: FieldsArgs) =>
                   view === "person"
                     ? { customerId: f.string().primaryKey().person() }
-                    : {
-                        customerId: f.string().primaryKey().person(),
-                        name: f.string().personal(),
-                      },
+                    : view === "personal"
+                      ? {
+                          customerId: f.string().primaryKey().person(),
+                          name: f.string().personal(),
+                        }
+                      : { customerId: f.string().primaryKey().notPersonal() },
               },
-              projections: {},
+              projections: forgets
+                ? { bounda: { personalDataForgotten: { project: async () => undefined } } }
+                : {},
               queries: {},
             },
           },
@@ -106,19 +114,24 @@ const started = async (registry: Registry, config: Config): Promise<BoundaApp> =
 };
 
 describe("what declares personal data", () => {
-  it("is a field marked personal() or person(), or a category app/personal-data.ts declares", () => {
-    expect(declaresPersonalData({ marks: true, module: undefined })).toBe(
+  it("is a field marked personal() or person(), a read model that projects the forgetting, or a category app/personal-data.ts declares", () => {
+    expect(declaresPersonalData({ marks: true, forgets: false, module: undefined })).toBe(
       "The registry marks fields personal() or person()",
     );
     const module = (categories: unknown) =>
       ({ categories, automatedDecisions: {} }) as unknown as PersonalDataModule;
-    expect(declaresPersonalData({ marks: false, module: module(MARKETING) })).toBe(
+    expect(declaresPersonalData({ marks: false, forgets: false, module: module(MARKETING) })).toBe(
       "app/personal-data.ts declares categories",
     );
     for (const categories of [{}, null, undefined, "marketing"]) {
-      expect(declaresPersonalData({ marks: false, module: module(categories) })).toBeNull();
+      expect(
+        declaresPersonalData({ marks: false, forgets: false, module: module(categories) }),
+      ).toBeNull();
     }
-    expect(declaresPersonalData({ marks: false, module: undefined })).toBeNull();
+    expect(declaresPersonalData({ marks: false, forgets: false, module: undefined })).toBeNull();
+    expect(declaresPersonalData({ marks: false, forgets: true, module: undefined })).toBe(
+      "A read model projects PersonalDataForgotten",
+    );
   });
 });
 
@@ -200,6 +213,7 @@ describe("an app that declares personal data", () => {
     ["an event's field marked person()", registryOf("person")],
     ["a read model's field marked .person()", registryOf("none", { view: "person" })],
     ["a category of app/personal-data.ts", registryOf("none", { categories: MARKETING })],
+    ["a read model that projects the forgetting", registryOf("none", { forgets: true })],
   ])("does not start without a forget ledger when it has %s", async (_what, registry) => {
     await expect(started(registry, { storage: sqlite() })).rejects.toThrow(
       "so runtime.personalData.forgetLedger is required",

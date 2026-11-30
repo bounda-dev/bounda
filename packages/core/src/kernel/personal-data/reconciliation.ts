@@ -86,6 +86,11 @@ export const FORGET_LEDGER_ATTEMPTS = "forget-ledger:attempts";
  */
 export const FORGET_LEDGER_LAST_RUN = "forget-ledger:last-run";
 
+// The checkpoint row a start that found a restore and could not read the ledger through leaves
+// set, `1`: the next start reconciles as after a restore, young entries included, as no instance
+// learns of that restore again.
+export const FORGET_LEDGER_RESTORED = "forget-ledger:restored";
+
 // How many entries a reconciliation reads at once: a store that lists from its newest entry, as
 // KV does, lists again for every page.
 export const FORGET_LEDGER_PAGE = 1_000;

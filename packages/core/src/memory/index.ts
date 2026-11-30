@@ -113,6 +113,7 @@ export const memory: MemoryFunction = (options = {}) => {
   const tables = new Map<string, LiveTable>();
   const shadows = new Map<string, MemoryTable<Record<string, unknown>>>();
   const forgetLedgers = createMemoryForgetLedgers();
+  const ownForgetLedgers = createMemoryForgetLedgers();
   const tenantKeys = createMemoryTenantKeyStore();
   const ephemeral = createEphemeralKeys(tenantKeys);
   const restrictedPersons = createMemoryRestrictedPersons();
@@ -477,8 +478,8 @@ export const memory: MemoryFunction = (options = {}) => {
     }),
     createTenantKeyStore: async () => tenantKeys,
     ephemeralKeys: ephemeral,
-    // Kept where `createForgetLedger` keeps it, so `inspect` reads it, as the keys are.
-    ephemeralForgetLedger: defineMemoryForgetLedger(forgetLedgers, placementOf(options)),
+    // Apart from the ledgers other apps keep here, which name this adapter as their store.
+    ephemeralForgetLedger: defineMemoryForgetLedger(ownForgetLedgers, placementOf(options)),
     inspect: async () => [
       ...storageTables(),
       storageTable({ table: "checkpoints", key: ["subscriber"], rows: checkpoints.rows() }),
@@ -498,7 +499,7 @@ export const memory: MemoryFunction = (options = {}) => {
       storageTable({
         table: "forgetLedger",
         key: ["tenant", "eventId"],
-        rows: forgetLedgers.rows(),
+        rows: [...forgetLedgers.rows(), ...ownForgetLedgers.rows()],
       }),
       storageTable({ table: "tenantKeys", key: ["tenant"], rows: tenantKeys.rows() }),
       ...[...tables.entries()].map(([name, { current }]) => readModelTable(name, current)),

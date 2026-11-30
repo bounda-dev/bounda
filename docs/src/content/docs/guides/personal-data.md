@@ -3308,7 +3308,8 @@ instances of a server deployment share one ledger, which a file on one host is n
 the keeper below.
 
 An app that declares personal data, a field marked `personal()` or `person()` anywhere in the
-registry or a category in `app/personal-data.ts`, does not start without a ledger: `createApp`,
+registry, a read model that projects bounda's `PersonalDataForgotten`, or a category in
+`app/personal-data.ts`, does not start without a ledger: `createApp`,
 and so `boot`, the CLI, the [React Router host](/guides/react-router/) and a Durable Object, fails
 with a `ConfigurationError` that names what declares it and what to set, and with the generated
 `.bounda/register.d.ts`, `defineConfig` makes it a type error. `memory()`, and SQLite in memory

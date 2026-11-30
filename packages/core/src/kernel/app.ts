@@ -136,6 +136,7 @@ import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
 import {
   createForgetLedgerReconciliation,
+  FORGET_LEDGER_RESTORED,
   type ForgetAgainEntry,
   type ForgetLedgerReconciliation,
 } from "./personal-data/reconciliation.ts";
@@ -189,6 +190,7 @@ import {
   checkReadModelPersons,
   readModelsMarkPersonal,
   readModelsMarkPersonalData,
+  readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
 import {
@@ -1051,6 +1053,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         marks:
           marksPersonalData({ aggregates, processes: processDefinitions }) ||
           readModelsMarkPersonalData(registry),
+        forgets: readModelsProjectForgetting(registry),
         module: registry.personalData,
       }),
       fallback:
@@ -2384,8 +2387,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A copy restored while the app was stopped holds less than the forget ledger's mark: the
     // holds it brought back are cleared before anything runs, and the reconciliation below forgets
     // again whom it brought back.
+    let foundAtStart = false;
     const startRestores = async (): Promise<void> => {
       const found = await restores.start();
+      foundAtStart = found !== null;
       if (found !== null) await worker.restored(found);
     };
     // A frozen tenant compares its database with the ledger once it thaws, as a start does.
@@ -2442,13 +2447,24 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // the read models that show them hear of it by the time the start resolves. The start waits
     // for the ledger however long it takes, and fails with it.
     if (reconciling !== null && !frozenAtStart) {
-      const forgotten = await reconciling.reconciliation.reconcile(clock.now());
+      const { reconciliation: atStart } = reconciling;
+      const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
+      if (unsettled && !foundAtStart) await atStart.restored(false);
+      const forgotten = await atStart.reconcile(clock.now());
       if (typeof forgotten !== "number") {
-        // A restore the start counted is taken as found, so the next start reconciles it again
-        // without counting it twice.
+        // A restore the start counted is taken as found, so the next start, which learns of it
+        // from the row alone, reconciles it again without counting it twice.
+        if (foundAtStart) {
+          await written.checkpointStore.set(FORGET_LEDGER_RESTORED, 1).catch((error: unknown) => {
+            logger.error("the restore the start found could not be kept for the next start", {
+              error,
+            });
+          });
+        }
         await restores.settled();
         throw new ForgetLedgerUnreconciledError(forgotten.failed);
       }
+      if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
       // The ledger held a committed entry the database lacks, or one written where the database
       // had gone further than it stands: a restore, whatever the mark said.
       await declareUndone();

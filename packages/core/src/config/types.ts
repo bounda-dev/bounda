@@ -196,9 +196,10 @@ export interface PersonalDataConfig {
   /**
    * Where every forgetting is recorded outside the database, so restoring a backup taken before
    * someone was forgotten forgets them again, and how the app reconciles with it. Required once
-   * the app declares personal data, a category in `app/personal-data.ts` or a field marked
-   * `personal()`: the app does not start without it, with `ConfigurationError`, unless the storage
-   * brings one, as `memory()` and SQLite in memory do, whose data no backup outlives.
+   * the app declares personal data, a category in `app/personal-data.ts`, a field marked
+   * `personal()` or `person()`, or a read model that projects `PersonalDataForgotten`: the app
+   * does not start without it, with `ConfigurationError`, unless the storage brings one, as
+   * `memory()` and SQLite in memory do, whose data no backup outlives.
    */
   readonly forgetLedger?: ForgetLedgerConfig;
   /**

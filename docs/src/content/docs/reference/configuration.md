@@ -336,8 +336,8 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store).
 - **`personalData.forgetLedger`**, required when the app declares personal data, except over
   `memory()`: when the registry marks a field `personal()` or `person()`, in an event's or a
-  command's payload, a process's state or a read model, or `app/personal-data.ts` declares a
-  category. Where every forgetting, restriction, redaction and disclosure is recorded outside the
+  command's payload, a process's state or a read model, a read model projects bounda's
+  `PersonalDataForgotten`, or `app/personal-data.ts` declares a category. Where every forgetting, restriction, redaction and disclosure is recorded outside the
   database, before it commits, by person's id, event id, time, reason and the fingerprints of the
   keys it destroys, and how the app reconciles with it, since a restored backup would otherwise
   bring back everyone forgotten after it was taken. Such an app without it does not start, with a

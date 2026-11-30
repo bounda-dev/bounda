@@ -32,7 +32,8 @@ import type {
   RecipientTransfer,
   RedactedEvent,
   RegimeOfFunction,
-  RegistryMarksPersonalData,
+  Registry,
+  RegistryDeclaresPersonalData,
   StoreSafeguard,
   SubscriberFailureRetentionStanding,
   TransferSafeguard,
@@ -779,7 +780,7 @@ describe("defineConfig", () => {
 describe("the forget ledger a project that declares personal data names", () => {
   it("is required of the fixture, which marks fields personal(), unless its storage is memory()", () => {
     expectTypeOf<AppDeclaresPersonalData>().toEqualTypeOf<true>();
-    expectTypeOf<RegistryMarksPersonalData<typeof registry>>().toEqualTypeOf<true>();
+    expectTypeOf<RegistryDeclaresPersonalData<typeof registry>>().toEqualTypeOf<true>();
     // @ts-expect-error a project that declares personal data names a forget ledger
     defineConfig({ storage: sqlite, ports });
     defineConfig({
@@ -802,6 +803,26 @@ describe("the forget ledger a project that declares personal data names", () => 
         readonly runtime: { readonly personalData: { readonly forgetLedger: ForgetLedgerConfig } };
       } & unknown
     >();
+  });
+
+  it("counts a read model that projects the forgetting, whatever it marks", () => {
+    type ReadModel = Registry["readModels"][string];
+    type With<Projections extends ReadModel["projections"]> = {
+      readonly aggregates: Record<never, Registry["aggregates"][string]>;
+      readonly readModels: {
+        readonly directory: Omit<ReadModel, "projections"> & { readonly projections: Projections };
+      };
+    };
+    expectTypeOf<RegistryDeclaresPersonalData<With<Record<never, never>>>>().toEqualTypeOf<false>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<
+        With<{
+          readonly bounda: {
+            readonly personalDataForgotten: ReadModel["projections"][string][string];
+          };
+        }>
+      >
+    >().toEqualTypeOf<true>();
   });
 
   it("tells a module that marks a field personal() or person() from one that marks none", () => {

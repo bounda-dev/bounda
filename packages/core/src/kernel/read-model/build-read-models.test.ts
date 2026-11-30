@@ -11,6 +11,7 @@ import {
   checkReadModelPersons,
   personalDataOf,
   readModelsMarkPersonalData,
+  readModelsProjectForgetting,
 } from "./build-read-models.ts";
 
 const view = { fields: ({ f }: FieldsArgs) => ({ orderId: f.string().primaryKey() }) };
@@ -265,5 +266,28 @@ describe("readModelsMarkPersonalData", () => {
         })),
       ),
     ).toBe(true);
+  });
+});
+
+describe("readModelsProjectForgetting", () => {
+  const registryOf = (...projections: readonly object[]) =>
+    ({
+      readModels: Object.fromEntries(
+        projections.map((projected, index) => [`model${index}`, { projections: projected }]),
+      ),
+    }) as unknown as Pick<Registry, "readModels">;
+
+  it("tells a read model that projects bounda's PersonalDataForgotten from one that projects other events", () => {
+    const forgetting = { bounda: { personalDataForgotten: { project: () => undefined } } };
+    expect(readModelsProjectForgetting(registryOf())).toBe(false);
+    expect(
+      readModelsProjectForgetting(
+        registryOf(
+          { customer: { customerRegistered: {} } },
+          { bounda: { processingRestricted: {} } },
+        ),
+      ),
+    ).toBe(false);
+    expect(readModelsProjectForgetting(registryOf({ customer: {} }, forgetting))).toBe(true);
   });
 });

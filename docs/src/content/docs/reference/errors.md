@@ -103,7 +103,8 @@ dead letter with `errorType: "retriable_exhausted"`.
   is malformed: an unknown key, a port with no implementation chosen, a module missing an export.
   Thrown at boot, or when a handler reads a port a test left out. Also thrown at start by a
   database whose Bounda tables a version before 0.2.0 created; by an app that declares personal
-  data, a field marked `personal()` or `person()` or a category in `app/personal-data.ts`, without
+  data, a field marked `personal()` or `person()`, a read model that projects
+  `PersonalDataForgotten` or a category in `app/personal-data.ts`, without
   [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
   but `memory()`, or with `formerForgetLedgers` alone; and by a configuration that still sets
   `forgetLedger.strict`, which is gone: the ledger is always strict.

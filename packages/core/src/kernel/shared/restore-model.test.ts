@@ -2393,7 +2393,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts once a restore found while the ledger took nothing, reconciled at a later start",
+    name: "counts once a restore found while the ledger took nothing, reconciled at a later start, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "ledger", mode: "dropping" },
@@ -2458,7 +2458,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 3,
   },
   {
-    name: "counts a restore that lost a committed forgetting whose person an earlier intention forgot again first",
+    name: "counts a restore that lost a committed forgetting whose person an earlier intention forgot again first, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       by("write", 0),
@@ -2580,7 +2580,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a retention's forgetting a copy lost, written since the latest restore counted, though the ledger took it only later",
+    name: "counts on KV a retention's forgetting a copy lost, written since the latest restore counted, though the ledger took it only later, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       by("write", 0),
@@ -2666,7 +2666,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts once on SQL a restore that lost a forgetting whose commit the ledger took only after the restore was counted and reconciled",
+    name: "counts once on SQL a restore that lost a forgetting whose commit the ledger took only after the restore was counted and reconciled, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "ledger", mode: "dropping" },
@@ -2682,7 +2682,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 0,
   },
   {
-    name: "counts on KV a restore that lost a forgetting written after the latest restore counted, which no reconciliation had read through yet",
+    name: "counts on KV a restore that lost a forgetting written after the latest restore counted, which no reconciliation had read through yet, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       { kind: "backUp", slot: 0 },
@@ -2872,7 +2872,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 2,
   },
   {
-    name: "counts a restore that lost a retention's forgetting written after the latest restore counted, nothing left to apply of it",
+    name: "counts a restore that lost a retention's forgetting written after the latest restore counted, nothing left to apply of it, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -2922,7 +2922,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a copy that lost the generation a declaration's wait moved, from what the instance read then",
+    name: "counts on KV a copy that lost the generation a declaration's wait moved, from what the instance read then, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       { kind: "write", instance: 0 },
@@ -2996,7 +2996,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 2,
   },
   {
-    name: "counts a restore told by entries that land in the ledger later than a reconciliation by time reads again before its cursor",
+    name: "counts a restore told by entries that land in the ledger later than a reconciliation by time reads again before its cursor, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -3284,7 +3284,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a copy that lost the generation a declaration's wait moved, the instance judged only by its looks",
+    name: "counts on KV a copy that lost the generation a declaration's wait moved, the instance judged only by its looks, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       {
@@ -3717,7 +3717,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "proves nothing by a commit beside a hand application that its look did not read",
+    name: "proves nothing by a commit beside a hand application that its look did not read, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -3977,7 +3977,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 0,
   },
   {
-    name: "applies on KV a forgetting the ledger did not take in time whose writes land, once the object that put them was reset by the restore, before the next one reads past them",
+    name: "applies on KV a forgetting the ledger did not take in time whose writes land, once the object that put them was reset by the restore, before the next one reads past them, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       by("write", 0),
