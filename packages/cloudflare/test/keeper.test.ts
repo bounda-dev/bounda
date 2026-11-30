@@ -418,7 +418,7 @@ describe("the forget ledger in keeper objects", () => {
         persons: [],
         personCount: 0,
         outcome: "ok",
-        detail: { before: expect.any(String), entries: 1, named: true },
+        detail: { before: expect.any(String), entries: 1, named: true, former: false },
       }),
     ]);
     expect(await alarm()).toBe(now + 30_000);

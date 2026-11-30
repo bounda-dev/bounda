@@ -37,6 +37,8 @@ import {
 import { keySourcesOf } from "./key-hierarchy.ts";
 import { landedCursorOf } from "./landing.ts";
 import {
+  eitherReads,
+  formerReadsOf,
   landedSince,
   type ReadLedger,
   type ReconciledReads,
@@ -111,9 +113,12 @@ export interface PruneAsAppliedArgs {
   readonly keepForMs: number;
   readonly now: Date;
   // Whether the database's reconciliation reads this ledger, as it reads the one its configuration
-  // names: its cursor then says what it will not read again. No reconciliation reads another, so
-  // an entry there goes only once the database holds what it records or nothing can apply it.
+  // names: its cursor then says what it will not read again. Another goes an entry only once the
+  // database holds what it records or nothing can apply it.
   readonly followed: boolean;
+  // With `named`, whether the configuration names it among `formerForgetLedgers`, opened for the
+  // tenant itself: what its reconciliation reads there is not stranded. Asked only to tell that.
+  readonly former?: () => Promise<boolean>;
   // Not followed, the ledger the configuration names, opened only to tell whether an entry kept
   // is stranded.
   readonly named?: <T>(work: (ledger: ReadLedger) => Promise<T>) => Promise<T>;
@@ -207,16 +212,19 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
 // reconciliation would apply nothing of it.
 const leftAsIs = async (
   storage: AppliedStorage,
-  entry: ForgetLedgerEntry,
+  listed: ForgetLedgerEntry,
   stand: () => Promise<DatabaseStand>,
   covered: () => Promise<number>,
   rules: ReconciliationRules,
   now: Date,
 ): Promise<boolean> => {
+  const entry = appliedEntryOf(listed);
   if (await heldEntry(storage, entry)) return true;
   if (entry.disclosure === undefined) {
     if (entry.committed !== false) {
-      if (Date.parse(entry.forgottenAt) > (await covered())) return false;
+      // A record of a hand application tells a restore by when it was made, as the
+      // reconciliation reads it, not by the time of the entry it applied.
+      if (Date.parse(listed.forgottenAt) > (await covered())) return false;
     } else if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) {
       return false;
     }
@@ -232,9 +240,9 @@ export interface StrandedEntriesArgs {
   readonly now: Date;
   // The ledger walked, past `after` and before `until`.
   readonly ledger: Pick<ForgetLedger, "read">;
-  // The ledger the configuration names, as `reads` says the database's reconciliation reads it;
-  // `null` when `ledger` is that one.
-  readonly named: Pick<ForgetLedger, "read"> | null;
+  // Whether `ledger` is the one the configuration names, which `reads` says the database's
+  // reconciliation reads from where it stops reading it by time.
+  readonly named: boolean;
   readonly reads: ReconciledReads;
   readonly after?: ForgetLedgerPosition | undefined;
   readonly until?: string | undefined;
@@ -265,9 +273,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
 }) => {
   const { before } = reads;
   const until =
-    named === null && before !== undefined && (asked === undefined || before < asked)
-      ? before
-      : asked;
+    named && before !== undefined && (asked === undefined || before < asked) ? before : asked;
   const found: ForgetLedgerEntry[] = [];
   let after = from;
   for (;;) {
@@ -316,6 +322,7 @@ const appliedBefore = async ({
   now,
   followed,
   named,
+  former,
   pageSize = FORGET_LEDGER_PAGE,
 }: PruneAsAppliedArgs): Promise<AppliedBefore> => {
   const cutoff = new Date(now.getTime() - keepForMs).toISOString();
@@ -339,27 +346,29 @@ const appliedBefore = async ({
           if (unapplied === null || followed || named === undefined) {
             return { unapplied, stranded: false };
           }
-          const stranded = await named(
-            async (own) =>
+          const checkpoints = storage?.checkpointStore ?? null;
+          const stranded = await named(async (own) => {
+            const reads = await reconciledReadsOf({ ledger: own, checkpoints, pageSize });
+            return (
               (
                 await strandedEntries({
                   storage,
                   rules,
                   now,
                   ledger,
-                  named: own,
-                  reads: await reconciledReadsOf({
-                    ledger: own,
-                    checkpoints: storage?.checkpointStore ?? null,
-                    pageSize,
-                  }),
+                  named: false,
+                  reads:
+                    former !== undefined && (await former())
+                      ? eitherReads(reads, await formerReadsOf({ ledger, checkpoints, pageSize }))
+                      : reads,
                   after: { forgottenAt: unapplied.before, eventId: "" },
                   until: cutoff,
                   limit: 1,
                   pageSize,
                 })
-              ).length > 0,
-          );
+              ).length > 0
+            );
+          });
           return { unapplied, stranded };
         });
   return { oldest: oldest.forgottenAt, cutoff, ...found };
@@ -406,7 +415,7 @@ const oldestUnapplied = async (
         if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
           continue;
         }
-        if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, covered, applied, now)))
+        if (!(await leftAsIs(storage, entry, stand, covered, applied, now)))
           before = entry.forgottenAt;
       }
     }
@@ -422,7 +431,7 @@ const oldestUnapplied = async (
     const stand = standAfter();
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
-      if (!(await leftAsIs(storage, appliedEntryOf(entry), stand, covered, applied, now))) {
+      if (!(await leftAsIs(storage, entry, stand, covered, applied, now))) {
         return { before: entry.forgottenAt };
       }
     }
@@ -470,7 +479,7 @@ export interface PruneTenantForgetLedgerArgs {
   readonly tenant?: string;
   /**
    * The forget ledger's store to prune the tenant's entries in, as `listForgetLedgerTenants`
-   * gives it in `stores`: one the configuration no longer names, which no app of the tenant reads.
+   * gives it in `stores`: one the configuration no longer names as its ledger.
    * Defaults to the one the configuration names; a store given is that one only as `stores` tells
    * it, an adapter of the same kind with the same options or the same definition.
    */
@@ -525,6 +534,11 @@ export interface PrunedTenantForgetLedger {
    * it, whatever the database has read of its own ledger.
    */
   readonly named: boolean;
+  /**
+   * Whether the store pruned is one the configuration names among `formerForgetLedgers`, opened for
+   * the tenant itself, whose app reads it and prunes it past `keepFor` on its own.
+   */
+  readonly former: boolean;
   /**
    * Whether, in a store the configuration does not name, `unapplied` kept an entry something
    * would still apply that no app of the tenant reads: the ledger the configuration names lacks
@@ -613,7 +627,8 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
  * registry, so a copy restored while the app was stopped is forgotten again at the next start.
  * Given a `store` the configuration no longer names, it prunes the tenant's entries there, keeping
  * each one the database does not hold that something could still apply, and tells in `stranded`
- * whether one it keeps is read by no app. Safe beside running instances of the tenant.
+ * whether one it keeps is read by no app: an app reads a store its configuration names among
+ * `formerForgetLedgers` from where its reconciliation last read that store. Safe beside running instances of the tenant.
  * It opens the tenant's database as `migrateTables` does, through the tenant's keys, only when an
  * entry older than `keepFor` is there; a tenant its ledger or its tenant key store knows forgotten
  * it prunes past `keepFor` alone, without opening its database. Rejects with `ConfigurationError`
@@ -666,10 +681,50 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
         now,
         changing: report.changing,
       });
-      report.changed({ before: pruned.before, entries: pruned.entries, named: pruned.named });
+      report.changed({
+        before: pruned.before,
+        entries: pruned.entries,
+        named: pruned.named,
+        former: pruned.former,
+      });
       return pruned;
     },
   );
+};
+
+export interface NamesFormerArgs {
+  readonly sources: readonly ForgetLedgerSource[];
+  // The store pruned, and the ledger opened from it.
+  readonly source: ForgetLedgerSource;
+  readonly ledger: Pick<ForgetLedger, "storeId">;
+  readonly open: (source: ForgetLedgerSource) => Promise<ForgetLedger>;
+}
+
+export interface NamesFormerFunction {
+  (args: NamesFormerArgs): Promise<boolean>;
+}
+
+// Whether `sources` name the store, as the walks tell stores apart: by kind and options or
+// definition, else by the `storeId` each opens, which a configuration resolved anew for a tenant
+// gives though its definitions are other objects. One that cannot be opened names nothing.
+export const namesFormer: NamesFormerFunction = async ({ sources, source, ledger, open }) => {
+  if (sources.some((each) => storeOf(each) === storeOf(source))) return true;
+  const store = physicalStoreOf(ledger, source);
+  for (const each of sources) {
+    let opened: ForgetLedger;
+    try {
+      opened = await open(each);
+    } catch {
+      continue;
+    }
+    try {
+      if (physicalStoreOf(opened, each) === store) return true;
+    } finally {
+      // A probe: its close failing changes nothing of what it told.
+      await opened.close?.().catch(() => undefined);
+    }
+  }
+  return false;
 };
 
 interface PruneOpenedArgs {
@@ -721,6 +776,20 @@ const pruneOpened = async ({
       (!opened.given && storeOf(opened.source) === storeOf(opened.named)) ||
       physicalStoreOf(ledger, opened.source) === physicalStoreOf(await namedLedger(), opened.named);
     let rules: ReconciliationRules | undefined;
+    // Opened for the tenant itself, as its app opens it; told once, when first asked.
+    let formerTold: Promise<boolean> | undefined;
+    const namedFormer = (): Promise<boolean> => {
+      formerTold ??= (async () =>
+        !followed &&
+        !opened.given &&
+        (await namesFormer({
+          sources: resolved.runtime.personalData.formerForgetLedgers,
+          source: opened.source,
+          ledger,
+          open: (source) => openForgetLedger({ source, storage, env, tenant, keepForMs }),
+        })))();
+      return formerTold;
+    };
     // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
     // entry landed late would read as applied.
     const { readLanded, visibilityDelayMs } = ledger;
@@ -740,6 +809,7 @@ const pruneOpened = async ({
       now,
       followed,
       named: async (work) => work(await namedLedger()),
+      former: namedFormer,
       rules: () => {
         rules ??= reconciliationRulesOf({ registry, config: resolved });
         return rules;
@@ -763,6 +833,7 @@ const pruneOpened = async ({
       tenant,
       ...(await removeApplied(pruning, applied, changing)),
       named: followed,
+      former: await namedFormer(),
       stranded: applied.stranded,
     };
   } finally {

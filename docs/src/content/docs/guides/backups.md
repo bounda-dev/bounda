@@ -60,8 +60,9 @@ At start, stop the app, put the copy back and start it:
   tenant's key and the ledger a restore is reconciled with.
 
 The app finds the restore before it serves anything, by the forget ledger's mark, reads the
-ledger, forgets again whoever the copy brought back, and the read models hear of it before the
-start resolves. A ledger that does not answer within ten seconds is left to finish in the
+ledger, and every store it was kept in before that the configuration names among
+[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger), forgets again whoever the copy
+brought back, and the read models hear of it before the start resolves. A ledger that does not answer within ten seconds is left to finish in the
 background, unless the ledger is [strict](/guides/personal-data/#what-the-runtime-does-with-it).
 Without a forget ledger nothing outside the database says it went back: run `bounda restored`,
 then [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) with the
@@ -154,7 +155,8 @@ page that holds anything for the person, before it hands out any of it.
 ## What is guaranteed
 
 Bounda's restore tests run this on SQLite (node:sqlite and libSQL, in the clear and encrypted),
-PostgreSQL and the Durable Object, with the app stopped and, where the engine allows it, running:
+PostgreSQL and the Durable Object, its ledger in Workers KV and in a keeper, with the app stopped
+and, where the engine allows it, running:
 persons write their data, a backup is taken, some are forgotten, the master key rotates, more is
 written, and the copy is restored; a backup is taken, the tenant is forgotten, and the copy is
 restored; and the stream and a read model's database of its own are each restored from another
@@ -172,6 +174,10 @@ moment than the other.
   [erasure exemption](/guides/personal-data/#categories) keeps after a person is forgotten stays readable.
 - **A forgetting whose commit never happened**, recorded in the ledger by a process that stopped
   before committing it, is committed at the restored start too.
+- **A forgetting kept only in the store the ledger moved from**, named among
+  `formerForgetLedgers`, is committed again at the restored start, and at the next pass of an app
+  the copy was restored under, also when that store's reads lag, as Workers KV's, and the restore
+  it tells is counted once.
 - **A strict ledger that cannot be read** fails the restored start before it serves anything; the
   next start, once it can, applies the whole restore.
 - **Whoever was [restricted](/guides/personal-data/#restricting-processing) after the copy is

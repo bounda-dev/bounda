@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { ForgetLedgerEntry } from "@bounda-dev/core/adapter";
+import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "@bounda-dev/core/config";
 import { describe, expect, it } from "vitest";
 import { connect } from "../src/client.ts";
 import { KV_LIST_DELAY_MS, kvForgetLedger } from "../src/forget-ledger.ts";
@@ -64,5 +65,45 @@ describe("the entries a tenant's forget ledger kept in the stores its configurat
       ["ok", { namedBy: tenant, former: true }],
     ]);
     expect((await store.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
+  });
+});
+
+describe("the reconciliation inside a tenant's object", () => {
+  it("applies the forgettings its storage lacks that only a former ledger keeps, in KV and in a keeper, with no command, and counts the restore they tell", async () => {
+    const tenant = "former-ledgers-reconciled";
+    const store = connect<typeof quietRegistry>(stubOf(tenant));
+    for (const [orderId, customer] of [
+      ["o-1", "ada"],
+      ["o-2", "bob"],
+    ] as const) {
+      // A note is theirs: a key it is sealed under, which the forgetting destroys.
+      await store.commands.placeOrder({ orderId, total: 1, customer, note: "no bell" });
+    }
+    // Forgotten while the ledger was kept there, the forgettings a restore of the object lost.
+    const forgotten = (personId: string): ForgetLedgerEntry => ({
+      ...entryOf(personId),
+      forgottenAt: clock.now().toISOString(),
+    });
+    await (await formerKv(tenant)).append([forgotten("ada")]);
+    await (await formerKeeper(tenant)).append([forgotten("bob")]);
+    expect((await store.events.read()).map(({ type }) => type)).toEqual([
+      "OrderPlaced",
+      "OrderPlaced",
+    ]);
+
+    // Its periodic reconciliation, once KV lists the entry.
+    clock.advance(KV_LIST_DELAY_MS + DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS);
+    await runInDurableObject(stubOf(tenant), (instance) => instance.alarm());
+    const forgettings = (await store.events.read())
+      .filter(({ type }) => type === "PersonalDataForgotten")
+      .map(({ id, aggregateId }) => [aggregateId, id]);
+    expect(forgettings).toEqual(
+      expect.arrayContaining([
+        ["ada", "ada-e"],
+        ["bob", "bob-e"],
+      ]),
+    );
+    expect(forgettings).toHaveLength(2);
+    expect((await store.status()).restoresFound).toBe(1);
   });
 });

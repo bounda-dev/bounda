@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  ForgetLedger,
   ForgetLedgerEntry,
   LedgerDisclosure,
   LedgerRestriction,
@@ -1020,7 +1021,7 @@ describe("entries kept in a ledger the database does not follow", () => {
         rules: NO_TABLES,
         now: NOW,
         ledger: await ledgerWith(kept),
-        named: await ledgerWith(named),
+        named: false,
         reads: readsByTime(await ledgerWith(named), readFrom, pageSize),
         after: { forgottenAt: before, eventId: "" },
         until: CUTOFF,
@@ -1061,11 +1062,14 @@ describe("entries no app of the tenant applies", () => {
   const retained = entry("1", 4, { eventId: "e-1c", reason: "retention" });
   const storage = database({ keys: [key("f-1")] });
 
+  // `named`, the ledger the configuration names, `null` when `ledger` is that one.
   const stranded = async ({
     readFrom,
+    named,
     ...args
-  }: Partial<Omit<Parameters<typeof strandedEntries>[0], "reads">> &
-    Pick<Parameters<typeof strandedEntries>[0], "ledger" | "named"> & {
+  }: Partial<Omit<Parameters<typeof strandedEntries>[0], "reads" | "named">> &
+    Pick<Parameters<typeof strandedEntries>[0], "ledger"> & {
+      readonly named: Pick<ForgetLedger, "read"> | null;
       readonly readFrom: string;
     }) =>
     (
@@ -1074,7 +1078,8 @@ describe("entries no app of the tenant applies", () => {
         rules: () => RULES,
         now: NOW,
         limit: Number.POSITIVE_INFINITY,
-        reads: readsByTime(args.named ?? args.ledger, readFrom),
+        reads: readsByTime(named ?? args.ledger, readFrom),
+        named: named === null,
         ...args,
       })
     ).map(({ eventId }) => eventId);

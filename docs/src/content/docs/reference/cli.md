@@ -1086,10 +1086,9 @@ instances of the tenant may run beside it.
 
 With `--all-tenants` it also prunes a tenant's entries in a store its configuration no longer
 names as its ledger, as one it named before its ledger moved, among
-[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger) or not, which no app of the
-tenant reads: there an entry
+[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger) or not: there an entry
 goes only once the database holds what it records or nothing can apply it, whatever its
-reconciliation read of its own ledger. It visits each store once and prunes there every tenant it
+reconciliation read of that store or of its own ledger. It visits each store once and prunes there every tenant it
 holds: two adapters of one kind with the same options are one store, and so are ledgers that give
 one `storeId`, as an adapter's do, so a configuration that defines its ledger anew for each tenant
 over one database is visited once, not once per tenant. A tenant's entries in a store its own
@@ -1106,9 +1105,10 @@ globex: removed 0 entries before 2026-09-14T08:12:40.511Z; kept from then on tho
 initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its configuration no longer names
 ```
 
-An entry kept in a store the configuration no longer names that something would still apply, and
-that the ledger it names lacks, or holds from before what its reconciliation reads again, no app
-ever applies: the command names the tenant on standard error and fails, until the entry is applied
+An entry kept in a store the configuration no longer names that something would still apply, that
+the ledger it names lacks, or holds from before what its reconciliation reads again, and that the
+store holds from before where the reconciliation reads it, or at all when the configuration does
+not name it among `formerForgetLedgers`, no app ever applies: the command names the tenant on standard error and fails, until the entry is applied
 again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
 
 | Option | Meaning |
@@ -1146,7 +1146,8 @@ tenant its database lacks, that something would still apply, decided as the reco
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its
 configuration no longer names as its ledger, a former ledger included, unless the ledger it names holds it, or the record of its
-application by hand, where its reconciliation reads; or in that ledger, from before there, unless a
+application by hand, where its reconciliation reads, or the store is among its `formerForgetLedgers`
+and holds it where the reconciliation reads that store; or in that ledger, from before there, unless a
 record of its application sits where the reconciliation reads. A store a definition opens only for another tenant is read
 through that tenant's ledger, as `--all-tenants` prunes it. A forgetting for inactivity is left to
 the retention. The count goes to standard error, so standard output is the list alone:
@@ -1193,7 +1194,8 @@ covers every copy taken before it.
 | `--tenant <name>` | both | The tenant, as [which tenant](#which-tenant) says |
 | `--root`, `--config`, `--registry`, `--error-text` | both | As for `bounda rebuild` |
 
-`stranded` refuses a configuration without `runtime.personalData.forgetLedger`, and both a storage
+`stranded` refuses a configuration without `runtime.personalData.forgetLedger` or
+`formerForgetLedgers`, and both a storage
 only its host opens, as a Durable Object's; without a ledger, `apply` applies each entry with
 nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
 record fails the command, strict or not, once the entries before it are applied: run it again when

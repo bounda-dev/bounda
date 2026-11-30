@@ -323,7 +323,8 @@ not allow processing what the person objected to.
 
 **Backups.** A restored copy brings back the keys of everyone forgotten after it was taken. A
 [forget ledger](/guides/personal-data/#the-forget-ledger), kept outside the database, forgets them
-again before the restored app serves anything, and the runtime [finds a
+again before the restored app serves anything, reading as well every store the ledger was kept in
+before that the configuration names among `formerForgetLedgers`, and the runtime [finds a
 restore](/guides/personal-data/#restores) under a running app or, with a ledger, while it was
 stopped; a [strict](/guides/backups/#strict-reads) ledger hands out nothing read from a copy before
 it is reconciled with it, and a read model in a database of its own restored from another moment

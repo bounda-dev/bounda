@@ -496,6 +496,42 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(await applying).toEqual([]);
   });
 
+  it("waits, on a former ledger whose reads lag longer than the one in force, until they show what was written before the app started", async () => {
+    const kept = memory();
+    const lagging = defineForgetLedger(async ({ tenant }) => ({
+      ...(await kept.createForgetLedger({ tenant })),
+      visibilityDelayMs: 5_000,
+    }));
+    const clock = createFixedClock(START);
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        runtime: {
+          personalData: { forgetLedger: { store: memory() }, formerForgetLedgers: [lagging] },
+        },
+      },
+      ids: createSequentialIdGenerator({ prefix: "former-lagging-" }),
+      clock,
+    });
+    stops.push(() => app.stop());
+    let settled = false;
+    const applying = app.applyAgain([]).then((done) => {
+      settled = true;
+      return done;
+    });
+    const turns = async () => {
+      for (let turn = 0; turn < 20; turn += 1)
+        await new Promise((resolve) => setImmediate(resolve));
+    };
+    await turns();
+    clock.advance(4_999);
+    await turns();
+    expect(settled).toBe(false);
+    clock.advance(1);
+    expect(await applying).toEqual([]);
+  });
+
   it("refuses, applying nothing, while the ledger cannot be reconciled first", async () => {
     const storage = memory();
     const kept = memory();

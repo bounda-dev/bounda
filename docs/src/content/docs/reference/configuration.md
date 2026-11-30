@@ -380,10 +380,18 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     strict waits for the reconciliation.
 - **`personalData.formerForgetLedgers`**, none by default. The forget ledgers a tenant's entries
   were kept in before `forgetLedger.store`, as a move to another store leaves them, which hold
-  those entries until they are pruned or the tenant is forgotten: nothing else names them. The app
-  never opens one when it starts. `bounda forget-ledger prune --all-tenants` prunes each, past the
-  `keepFor` of each tenant it holds; `bounda forget-ledger stranded` reads each for the entries no
-  app applies, for `bounda forget-ledger apply`; `forgetTenant` records again the disclosures each
+  those entries until they are pruned or the tenant is forgotten: nothing else names them. The
+  app's reconciliation reads each after the ledger in force, at the start, at its periodic pass
+  and wherever it finds a restore, from the cursor the database keeps of that store, and applies
+  what the database lacks, as it does for the ledger in force; it opens each when it first reads
+  it, and one that cannot be opened fails the reconciliation, held and tried again, and the start
+  of a strict ledger. After its periodic reconciliation the app prunes each that prunes past
+  `forgetLedger.keepFor`. They may be named without `forgetLedger`: the reconciliation reads them alone,
+  and keeps them until the tenant is forgotten. A store another tenant's configuration names is
+  read by no reconciliation of this tenant until its own configuration names it here.
+  `bounda forget-ledger prune --all-tenants` prunes each, past the `keepFor` of each
+  tenant it holds; `bounda forget-ledger stranded` reads each for the entries no app applies, those
+  from before where the reconciliation reads it, for `bounda forget-ledger apply`; `forgetTenant` records again the disclosures each
   holds that the database lost, and clears the tenant's entries in each once every recipient is
   told. No location is checked, since a store named to be emptied must open wherever it is; the
   record of processing lists each. One that is the ledger in force, the same definition or an
