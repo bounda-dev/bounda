@@ -1194,7 +1194,8 @@ covers every copy taken before it.
 | `--tenant <name>` | both | The tenant, as [which tenant](#which-tenant) says |
 | `--root`, `--config`, `--registry`, `--error-text` | both | As for `bounda rebuild` |
 
-`stranded` refuses a configuration without `runtime.personalData.forgetLedger`, and both a storage
+`stranded` refuses a configuration without `runtime.personalData.forgetLedger` or
+`formerForgetLedgers`, and both a storage
 only its host opens, as a Durable Object's; without a ledger, `apply` applies each entry with
 nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
 record fails the command, strict or not, once the entries before it are applied: run it again when

@@ -205,7 +205,10 @@ export interface PersonalDataConfig {
    * forgotten: nothing else names them. The app's reconciliation reads each after the ledger in
    * force, at the start, at its periodic pass and wherever it finds a restore, and applies what the
    * database lacks; one that cannot be opened or read fails the reconciliation, held and tried
-   * again. Named without `forgetLedger`, they are reconciled alone.
+   * again; after its periodic reconciliation the app prunes each that prunes past
+   * `forgetLedger.keepFor`. Named without `forgetLedger`, they are reconciled alone, and kept until
+   * the tenant is forgotten. A store another tenant's configuration names is read by no
+   * reconciliation of this tenant until this list names it.
    * `bounda forget-ledger prune --all-tenants` prunes each, `bounda forget-ledger stranded` reads
    * each for the entries no app applies, `forgetTenant` records again the disclosures each holds
    * and clears each once every recipient is told, and the record of processing lists them.

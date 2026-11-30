@@ -1502,7 +1502,7 @@ the runtime makes on its own:
 | `reconciliation`, each one that [applied entries of the forget ledger again](#what-the-runtime-does-with-it), `actor` `null` | how many persons it applied an entry of | `{ forgettings, restrictions, redactions, disclosures, intended }`: what it applied of each kind, `intended` of them intentions whose commit had never happened; one that applied nothing is not recorded |
 | `retireTenantKeys` | 0 | `{ versions, files }`: how many versions of the tenant's key it destroyed, and keys of its database files, with what was wrapped or encrypted under them |
 | `reseal`, `actor` `null`: the keys a [reseal](#rotating-the-tenants-key) destroys, once nothing sealed under them is left | 0 | `{ personKeys, databaseKeys }`: the persons' keys it replaced, destroyed in its last transaction, and, in a record of its own, the database's previous key, once the last answer filed under it expired |
-| `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named }`: no entry older than `before` is left, `entries` is how many it removed, and `named` whether the store is the one the configuration names; the runtime's prunes are recorded only when they removed an entry |
+| `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named, former }`: no entry older than `before` is left, `entries` is how many it removed, `named` whether the store is the one the configuration names, and `former` whether it names it among `formerForgetLedgers`, as the app's periodic reconciliation prunes each it reads; the runtime's prunes are recorded only when they removed an entry, one record a store |
 | `expireForgetLedger`: the entries of a ledger that erases them on its own, as [Workers KV](#keeping-the-ledger-short) does, each recorded as it is written, since no code runs when the store erases it, `actor` `null`, an intention and its committed copy each; and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` give an expiration, as whoever runs them | 0 | `{ entries, expiresFrom, expiresUntil, removed }`: how many it gave an expiration, when the first and the last of them go, and how many it removed at once, already past `keepFor`; `failed` when a write rejected once it may have landed, with what it was writing. The times are those `keepFor` sets: Workers KV takes whole seconds, and a minute at the soonest |
 | `clearForgetLedger`, `actor` `null`: the runtime's clear of a [forgotten tenant](#forgetting-a-tenant)'s entries and marks from a forget ledger's store once every recipient is told, one record a store, the ledger in force included | 0 | `{ namedBy, former }`: the tenant whose configuration names the store, the forgotten one for the ledger in force, and whether it names it among `formerForgetLedgers`; `ok` once the store holds nothing of the tenant, `failed`, with `detail` `null`, when the clear failed, tried again 30 seconds later |
 | `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
@@ -3692,6 +3692,21 @@ with the defaults of `forgetLedger`, and a keeper left behind keeps its entries 
 forgotten. Copying each tenant's entries to the new
 store before the move is not needed; an entry read in both is applied once.
 
+The periodic reconciliation then prunes each former ledger that prunes, SQLite, libSQL,
+PostgreSQL or a keeper, past the `keepFor` of the ledger in force, after that ledger, as `bounda
+forget-ledger prune` prunes a ledger the database reads: from the row the database keeps of where
+it read that store, an entry older than `keepFor` the database has yet to apply, and every one
+after it, staying until it is applied. Each prune that removes an entry is recorded as
+`pruneForgetLedger`, `named` `false` and `former` `true`. Without `keepFor`, as with no ledger in
+force, former ledgers are kept, like the ledger in force, until the tenant is forgotten.
+
+A store that held a tenant's entries is read by a reconciliation only while the tenant's own
+configuration names it, as its ledger or among its `formerForgetLedgers`: one another
+configuration names, as a tenant that moved between configurations leaves its entries in, is
+reached by the commands that walk the project and cleared when the tenant is forgotten, but no
+reconciliation reads it. Name every store a tenant's entries were kept in among that tenant's
+`formerForgetLedgers`.
+
 A former ledger that is the ledger in force, or an adapter pointed at the storage's own database,
 fails the configuration with `ConfigurationError`. Every command that walks the stores reaches it
 as a store the configuration no longer names as its ledger: `bounda forget-ledger prune
@@ -3699,7 +3714,9 @@ as a store the configuration no longer names as its ledger: `bounda forget-ledge
 what it records or nothing can apply it, whatever the row says, and fails while it holds an entry
 no app applies, one from before where the reconciliation reads that store, which `bounda
 forget-ledger stranded` lists and `bounda forget-ledger apply` applies again (see [Keeping the
-ledger short](#keeping-the-ledger-short)). A former ledger that cannot be
+ledger short](#keeping-the-ledger-short)), with no ledger in force too, where nothing records an
+application: a copy taken before it, restored, lacks it again, so apply again what `stranded` lists
+after such a restore. A former ledger that cannot be
 opened is named on stderr and leaves the rest to go on, as does every other walk, `bounda
 tenant-key status` included. `listForgetLedgerTenants` says, of each store that holds a tenant's
 entries, which tenants name it among `formerForgetLedgers`, in `former`: a former ledger that no

@@ -377,7 +377,11 @@ The object's reconciliation reads each after the ledger in force, at its start, 
 pass and wherever it finds a restore, from the cursor its storage keeps of that store, and applies
 what the storage lacks, a former KV ledger's entries once its reads show them, a minute after they
 were written: a restore of the object's storage taken before the move needs nothing by hand. It
-opens each when it first reads it. When its tenant is forgotten, it records
+opens each when it first reads it, and prunes a former keeper past the `keepFor` of the ledger in
+force after its periodic reconciliation, as the database applied it. A store that held a tenant's
+entries under another configuration is read by no object's reconciliation until the tenant's own
+configuration names it among `formerForgetLedgers`: name every store a tenant's entries were kept
+in there. When its tenant is forgotten, it records
 again the disclosures each holds that its storage lost, and, once every recipient is told, clears
 the tenant's entries there behind its fence, each clear recorded as `clearForgetLedger`, before it
 empties its storage. Until then a former KV ledger's keys expire as they were written to,
