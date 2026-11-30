@@ -7,6 +7,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import {
   fieldCategory,
+  marksPersonalData,
   marksPersonalFields,
   type PersonalMarks,
   personalMarksOf,
@@ -143,5 +144,24 @@ describe("marksPersonalFields", () => {
   it("is false when nothing is marked, or only whom a payload touches", () => {
     expect(marks([], [])).toBe(false);
     expect(marks([null, personOnly], [null, personOnly], [null, personOnly])).toBe(false);
+  });
+
+  it("tells, as what declares personal data, any mark, of the person alone too, from none", () => {
+    const declares = (
+      events: readonly (PersonalMarks | null)[],
+      commands: readonly (PersonalMarks | null)[],
+      states: readonly (PersonalMarks | null)[] = [],
+    ): boolean =>
+      marksPersonalData({
+        aggregates: aggregates(events, commands),
+        processes: processes(states),
+      });
+    for (const marked of [fields, personOnly]) {
+      expect(declares([null, marked], [])).toBe(true);
+      expect(declares([], [null, marked])).toBe(true);
+      expect(declares([], [], [null, marked])).toBe(true);
+    }
+    expect(declares([null], [null], [null])).toBe(false);
+    expect(declares([], [])).toBe(false);
   });
 });
