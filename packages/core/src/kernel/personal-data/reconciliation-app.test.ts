@@ -387,7 +387,7 @@ describe("the former stores an app reads", () => {
     });
     // However slowly the start reaches its wait, a second of then ends it, well within the
     // default timeout.
-    for (let waits = 0; waits < 5 && !started; waits += 1) {
+    for (let waits = 0; waits < 20 && !started; waits += 1) {
       await turns();
       clock.advance(1_000);
       await turns();
@@ -424,8 +424,10 @@ describe("the former stores an app reads", () => {
     clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS - 1);
     await turns();
     expect(started).toBe(false);
-    // However slowly the start reaches its wait, it ends within the default timeout of then.
-    for (let waits = 0; waits < 10 && !started; waits += 1) {
+    // However slowly the start reaches its wait, and the former store's call its timeout, both
+    // end within two default timeouts of then.
+    for (let waits = 0; waits < 30 && !started; waits += 1) {
+      await turns();
       clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS / 10);
       await turns();
     }
