@@ -1609,7 +1609,7 @@ const createWorld = (
             rules: () => rules,
             now: new Date(now),
             ledger: former,
-            named: ledger.ledger,
+            named: false,
             // As `bounda forget-ledger stranded` reads them: what the app reads of a store its
             // configuration names among the former ones is not stranded.
             reads: await (async () => {

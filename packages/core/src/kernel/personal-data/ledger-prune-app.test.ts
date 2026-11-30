@@ -1433,6 +1433,34 @@ describe("the entries of a tenant no app applies", () => {
     ).toEqual([]);
   });
 
+  it("lists nothing the reconciliation reads in the ledger in force, past its cursor, nor calls the ledger in force a former one though the configuration names its store again among them", async () => {
+    const storage = memory();
+    const now = memory();
+    const app = await start(configOf(storage, now, "30d"));
+    await register(app, "bob");
+    await app.stop();
+    const named = await now.createForgetLedger({ tenant: DEFAULT_TENANT });
+    // Landed past the cursor, which the next start reads.
+    const lost = entry("bob", "lost-bob", new Date(START.getTime() - DAY / 2));
+    await named.append([lost]);
+    const again = defineForgetLedger(({ tenant }) => now.createForgetLedger({ tenant }));
+    const config: Config = {
+      storage,
+      runtime: {
+        personalData: {
+          forgetLedger: { store: now, keepFor: "30d" },
+          formerForgetLedgers: [again],
+        },
+      },
+    };
+    expect(
+      (await listStrandedForgetLedgerEntries({ config, registry, now: LATER })).entries,
+    ).toEqual([]);
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({ named: true, former: false });
+  });
+
   it("refuses a configuration without a forget ledger, and a storage only its host opens", async () => {
     await expect(
       listStrandedForgetLedgerEntries({ config: { storage: memory() }, registry }),

@@ -378,7 +378,8 @@ pass and wherever it finds a restore, from the cursor its storage keeps of that 
 what the storage lacks, a former KV ledger's entries once its reads show them, a minute after they
 were written: a restore of the object's storage taken before the move needs nothing by hand. It
 opens each when it first reads it, and prunes a former keeper past the `keepFor` of the ledger in
-force after its periodic reconciliation, as the database applied it. A store that held a tenant's
+force after its periodic reconciliation, keeping each entry its storage lacks that something still
+applies. A store that held a tenant's
 entries under another configuration is read by no object's reconciliation until the tenant's own
 configuration names it among `formerForgetLedgers`: name every store a tenant's entries were kept
 in there. When its tenant is forgotten, it records

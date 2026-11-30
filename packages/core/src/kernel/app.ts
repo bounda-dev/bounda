@@ -1965,8 +1965,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                 ? {}
                 : {
                     formers: () => formerLedgers.opened(),
-                    // As `bounda forget-ledger prune` prunes a ledger the database reads, from the
-                    // row the database keeps of where it read that store.
+                    // As `bounda forget-ledger prune --all-tenants` prunes a store the configuration
+                    // no longer names as its ledger: an entry goes once the database holds what it
+                    // records or nothing applies it, whatever the row says, so one landed below
+                    // the row stays for `stranded` to list.
                     pruneFormer: (former, now, formerKeepForMs) =>
                       pruneAsApplied({
                         ledger: former,
@@ -1980,7 +1982,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                         }),
                         keepForMs: formerKeepForMs,
                         now,
-                        followed: true,
+                        followed: false,
                       }),
                   }),
               intentions,

@@ -77,8 +77,6 @@ export interface ListStrandedForgetLedgerEntriesFunction {
 
 const NOTHING_READ: ReconciledReads = { reads: async () => false, before: undefined };
 
-const NONE_NAMED: Pick<ForgetLedger, "read"> = { read: async () => [] };
-
 interface ReachedStore {
   readonly source: ForgetLedgerSource;
   readonly store: unknown;
@@ -172,7 +170,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             },
             now,
             ledger,
-            named: followed ? null : (named ?? NONE_NAMED),
+            named: followed,
             reads: read,
             limit: Number.POSITIVE_INFINITY,
           });

@@ -444,8 +444,8 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
       keepForMs: 30 * DAY,
       logger: {
         ...silentLogger,
-        error: (message) => {
-          errors.push(message);
+        error: (message, fields) => {
+          errors.push(`${message}: ${String((fields?.error as Error | undefined)?.message)}`);
         },
       },
       recordAccess: async (record) => {
@@ -462,7 +462,7 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     const at = new Date(NOW.getTime() + 10 * 60_000);
     await reconciliation.sweep(at);
     expect(pruned).toEqual([`${at.toISOString()} ${30 * DAY}`]);
-    expect(errors).toEqual(["former forget ledger could not be pruned"]);
+    expect(errors).toEqual(["former forget ledger could not be pruned: former store down"]);
     expect(
       records
         .filter(({ operation }) => operation === "pruneForgetLedger")
@@ -487,12 +487,48 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
       pruneFormer,
     });
     await kept.reconciliation.sweep(new Date(NOW.getTime() + 10 * 60_000));
+    const errors: string[] = [];
     const unpruned = await setUp({
       inForce: null,
       formers: opened([{ ledger: pruning.ledger, landing: landingAt(1).landing }]),
       keepForMs: 60_000,
+      logger: {
+        ...silentLogger,
+        error: (message) => {
+          errors.push(message);
+        },
+      },
     });
     await unpruned.reconciliation.sweep(new Date(NOW.getTime() + 10 * 60_000));
+    // What prunes them, without any to prune.
+    const none = createForgetLedgerReconciliation({
+      ledger: (await storeOf()).ledger,
+      pruneFormer,
+      recipients: NO_RECIPIENTS,
+      intentions: withoutLedger({
+        ids: createSequentialIdGenerator(),
+        clock: createFixedClock(NOW),
+      }),
+      retentionDue: NEVER_DUE,
+      storage: await memory().createStorage(),
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(NOW),
+      logger: {
+        ...silentLogger,
+        error: (message) => {
+          errors.push(message);
+        },
+      },
+      concurrencyRetries: 3,
+      categories: buildPersonalCategories({ module: undefined, retention: null }),
+      batchSize: 10,
+      reconcileEveryMs: 5 * 60_000,
+      keepForMs: 60_000,
+    });
+    expect(await none.sweep(new Date(NOW.getTime() + 10 * 60_000))).toBe(0);
+    // One without its prune is left as it is, and nothing fails.
+    expect(unpruned.reconciliation.reconciled()).toBe(true);
+    expect(errors).toEqual([]);
     expect(asked).toBe(0);
     expect(await pruning.ledger.read({ limit: 10 })).toHaveLength(1);
   });

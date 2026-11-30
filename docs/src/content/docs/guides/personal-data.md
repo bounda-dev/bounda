@@ -3694,9 +3694,10 @@ store before the move is not needed; an entry read in both is applied once.
 
 The periodic reconciliation then prunes each former ledger that prunes, SQLite, libSQL,
 PostgreSQL or a keeper, past the `keepFor` of the ledger in force, after that ledger, as `bounda
-forget-ledger prune` prunes a ledger the database reads: from the row the database keeps of where
-it read that store, an entry older than `keepFor` the database has yet to apply, and every one
-after it, staying until it is applied. Each prune that removes an entry is recorded as
+forget-ledger prune --all-tenants` prunes a store the configuration no longer names as its
+ledger: an entry older than `keepFor` goes only once the database holds what it records or nothing
+can apply it, whatever the row says, so one that landed below the row stays for `bounda
+forget-ledger stranded` to list. Each prune that removes an entry is recorded as
 `pruneForgetLedger`, `named` `false` and `former` `true`. Without `keepFor`, as with no ledger in
 force, former ledgers are kept, like the ledger in force, until the tenant is forgotten.
 

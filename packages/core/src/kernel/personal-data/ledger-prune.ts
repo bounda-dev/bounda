@@ -240,9 +240,9 @@ export interface StrandedEntriesArgs {
   readonly now: Date;
   // The ledger walked, past `after` and before `until`.
   readonly ledger: Pick<ForgetLedger, "read">;
-  // The ledger the configuration names, as `reads` says the database's reconciliation reads it;
-  // `null` when `ledger` is that one.
-  readonly named: Pick<ForgetLedger, "read"> | null;
+  // Whether `ledger` is the one the configuration names, which `reads` says the database's
+  // reconciliation reads from where it stops reading it by time.
+  readonly named: boolean;
   readonly reads: ReconciledReads;
   readonly after?: ForgetLedgerPosition | undefined;
   readonly until?: string | undefined;
@@ -273,9 +273,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
 }) => {
   const { before } = reads;
   const until =
-    named === null && before !== undefined && (asked === undefined || before < asked)
-      ? before
-      : asked;
+    named && before !== undefined && (asked === undefined || before < asked) ? before : asked;
   const found: ForgetLedgerEntry[] = [];
   let after = from;
   for (;;) {
@@ -358,7 +356,7 @@ const appliedBefore = async ({
                   rules,
                   now,
                   ledger,
-                  named: own,
+                  named: false,
                   reads:
                     former !== undefined && (await former())
                       ? eitherReads(reads, await formerReadsOf({ ledger, checkpoints, pageSize }))

@@ -1167,7 +1167,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         await recordPrune({ outcome: "ok", error: undefined, ...pruned, former: true });
       } catch (error) {
         logger.error("former forget ledger could not be pruned", { error });
-        await recordPrune({ outcome: "failed", error, before, entries: 0, former: true });
+        await recordPrune({ outcome: "failed", error, before, entries: 0 });
       }
     }
   };

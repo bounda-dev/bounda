@@ -343,7 +343,15 @@ describe("the former stores an app reads", () => {
     await register("c-2");
     await first.forget("c-1");
     await first.stop();
-    expect((await (await opened(before)).read({ limit: 10 })).length).toBeGreaterThan(0);
+    const left = await opened(before);
+    expect((await left.read({ limit: 10 })).length).toBeGreaterThan(0);
+    // c-2's forgetting, landed below where the database read the store: no reconciliation reads
+    // it, and the database lacks it.
+    const lost = entry("c-2", "lost-c-2", new Date(START.getTime() + 60_000));
+    await left.append([lost]);
+    const landed = (await left.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    const row = await landedRowIn(left);
+    await (await storage.createStorage()).checkpointStore.set(row as string, landed + 1);
     const clock = createFixedClock(START);
     const { logs, logger } = recording();
     const app = await createApp({
@@ -363,7 +371,8 @@ describe("the former stores an app reads", () => {
     stops.push(() => app.stop());
     clock.advance(2 * 24 * 60 * 60_000);
     await app.runUntilIdle();
-    expect(await (await opened(before)).read({ limit: 10 })).toEqual([]);
+    // What the database holds goes; what it lacks and something applies stays.
+    expect(await (await opened(before)).read({ limit: 10 })).toEqual([lost]);
     expect(
       logs
         .filter(([, message]) => message === PERSONAL_DATA_ACCESSED)
@@ -371,15 +380,7 @@ describe("the former stores an app reads", () => {
         .filter(({ operation }) => operation === "pruneForgetLedger")
         .map(({ outcome, detail }) => [outcome, detail]),
     ).toEqual([
-      [
-        "ok",
-        {
-          before: new Date(START.getTime() + 24 * 60 * 60_000).toISOString(),
-          entries: expect.any(Number),
-          named: false,
-          former: true,
-        },
-      ],
+      ["ok", { before: lost.forgottenAt, entries: expect.any(Number), named: false, former: true }],
     ]);
   });
 
