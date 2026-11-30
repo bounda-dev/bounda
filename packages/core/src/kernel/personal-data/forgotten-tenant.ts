@@ -26,6 +26,7 @@ import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/not
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import { landedCursorOf } from "./landing.ts";
+import { discloseLeftAgain, type LedgersLeft } from "./ledgers-left.ts";
 import { landedSince, type ReadLedger } from "./reconciled-reads.ts";
 import {
   FORGET_LEDGER_CURSOR,
@@ -201,6 +202,12 @@ export interface SettleTenantForgettingArgs {
    */
   readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readMark"> | null;
   /**
+   * The forget ledgers' stores besides `ledger` that may hold the tenant's entries, as a move of the
+   * ledger leaves them, `null` for none: the disclosures each holds that the database lost are
+   * recorded again too, read whole, since no reconciliation reads them.
+   */
+  readonly left: (() => Promise<LedgersLeft>) | null;
+  /**
    * Whether the database may be a copy taken before the forgetting, as for any settling but the
    * forgetting's own: without a ledger to tell what the copy lost, every port of `ports` is
    * presumed to hold the tenant's data.
@@ -236,6 +243,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   tenant,
   forgetting,
   ledger,
+  left,
   mayBeCopy,
   ports,
   ids,
@@ -272,7 +280,18 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
       { tenant, error: lost.failed },
     );
   }
-  const presumeAll = lost !== null || (unrecorded && ledger === null && mayBeCopy);
+  const lostLeft =
+    unrecorded && left !== null
+      ? await discloseLeftAgain({ storage, left, concurrencyRetries })
+      : null;
+  if (lostLeft !== null) {
+    logger.error(
+      "a forget ledger store left behind could not be read for the disclosures the database lost: every declared recipient is presumed to hold the tenant's data",
+      { tenant, error: lostLeft.failed },
+    );
+  }
+  const presumeAll =
+    lost !== null || lostLeft !== null || (unrecorded && ledger === null && mayBeCopy);
   await transactRetrying({
     storage,
     concurrencyRetries,

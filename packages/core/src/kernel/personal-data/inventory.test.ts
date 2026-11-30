@@ -1130,7 +1130,69 @@ describe("personalDataInventory", () => {
     ).toEqual(["tenant-keys", "former-tenant-keys"]);
   });
 
+  it("lists every ledger a tenant's entries were kept in before, once, kept as long as the ledger in force keeps them", () => {
+    const ledgerOf = () => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    const inForce = defineForgetLedger(ledgerOf);
+    const placed = defineForgetLedger(ledgerOf, { location: "eu" });
+    const unplaced = defineForgetLedger(ledgerOf);
+    const ledgers = (personalData: Config["runtime"] & object) =>
+      personalDataInventory({
+        registry: { aggregates: {}, readModels: {} },
+        config: { storage: memory(), runtime: personalData },
+      }).records.filter(({ name }) => name === "forget-ledger");
+    expect(
+      ledgers({
+        personalData: {
+          forgetLedger: { store: inForce, keepFor: "35d" },
+          formerForgetLedgers: [placed, unplaced, placed],
+        },
+      }),
+    ).toEqual([
+      {
+        name: "forget-ledger",
+        where: "forget-ledger",
+        location: null,
+        transfer: null,
+        keptFor: "35d",
+        withheld: [],
+      },
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: "eu",
+        transfer: null,
+        keptFor: "35d",
+        withheld: [],
+      },
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: null,
+        transfer: null,
+        keptFor: "35d",
+        withheld: [],
+      },
+    ]);
+    // Without a ledger in force, nothing prunes a former one: kept until the tenant is forgotten.
+    expect(ledgers({ personalData: { formerForgetLedgers: [unplaced] } })).toEqual([
+      {
+        name: "forget-ledger",
+        where: "former-forget-ledgers",
+        location: null,
+        transfer: null,
+        keptFor: null,
+        withheld: [],
+      },
+    ]);
+  });
+
   it("reports each store of personal data that declares no location, by what declares it", () => {
+    const ledgerInForce = defineForgetLedger(() =>
+      createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
+    );
+    const ledgerFormer = defineForgetLedger(() =>
+      createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
+    );
     const members = {
       aggregates: {},
       readModels: {
@@ -1197,6 +1259,12 @@ describe("personalDataInventory", () => {
                   createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT),
                 ),
               },
+              formerForgetLedgers: [
+                defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT), {
+                  location: "eu",
+                }),
+                defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
+              ],
             },
           },
         },
@@ -1208,6 +1276,7 @@ describe("personalDataInventory", () => {
       "runtime.personalData.tenantKeys",
       "runtime.personalData.formerTenantKeys[1]",
       "runtime.personalData.forgetLedger.store",
+      "runtime.personalData.formerForgetLedgers[1]",
     ]);
     expect(
       unplaced({
@@ -1217,9 +1286,9 @@ describe("personalDataInventory", () => {
             keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
             tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore),
             formerTenantKeys: [defineTenantKeyStore(createMemoryTenantKeyStore)],
-            forgetLedger: {
-              store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT)),
-            },
+            forgetLedger: { store: ledgerInForce },
+            // Named twice, reported once.
+            formerForgetLedgers: [ledgerFormer, ledgerFormer],
           },
         },
       }),
@@ -1228,6 +1297,7 @@ describe("personalDataInventory", () => {
       "declare one through masterKey({ from, location }) or defineKeyWrapper(create, { location })",
       "declare one through defineTenantKeyStore(create, { location })",
       "declare one through defineTenantKeyStore(create, { location })",
+      "declare one through defineForgetLedger(create, { location })",
       "declare one through defineForgetLedger(create, { location })",
     ]);
     // One database under two names is one place to declare.

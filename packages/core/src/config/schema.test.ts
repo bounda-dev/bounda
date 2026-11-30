@@ -38,6 +38,7 @@ const forgetLedger = defineForgetLedger(() => ({
   fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
 }));
 
+const formerLedger = defineForgetLedger(forgetLedger.create);
 const message = (config: unknown): string => {
   try {
     resolveConfig(config as never);
@@ -104,6 +105,7 @@ describe("resolveConfig", () => {
         tenantKeys: null,
         formerTenantKeys: [],
         forgetLedger: null,
+        formerForgetLedgers: [],
       },
       deadLetters: { retentionMs: DEFAULT_DEAD_LETTER_RETENTION_MS },
       subscriberFailures: { retentionMs: DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS },
@@ -141,6 +143,7 @@ describe("resolveConfig", () => {
             keepFor: "90d",
             timeout: "3s",
           },
+          formerForgetLedgers: [formerLedger],
         },
         deadLetters: { retention: "7d" },
         subscriberFailures: { retention: "2d" },
@@ -182,6 +185,7 @@ describe("resolveConfig", () => {
         keepForMs: 7_776_000_000,
         timeoutMs: 3_000,
       },
+      formerForgetLedgers: [formerLedger],
     });
     expect(resolved.runtime.deadLetters).toEqual({ retentionMs: 604_800_000 });
     expect(resolved.runtime.subscriberFailures).toEqual({ retentionMs: 172_800_000 });
@@ -357,6 +361,56 @@ describe("resolveConfig", () => {
     expect(
       message({ storage: sqlite, runtime: { personalData: { formerTenantKeys: tenantKeys } } }),
     ).toContain("runtime.personalData.formerTenantKeys");
+    for (const former of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
+      expect(
+        message({
+          storage: sqlite,
+          runtime: { personalData: { formerForgetLedgers: [forgetLedger, former] } },
+        }),
+      ).toContain(
+        'runtime.personalData.formerForgetLedgers.1: Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
+      );
+    }
+    expect(
+      message({
+        storage: sqlite,
+        runtime: { personalData: { formerForgetLedgers: forgetLedger } },
+      }),
+    ).toContain("runtime.personalData.formerForgetLedgers");
+    expect(
+      message({
+        storage: memory(),
+        runtime: {
+          personalData: {
+            forgetLedger: { store: forgetLedger },
+            formerForgetLedgers: [forgetLedger],
+          },
+        },
+      }),
+    ).toBe(
+      "runtime.personalData.formerForgetLedgers[0] is the ledger in force, runtime.personalData.forgetLedger.store: name only the ledgers the entries were kept in before",
+    );
+    const storage = memory();
+    expect(
+      message({
+        storage,
+        runtime: { personalData: { formerForgetLedgers: [formerLedger, storage] } },
+      }),
+    ).toBe(
+      "runtime.personalData.formerForgetLedgers[1] points at the storage's own database, where no forget ledger was ever kept: remove it",
+    );
+    // Another memory store, and another definition, are other stores.
+    expect(() =>
+      resolveConfig({
+        storage,
+        runtime: {
+          personalData: {
+            forgetLedger: { store: forgetLedger },
+            formerForgetLedgers: [memory(), formerLedger],
+          },
+        },
+      }),
+    ).not.toThrow();
     for (const store of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
       expect(
         message({ storage: sqlite, runtime: { personalData: { forgetLedger: { store } } } }),

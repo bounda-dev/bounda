@@ -2,7 +2,7 @@ import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { RESTORE_MARK } from "../shared/restores.ts";
-import type { RecordLedgerPrune } from "./access.ts";
+import type { RecordLedgerClear, RecordLedgerPrune } from "./access.ts";
 import { HOLD_MS } from "./hold.ts";
 
 /**
@@ -42,6 +42,8 @@ export interface CreateForgottenLedgerArgs {
   readonly logger: Logger;
   // Where each prune is recorded, as the reconciliation's: one that removed none is not.
   readonly recordPrune: RecordLedgerPrune;
+  // Where each clear is recorded, as `clearForgetLedger`.
+  readonly recordClear: RecordLedgerClear;
 }
 
 export interface CreateForgottenLedgerFunction {
@@ -55,7 +57,10 @@ export const createForgottenLedger: CreateForgottenLedgerFunction = ({
   tenant,
   logger,
   recordPrune,
+  recordClear,
 }) => {
+  const record = (outcome: "ok" | "failed", error: unknown) =>
+    recordClear({ outcome, error, namedBy: tenant, former: false });
   let retainedAt = Number.NEGATIVE_INFINITY;
   return {
     retain: async (now) => {
@@ -93,8 +98,10 @@ export const createForgottenLedger: CreateForgottenLedgerFunction = ({
           tenant,
           error,
         });
+        await record("failed", error);
         return new Date(now.getTime() + HOLD_MS);
       }
+      await record("ok", undefined);
       logger.warn("tenant forgotten: its recipients are told, and its forget ledger cleared", {
         tenant,
       });

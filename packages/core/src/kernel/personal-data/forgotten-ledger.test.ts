@@ -6,7 +6,7 @@ import type {
 } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
 import { createRecordingLogger } from "../test-support.ts";
-import type { LedgerPruneRecord } from "./access.ts";
+import type { LedgerClearRecord, LedgerPruneRecord } from "./access.ts";
 import { createForgottenLedger } from "./forgotten-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 
@@ -43,6 +43,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.clear(FORGETTING, AT)).toBeNull();
     expect(cleared).toBe(1);
@@ -80,6 +81,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.clear(FORGETTING, AT)).toEqual(later(HOLD_MS));
     expect(steps).toEqual([`fence forgotten ${FORGETTING.at}`]);
@@ -112,6 +114,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: createRecordingLogger().logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.clear(FORGETTING, later(MINUTE - 1))).toEqual(later(MINUTE));
     expect(cleared).toBe(0);
@@ -128,6 +131,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.clear(FORGETTING, later(5))).toEqual(later(6));
     expect(recording.entries).toEqual([]);
@@ -145,6 +149,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.clear(FORGETTING, later(5))).toEqual(later(5 + HOLD_MS));
     expect(recording.entries).toEqual([
@@ -153,6 +158,35 @@ describe("the forget ledger of a forgotten tenant", () => {
         message: "the forgotten tenant's forget ledger could not be cleared",
         fields: expect.objectContaining({ tenant: "acme", errorName: "Error" }),
       },
+    ]);
+  });
+
+  it("records each clear that went through or failed, partial ones not", async () => {
+    const records: LedgerClearRecord[] = [];
+    const outcomes = [
+      async (): Promise<boolean> => {
+        throw new Error("ledger down");
+      },
+      async () => false,
+      async () => true,
+    ];
+    const ledger = createForgottenLedger({
+      ledger: { ...unread, clear: () => (outcomes.shift() as () => Promise<boolean>)() },
+      keepForMs: null,
+      reconcileEveryMs: MINUTE,
+      tenant: "acme",
+      logger: createRecordingLogger().logger,
+      recordPrune: async () => undefined,
+      recordClear: async (record) => {
+        records.push(record);
+      },
+    });
+    expect(await ledger.clear(FORGETTING, later(5))).toEqual(later(5 + HOLD_MS));
+    expect(await ledger.clear(FORGETTING, later(HOLD_MS))).toEqual(later(HOLD_MS + 1));
+    expect(await ledger.clear(FORGETTING, later(HOLD_MS + 1))).toBeNull();
+    expect(records).toEqual([
+      { outcome: "failed", error: new Error("ledger down"), namedBy: "acme", former: false },
+      { outcome: "ok", error: undefined, namedBy: "acme", former: false },
     ]);
   });
 
@@ -172,6 +206,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: createRecordingLogger().logger,
+      recordClear: async () => undefined,
     });
     await ledger.retain(AT);
     await ledger.retain(later(5 * MINUTE - 1));
@@ -203,6 +238,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       recordPrune: async (record) => {
         records.push(record);
       },
+      recordClear: async () => undefined,
     });
     await ledger.retain(AT);
     await ledger.retain(later(MINUTE));
@@ -240,6 +276,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: createRecordingLogger().logger,
+      recordClear: async () => undefined,
     });
     await kept.retain(AT);
     expect(pruned).toEqual([]);
@@ -251,6 +288,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     await expect(expiring.retain(AT)).resolves.toBeUndefined();
     expect(recording.entries).toEqual([]);
@@ -273,6 +311,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: recording.logger,
+      recordClear: async () => undefined,
     });
     await ledger.retain(AT);
     await ledger.retain(later(1));
@@ -305,6 +344,7 @@ describe("the forget ledger of a forgotten tenant", () => {
       tenant: "acme",
       recordPrune: async () => undefined,
       logger: createRecordingLogger().logger,
+      recordClear: async () => undefined,
     });
     expect(await ledger.cleared()).toBe(true);
     mark = [{ value: 3, raisedAt: "2026-01-01T00:00:00.000Z" }];

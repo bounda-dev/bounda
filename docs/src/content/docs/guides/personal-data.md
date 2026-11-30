@@ -1504,6 +1504,7 @@ the runtime makes on its own:
 | `reseal`, `actor` `null`: the keys a [reseal](#rotating-the-tenants-key) destroys, once nothing sealed under them is left | 0 | `{ personKeys, databaseKeys }`: the persons' keys it replaced, destroyed in its last transaction, and, in a record of its own, the database's previous key, once the last answer filed under it expired |
 | `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named }`: no entry older than `before` is left, `entries` is how many it removed, and `named` whether the store is the one the configuration names; the runtime's prunes are recorded only when they removed an entry |
 | `expireForgetLedger`: the entries of a ledger that erases them on its own, as [Workers KV](#keeping-the-ledger-short) does, each recorded as it is written, since no code runs when the store erases it, `actor` `null`, an intention and its committed copy each; and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` give an expiration, as whoever runs them | 0 | `{ entries, expiresFrom, expiresUntil, removed }`: how many it gave an expiration, when the first and the last of them go, and how many it removed at once, already past `keepFor`; `failed` when a write rejected once it may have landed, with what it was writing. The times are those `keepFor` sets: Workers KV takes whole seconds, and a minute at the soonest |
+| `clearForgetLedger`, `actor` `null`: the runtime's clear of a [forgotten tenant](#forgetting-a-tenant)'s entries and marks from a forget ledger's store once every recipient is told, one record a store, the ledger in force included | 0 | `{ namedBy, former }`: the tenant whose configuration names the store, the forgotten one for the ledger in force, and whether it names it among `formerForgetLedgers`; `ok` once the store holds nothing of the tenant, `failed`, with `detail` `null`, when the clear failed, tried again 30 seconds later |
 | `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
 | `purgeSubscriberFailures`, `actor` `null`: a pass of the [retention of subscriber failures](/reference/configuration/#subscriber-failures) that removed any | 0 | `{ failures }`, how many it removed |
 | `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, despiteForgetting, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `anew` (a live record, the copy holding the tenant's forgetting), `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
@@ -2242,7 +2243,8 @@ basis in a finding of its own. The record lists:
   [master key](#a-master-key), the [tenant key store](#the-tenant-key-store) and each
   [former one](#moving-a-tenants-key-to-another-store), the [forget ledger](#the-forget-ledger) for its
   `keepFor` and no longer than until its tenant is [forgotten](#forgetting-a-tenant) and every
-  recipient told, and the [access log](#who-opened-what) and the [host
+  recipient told, and each [former one](#moving-the-ledger), as `former-forget-ledgers`, the same,
+  and the [access log](#who-opened-what) and the [host
   log](#refused-requests) when `app/audit.ts` exists, each with where it is kept and, out of
   `storage`'s jurisdiction, the transfer, its regime, safeguard and article;
 - whether a [master key](#a-master-key), a [tenant key store](#the-tenant-key-store) and a forget
@@ -3140,8 +3142,10 @@ It runs in this order, every step safe to run again:
 3. The database marks the tenant forgotten, and `TenantForgotten` is appended to the stream
    `bounda:<tenant>`, with the categories the tenant's persons held keys of and the
    [recipients](#recipients) to tell. With a [forget ledger](#the-forget-ledger), the disclosures
-   it holds past what the database applied are recorded again first, as a reconciliation would, so
-   a recipient the database lost is told too. The recipients a start on the tenant
+   it holds past what the database applied are recorded again first, as a reconciliation would, and
+   those every store a [move of the ledger](#moving-the-ledger) left behind holds, read whole, so
+   a recipient the database lost is told too; a store left behind that cannot be read is logged,
+   and every recipient the app declares is told, `presumed`. The recipients a start on the tenant
    [frozen](#freezing-a-tenant) declared, which the tenant key store's record holds until the thaw,
    are among them, whichever instance forgets it, and their declaration is written then.
 4. Every person's key, the database's key, every snapshot, every remembered answer, every
@@ -3156,8 +3160,13 @@ notices are deleted, and what the engine keeps beyond the tenant's key goes too:
 which the record kept under the master key so the notices could still read the file, are
 destroyed, and the file and its copies open no more, the app running on an empty database in
 memory; the [forget ledger](#the-forget-ledger)'s entries of the tenant and its marks are removed,
-the ids of the persons forgotten, restricted, redacted and disclosed to; and a Durable Object
-empties its storage. A PostgreSQL database stays, every read model's rows deleted. The ledger's
+the ids of the persons forgotten, restricted, redacted and disclosed to, from the ledger in force
+and from every store a [move of the ledger](#moving-the-ledger) left them in, its marks with
+them in each that holds its entries or cannot list its tenants: each of
+`formerForgetLedgers`, and, in an app that knows the whole project, each store another tenant's
+configuration names, reached as `removeKeyCopies()` reaches tenant key stores, each behind the
+tenant's fence; each clear is recorded in the [access log](#erasures-restrictions-and-redactions) as
+`clearForgetLedger`; and a Durable Object empties its storage. A PostgreSQL database stays, every read model's rows deleted. The ledger's
 entries are kept until then because a copy of the database restored before every recipient was
 told appends `TenantForgotten` again, and only the ledger says to whom the copy's data went after
 it was taken; once everyone was told, no copy needs them: the tenant key store's record of the
@@ -3172,7 +3181,9 @@ at the forgetting, and outlives the clear, so no entry lands after it. The app l
 tenant forgotten: its recipients are told, and its forget ledger cleared
 ```
 
-A ledger that fails to clear logs an error and is cleared again 30 seconds later.
+A ledger that fails to clear logs an error and is cleared again 30 seconds later, and so is a store
+left behind, or one a tenant's configuration names that could not be listed, which keeps the
+storage until every store is cleared.
 
 From then on the app serves nothing: every command, query, export and other call rejects with
 `TenantForgottenError` (`TENANT_FORGOTTEN`), recorded in the [host log](#refused-requests) as
@@ -3211,7 +3222,9 @@ reach `app/audit.ts`: the [access log](#who-opened-what)'s records of the tenant
 `onPersonalDataAccess` received with the tenant's name, and the [host log](#refused-requests)'s,
 which name it in `tenant`, are kept or deleted there, as the sink's retention says.
 `app.status().forgottenTenant` says it, as `{ recipientsTold, forgetLedgerCleared,
-fileKeysDestroyed }`, `forgetLedgerCleared` `null` without a ledger, and `bounda status` prints
+fileKeysDestroyed }`, `forgetLedgerCleared` `null` for a configuration that names no ledger, in
+force or former, and `true` once the ledger in force holds nothing of the tenant and this instance
+cleared the stores left behind, and `bounda status` prints
 `forgotten tenant: recipients told, forget ledger cleared, no file key kept; the database may be
 deleted` once all are; `null` while the tenant is not forgotten. The tenant key store keeps the
 record of the forgetting, which is what tells a restored copy to forget again, so keep it at least
@@ -3640,6 +3653,44 @@ it, and records in the access log, tenant by tenant, what it gave each one's ent
 project's `app/audit.ts`. `expireKvForgetLedger({ namespace, keepForMs, registry, env })` from
 `@bounda-dev/cloudflare` does the same from a Worker, within the KV operations one invocation may
 make.
+
+### Moving the ledger
+
+A configuration may name another store as `forgetLedger.store`. Copy each tenant's entries there
+first, so the app reads them in the new store and its reconciliation applies them after a restore.
+The store left behind keeps what it held, the ids of the persons forgotten, restricted, redacted
+and disclosed to, and once no configuration names it nothing reaches it. Name it in
+`formerForgetLedgers`, beside the one in force:
+
+```ts
+forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger-v2.db" }), keepFor: "35d" },
+formerForgetLedgers: [sqlite({ path: "./ledger/forget-ledger.db" })],
+```
+
+A former ledger that is the ledger in force, or an adapter pointed at the storage's own database,
+fails the configuration with `ConfigurationError`. The app never opens a former ledger when it
+starts, and no reconciliation reads it. Every command
+that walks the stores reaches it as a store the configuration no longer names, read whole, never
+from the row the database keeps of where it read that store: `bounda forget-ledger
+prune --all-tenants` prunes it past each tenant's `keepFor`, and fails while it holds an entry no
+app applies, which `bounda forget-ledger stranded` lists and `bounda forget-ledger apply` applies
+again (see [Keeping the ledger short](#keeping-the-ledger-short)). A former ledger that cannot be
+opened is named on stderr and leaves the rest to go on, as does every other walk, `bounda
+tenant-key status` included. `listForgetLedgerTenants` says, of each store that holds a tenant's
+entries, which tenants name it among `formerForgetLedgers`, in `former`: a former ledger that no
+longer appears among `stores` holds nobody's entries, and can leave the configuration; one that
+cannot list its tenants, in KV or a keeper, stays until no backup older than the move is
+restorable. When a tenant is
+[forgotten](#forgetting-a-tenant), the disclosures a former ledger holds that the database lost are
+recorded again, so their recipients are told, and once every recipient is told the tenant's
+entries there, and its marks with them, are cleared, behind its fence, as in the ledger in force. A KV namespace left behind
+keeps the expiration each key got when it was written: `bounda forget-ledger expire --binding
+<its binding>` gives those written without one the expiration `keepFor` sets. A keeper left behind
+goes on removing entries past `keepFor` on its own alarm.
+
+A store no configuration names, in force or former, is not reached at all: keep it among
+`formerForgetLedgers` until it holds nothing, or until no backup older than the move is restorable
+and you clear it by hand.
 
 ### Without a ledger
 
