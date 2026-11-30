@@ -54,7 +54,7 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
   logger,
 }) => {
   let recorded: ForgetLedgerEntry[] = [];
-  // A ledger that does not take it refuses what is applied by hand, whatever `strict` says.
+  // What is applied by hand is refused with its own message, saying what was held.
   const byHand = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
       return await work();

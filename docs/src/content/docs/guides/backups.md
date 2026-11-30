@@ -14,8 +14,9 @@ operator does, and what the runtime then guarantees.
 
 ## Before you need one
 
-- Configure a [forget ledger](/guides/personal-data/#the-forget-ledger) in a store the restore
-  does not touch, and set its `keepFor` longer than your oldest backup.
+- Give the [forget ledger](/guides/personal-data/#the-forget-ledger), which an app that declares
+  personal data requires, a store the restore does not touch, and set its `keepFor` longer than
+  your oldest backup.
 - Keep the [tenant key store](/guides/personal-data/#the-tenant-key-store) apart from the
   database, and back it up apart: a restore of the database never touches it, which is what lets a
   [forgotten tenant](/guides/personal-data/#forgetting-a-tenant) stay forgotten in every copy.
@@ -61,11 +62,11 @@ At start, stop the app, put the copy back and start it:
 
 The app finds the restore before it serves anything, by the forget ledger's mark, reads the
 ledger, forgets again whoever the copy brought back, and the read models hear of it before the
-start resolves. A ledger that does not answer within ten seconds is left to finish in the
-background, unless the ledger is [strict](/guides/personal-data/#what-the-runtime-does-with-it).
-Without a forget ledger nothing outside the database says it went back: run `bounda restored`,
-then [`bounda forget --from`](/reference/cli/#bounda-forgotten-and-bounda-forget---from) with the
-list of whom you forgot since the copy, saved before the restore.
+start resolves. The start waits for the reconciliation however long it takes, and a ledger it
+cannot read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes): start again
+once the ledger is back. An app that declares no personal data has no ledger, and nothing outside
+the database says it went back: run `bounda restored` after restoring, so its background jobs
+start over from the copy.
 
 Under a running app, restore in place, in one transaction, so the app sees the database as it was
 or as the copy has it, never half restored:
@@ -107,10 +108,10 @@ scheduled command, and an instance in the `web` role within five seconds;
 the database went back to an earlier copy; background jobs start over
 ```
 
-and reads the ledger at once. A request served between the restore and that pass reads the copy as
-it is, unless the ledger is [strict](#strict-reads). A Durable Object has no running app to restore
+and reads the ledger at once. A read served between the restore and that pass hands out nothing
+it read from the copy until the ledger is reconciled with it: see
+[reads after a restore](#reads-after-a-restore). A Durable Object has no running app to restore
 under: restoring its storage restarts it.
-An app without a forget ledger logs an error as well, since it has no record of whom to forget.
 
 ## Read models in another database
 
@@ -137,17 +138,19 @@ or query of a read model with personal fields, is in the
 five seconds before a checkpoint was recorded differs from it as a projection that lags does, and
 catches up as one.
 
-## Strict reads
+## Reads after a restore
 
-With a [strict](/guides/personal-data/#what-the-runtime-does-with-it) forget ledger, every query,
-export, and read of the dead letters and of the subscribers' failures checks after it read that the
-database did not go back meanwhile, by the same counters and newest event the passes check, and
+In an app with a [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it), every
+query, export, and read of the dead letters and of the subscribers' failures checks after it read
+that the database did not go back meanwhile, by the same counters and newest event the passes check, and
 that the read model's database of its own stands where it did.
 A restore found then, or one the ledger is not yet reconciled with, refuses the read with
 [`RESTORE_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause` when it could
 not be read: the reconciliation runs at once, and the read models project what it committed again
-before anything is served. The read after succeeds, and a refused read is in the [access
-log](/guides/personal-data/#who-opened-what) as `failed`. Each read costs the reads of the check,
+before anything is served. A read under way when the ledger gets reconciled is still refused
+once, since it read before; the read after succeeds, and a refused read is in the [access
+log](/guides/personal-data/#who-opened-what) as `failed`. `bounda restored`, and
+`app.restored()`, settle the restore, reconciled and projected, before they resolve. Each read costs the reads of the check,
 shared by the reads that run at once; an export checks once its header is read and once for each
 page that holds anything for the person, before it hands out any of it.
 
@@ -172,8 +175,8 @@ moment than the other.
   [erasure exemption](/guides/personal-data/#categories) keeps after a person is forgotten stays readable.
 - **A forgetting whose commit never happened**, recorded in the ledger by a process that stopped
   before committing it, is committed at the restored start too.
-- **A strict ledger that cannot be read** fails the restored start before it serves anything; the
-  next start, once it can, applies the whole restore.
+- **A ledger that cannot be read** fails the restored start before it serves anything; the next
+  start, once it can, applies the whole restore.
 - **Whoever was [restricted](/guides/personal-data/#restricting-processing) after the copy is
   restricted again, and whoever's restriction was lifted is lifted again,** each change committed
   once more with the id and time the ledger recorded before it first committed, in order: their
@@ -183,9 +186,7 @@ moment than the other.
 - **What a port disclosed after the copy is recorded again,** from the first disclosure of each
   category of a person to a [recipient](/guides/personal-data/#recipients), under each identity and
   transfer, the ledger holds, unless
-  a forgetting of that category came after it: a later forgetting tells that recipient. Without a
-  ledger, every recipient is presumed to hold the data of every person whose data existed when the
-  restore was found.
+  a forgetting of that category came after it: a later forgetting tells that recipient.
 - **Whoever was forgotten before the copy stays forgotten,** once: the copy holds their forgetting.
   Someone who registered after the copy is gone with it, and their entry in the ledger finds no
   key to remove.
@@ -205,7 +206,7 @@ moment than the other.
 - **A read model in a database of its own** serves, once the restore is found, nobody the stream
   does not hold, nobody forgotten or restricted since, and everyone else, whichever of the two was
   restored, and from whichever moment.
-- **A strict app hands out nothing it read from a copy** restored under it before the ledger is
+- **Nothing read from a copy restored under the running app is handed out** before the ledger is
   reconciled with it.
 - **The app goes on:** projections stay current, new persons register, `forget` and the rotation
   work, and the next normal start forgets nobody again. A failed reconciliation the copy
@@ -223,9 +224,8 @@ moment than the other.
   a minute after the start to read. Restore counting is also tested against
   [a model](/guides/personal-data/#restores) of every interleaving of copies, restores, crashes,
   two instances and a ledger that fails.
-- **Without a forget ledger,** `bounda restored` counts the restore and starts the jobs over, and
-  `bounda forget --from` forgets again whom you list; `bounda restrict` restricts again whom you
-  know was restricted since.
+- **In an app that declares no personal data,** which has no ledger, `bounda restored` counts the
+  restore and starts the jobs over.
 
 What ran after the copy was taken runs again: scheduled commands of persons nobody forgot, and
 reactions to events the copy holds but its subscribers had not reached yet. Effects outside the

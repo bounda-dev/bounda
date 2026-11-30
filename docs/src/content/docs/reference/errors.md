@@ -102,33 +102,36 @@ dead letter with `errorType: "retriable_exhausted"`.
 - **`INVALID_CONFIGURATION`** (`ConfigurationError`; terminal). `bounda.config.ts` or the registry
   is malformed: an unknown key, a port with no implementation chosen, a module missing an export.
   Thrown at boot, or when a handler reads a port a test left out. Also thrown at start by a
-  database whose Bounda tables a version before 0.2.0 created.
-- **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`; a forgetting's answer). Thrown
-  by `forget`, `forgetAgain`, `bounda forget` and a policy's or process's `forget` when
-  `runtime.personalData.forgetLedger.strict` is set and the
-  [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it) did not take the
-  forgetting's intention: nothing was forgotten, so trying again is safe. Thrown too, strict or not,
-  by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) when the
-  ledger could not be reconciled first or did not take the record of an entry applied again by
-  hand, with a message that says so: what was applied before is held, so applying the same list
-  again is safe. `cause` is the ledger's error, a `ForgetLedgerTimeoutError` when it did not answer
-  in time.
+  database whose Bounda tables a version before 0.2.0 created; by an app that declares personal
+  data, a field marked `personal()` or `person()` or a category in `app/personal-data.ts`, without
+  [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
+  but `memory()`, or with `formerForgetLedgers` alone; and by a configuration that still sets
+  `forgetLedger.strict`, which is gone: the ledger is always strict.
+- **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`; a call's answer). Thrown by
+  `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data to a
+  [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's
+  `forget` when the [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it) did not
+  take its intention: nothing was changed, so trying again is safe. Thrown too by `applyAgain` and
+  `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) when the ledger could not be
+  reconciled first or did not take the record of an entry applied again by hand, with a message
+  that says so: what was applied before is held, so applying the same list again is safe. `cause`
+  is the ledger's error, a `ForgetLedgerTimeoutError` when it did not answer in time.
 - **`FORGET_LEDGER_TIMEOUT`** (`ForgetLedgerTimeoutError`, with `operation` and `timeoutMs`). A call
   to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`: the
-  `cause` of `FORGET_LEDGER_UNAVAILABLE` and `FORGET_LEDGER_UNRECONCILED`, and what an app that is
-  not strict logs. The call may still land after it.
+  `cause` of `FORGET_LEDGER_UNAVAILABLE` and `FORGET_LEDGER_UNRECONCILED`. The call may still land
+  after it.
 - **`FORGET_LEDGER_UNRECONCILED`** (`ForgetLedgerUnreconciledError`; a start's answer). Thrown
-  by `createApp`, and so by `boot` and the CLI, when `runtime.personalData.forgetLedger.strict` is
-  set and the [forget ledger](/guides/personal-data/#the-forget-ledger) could not be read through:
-  the app does not start, since a person a restored backup brought back could be read. `cause` is
-  the ledger's error. Starting again tries again.
-- **`RESTORE_UNRECONCILED`** (`RestoreUnreconciledError`; a read's answer). Thrown, when
-  `runtime.personalData.forgetLedger.strict` is set, by a query, an export or a read of the dead letters or the subscribers' failures that found the
-  database
-  [restored from an earlier copy](/guides/backups/#strict-reads), or that ran before the forget
-  ledger was reconciled with one: nothing it read is handed out. `cause` is the ledger's error when
-  it could not be read. Transient: the same read succeeds once the ledger is reconciled and the read
-  models projected what it committed again.
+  by `createApp`, and so by `boot` and the CLI, when the
+  [forget ledger](/guides/personal-data/#the-forget-ledger) could not be read through: the app does
+  not start, since a person a restored backup brought back could be read. `cause` is the ledger's
+  error. Starting again tries again.
+- **`RESTORE_UNRECONCILED`** (`RestoreUnreconciledError`; a read's answer). Thrown, in an app with a
+  forget ledger, by a query, an export or a read of the dead letters or the subscribers' failures
+  that found the database
+  [restored from an earlier copy](/guides/backups/#reads-after-a-restore), or that ran before the
+  forget ledger was reconciled with one: nothing it read is handed out. `cause` is the ledger's
+  error when it could not be read. Transient: the same read succeeds once the ledger is reconciled
+  and the read models projected what it committed again.
 - **`READ_MODEL_RESTORING`** (`ReadModelRestoringError`, with `readModel`; a read's answer). Thrown
   by a query or export of a read model whose
   [database of its own](/guides/backups/#read-models-in-another-database) was restored from

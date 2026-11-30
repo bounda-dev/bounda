@@ -1,5 +1,5 @@
 import { expect, vi } from "vitest";
-import type { Storage } from "../adapter/adapter.ts";
+import type { Adapter, Storage } from "../adapter/adapter.ts";
 import type { ForgetLedger } from "../adapter/storage/forget-ledger.ts";
 import type { PersonalKeyStore, StoredPersonalKey } from "../adapter/storage/personal-key-store.ts";
 import type { TenancyStore } from "../adapter/storage/tenancy-store.ts";
@@ -709,4 +709,16 @@ export const landedRowFor = async (
     raisedAt: "2026-01-01T00:00:00.000Z",
   });
   return landedRowOf(7);
+};
+
+const ledgers = new WeakMap<Adapter, Adapter>();
+
+// The forget ledger of every app a test starts over one adapter, apart from its database, as a
+// deployment keeps one: in memory, the same for every start over that adapter.
+export const ledgerFor = (adapter: Adapter): Adapter => {
+  const known = ledgers.get(adapter);
+  if (known !== undefined) return known;
+  const created = memory();
+  ledgers.set(adapter, created);
+  return created;
 };

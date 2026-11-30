@@ -99,6 +99,23 @@ const registry = {
   readModels: {},
 } as unknown as Registry;
 
+// The same customers with nothing marked personal: an app that needs no forget ledger.
+const unmarked = {
+  ...registry,
+  aggregates: {
+    customer: {
+      ...registry.aggregates.customer,
+      events: {
+        customerRegistered: {
+          payload: ({ z, notPersonal }: EventPayloadArgs) =>
+            z.object({ name: notPersonal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+    },
+  },
+} as unknown as Registry;
+
 const register = (app: BoundaApp, customerId: string): Promise<unknown> =>
   (
     app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
@@ -145,6 +162,8 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     const app = await createApp({ registry, config });
     await restore();
     await app.runUntilIdle();
+    // What a read under way when the ledger reconciled with the copy read is refused once.
+    await expect(nameOf(app, "c-1")).rejects.toMatchObject({ code: "RESTORE_UNRECONCILED" });
     expect(await nameOf(app, "c-1")).toBeNull();
     await app.stop();
   });
@@ -175,7 +194,9 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     } finally {
       source.close();
     }
-    expect(await nameOf(app, "c-1")).toBe("name of c-1");
+    // The read finds the copy, and hands out nothing of it until the ledger is reconciled with it.
+    await expect(nameOf(app, "c-1")).rejects.toMatchObject({ code: "RESTORE_UNRECONCILED" });
+    expect(await nameOf(app, "c-1")).toBeNull();
     await app.runUntilIdle();
     expect(await nameOf(app, "c-1")).toBeNull();
     await app.stop();
@@ -185,7 +206,15 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     const path = fresh("store");
     const copy = fresh("backup");
     const { adapter, db } = createNodeSqliteAdapter(path);
-    const config = { storage: adapter, runtime: { personalData: createEphemeralKeys() } };
+    const config = {
+      storage: adapter,
+      runtime: {
+        personalData: {
+          ...createEphemeralKeys(),
+          forgetLedger: { store: createNodeSqliteAdapter(fresh("ledger")).adapter },
+        },
+      },
+    };
     const before = await createApp({ registry, config });
     await register(before, "c-1");
     db.exec(`VACUUM INTO '${copy}'`);
@@ -209,19 +238,19 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     await app.stop();
   });
 
-  it("in place through the adapter, without a forget ledger, is counted once and taken by the instance that finds it first, running or started after", async () => {
+  it("in place through the adapter, in an app with no personal data and no forget ledger, is counted once and taken by the instance that finds it first, running or started after", async () => {
     for (const running of [true, false]) {
       const path = fresh("store");
       const copy = fresh("backup");
       const { adapter, db } = createNodeSqliteAdapter(path);
-      const config = { storage: adapter, runtime: { personalData: createEphemeralKeys() } };
-      const before = await createApp({ registry, config });
+      const config = { storage: adapter };
+      const before = await createApp({ registry: unmarked, config });
       await register(before, "c-1");
       db.exec(`VACUUM INTO '${copy}'`);
       await register(before, "c-2");
       const { logger, entries } = createRecordingLogger();
       if (running) {
-        const app = await createApp({ registry, config, logger });
+        const app = await createApp({ registry: unmarked, config, logger });
         await adapter.restore?.({ copy });
         await app.runUntilIdle();
         expect((await app.status()).restoresFound).toBe(1);
@@ -229,7 +258,7 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
       } else {
         await before.stop();
         await adapter.restore?.({ copy });
-        const app = await createApp({ registry, config, logger });
+        const app = await createApp({ registry: unmarked, config, logger });
         await app.runUntilIdle();
         expect((await app.status()).restoresFound).toBe(1);
         await app.stop();
@@ -246,25 +275,9 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
           fields: { first: true },
         },
       ]);
+      // Nobody it knows as a person is brought back: nothing is logged as an error.
+      expect(entries.filter(({ level }) => level === "error")).toEqual([]);
       if (running) await before.stop();
     }
-  });
-
-  it("without a forget ledger, is logged as bringing persons back", async () => {
-    const { config, restore } = await forgottenSinceTheCopy();
-    const { logger, entries } = createRecordingLogger();
-    const app = await createApp({ registry, config, logger });
-    await restore();
-    await app.runUntilIdle();
-    expect(await nameOf(app, "c-1")).toBe("name of c-1");
-    expect(entries).toContainEqual({
-      level: "error",
-      message:
-        "without runtime.personalData.forgetLedger, whoever was forgotten after the copy was taken is back until forgotten again, as bounda forget --from does",
-    });
-    expect(
-      entries.filter(({ message }) => message.startsWith("without runtime.personalData")),
-    ).toHaveLength(1);
-    await app.stop();
   });
 });

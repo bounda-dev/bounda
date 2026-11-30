@@ -404,7 +404,7 @@ interface ForgottenOptions extends ProjectOptions {
 }
 
 // Reads the event store alone, without starting the app: no ports, read models or forget ledger,
-// so a strict ledger that is down does not keep it from listing what the database holds.
+// so a ledger that is down does not keep it from listing what the database holds.
 const runForgotten = async (
   options: ForgottenOptions,
   cwd: string,

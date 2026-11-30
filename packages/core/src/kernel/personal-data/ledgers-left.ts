@@ -146,6 +146,7 @@ export interface DiscloseLeftAgainArgs {
   readonly storage: Pick<Storage, "transact">;
   readonly left: () => Promise<LedgersLeft>;
   readonly concurrencyRetries: number;
+  readonly portOf: (port: string) => string;
 }
 
 export interface DiscloseLeftAgainFunction {
@@ -163,6 +164,7 @@ export const discloseLeftAgain: DiscloseLeftAgainFunction = async ({
   storage,
   left,
   concurrencyRetries,
+  portOf,
 }) => {
   let reached: LedgersLeft;
   try {
@@ -197,7 +199,12 @@ export const discloseLeftAgain: DiscloseLeftAgainFunction = async ({
           const entry = appliedEntryOf(listed);
           const { disclosure } = entry;
           if (disclosure !== undefined) {
-            await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } });
+            await discloseAgain({
+              storage,
+              concurrencyRetries,
+              entry: { ...entry, disclosure },
+              portOf,
+            });
           }
         }
         if (page.length < FORGET_LEDGER_PAGE) break;

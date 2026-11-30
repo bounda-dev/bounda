@@ -321,12 +321,12 @@ category does not hold for them, by not calling `forget`, or not naming the cate
 [upheld objection](#objection-article-21) keeps less, since 17(3) spares data from erasure and does
 not allow processing what the person objected to.
 
-**Backups.** A restored copy brings back the keys of everyone forgotten after it was taken. A
-[forget ledger](/guides/personal-data/#the-forget-ledger), kept outside the database, forgets them
-again before the restored app serves anything, and the runtime [finds a
-restore](/guides/personal-data/#restores) under a running app or, with a ledger, while it was
-stopped; a [strict](/guides/backups/#strict-reads) ledger hands out nothing read from a copy before
-it is reconciled with it, and a read model in a database of its own restored from another moment
+**Backups.** A restored copy brings back the keys of everyone forgotten after it was taken. The
+[forget ledger](/guides/personal-data/#the-forget-ledger), kept outside the database and required
+of every app that declares personal data, forgets them again before the restored app serves anything, and the runtime [finds a
+restore](/guides/personal-data/#restores) under a running app or while it was stopped; nothing
+read from a copy is [handed out](/guides/backups/#reads-after-a-restore) before the ledger is
+reconciled with it, and a read model in a database of its own restored from another moment
 serves [nothing it should not](/guides/backups/#read-models-in-another-database). A backup that sits unrestored is put beyond use by
 [retiring the tenant's older keys](/guides/personal-data/#old-backups) once it expires. See
 [Backups and restores](/guides/backups/).
@@ -433,9 +433,9 @@ redaction that touches data it received, through handlers the port module must e
 least and in order, with a [dead letter](/guides/dead-letters/) when it keeps failing. A port
 declared late is presumed to hold what existed before, and told of the past. A tenant's forgetting
 tells every recipient of any of its persons' data, those of disclosures a restored copy of the
-database lost included, which the forget ledger keeps until then; without a ledger to say which, a
-copy restored before the forgetting tells every recipient the app declares, presumed to hold the
-tenant's data. A port a start declared on a tenant frozen for its hand-back is told too, whichever
+database lost included, which the forget ledger keeps until then; when the ledger cannot be read
+to say which, a copy restored before the forgetting tells every recipient the app declares,
+presumed to hold the tenant's data. A port a start declared on a tenant frozen for its hand-back is told too, whichever
 instance forgets it: the declaration waits in the tenant key store's record, which every instance
 reads, until the thaw writes it.
 [`recipientsOf(person)`](/guides/personal-data/#telling-the-person) and `bounda recipients <person>`

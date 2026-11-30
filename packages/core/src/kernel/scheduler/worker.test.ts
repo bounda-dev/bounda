@@ -53,7 +53,7 @@ const failingRegistry: Registry = {
 };
 
 describe("scheduled command worker", () => {
-  it("says, on a restore its pass finds without a forget ledger, that the persons forgotten since are back", async () => {
+  it("starts the jobs over on a restore its pass finds without a forget ledger, which only an app with no personal data runs, and logs no error", async () => {
     const { logger, entries } = createRecordingLogger("omit");
     let finds: { first: boolean } | null = { first: true };
     const harness = await createReactiveHarness({
@@ -77,10 +77,6 @@ describe("scheduled command worker", () => {
     expect(await harness.worker.runOnce()).toBe(0);
     expect(entries.map(({ level, message }) => [level, message])).toEqual([
       ["warn", "the database went back to an earlier copy; background jobs start over"],
-      [
-        "error",
-        "without runtime.personalData.forgetLedger, whoever was forgotten after the copy was taken is back until forgotten again, as bounda forget --from does",
-      ],
     ]);
   });
 

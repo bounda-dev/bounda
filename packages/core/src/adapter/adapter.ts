@@ -1,4 +1,5 @@
 import type { Logger } from "../contracts/logger.ts";
+import type { ForgetLedgerDefinition } from "../kernel/personal-data/forget-ledger.ts";
 import type { KeyWrapperDefinition } from "../kernel/personal-data/key-wrapper.ts";
 import type { TenantKeyStoreDefinition } from "../kernel/personal-data/tenant-key-source.ts";
 import type { FieldsRecord } from "../modules/view.ts";
@@ -303,6 +304,12 @@ export interface Adapter<Name extends string = string, Options = unknown>
    * brings, since nothing it keeps outlives the process. Absent from an adapter whose data does.
    */
   readonly ephemeralKeys?: EphemeralKeys;
+  /**
+   * A forget ledger that lives as long as this adapter's stores, for an app that declares personal
+   * data and sets no `runtime.personalData.forgetLedger`: what `memory()` brings, since no backup of
+   * what it keeps outlives the process. Absent from an adapter whose data does.
+   */
+  readonly ephemeralForgetLedger?: ForgetLedgerDefinition;
   /**
    * The file this adapter's database lives in, when the adapter encrypts it under a key of the
    * tenant's: an app with a key wrapper and a tenant key store opens it through it. Absent from

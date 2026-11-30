@@ -306,3 +306,13 @@ export const readModelsMarkPersonal: ReadModelsMarkPersonalFunction = (registry)
   Object.values(registry.readModels).some((entry) =>
     Object.values(entry.view.fields({ f: fieldBuilder })).some(({ mark }) => mark === "personal"),
   );
+
+/**
+ * Whether any read model of the registry marks a field `.personal()` or `.person()`.
+ */
+export const readModelsMarkPersonalData: ReadModelsMarkPersonalFunction = (registry) =>
+  Object.values(registry.readModels).some((entry) =>
+    Object.values(entry.view.fields({ f: fieldBuilder })).some(
+      ({ mark }) => mark === "personal" || mark === "person",
+    ),
+  );

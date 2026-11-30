@@ -306,4 +306,11 @@ export { isUnreadable, unreadableParts } from "./kernel/status.ts";
 export type { TenantFrozenResult } from "./kernel/tenant-fences.ts";
 export type { Witness } from "./kernel/witness.ts";
 export * from "./modules/index.ts";
-export type { AppEnv, AppRegistry, EnvSection, Register } from "./register/index.ts";
+export type {
+  AppDeclaresPersonalData,
+  AppEnv,
+  AppRegistry,
+  EnvSection,
+  Register,
+  RegistryMarksPersonalData,
+} from "./register/index.ts";

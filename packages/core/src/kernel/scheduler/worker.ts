@@ -717,11 +717,6 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     logger.warn("the database went back to an earlier copy; background jobs start over", {
       first,
     });
-    if (reconciliation === undefined) {
-      logger.error(
-        "without runtime.personalData.forgetLedger, whoever was forgotten after the copy was taken is back until forgotten again, as bounda forget --from does",
-      );
-    }
     purgedAt = Number.NEGATIVE_INFINITY;
     waits.clear();
     await onRestored?.();

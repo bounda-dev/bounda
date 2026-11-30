@@ -1949,24 +1949,21 @@ describe("forgetAgain", () => {
     const clock = createFixedClock(NOW);
     let down = false;
     const intentions = createForgetIntentions({
-      ledger: {
-        store: boundForgetLedger({
-          ledger: {
-            readMark: async () => [],
-            raiseMark: async () => undefined,
-            clear: async () => true,
-            fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-            append: async (entries) => {
-              if (down) throw new Error("ledger is down");
-              recorded.push(...entries);
-            },
-            read: async () => [],
+      ledger: boundForgetLedger({
+        ledger: {
+          readMark: async () => [],
+          raiseMark: async () => undefined,
+          clear: async () => true,
+          fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+          append: async (entries) => {
+            if (down) throw new Error("ledger is down");
+            recorded.push(...entries);
           },
-          timeoutMs: 1_000,
-          clock,
-        }),
-        strict: true,
-      },
+          read: async () => [],
+        },
+        timeoutMs: 1_000,
+        clock,
+      }),
       ids,
       clock,
       logger: silentLogger,
@@ -2034,7 +2031,7 @@ describe("forgetAgain", () => {
     ]);
   });
 
-  it("forgets nobody, when strict, while the ledger does not take the entry", async () => {
+  it("forgets nobody while the ledger does not take the entry", async () => {
     const { storage, run, fail } = await ledgered();
     await keyed(storage, ["c-1"]);
     fail();

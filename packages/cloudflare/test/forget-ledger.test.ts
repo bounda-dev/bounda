@@ -1318,7 +1318,35 @@ describe("a Durable Object's forgetting and the KV ledger", () => {
     });
   });
 
-  it("forgets nobody, when strict, while KV does not take the intention", async () => {
+  it("refuses to start an object whose app declares personal data without a forget ledger in KV or a keeper", async () => {
+    const stub = env.BARE.get(env.BARE.newUniqueId());
+    const refused = await runInDurableObject(stub, async (_instance, state) =>
+      createApp({
+        registry: quietRegistry,
+        config: configForObject(
+          { storage: cloudflare(), runtime: { personalData: keys } },
+          state.storage,
+        ),
+        env,
+        clock,
+      }).then(
+        async (app) => {
+          await app.stop();
+          return null;
+        },
+        (error: unknown) => ({
+          configuration: error instanceof ConfigurationError,
+          message: (error as Error).message,
+        }),
+      ),
+    );
+    expect(refused).toEqual({
+      configuration: true,
+      message: expect.stringContaining("so runtime.personalData.forgetLedger is required"),
+    });
+  });
+
+  it("forgets nobody while KV does not take the intention", async () => {
     const stub = env.LEDGER_STORE.get(env.LEDGER_STORE.idFromName("strict-tenant"));
     const store = connect<typeof quietRegistry>(stub);
     await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "bell" });
@@ -1334,7 +1362,7 @@ describe("a Durable Object's forgetting and the KV ledger", () => {
           runtime: {
             personalData: {
               ...keys,
-              forgetLedger: { store: kvForgetLedger({ binding: "DOWN" }), strict: true },
+              forgetLedger: { store: kvForgetLedger({ binding: "DOWN" }) },
             },
           },
         },

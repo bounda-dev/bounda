@@ -195,8 +195,10 @@ export interface PersonalDataConfig {
   readonly formerTenantKeys?: readonly TenantKeySource[];
   /**
    * Where every forgetting is recorded outside the database, so restoring a backup taken before
-   * someone was forgotten forgets them again, and how the app reconciles with it. Without it, a
-   * restored backup brings back the keys of everyone forgotten after it was taken.
+   * someone was forgotten forgets them again, and how the app reconciles with it. Required once
+   * the app declares personal data, a category in `app/personal-data.ts` or a field marked
+   * `personal()`: the app does not start without it, with `ConfigurationError`, unless the storage
+   * brings one, as `memory()` and SQLite in memory do, whose data no backup outlives.
    */
   readonly forgetLedger?: ForgetLedgerConfig;
   /**
@@ -211,11 +213,17 @@ export interface PersonalDataConfig {
 }
 
 /**
- * The `runtime.personalData.forgetLedger` of the configuration. Every forgetting writes its
- * intention to the ledger before it commits, and the stream copies each committed one again in
- * the background. When the app starts, and every `reconcileEvery` while it runs, it reads the
- * ledger and commits again each forgetting the database does not hold whose person still holds a
- * key it names: one a restored backup rolled back, or one whose commit never happened.
+ * The `runtime.personalData.forgetLedger` of the configuration. Every forgetting, restriction,
+ * redaction and disclosure writes its intention to the ledger before it commits, and nothing is
+ * forgotten, restricted, redacted or disclosed that the ledger did not take: the call fails with
+ * `ForgetLedgerUnavailableError`, having changed nothing, so calling again is safe. When the app
+ * starts, and every `reconcileEvery` while it runs, it reads the ledger and commits again each
+ * forgetting the database does not hold whose person still holds a key it names: one a restored
+ * backup rolled back, or one whose commit never happened. The start waits for that
+ * reconciliation, and fails with `ForgetLedgerUnreconciledError` when the ledger cannot be read;
+ * a read that finds the database restored under the running app fails with
+ * `RestoreUnreconciledError` until the ledger is reconciled with it. Commands that touch no
+ * personal data never call the ledger.
  */
 export interface ForgetLedgerConfig {
   /**
@@ -234,17 +242,6 @@ export interface ForgetLedgerConfig {
    */
   readonly reconcileEvery?: DurationInput;
   /**
-   * When `true`, nothing is forgotten that the ledger has not recorded, and the app does not
-   * start until it has read the ledger through: a forgetting whose intention the ledger does not
-   * take fails with `ForgetLedgerUnavailableError` and forgets nobody, so calling again is safe;
-   * a ledger that cannot be read fails the start with `ForgetLedgerUnreconciledError`, and the
-   * start waits for the reconciliation however long it takes. When `false`, the default, a
-   * forgetting the ledger does not take is logged and commits all the same, for the stream to copy
-   * later, and the app starts after waiting for the ledger at most `timeout`, reconciling in the
-   * background.
-   */
-  readonly strict?: boolean;
-  /**
    * How long the ledger keeps each entry after the forgetting: set it longer than the oldest backup
    * you can restore, since a backup older than that brings back whom the pruned entries named. No
    * default: entries are kept until their tenant is forgotten and every recipient of its data told,
@@ -253,8 +250,7 @@ export interface ForgetLedgerConfig {
   readonly keepFor?: DurationInput;
   /**
    * How long each call to the ledger may take before it is given up with
-   * `ForgetLedgerTimeoutError`, and how long a start that is not strict waits for the
-   * reconciliation. Defaults to `DEFAULT_FORGET_LEDGER_TIMEOUT_MS` (ten seconds).
+   * `ForgetLedgerTimeoutError`. Defaults to `DEFAULT_FORGET_LEDGER_TIMEOUT_MS` (ten seconds).
    */
   readonly timeout?: DurationInput;
 }
@@ -262,7 +258,6 @@ export interface ForgetLedgerConfig {
 export interface ResolvedForgetLedgerConfig {
   readonly store: ForgetLedgerSource;
   readonly reconcileEveryMs: number;
-  readonly strict: boolean;
   /**
    * `null` when entries are kept until their tenant's forgetting clears them.
    */

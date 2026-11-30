@@ -53,7 +53,7 @@ const setUp = (refuse: (entries: readonly ForgetLedgerEntry[]) => boolean = () =
   const clock = createFixedClock(NOW);
   const { logger, entries: logs } = createRecordingLogger();
   const intentions = createForgetIntentions({
-    ledger: { store: ledger, strict: true },
+    ledger: ledger,
     ids,
     clock,
     logger,

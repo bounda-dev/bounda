@@ -1309,23 +1309,20 @@ describe("the retention and the forget ledger", () => {
   const recordingIntentions = (ids: IdGenerator, clock: FixedClock) => {
     const recorded: ForgetLedgerEntry[] = [];
     const intentions = createForgetIntentions({
-      ledger: {
-        store: boundForgetLedger({
-          ledger: {
-            readMark: async () => [],
-            raiseMark: async () => undefined,
-            clear: async () => true,
-            fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-            append: async (entries) => {
-              recorded.push(...entries);
-            },
-            read: async () => [],
+      ledger: boundForgetLedger({
+        ledger: {
+          readMark: async () => [],
+          raiseMark: async () => undefined,
+          clear: async () => true,
+          fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+          append: async (entries) => {
+            recorded.push(...entries);
           },
-          timeoutMs: 1_000,
-          clock,
-        }),
-        strict: true,
-      },
+          read: async () => [],
+        },
+        timeoutMs: 1_000,
+        clock,
+      }),
       ids,
       clock,
       logger: silentLogger,

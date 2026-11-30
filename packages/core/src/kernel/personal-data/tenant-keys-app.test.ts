@@ -14,6 +14,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { ledgerFor } from "../test-support.ts";
 import {
   fingerprintOf,
   fromBase64,
@@ -125,7 +126,13 @@ const start = async ({
 }: StartArgs): Promise<BoundaApp<Registry>> => {
   const app = await createApp<Registry>({
     registry,
-    config: { storage: adapter, ...(runtime === undefined ? {} : { runtime }) },
+    config: {
+      storage: adapter,
+      runtime: {
+        ...runtime,
+        personalData: { forgetLedger: { store: ledgerFor(adapter) }, ...runtime?.personalData },
+      },
+    },
     env,
     clock,
     ...(logger === undefined ? {} : { logger }),

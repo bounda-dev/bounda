@@ -136,7 +136,10 @@ describe("what a command costs a Durable Object", () => {
           expect(paid).toEqual(alone);
           continue;
         }
-        expect(paid).toEqual({ written: EVENT_ROWS + 1, alarmsArmed: 1, requests: 2 });
+        // The checkpoint at rest of the read model, and the forget ledger's copy's when its own
+        // batch is full by then too: each moves its own once a batch of what it skips waits.
+        expect(paid).toMatchObject({ alarmsArmed: 1, requests: 2 });
+        expect([EVENT_ROWS + 1, EVENT_ROWS + 2]).toContain(paid.written);
         return count;
       }
       throw new Error("no alarm ran");
@@ -144,7 +147,11 @@ describe("what a command costs a Durable Object", () => {
     const first = await untilAlarm();
     expect(first).toBeGreaterThan(1);
     expect(await store.getLag()).toMatchObject({ maxLag: 0 });
-    expect(await untilAlarm()).toBe(first);
+    // The order placed first counted toward that batch. The read model's and the forget ledger's
+    // copy's batches fill apart, a whole batch each: their next alarms come within one.
+    const batch = first + 1;
+    const next = [await untilAlarm(), await untilAlarm()];
+    expect(next.reduce((sum, count) => sum + count, 0)).toBe(batch);
   });
 
   it("bills a long stream with snapshots only for the events that bring one", async () => {

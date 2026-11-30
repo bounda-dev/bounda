@@ -952,7 +952,9 @@ describe("recipients of personal data", () => {
           mailer: { ...MAILCHIMP, formerly: ["customer.mailer"] },
         }),
       });
-      if (!frozen) await earlier.app.freezeTenant("default");
+      // Frozen by the later version, whose drain of the ledger records the disclosure under the
+      // port's key of now.
+      if (!frozen) await later.app.freezeTenant("default");
       const recipientsOf = (await earlier.app.recipientsOf("c-1")).map(({ port, status }) => [
         port,
         status,
@@ -990,7 +992,10 @@ describe("recipients of personal data", () => {
       };
     };
     const frozen = await instances(true);
-    expect(frozen).toEqual(await instances(false));
+    // Thawed, the earlier version's forgetting records again, under the key the mailer had, the
+    // disclosure the ledger still holds past the database's cursor: what it tells is left out.
+    const { forgotten: _, ...thawed } = await instances(false);
+    expect({ ...frozen, forgotten: undefined }).toEqual({ ...thawed, forgotten: undefined });
     // The earlier version still declares the mailer under its former port, and not the CRM.
     expect(frozen.recipientsOf).toEqual([
       ["customer.mailer", "declared"],
@@ -1267,17 +1272,15 @@ describe("recipients of personal data", () => {
     expect(await notified("PersonalDataForgotten")).toEqual([]);
   });
 
-  it("presumes, without a forget ledger, every recipient holds what existed when the database went back", async () => {
+  it("presumes no recipient holds what existed when the database went back, the ledger holding what was disclosed", async () => {
     const { app, register, notified } = await start();
     await register("c-1");
     await app.restored();
     await app.forget("c-1");
     await app.runUntilIdle();
-    // Presumed, a recipient is told of every category it declares that the change touches.
+    // Told as the ledger recorded it, the one recipient the data reached and no other.
     expect(await notified("PersonalDataForgotten")).toEqual([
-      { port: "customer.crm", categories: ["contact", "invoices"], retained: [], presumed: true },
       { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
-      { port: "customers.audience", categories: ["contact"], retained: [], presumed: true },
     ]);
   });
 
@@ -2286,12 +2289,13 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
     expect(told).toEqual(presumedAll);
   });
 
-  it("presumes every declared recipient holds the tenant's data in a copy without a ledger", async () => {
-    const { told } = await restoredAfterForgetting({ ledger: () => null });
-    expect(told).toEqual(presumedAll);
+  it("never settles a copy without a ledger, which could only presume every declared recipient: the app does not start", async () => {
+    await expect(restoredAfterForgetting({ ledger: () => null })).rejects.toThrow(
+      "so runtime.personalData.forgetLedger is required",
+    );
   });
 
-  it("presumes every declared recipient on a forgetting settled again after it was cut short", async () => {
+  it("tells, on a forgetting settled again after it was cut short, the recipients the ledger holds disclosures to", async () => {
     const told: Notice[] = [];
     const inner = memory();
     let failing = false;
@@ -2316,10 +2320,21 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
     await expect(app.forgetTenant("default", { despiteLegalObligations: true })).rejects.toThrow(
       "the database went away",
     );
-    // Without a ledger, the database settled again may be a copy that lost disclosures.
+    // The database settled again may be a copy that lost disclosures: the ledger holds them.
     await app.forgetTenant("default", { despiteLegalObligations: true });
     await app.runUntilIdle();
-    expect(told).toEqual(presumedAll);
+    // The one the data reached, as disclosed, and no other presumed.
+    expect(told).toEqual([
+      {
+        port: "customer.mailer",
+        type: "TenantForgotten",
+        person: "default",
+        categories: ["contact"],
+        presumed: false,
+        idempotencyKey: expect.any(String),
+        persons: ["c-0"],
+      },
+    ]);
   });
 
   it("keeps the ledger, pruned past keepFor, until every recipient is told, and clears it then", async () => {

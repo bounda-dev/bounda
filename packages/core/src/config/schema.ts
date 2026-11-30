@@ -127,7 +127,13 @@ const forgetLedger = z
   .strictObject({
     store: forgetLedgerSource,
     reconcileEvery: timeout.optional(),
-    strict: z.boolean().optional(),
+    // Gone in favour of always strict: named, rather than refused as a key it does not know.
+    strict: z
+      .never({
+        error:
+          "strict is gone: the forget ledger is always strict, so nothing is forgotten, restricted, redacted or disclosed that it has not taken, and the app does not start until it is reconciled; remove the option",
+      })
+      .optional(),
     keepFor: timeout.optional(),
     timeout: timeout.optional(),
   })
@@ -256,7 +262,6 @@ const resolveForgetLedger = (
     : {
         store: parsed.store,
         reconcileEveryMs: parsed.reconcileEvery ?? DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
-        strict: parsed.strict ?? false,
         keepForMs: parsed.keepFor ?? null,
         timeoutMs: parsed.timeout ?? DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
       };

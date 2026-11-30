@@ -76,6 +76,8 @@ export const bootTestApp = (
         personalData: {
           keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
           tenantKeys: sqlite({ path: keys }),
+          // Beside the tenant key store, apart from the database.
+          forgetLedger: { store: sqlite({ path: keys.replace(/\.db$/, "-ledger.db") }) },
         },
       },
     },

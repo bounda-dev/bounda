@@ -145,12 +145,33 @@ describe("disclosureHeld", () => {
   });
 });
 
+// Every port keeps the key it was given.
+const same = (port: string): string => port;
+
 describe("discloseAgain", () => {
+  it("records a disclosure kept under a key its port had before a rename under the key it has now, once", async () => {
+    const at = "2026-02-01T00:00:00.000Z";
+    const renamed = (port: string): string =>
+      port === "customer.mailer" ? "customer.newsletter" : port;
+    const again = () =>
+      discloseAgain({ storage, concurrencyRetries: 0, portOf: renamed, entry: entry("c-1", at) });
+    expect(await again()).toBe(true);
+    expect(await again()).toBe(false);
+    expect((await storage.recipients.disclosures("c-1")).map(({ port }) => port)).toEqual([
+      "customer.newsletter",
+    ]);
+  });
+
   it("records a disclosure the store lost, at its first time, and resolves whether it did", async () => {
     const at = "2026-02-01T00:00:00.000Z";
-    expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: entry("c-1", at) })).toBe(
-      true,
-    );
+    expect(
+      await discloseAgain({
+        storage,
+        concurrencyRetries: 0,
+        portOf: same,
+        entry: entry("c-1", at),
+      }),
+    ).toBe(true);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
       {
         person: "c-1",
@@ -164,9 +185,14 @@ describe("discloseAgain", () => {
         lastAt: at,
       },
     ]);
-    expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: entry("c-1", at) })).toBe(
-      false,
-    );
+    expect(
+      await discloseAgain({
+        storage,
+        concurrencyRetries: 0,
+        portOf: same,
+        entry: entry("c-1", at),
+      }),
+    ).toBe(false);
   });
 
   it("records a disclosure the store holds under another transfer beside it, and leaves one it holds under the safeguard it recorded when the entry was written", async () => {
@@ -178,9 +204,14 @@ describe("discloseAgain", () => {
         "2026-01-01T00:00:00.000Z",
       ),
     );
-    expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: entry("c-1", at) })).toBe(
-      true,
-    );
+    expect(
+      await discloseAgain({
+        storage,
+        concurrencyRetries: 0,
+        portOf: same,
+        entry: entry("c-1", at),
+      }),
+    ).toBe(true);
     expect((await storage.recipients.disclosures("c-1")).map(({ transfer }) => transfer)).toEqual([
       later,
       SCC,
@@ -188,9 +219,14 @@ describe("discloseAgain", () => {
     await storage.transact((transaction) =>
       transaction.recipients.disclose([{ person: "c-2", ...disclosure, transfer: later }], at),
     );
-    expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: entry("c-2", at) })).toBe(
-      false,
-    );
+    expect(
+      await discloseAgain({
+        storage,
+        concurrencyRetries: 0,
+        portOf: same,
+        entry: entry("c-2", at),
+      }),
+    ).toBe(false);
     expect(await storage.recipients.disclosures("c-2")).toEqual([
       expect.objectContaining({ transfer: later }),
     ]);
@@ -202,7 +238,9 @@ describe("discloseAgain", () => {
       ...entry("c-1", at),
       disclosure: { ...disclosure, country: "FR", transfer: null },
     };
-    expect(await discloseAgain({ storage, concurrencyRetries: 0, entry: inEea })).toBe(true);
+    expect(
+      await discloseAgain({ storage, concurrencyRetries: 0, portOf: same, entry: inEea }),
+    ).toBe(true);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
       expect.objectContaining({ country: "FR", transfer: null }),
     ]);
@@ -215,6 +253,7 @@ describe("discloseAgain", () => {
       await discloseAgain({
         storage,
         concurrencyRetries: 0,
+        portOf: same,
         entry: { ...entry("c-1", at), disclosure: kept },
       }),
     ).toBe(true);
@@ -232,7 +271,7 @@ describe("discloseAgain", () => {
     await forget("c-5", "2026-02-02T00:00:00.000Z", ["contact"], [], "ProcessingRestricted");
     await forget("c-6", at, ["contact"]);
     const again = async (person: string) =>
-      discloseAgain({ storage, concurrencyRetries: 0, entry: entry(person, at) });
+      discloseAgain({ storage, concurrencyRetries: 0, portOf: same, entry: entry(person, at) });
     expect(await again("c-1")).toBe(false);
     expect(await again("c-2")).toBe(false);
     expect(await again("c-6")).toBe(false);

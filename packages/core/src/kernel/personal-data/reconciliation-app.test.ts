@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
@@ -403,14 +403,13 @@ describe("the forget ledger", () => {
     expect(await one.forgotten()).toEqual([["c-1", "requested"]]);
   });
 
-  it("starts when the ledger cannot be read, says so, and reconciles in the worker after a while", async () => {
+  it("says so when a round cannot read the ledger, and reconciles in the worker once its hold ends", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
     await register("c-1");
     await first.stop();
-    await (await opened(ledgerAdapter)).append([entry("c-1", "lost-forget", LOST)]);
-    let failures = 2;
+    let failures = 0;
     const flaky = defineForgetLedger(async () => {
       const inner = await opened(ledgerAdapter);
       return {
@@ -429,7 +428,19 @@ describe("the forget ledger", () => {
       };
     });
     const { logs, logger } = recording();
-    const { app, clock, forgotten } = await start({ storage, forgetLedger: flaky, logger });
+    const options = { reconcileEvery: "1m" } as const;
+    const { app, clock, forgotten } = await start({
+      storage,
+      forgetLedger: flaky,
+      logger,
+      options,
+    });
+    // As if the database had been restored, while the app runs, to before c-1 was forgotten.
+    await (await opened(ledgerAdapter)).append([entry("c-1", "lost-forget", LOST)]);
+    failures = 2;
+    clock.advance(60_000);
+    const failedAt = clock.now().getTime();
+    await app.runUntilIdle();
     expect(await forgotten()).toEqual([]);
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: false } });
     expect(logs).toContainEqual([
@@ -437,13 +448,13 @@ describe("the forget ledger", () => {
       "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
       expect.objectContaining({ errorName: "Error" }),
     ]);
-    expect(await app.nextDueAt()).toEqual(new Date(START.getTime() + HOLD_MS));
+    expect(await app.nextDueAt()).toEqual(new Date(failedAt + HOLD_MS));
     expect(await app.runUntilIdle()).toMatchObject({ idle: true });
-    expect(clock.now()).toEqual(START);
+    expect(clock.now().getTime()).toBe(failedAt);
     clock.advance(HOLD_MS);
     await app.runUntilIdle();
     expect(await forgotten()).toEqual([]);
-    expect(await app.nextDueAt()).toEqual(new Date(START.getTime() + 3 * HOLD_MS));
+    expect(await app.nextDueAt()).toEqual(new Date(failedAt + 3 * HOLD_MS));
     clock.advance(2 * HOLD_MS);
     expect(await app.runUntilIdle({ maxPasses: 1 })).toMatchObject({ idle: false });
     expect(await forgotten()).toEqual([["c-1", "requested"]]);
@@ -457,8 +468,7 @@ describe("the forget ledger", () => {
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
     await register("c-1");
     await first.stop();
-    await (await opened(ledgerAdapter)).append([entry("c-1", "lost-forget", LOST)]);
-    let down = true;
+    let down = false;
     let reads = 0;
     const flaky = defineForgetLedger(async () => {
       const inner = await opened(ledgerAdapter);
@@ -480,18 +490,27 @@ describe("the forget ledger", () => {
       await written.checkpointStore.get(FORGET_LEDGER_HELD_UNTIL),
       await written.checkpointStore.get(FORGET_LEDGER_ATTEMPTS),
     ];
-    const one = await start({ storage, forgetLedger: flaky });
-    expect(await stored()).toEqual([START.getTime() + HOLD_MS, 1]);
-    // Failing in the same round, the other instance waits for that hold instead of adding to it.
-    const later = new Date(START.getTime() + 10_000);
-    const other = await start({ storage, forgetLedger: flaky, now: later });
-    expect(await stored()).toEqual([START.getTime() + HOLD_MS, 1]);
-    expect(await other.app.nextDueAt()).toEqual(new Date(START.getTime() + HOLD_MS));
+    const options = { reconcileEvery: "1m" } as const;
+    const one = await start({ storage, forgetLedger: flaky, options });
+    const other = await start({ storage, forgetLedger: flaky, options });
+    // As if the database had been restored, while the apps run, to before c-1 was forgotten.
+    await (await opened(ledgerAdapter)).append([entry("c-1", "lost-forget", LOST)]);
+    down = true;
+    const failedAt = START.getTime() + 60_000;
+    one.clock.set(new Date(failedAt));
+    await one.app.runUntilIdle();
+    expect(await stored()).toEqual([failedAt + HOLD_MS, 1]);
+    // Failing in the same round, as an application by hand reconciles first, the other instance
+    // waits for that hold instead of adding to it.
+    other.clock.set(new Date(failedAt + 10_000));
+    await expect(other.app.applyAgain([])).rejects.toThrow(ForgetLedgerUnavailableError);
+    expect(await stored()).toEqual([failedAt + HOLD_MS, 1]);
+    expect(await other.app.nextDueAt()).toEqual(new Date(failedAt + HOLD_MS));
     one.clock.advance(HOLD_MS);
     await one.app.runUntilIdle();
-    const heldUntil = START.getTime() + 3 * HOLD_MS;
+    const heldUntil = failedAt + 3 * HOLD_MS;
     expect(await stored()).toEqual([heldUntil, 2]);
-    other.clock.set(new Date(START.getTime() + HOLD_MS));
+    other.clock.set(new Date(failedAt + HOLD_MS));
     const readsBefore = reads;
     await other.app.runUntilIdle();
     expect(reads).toBe(readsBefore);
@@ -509,7 +528,7 @@ describe("the forget ledger", () => {
     expect(await other.forgotten()).toEqual([["c-1", "requested"]]);
   });
 
-  it("reconciles at every start, and backs off from the failures before a restart", async () => {
+  it("reconciles at every start, which fails while the ledger cannot be read, backing off from the failures before it", async () => {
     const storage = memory();
     const broken = defineForgetLedger(async () => ({
       append: async () => undefined,
@@ -521,21 +540,28 @@ describe("the forget ledger", () => {
       clear: async () => true,
       fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
     }));
-    const { app: first } = await start({ storage, forgetLedger: broken });
-    // A fresh store's first pass finds nothing written before the marks.
-    await first.runUntilIdle();
-    expect(await first.nextDueAt()).toEqual(new Date(START.getTime() + HOLD_MS));
-    await first.stop();
+    const written = await storage.createStorage();
+    const stored = async () => [
+      await written.checkpointStore.get(FORGET_LEDGER_HELD_UNTIL),
+      await written.checkpointStore.get(FORGET_LEDGER_ATTEMPTS),
+    ];
+    await expect(start({ storage, forgetLedger: broken })).rejects.toThrow(
+      ForgetLedgerUnreconciledError,
+    );
+    expect(await stored()).toEqual([START.getTime() + HOLD_MS, 1]);
     const restartedAt = new Date(START.getTime() + HOLD_MS + 1_000);
-    const { app } = await start({ storage, forgetLedger: broken, now: restartedAt });
-    expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: false } });
-    expect(await app.nextDueAt()).toEqual(new Date(restartedAt.getTime() + 2 * HOLD_MS));
-    await app.stop();
-    const { app: early } = await start({ storage, forgetLedger: broken, now: restartedAt });
-    expect(await early.nextDueAt()).toEqual(new Date(restartedAt.getTime() + 2 * HOLD_MS));
+    await expect(start({ storage, forgetLedger: broken, now: restartedAt })).rejects.toThrow(
+      ForgetLedgerUnreconciledError,
+    );
+    expect(await stored()).toEqual([restartedAt.getTime() + 2 * HOLD_MS, 2]);
+    // A start within that hold reconciles all the same, and adds no failure to it.
+    await expect(start({ storage, forgetLedger: broken, now: restartedAt })).rejects.toThrow(
+      ForgetLedgerUnreconciledError,
+    );
+    expect(await stored()).toEqual([restartedAt.getTime() + 2 * HOLD_MS, 2]);
   });
 
-  it("starts once the ledger has not answered in time, and reconciles when it does", async () => {
+  it("fails the start once a call to the ledger has not answered within the default timeout, and starts once it answers", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
@@ -562,26 +588,30 @@ describe("the forget ledger", () => {
     });
     const { logs, logger } = recording();
     const clock = createFixedClock(START);
+    let settled = false;
     const starting = createApp({
       registry,
       config: { storage, runtime: { personalData: { forgetLedger: { store: slow } } } },
       ids: createSequentialIdGenerator({ prefix: "slow" }),
       clock,
       logger,
+    }).finally(() => {
+      settled = true;
     });
-    let started: Awaited<typeof starting> | undefined;
-    void starting.then((app) => {
-      started = app;
-    });
+    void starting.catch(() => undefined);
     // The start arms its timer once it reaches the ledger, which the test cannot see.
-    while (started === undefined) {
+    while (!settled) {
       clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const app = await starting;
-    stops.push(() => app.stop());
-    // Each call to the ledger is given up at the timeout, so the reconciliation fails then, and
-    // tries again once its hold ends.
+    await expect(starting).rejects.toMatchObject({
+      code: "FORGET_LEDGER_UNRECONCILED",
+      cause: {
+        code: "FORGET_LEDGER_TIMEOUT",
+        operation: "read",
+        timeoutMs: DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
+      },
+    });
     expect(logs).toContainEqual([
       "error",
       "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
@@ -590,14 +620,13 @@ describe("the forget ledger", () => {
         errorCode: "FORGET_LEDGER_TIMEOUT",
       }),
     ]);
-    expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: false } });
     answer();
-    clock.advance(HOLD_MS);
-    await app.runUntilIdle();
+    const { app, forgotten } = await start({ storage, forgetLedger: slow });
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
+    expect(await forgotten()).toEqual([["c-1", "requested"]]);
   });
 
-  it("starts after the timeout when the reconciliation takes longer, each call to the ledger within it", async () => {
+  it("waits for a reconciliation that takes longer than the timeout, each call to the ledger within it", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
@@ -647,14 +676,13 @@ describe("the forget ledger", () => {
       logger,
     });
     stops.push(() => app.stop());
-    expect(logs).toContainEqual([
-      "error",
-      "forget ledger did not answer in time; the app starts and reconciles in the background",
-      { timeoutMs: DEFAULT_FORGET_LEDGER_TIMEOUT_MS },
-    ]);
-    await vi.waitFor(async () =>
-      expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } }),
+    expect(clock.now().getTime()).toBeGreaterThan(
+      START.getTime() + DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
     );
+    expect(logs.filter(([level]) => level === "error")).toEqual([]);
+    expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
+    const events = await app.events.read({ limit: 100 });
+    expect(events.filter((event) => event.type === "PersonalDataForgotten")).toHaveLength(3);
   });
 
   it("reads a ledger whose entries show late once more after its delay", async () => {
@@ -681,12 +709,13 @@ describe("the forget ledger", () => {
     expect((await app.status()).restoresFound).toBe(1);
   });
 
-  it("copies a forgetting from the stream once the ledger takes it, when it refused its intention", async () => {
+  it("forgets nobody whose intention the ledger refused, and copies from the stream a commit it did not take", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
-    // The intention, the copy of the commit, that copy again before the next pass, and the
-    // stream's first copy.
-    let refusals = 4;
+    // The intention of the first forgetting; then the copy of the second's commit, that copy again
+    // before the next pass, and the stream's first copy.
+    let intentions = 1;
+    let refusals = 3;
     const refusing = defineForgetLedger(async () => {
       const inner = await opened(ledgerAdapter);
       return {
@@ -696,8 +725,10 @@ describe("the forget ledger", () => {
         clear: async () => true,
         fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
         append: async (entries) => {
-          if (refusals > 0) {
-            refusals -= 1;
+          const intended = entries.every(({ committed }) => committed === false);
+          if (intended ? intentions > 0 : refusals > 0) {
+            if (intended) intentions -= 1;
+            else refusals -= 1;
             throw new Error("ledger is down");
           }
           await inner.append(entries);
@@ -705,14 +736,13 @@ describe("the forget ledger", () => {
       };
     });
     const { logs, logger } = recording();
-    const { app, clock } = await start({ storage, forgetLedger: refusing, logger });
+    const { app, clock, forgotten } = await start({ storage, forgetLedger: refusing, logger });
+    await expect(app.forget("c-1")).rejects.toThrow(ForgetLedgerUnavailableError);
+    expect(await forgotten()).toEqual([]);
+    expect(intentions).toBe(0);
     await app.forget("c-1");
     expect(refusals).toBe(2);
-    expect(logs).toContainEqual([
-      "warn",
-      "forget ledger did not take the forgetting; it commits, and the stream copies it",
-      expect.objectContaining({ errorName: "Error" }),
-    ]);
+    expect(await forgotten()).toEqual([["c-1", "requested"]]);
     expect(logs).toContainEqual([
       "warn",
       "forget ledger did not take a commit; it is appended again",
@@ -720,7 +750,13 @@ describe("the forget ledger", () => {
     ]);
     await app.runUntilIdle({ maxPasses: 1 });
     expect(refusals).toBe(0);
-    expect(await (await opened(ledgerAdapter)).read({ limit: 10 })).toEqual([]);
+    // Its intention alone, until the stream copies its commit.
+    expect(
+      (await (await opened(ledgerAdapter)).read({ limit: 10 })).map(({ personId, committed }) => [
+        personId,
+        committed,
+      ]),
+    ).toEqual([["c-1", false]]);
     const lag = await app.getLag();
     expect(
       lag.subscribers.find(({ subscriber }) => subscriber === FORGET_LEDGER_SUBSCRIBER),
@@ -728,8 +764,11 @@ describe("the forget ledger", () => {
     clock.advance(60_000);
     await app.runUntilIdle();
     expect(
-      (await (await opened(ledgerAdapter)).read({ limit: 10 })).map(({ personId }) => personId),
-    ).toEqual(["c-1"]);
+      (await (await opened(ledgerAdapter)).read({ limit: 10 })).map(({ personId, committed }) => [
+        personId,
+        committed !== false,
+      ]),
+    ).toEqual([["c-1", true]]);
   });
 
   it("records a forgetting in the ledger before it commits, and the stream copies it once", async () => {
@@ -859,9 +898,10 @@ describe("the forget ledger", () => {
     expect(appends).toEqual(["c-1", "c-1", "c-1"]);
   });
 
-  it("commits a forgetting once the ledger has not taken its intention in time, says so, and waits for it no more while it hangs", async () => {
+  it("asks the ledger again for the next forgetting while a call given up for its timeout still hangs, and forgets nobody it does not take", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
+    let appends = 0;
     const hanging = defineForgetLedger(async () => {
       const inner = await opened(ledgerAdapter);
       return {
@@ -870,34 +910,31 @@ describe("the forget ledger", () => {
         raiseMark: async () => undefined,
         clear: async () => true,
         fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-        append: () => new Promise<void>(() => undefined),
+        append: () => {
+          appends += 1;
+          return new Promise<void>(() => undefined);
+        },
       };
     });
-    const { logs, logger } = recording();
-    const { app, clock } = await start({ storage, forgetLedger: hanging, logger });
-    let done = false;
-    const forgetting = app.forget("c-1").then(() => {
-      done = true;
-    });
-    // The append arms its timer once it is called, which the test cannot see.
-    while (!done) {
-      clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    const { app, clock, forgotten } = await start({ storage, forgetLedger: hanging });
+    for (const person of ["c-1", "c-2"]) {
+      let refused: unknown;
+      const forgetting = app.forget(person).catch((error: unknown) => {
+        refused = error;
+      });
+      // The append arms its timer once it is called, which the test cannot see.
+      while (refused === undefined) {
+        clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await forgetting;
+      expect(refused).toBeInstanceOf(ForgetLedgerUnavailableError);
+      expect(refused).toMatchObject({
+        cause: { code: "FORGET_LEDGER_TIMEOUT", operation: "append" },
+      });
     }
-    await forgetting;
-    expect(logs).toContainEqual([
-      "warn",
-      "forget ledger did not take the forgetting; it commits, and the stream copies it",
-      expect.objectContaining({
-        errorName: "ForgetLedgerTimeoutError",
-        errorCode: "FORGET_LEDGER_TIMEOUT",
-      }),
-    ]);
-    await app.forget("c-2");
-    const forgotten = (await app.events.read({ limit: 100 })).filter(
-      (event) => event.type === "PersonalDataForgotten",
-    );
-    expect(forgotten.map((event) => event.aggregateId)).toEqual(["c-1", "c-2"]);
+    expect(appends).toBe(2);
+    expect(await forgotten()).toEqual([]);
   });
 
   it("reconciles again every reconcileEvery while the app runs, one instance a period", async () => {
@@ -939,11 +976,14 @@ describe("the forget ledger", () => {
     await other.app.runUntilIdle();
     expect(reads).toBe(4);
     expect(await one.forgotten()).toEqual([["c-1", "requested"]]);
+    // The read that finds the restore the reconciliation declared reads the ledger once more.
+    await expect(one.customer("c-1")).rejects.toMatchObject({ code: "RESTORE_UNRECONCILED" });
+    expect(reads).toBe(5);
     expect(await one.customer("c-1")).toBeNull();
     other.clock.advance(60_000);
     await other.app.runUntilIdle();
     await one.app.runUntilIdle();
-    expect(reads).toBe(5);
+    expect(reads).toBe(6);
   });
 
   it("waits for another instance's failure before its periodic reconciliation", async () => {
@@ -971,16 +1011,18 @@ describe("the forget ledger", () => {
     });
     const options = { reconcileEvery: "1m" } as const;
     const one = await start({ storage, forgetLedger: flaky, options });
+    const other = await start({ storage, forgetLedger: flaky, options });
+    // The other instance's reconciliation fails, as an application by hand reconciles first.
+    other.clock.set(new Date(START.getTime() + 60_000 - HOLD_MS / 2));
     failures = 1;
-    const later = new Date(START.getTime() + 60_000 - HOLD_MS / 2);
-    const other = await start({ storage, forgetLedger: flaky, options, now: later });
-    expect(reads).toBe(2);
+    await expect(other.app.applyAgain([])).rejects.toThrow(ForgetLedgerUnavailableError);
+    expect(reads).toBe(3);
     one.clock.advance(60_000);
     await one.app.runUntilIdle();
-    expect(reads).toBe(2);
+    expect(reads).toBe(3);
     one.clock.advance(HOLD_MS / 2);
     await one.app.runUntilIdle();
-    expect(reads).toBe(3);
+    expect(reads).toBe(4);
     expect(await other.app.getLag()).toMatchObject({ forgetLedger: { reconciled: false } });
   });
 
@@ -1046,7 +1088,7 @@ describe("the forget ledger", () => {
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
   });
 
-  it("does not start, when strict, until it has read the ledger, and fails when it cannot", async () => {
+  it("does not start until it has read the ledger, and fails when it cannot", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
@@ -1068,7 +1110,7 @@ describe("the forget ledger", () => {
         closed += 1;
       },
     }));
-    const failing = start({ storage, forgetLedger: broken, options: { strict: true } });
+    const failing = start({ storage, forgetLedger: broken });
     await expect(failing).rejects.toThrow(ForgetLedgerUnreconciledError);
     await expect(failing).rejects.toMatchObject({
       code: "FORGET_LEDGER_UNRECONCILED",
@@ -1100,7 +1142,7 @@ describe("the forget ledger", () => {
       config: {
         storage,
         runtime: {
-          personalData: { forgetLedger: { store: slow, strict: true, timeout: "1m" } },
+          personalData: { forgetLedger: { store: slow, timeout: "1m" } },
         },
       },
       clock,
@@ -1127,7 +1169,7 @@ describe("the forget ledger", () => {
       registry,
       config: {
         storage,
-        runtime: { personalData: { forgetLedger: { store: slow, strict: true } } },
+        runtime: { personalData: { forgetLedger: { store: slow } } },
       },
       clock,
     });
@@ -1179,10 +1221,13 @@ describe("the forget ledger", () => {
     expect(closed).toBe(1);
   });
 
-  it("names no ledger in the lag of an app without one", async () => {
+  it("names no ledger in the lag of an app that declares no personal data, and the one a test app keeps for an app that does", async () => {
+    const { app: plain } = await createTestApp({ registry: { aggregates: {}, readModels: {} } });
+    stops.push(() => plain.stop());
+    expect(await plain.getLag()).toMatchObject({ forgetLedger: null });
     const { app } = await createTestApp({ registry });
     stops.push(() => app.stop());
-    expect(await app.getLag()).toMatchObject({ forgetLedger: null });
+    expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
   });
 });
 
@@ -1296,7 +1341,7 @@ describe("the intention a forgetting records first", () => {
     expect(await customer("c-1")).toEqual({ customerId: "c-1", name: "name of c-1" });
   });
 
-  it("forgets nobody, when strict, while the ledger does not take it, so calling again is safe", async () => {
+  it("forgets nobody while the ledger does not take it, so calling again is safe", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     let down = true;
@@ -1318,7 +1363,6 @@ describe("the intention a forgetting records first", () => {
     const { app, register, forgotten, customer } = await start({
       storage,
       forgetLedger: flaky,
-      options: { strict: true },
       logger,
     });
     await register("c-1");
@@ -1375,7 +1419,7 @@ describe("the intention a forgetting records first", () => {
     expect(await (await opened(ledgerAdapter)).read({ limit: 10 })).toHaveLength(1);
   });
 
-  it("forgets nobody, when strict, once the ledger has not taken it within its timeout", async () => {
+  it("forgets nobody once the ledger has not taken it within its timeout", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const hanging = defineForgetLedger(async () => {
@@ -1392,7 +1436,7 @@ describe("the intention a forgetting records first", () => {
     const { app, clock, register, forgotten } = await start({
       storage,
       forgetLedger: hanging,
-      options: { strict: true, timeout: "2s" },
+      options: { timeout: "2s" },
     });
     await register("c-1");
     let outcome: unknown;
@@ -1414,7 +1458,7 @@ describe("the intention a forgetting records first", () => {
     expect(await forgotten()).toEqual([]);
   });
 
-  it("keeps a person past the retention, when strict, while the ledger does not take it", async () => {
+  it("keeps a person past the retention while the ledger does not take it", async () => {
     let down = true;
     const ledgerAdapter = memory();
     const flaky = defineForgetLedger(async () => {
@@ -1438,7 +1482,7 @@ describe("the intention a forgetting records first", () => {
       config: {
         storage: memory(),
         runtime: {
-          personalData: { retention: "1h", forgetLedger: { store: flaky, strict: true } },
+          personalData: { retention: "1h", forgetLedger: { store: flaky } },
         },
       },
       clock,

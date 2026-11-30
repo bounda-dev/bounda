@@ -359,6 +359,7 @@ export default defineConfig(({ tenant }) => ({
     personalData: {
       keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
       tenantKeys: sqlite({ path: "./keys/tenant-keys.db" }),
+      forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }) },
     },
   },
 }));

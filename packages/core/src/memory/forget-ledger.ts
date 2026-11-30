@@ -1,3 +1,4 @@
+import type { Placement } from "../adapter/adapter-definition.ts";
 import {
   byCodeUnit,
   byForgetLedgerOrder,
@@ -7,6 +8,7 @@ import {
   LANDED_PER_MS,
   type LandedForgetLedgerEntry,
 } from "../adapter/storage/forget-ledger.ts";
+import type { ForgetLedgerDefinition } from "../kernel/personal-data/forget-ledger.ts";
 import { createMemoryTenantFence, type MemoryTenantFence } from "./tenant-fence.ts";
 
 export interface MemoryForgetLedgers {
@@ -135,3 +137,15 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
     },
   };
 };
+
+export interface DefineMemoryForgetLedgerFunction {
+  (ledgers: MemoryForgetLedgers, placement: Placement): ForgetLedgerDefinition;
+}
+
+// Every tenant's ledger in `ledgers`, kept where a database that outlives no process says it is:
+// the ledger such an adapter brings, as no backup of it can come back.
+export const defineMemoryForgetLedger: DefineMemoryForgetLedgerFunction = (ledgers, placement) => ({
+  kind: "bounda-forget-ledger",
+  create: async ({ tenant }) => ({ ...ledgers.ledgerOf(tenant), storeId: ledgers }),
+  ...placement,
+});

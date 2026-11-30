@@ -9,6 +9,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createApp } from "../app.ts";
+import { ledgerFor } from "../test-support.ts";
 
 const START = new Date("2026-05-01T00:00:00.000Z");
 
@@ -84,7 +85,10 @@ const start = async (adapter: Adapter, category: "marketing" | "billing" | undef
   const clock = createFixedClock(new Date(START.getTime() + starts * 60_000));
   const app = await createApp({
     registry: registryOf(category),
-    config: { storage: adapter },
+    config: {
+      storage: adapter,
+      runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
+    },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock,
     logger: silentLogger,

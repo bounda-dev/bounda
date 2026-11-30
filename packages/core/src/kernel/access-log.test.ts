@@ -620,6 +620,10 @@ describe("the access log", () => {
     await vi.waitFor(async () => {
       await expect(ask()).rejects.toBeInstanceOf(ReadModelRestoringError);
     });
+    // The read that found the database back, after it read, failed naming whom it read; the next
+    // is refused before it reads.
+    expect(records.at(-1)).toMatchObject({ outcome: "failed", persons: ["ana"] });
+    await expect(ask()).rejects.toBeInstanceOf(ReadModelRestoringError);
     expect(records.at(-1)).toEqual({
       operation: "query",
       actor: "operator-1",

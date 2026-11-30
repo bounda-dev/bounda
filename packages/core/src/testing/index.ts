@@ -1,4 +1,5 @@
 import type { Adapter, EphemeralKeys } from "../adapter/adapter.ts";
+import { placementOf } from "../adapter/adapter-definition.ts";
 import type { Config } from "../config/types.ts";
 import { createFixedClock, type FixedClock } from "../contracts/clock.ts";
 import type { ConfigurationError, SnapshotError } from "../contracts/errors.ts";
@@ -6,7 +7,9 @@ import { createSequentialIdGenerator, type IdGenerator } from "../contracts/ids.
 import { type Logger, silentLogger } from "../contracts/logger.ts";
 import { assembleApp, type BoundaApp } from "../kernel/app.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
+import type { ForgetLedgerDefinition } from "../kernel/personal-data/forget-ledger.ts";
 import { createPendingRetries } from "../kernel/shared/pending-retries.ts";
+import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "../memory/forget-ledger.ts";
 import { memory } from "../memory/index.ts";
 import type { OnHostRejection, OnPersonalDataAccess } from "../modules/audit.ts";
 import type { Registry } from "../modules/registry.ts";
@@ -37,7 +40,10 @@ export type CreateTestAppArgs<R extends Registry> = {
   /**
    * Defaults to the in-memory adapter. Without `runtime.personalData.keyWrapper` and
    * `runtime.personalData.tenantKeys`, the app holds its keys in memory, the same for every test
-   * app over the same adapter, so one opens what another sealed.
+   * app over the same adapter, so one opens what another sealed. Without
+   * `runtime.personalData.forgetLedger`, an app that declares personal data keeps its forget
+   * ledger in memory, the same for every test app over the same adapter: apps that open one
+   * database through adapters of their own name one `forgetLedger` each, the same.
    */
   readonly adapter?: Adapter;
   readonly logger?: Logger;
@@ -113,6 +119,18 @@ const testKeysOf = (adapter: Adapter): EphemeralKeys => {
   return created;
 };
 
+// The forget ledger of each adapter a test app was given that brings none, the same for every app
+// over it, as a database's ledger outlives the app: a test restores no backup it would answer for.
+const testLedgers = new WeakMap<Adapter, ForgetLedgerDefinition>();
+
+const testLedgerOf = (adapter: Adapter): ForgetLedgerDefinition => {
+  const known = adapter.ephemeralForgetLedger ?? testLedgers.get(adapter);
+  if (known !== undefined) return known;
+  const created = defineMemoryForgetLedger(createMemoryForgetLedgers(), placementOf(adapter));
+  testLedgers.set(adapter, created);
+  return created;
+};
+
 /**
  * Creates an app for tests: in-memory storage, a clock that only moves when told to and
  * sequential ids (`id-1`, `id-2`, ...), so assertions are deterministic. Ports get only what
@@ -174,6 +192,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     pendingRetries: createPendingRetries(clock),
     onPersonalDataAccess,
     onHostRejection,
+    testForgetLedger: testLedgerOf(adapter),
     test: {
       ports,
       onMissing: (error) => {

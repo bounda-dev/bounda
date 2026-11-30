@@ -100,7 +100,7 @@ describe("applying entries again", () => {
     const clock = createFixedClock(new Date(CURSOR));
     const ids = createSequentialIdGenerator({ prefix: "r" });
     const intentions = createForgetIntentions({
-      ledger: { store: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }), strict: true },
+      ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
       ids,
       clock,
       logger: silentLogger,
@@ -173,7 +173,7 @@ describe("applying entries again", () => {
         storage,
         ledger,
         intentions: createForgetIntentions({
-          ledger: { store: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }), strict: true },
+          ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
           ids,
           clock,
           logger: silentLogger,

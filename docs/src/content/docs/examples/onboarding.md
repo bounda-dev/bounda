@@ -58,6 +58,11 @@ export default defineConfig({
 });
 ```
 
+The whole file also names where the tenant's key and the
+[forget ledger](/guides/personal-data/#the-forget-ledger) live, apart from the database, as an app
+with personal data must: SQLite files under `./keys` and `./ledger`, or the PostgreSQL databases at
+`TENANT_KEYS_URL` and `FORGET_LEDGER_URL`.
+
 **An implementation built from the environment.** The `console` email sender exports `create`
 instead of a default: it reads its sender address from `EMAIL_FROM` in `env` and writes through
 the app's logger, once, when the app starts:

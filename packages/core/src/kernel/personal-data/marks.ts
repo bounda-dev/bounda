@@ -84,3 +84,15 @@ export const marksPersonalFields: MarksPersonalFieldsFunction = ({ aggregates, p
         (command) => (command.personal?.fields.length ?? 0) > 0,
       ),
   );
+
+/**
+ * Whether any event, command or process state of the registry marks a field `personal` or
+ * `person`: the app then holds data of persons it can be asked to forget.
+ */
+export const marksPersonalData: MarksPersonalFieldsFunction = ({ aggregates, processes }) =>
+  processes.all.some((process) => (process.personal ?? null) !== null) ||
+  Object.values(aggregates.byName).some(
+    (aggregate) =>
+      Object.values(aggregate.eventsByType).some((event) => (event.personal ?? null) !== null) ||
+      Object.values(aggregate.commands).some((command) => (command.personal ?? null) !== null),
+  );

@@ -298,6 +298,42 @@ export type ForgetsPersonalData<
               ? true
               : `Read model ${Name} keeps fields marked .personal({ clear: true }), so it needs projections/bounda/personal-data-forgotten.ts`;
 
+type IsMarked<Schema> = Schema extends
+  | { readonly [personalBrand]: true }
+  | { readonly [personBrand]: true }
+  ? true
+  : IsMarkedInside<Unwrapped<Schema>>;
+
+// Apart so a schema without `innerType` ends the recursion instead of instantiating it on `never`.
+type IsMarkedInside<Inner> = [Inner] extends [never] ? false : IsMarked<Inner>;
+
+type ShapeMarks<Schema> =
+  Schema extends z.ZodObject<infer Shape>
+    ? true extends { [Key in keyof Shape]: IsMarked<Shape[Key]> }[keyof Shape]
+      ? true
+      : false
+    : false;
+
+/**
+ * Whether a module marks a top-level field of its payload, or of its state, with `personal` or
+ * `person`. Distributes over a union of modules.
+ */
+export type MarksPersonalData<Module> = Module extends unknown
+  ? true extends ShapeMarks<SchemaOf<Module>> | ShapeMarks<StateSchemaOf<Module>>
+    ? true
+    : false
+  : never;
+
+/**
+ * Whether a read model's view module marks a field `.personal()` or `.person()`. Distributes over
+ * a union of views.
+ */
+export type ViewMarksPersonalData<View> = View extends unknown
+  ? [MarkedKeys<FieldsOf<View>, "personal" | "person">] extends [never]
+    ? false
+    : true
+  : never;
+
 type Depth = [never, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 // A pattern, as `string` or a template literal, keys a record by any text; a literal or a union

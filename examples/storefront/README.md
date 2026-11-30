@@ -4,7 +4,9 @@ A small shop on Bounda, paid through a payment link: an `order` aggregate, a `pa
 that talks to the provider through its `gateway` port, a process that drives the order from
 placed to fulfilled and compensates when the payment fails or comes too late, a reminder
 scheduled a day after placing, a `customer` aggregate that earns points with every fulfilled
-order and is snapshotted, and two read models. Node, SQLite, no framework.
+order and is snapshotted, and two read models. Node, SQLite, no framework. Orders name their
+customer, so the shop keeps a forget ledger in `ledger/forget-ledger.db`, apart from
+`data/storefront.db`: restoring a copy of the database forgets again whoever it brings back.
 
 ```bash
 pnpm install

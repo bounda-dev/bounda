@@ -4,6 +4,7 @@ import { sqlite } from "@bounda-dev/sqlite";
 
 const url = process.env.DATABASE_URL;
 const keys = process.env.TENANT_KEYS_URL;
+const ledger = process.env.FORGET_LEDGER_URL;
 // Every database keeps its data in the EU: the record of processing says so, and the app refuses
 // to start on a store declared anywhere else.
 const location = "eu";
@@ -23,6 +24,14 @@ export default defineConfig({
         keys === undefined
           ? sqlite({ path: "./keys/tenant-keys.db", location })
           : postgresql({ url: keys, location }),
+      // Whom the app forgot, apart from the database too: a restore of it forgets again whoever
+      // it brings back.
+      forgetLedger: {
+        store:
+          ledger === undefined
+            ? sqlite({ path: "./ledger/forget-ledger.db", location })
+            : postgresql({ url: ledger, location }),
+      },
     },
   },
 });

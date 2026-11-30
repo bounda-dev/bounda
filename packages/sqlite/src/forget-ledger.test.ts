@@ -354,28 +354,19 @@ describe("restoring a backup with a forget ledger", () => {
     await restored.stop();
   });
 
-  it("brings the person back without a ledger, which bounda forget --from then forgets again", async () => {
+  it("refuses to start without a ledger, whose absence would bring a forgotten person back with the backup", async () => {
     const { store, keys } = fresh();
-    const backup = pathOf(`backup-${databases}`);
-    const plain = (path: string) =>
+    await expect(
       createApp({
         registry,
         config: {
-          storage: sqlite({ path, encrypt: false }),
+          storage: sqlite({ path: store, encrypt: false }),
           runtime: { personalData: keysOf(keys) },
         },
         env,
-      });
-    const before = await plain(store);
-    await register(before, "c-1");
-    await backUp(store, backup);
-    await before.forget("c-1");
-    await before.stop();
-
-    const restored = await plain(await restore(backup));
-    expect(await nameOf(restored, "c-1")).toBe("name of c-1");
-    expect(await restored.forgetAgain([{ personId: "c-1" }])).toEqual(["c-1"]);
-    expect(await nameOf(restored, "c-1")).toBeNull();
-    await restored.stop();
+      }),
+    ).rejects.toThrow(
+      "The registry marks fields personal() or person(), so runtime.personalData.forgetLedger is required",
+    );
   });
 });

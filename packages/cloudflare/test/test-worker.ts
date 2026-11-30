@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createSequentialIdGenerator } from "@bounda-dev/core";
 import { masterKey } from "@bounda-dev/core/config";
+import { memory } from "@bounda-dev/core/memory";
 import { cloudflare } from "../src/definition.ts";
 import { kvForgetLedger } from "../src/forget-ledger.ts";
 import { createBoundaKeeper, createBoundaObject, createWorker } from "../src/index.ts";
@@ -24,12 +25,16 @@ const keys = {
   tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
 };
 
+// The keys of a class's objects with their forget ledger, in the Worker's memory as a test app
+// keeps it, one for each class: no test restores what it would answer for.
+const ledgered = () => ({ ...keys, forgetLedger: { store: memory() } });
+
 /**
  * The object under test: the order app on the Durable Object's own SQLite.
  */
 export const Store = createBoundaObject({
   registry,
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
   passesPerAlarm: 20,
 });
@@ -39,7 +44,7 @@ export const Store = createBoundaObject({
  */
 export const ProcessStore = createBoundaObject({
   registry: processRegistry,
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
   passesPerAlarm: 20,
 });
@@ -49,7 +54,7 @@ export const ProcessStore = createBoundaObject({
  */
 export const QuietStore = createBoundaObject({
   registry: quietRegistry,
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
 });
 
@@ -59,7 +64,7 @@ export const QuietStore = createBoundaObject({
  */
 export const RetainedStore = createBoundaObject({
   registry: quietRegistry,
-  config: { storage: cloudflare(), runtime: { personalData: { ...keys, retention: "1h" } } },
+  config: { storage: cloudflare(), runtime: { personalData: { ...ledgered(), retention: "1h" } } },
   clock,
 });
 
@@ -68,7 +73,7 @@ export const RetainedStore = createBoundaObject({
  */
 export const WrappedStore = createBoundaObject({
   registry: quietRegistry,
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
 });
 
@@ -138,7 +143,7 @@ export const SlicedStore = createBoundaObject({
   registry: slicedRegistry,
   config: {
     storage: cloudflare(),
-    runtime: { dispatcher: { batchSize: 1 }, personalData: keys },
+    runtime: { dispatcher: { batchSize: 1 }, personalData: ledgered() },
   },
   clock,
   eventsPerRebuildSlice: 1,
@@ -162,7 +167,7 @@ export const SnapshotStore = createBoundaObject({
     storage: cloudflare(),
     runtime: {
       overrides: { order: { snapshot: { every: SNAPSHOT_EVERY } } },
-      personalData: keys,
+      personalData: ledgered(),
     },
   },
   clock,
@@ -173,7 +178,7 @@ export const SnapshotStore = createBoundaObject({
  */
 export const RegionStore = createBoundaObject({
   registry: regionRegistry,
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
 });
 
@@ -336,6 +341,7 @@ export const movedConfig = {
         // The store in force again: never a former one.
         kvTenantKeys({ binding: "TENANT_KEYS", prefix: MOVED_KEYS_PREFIX }),
       ],
+      forgetLedger: { store: memory() },
     },
   },
 };
@@ -391,6 +397,6 @@ export const LedgerMovedStore = createBoundaObject({
 export class Bare extends DurableObject {}
 
 export default createWorker({
-  config: { storage: cloudflare(), runtime: { personalData: keys } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   tenantOf: (request) => request.headers.get("x-bounda-tenant") ?? "default",
 });

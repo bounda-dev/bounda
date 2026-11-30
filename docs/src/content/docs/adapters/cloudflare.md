@@ -250,7 +250,10 @@ history ages out.
 ## The forget ledger
 
 Cloudflare restores a Durable Object's storage to a point in time, which brings back the keys of
-everyone forgotten after it. `durableObjectForgetLedger({ storage })` keeps the record of every
+everyone forgotten after it. So an app that declares personal data, a field marked `personal()` or
+`person()` or a category in `app/personal-data.ts`, names a forget ledger, the keeper's or a KV
+namespace's: its object does not start without one, with a `ConfigurationError`.
+`durableObjectForgetLedger({ storage })` keeps the record of every
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
 that starts forgets again whoever its restored storage brought back; restoring the storage restarts
 the object. A read sees every write at once, and with `keepFor` the keeper removes each entry once
@@ -258,7 +261,8 @@ past it on its own alarm, whether the tenant's object is awake or not. The perio
 never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
-with `strict`, a forgetting the keeper does not take fails and forgets nobody. Once a [forgotten
+a forgetting the keeper does not take fails and forgets nobody, and an object whose keeper cannot
+be read does not start. Once a [forgotten
 tenant](/guides/personal-data/#forgetting-a-tenant)'s recipients are all told, its object has the
 keeper remove every entry and mark of its ledger, and the alarm with them, before it empties its
 own storage; the keeper keeps the tenant's key record, which records the forgetting. The ledger's

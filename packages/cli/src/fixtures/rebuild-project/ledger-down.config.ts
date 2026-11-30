@@ -5,7 +5,7 @@ const down = async (): Promise<never> => {
   throw new Error("ledger is down");
 };
 
-// A strict forget ledger that is down: the app does not start, and forgets nobody.
+// A forget ledger that is down: the app does not start, and forgets nobody.
 export default defineConfig({
   storage: memory(),
   runtime: {
@@ -20,7 +20,6 @@ export default defineConfig({
           clear: down,
           fence: { read: down, set: down },
         })),
-        strict: true,
       },
     },
   },

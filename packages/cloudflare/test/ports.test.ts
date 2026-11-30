@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createApp } from "@bounda-dev/core";
 import { masterKey } from "@bounda-dev/core/config";
+import { memory } from "@bounda-dev/core/memory";
 import { beforeEach, describe, expect, it } from "vitest";
 import { configForObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
@@ -42,6 +43,7 @@ describe("an implementation built by create inside a Durable Object", () => {
               personalData: {
                 keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
                 tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
+                forgetLedger: { store: memory() },
               },
             },
           },

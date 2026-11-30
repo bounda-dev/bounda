@@ -19,17 +19,11 @@ const NOW = new Date("2026-03-01T00:00:00.000Z");
 
 const WHOLE: ForgetScope = { kind: "whole" };
 
-const setUp = async ({
-  ledger,
-  strict = false,
-}: {
-  readonly ledger: BoundedForgetLedger | null;
-  readonly strict?: boolean;
-}) => {
+const setUp = async ({ ledger }: { readonly ledger: BoundedForgetLedger | null }) => {
   const storage = await memory().createStorage();
   const { logger, entries: logs } = createRecordingLogger();
   const intentions = createForgetIntentions({
-    ledger: ledger === null ? null : { store: ledger, strict },
+    ledger,
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(NOW),
     logger,
@@ -176,13 +170,12 @@ describe("the intentions of forgetting", () => {
     expect(reads).toBe(0);
   });
 
-  it("refuse, when strict, a forgetting the ledger does not take, with why", async () => {
+  it("refuse a forgetting the ledger does not take, with why, and log nothing", async () => {
     const down = new Error("ledger is down");
-    const { storage, intentions } = await setUp({
+    const { storage, intentions, logs } = await setUp({
       ledger: recordingLedger(async () => {
         throw down;
       }),
-      strict: true,
     });
     const refused = intentions.intend({
       personId: "c-1",
@@ -192,73 +185,47 @@ describe("the intentions of forgetting", () => {
     });
     await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
     await expect(refused).rejects.toMatchObject({ cause: down });
+    expect(logs).toEqual([]);
   });
 
-  it("log a forgetting the ledger does not take, when not strict, and let it go on", async () => {
-    const { storage, intentions, logs } = await setUp({
-      ledger: recordingLedger(async () => {
-        throw new Error("ledger is down");
-      }),
-    });
-    expect(
-      await intentions.intend({
-        personId: "c-1",
-        reason: "requested",
-        scope: WHOLE,
-        keys: storage.personalKeys,
-      }),
-    ).toMatchObject({ eventId: "id-1", fingerprints: [] });
-    expect(logs).toEqual([
-      {
-        level: "warn",
-        message: "forget ledger did not take the forgetting; it commits, and the stream copies it",
-        fields: expect.objectContaining({ errorName: "Error", errorMessage: "ledger is down" }),
-      },
-    ]);
+  it("refuse a forgetting or a disclosure the ledger's fence refuses, with the fence's error", async () => {
+    const frozen = new TenantFrozenError("acme", "2026-03-01T00:00:00.000Z");
+    const forgotten = new TenantForgottenError("acme", "2026-03-01T00:00:00.000Z");
+    for (const refusal of [frozen, forgotten]) {
+      const { storage, intentions, logs } = await setUp({
+        ledger: recordingLedger(async () => {
+          throw refusal;
+        }),
+      });
+      await expect(
+        intentions.intend({
+          personId: "c-1",
+          reason: "requested",
+          scope: WHOLE,
+          keys: storage.personalKeys,
+        }),
+      ).rejects.toBe(refusal);
+      await expect(
+        intentions.disclose(
+          [
+            {
+              person: "c-1",
+              port: "customer.mailer",
+              recipient: "Mailchimp",
+              kind: "processor",
+              country: "US",
+              transfer: null,
+              category: "contact",
+            },
+          ],
+          "2026-03-01T00:00:00.000Z",
+        ),
+      ).rejects.toBe(refusal);
+      expect(logs).toEqual([]);
+    }
   });
 
-  it.each([true, false])(
-    "refuse, strict or not (%s), a forgetting or a disclosure the ledger's fence refuses, with the fence's error",
-    async (strict) => {
-      const frozen = new TenantFrozenError("acme", "2026-03-01T00:00:00.000Z");
-      const forgotten = new TenantForgottenError("acme", "2026-03-01T00:00:00.000Z");
-      for (const refusal of [frozen, forgotten]) {
-        const { storage, intentions, logs } = await setUp({
-          strict,
-          ledger: recordingLedger(async () => {
-            throw refusal;
-          }),
-        });
-        await expect(
-          intentions.intend({
-            personId: "c-1",
-            reason: "requested",
-            scope: WHOLE,
-            keys: storage.personalKeys,
-          }),
-        ).rejects.toBe(refusal);
-        await expect(
-          intentions.disclose(
-            [
-              {
-                person: "c-1",
-                port: "customer.mailer",
-                recipient: "Mailchimp",
-                kind: "processor",
-                country: "US",
-                transfer: null,
-                category: "contact",
-              },
-            ],
-            "2026-03-01T00:00:00.000Z",
-          ),
-        ).rejects.toBe(refusal);
-        expect(logs).toEqual([]);
-      }
-    },
-  );
-
-  it("skip, when not strict, a ledger whose call given up for its timeout is still pending", async () => {
+  it("ask a ledger whose call given up for its timeout is still pending all the same", async () => {
     let late = true;
     let appends = 0;
     const ledger: BoundedForgetLedger = {
@@ -272,33 +239,25 @@ describe("the intentions of forgetting", () => {
       read: async () => [],
       late: () => late,
     };
-    const loose = await setUp({ ledger });
-    await loose.intentions.intend({
+    const { storage, intentions } = await setUp({ ledger });
+    await intentions.intend({
       personId: "c-1",
       reason: "requested",
       scope: WHOLE,
-      keys: loose.storage.personalKeys,
-    });
-    expect(appends).toBe(0);
-    const strict = await setUp({ ledger, strict: true });
-    await strict.intentions.intend({
-      personId: "c-1",
-      reason: "requested",
-      scope: WHOLE,
-      keys: strict.storage.personalKeys,
+      keys: storage.personalKeys,
     });
     expect(appends).toBe(1);
     late = false;
-    await loose.intentions.intend({
+    await intentions.intend({
       personId: "c-1",
       reason: "requested",
       scope: WHOLE,
-      keys: loose.storage.personalKeys,
+      keys: storage.personalKeys,
     });
     expect(appends).toBe(2);
   });
 
-  it("keep with each intention where the database stood, read only for a ledger asked, and none with a disclosure", async () => {
+  it("keep with each intention where the database stood, a ledger still hanging asked all the same, and none with a disclosure", async () => {
     const appended: ForgetLedgerEntry[] = [];
     let reads = 0;
     let late = false;
@@ -310,7 +269,7 @@ describe("the intentions of forgetting", () => {
     };
     const storage = await memory().createStorage();
     const intentions = createForgetIntentions({
-      ledger: { store: ledger, strict: false },
+      ledger: ledger,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(NOW),
       logger: createRecordingLogger().logger,
@@ -328,7 +287,8 @@ describe("the intentions of forgetting", () => {
     expect(appended.map(({ reached }) => reached)).toEqual([{ position: 7, generation: 2 }]);
     late = true;
     await intentions.record({ ...appended[0], eventId: "e-2" } as ForgetLedgerEntry);
-    expect(reads).toBe(1);
+    expect(reads).toBe(2);
+    expect(appended.map(({ eventId }) => eventId)).toEqual(["id-1", "e-2"]);
     late = false;
     await intentions.disclose(
       [
@@ -344,7 +304,7 @@ describe("the intentions of forgetting", () => {
       ],
       NOW.toISOString(),
     );
-    expect(reads).toBe(1);
+    expect(reads).toBe(2);
     expect(appended.at(-1)).not.toHaveProperty("reached");
   });
 
@@ -352,12 +312,9 @@ describe("the intentions of forgetting", () => {
     const appended: ForgetLedgerEntry[] = [];
     const { logger, entries } = createRecordingLogger();
     const intentions = createForgetIntentions({
-      ledger: {
-        store: recordingLedger(async (written) => {
-          appended.push(...written);
-        }),
-        strict: true,
-      },
+      ledger: recordingLedger(async (written) => {
+        appended.push(...written);
+      }),
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(NOW),
       logger,
@@ -383,7 +340,7 @@ describe("the intentions of forgetting", () => {
     );
   });
 
-  it("record disclosures in the ledger under an id each, and only log a failure of a ledger that is not strict", async () => {
+  it("record disclosures in the ledger under an id each, and refuse them when it does not take them", async () => {
     const appended: ForgetLedgerEntry[] = [];
     const disclosure = {
       person: "c-1",
@@ -462,22 +419,9 @@ describe("the intentions of forgetting", () => {
         throw new Error("down");
       }),
     });
-    await failing.intentions.disclose([disclosure], NOW.toISOString());
-    expect(failing.logs).toContainEqual(
-      expect.objectContaining({
-        level: "warn",
-        message:
-          "forget ledger did not take the disclosure; a restore that loses it would not tell its recipient",
-      }),
-    );
-    const strict = await setUp({
-      ledger: recordingLedger(async () => {
-        throw new Error("down");
-      }),
-      strict: true,
-    });
     await expect(
-      strict.intentions.disclose([disclosure], NOW.toISOString()),
+      failing.intentions.disclose([disclosure], NOW.toISOString()),
     ).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+    expect(failing.logs).toEqual([]);
   });
 });

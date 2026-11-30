@@ -11,6 +11,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { expectForgotten } from "../../testing/expect-forgotten.ts";
 import { createApp } from "../app.ts";
+import { ledgerFor } from "../test-support.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS, BACKFILL_LEASE_MS, BACKFILL_PREFIX } from "./backfill.ts";
 
 const START = new Date("2026-05-01T00:00:00.000Z");
@@ -182,7 +183,10 @@ const start = async (adapter: Adapter, version: 1 | 2, now: Date = START) => {
     registry: registryOf(version),
     config: {
       storage: adapter,
-      runtime: { processes: { retry: { strategy: "none" } } },
+      runtime: {
+        processes: { retry: { strategy: "none" } },
+        personalData: { forgetLedger: { store: ledgerFor(adapter) } },
+      },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock,

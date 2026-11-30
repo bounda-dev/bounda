@@ -400,13 +400,16 @@ store](/guides/personal-data/#the-tenant-key-store) under the [master
 key](/guides/personal-data/#a-master-key): keep both for as long as the backups, and back the
 tenant key store up apart from the database. [Forgetting a
 tenant](/guides/personal-data/#forgetting-a-tenant) destroys its key there, which leaves every
-backup of its database unreadable at once. Restoring one taken before someone was forgotten brings them back, unless
-the app has a [forget ledger](/guides/personal-data/#backups) in another database, which forgets
-them again when the app starts on the restored copy, or at once when the copy is restored under the
+backup of its database unreadable at once. Restoring one taken before someone was forgotten would
+bring them back, so an app that declares personal data keeps a
+[forget ledger](/guides/personal-data/#backups) in another store, which forgets them again when
+the app starts on the restored copy, or at once when the copy is restored under the
 running app: every running instance finds that the database went back, and its background jobs
 start over (see [restores](/guides/personal-data/#restores)). Restored while the app was stopped,
-the ledger tells it at the next start, and without a ledger run `bounda restored`. Set the
-ledger's `keepFor` longer than the oldest backup you keep. [Backups and restores](/guides/backups/)
+the ledger tells it at the next start; an app that declares no personal data has no ledger, so
+run `bounda restored`. Set the ledger's `keepFor` longer than the oldest backup you keep, and give
+it a store at least as available as the database: while it is down, the app does not start, and
+forgetting, restricting, redacting and disclosing fail with an error worth retrying. [Backups and restores](/guides/backups/)
 has the steps for each engine.
 
 ## Data location

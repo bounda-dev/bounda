@@ -11,6 +11,7 @@ import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-sour
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "../../kernel/personal-data/wrapped-keys.ts";
 import { LEASE_MS } from "../../kernel/shared/lease.ts";
+import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -152,6 +153,7 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
             personalData: {
               keyWrapper: masterKey({ from: "ACCESS_KEY" }),
               tenantKeys: defineTenantKeyStore(() => keys.createTenantKeyStore()),
+              forgetLedger: { store: memory() },
               ...overrides.personalData,
             },
           },

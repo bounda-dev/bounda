@@ -14,6 +14,9 @@ export interface DiscloseAgainArgs {
   readonly storage: Pick<Storage, "transact">;
   readonly concurrencyRetries: number;
   readonly entry: ForgetLedgerEntry & { readonly disclosure: LedgerDisclosure };
+  // The key the port the disclosure was made through goes by now: a rename moved the store's
+  // disclosures to it, so one recorded again under the key it had would be told twice.
+  readonly portOf: (port: string) => string;
 }
 
 export interface DiscloseAgainFunction {
@@ -67,11 +70,20 @@ export const disclosureHeld: DisclosureHeldFunction = (held, { forgottenAt, disc
  * recorded, and resolves whether it did: unless the store holds it, or a forgetting of its
  * category came after it, whose event told the recipient already and which removed it.
  */
-export const discloseAgain: DiscloseAgainFunction = ({ storage, concurrencyRetries, entry }) =>
+export const discloseAgain: DiscloseAgainFunction = ({
+  storage,
+  concurrencyRetries,
+  entry: given,
+  portOf,
+}) =>
   transactRetrying({
     storage,
     concurrencyRetries,
     work: async (transaction) => {
+      const entry = {
+        ...given,
+        disclosure: { ...given.disclosure, port: portOf(given.disclosure.port) },
+      };
       const { personId, forgottenAt, disclosure } = entry;
       const { events } = await transaction.eventStore.load({
         aggregateType: BOUNDA_AGGREGATE,

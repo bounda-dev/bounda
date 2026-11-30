@@ -1,4 +1,5 @@
 import type { PortsConfig } from "../config/types.ts";
+import type { MarksPersonalData, ViewMarksPersonalData } from "../modules/personal.ts";
 import type { Registry } from "../modules/registry.ts";
 
 /**
@@ -44,6 +45,53 @@ export type AppPersonalCategory = Register extends {
 }
   ? C
   : string;
+
+type ValuesOf<Entries> = Entries extends unknown ? Entries[keyof Entries] : never;
+
+type AggregateOf<R extends Registry> = ValuesOf<R["aggregates"]>;
+
+type EventModulesOf<Aggregate> = Aggregate extends { readonly events: infer Events }
+  ? ValuesOf<Events>
+  : never;
+
+type EntryModulesOf<Aggregate, Key extends "commands" | "processes"> = Aggregate extends {
+  readonly [K in Key]: infer Entries;
+}
+  ? ValuesOf<Entries> extends infer Entry
+    ? Entry extends { readonly module: infer Module }
+      ? Module
+      : never
+    : never
+  : never;
+
+type ViewOf<ReadModel> = ReadModel extends { readonly view: infer View } ? View : never;
+
+/**
+ * Whether a registry marks any field `personal()` or `person()`: of an event's or a command's
+ * payload, of a process's state, or of a read model.
+ */
+export type RegistryMarksPersonalData<R extends Registry> = true extends
+  | MarksPersonalData<EventModulesOf<AggregateOf<R>>>
+  | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "commands">>
+  | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "processes">>
+  | ViewMarksPersonalData<ViewOf<ValuesOf<R["readModels"]>>>
+  ? true
+  : false;
+
+/**
+ * Whether the current project, as registered through {@link Register}, declares personal data: a
+ * field marked `personal()` or `person()`, or a category in `app/personal-data.ts`. `false` when
+ * no project is registered.
+ */
+export type AppDeclaresPersonalData = Register extends {
+  readonly registry: infer R extends Registry;
+}
+  ? true extends
+      | RegistryMarksPersonalData<R>
+      | ([AppPersonalCategory] extends [never] ? false : true)
+    ? true
+    : false
+  : false;
 
 /**
  * The type of the `ports` section of the current project's configuration: the one

@@ -25,7 +25,7 @@ import { FORGET_LEDGER_GRACE_MS } from "../personal-data/reconciliation.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "../personal-data/rotation.ts";
 import type { TenantExportPart } from "../personal-data/tenant-export.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
-import { advanceUntilWaiting } from "../test-support.ts";
+import { advanceUntilWaiting, ledgerFor } from "../test-support.ts";
 import {
   GENERATION_INTERVAL_MS,
   RESTORE_DECLARING,
@@ -149,7 +149,12 @@ const start = async (args: {
       storage: args.adapter,
       runtime: {
         ...args.runtime,
-        personalData: { keyWrapper, tenantKeys, ...args.runtime?.personalData },
+        personalData: {
+          keyWrapper,
+          tenantKeys,
+          forgetLedger: { store: ledgerFor(args.adapter) },
+          ...args.runtime?.personalData,
+        },
       },
     },
     env: args.env ?? {},
@@ -216,7 +221,7 @@ describe("a database restored while the app runs", () => {
     expect(await app.status()).toMatchObject({ restoresFound: 1 });
   });
 
-  it("is taken before a freeze, without a ledger to reconcile", async () => {
+  it("is taken before a freeze, which settles it with the ledger first", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
     const logger = recordingLogger();
     const { app } = await start({ adapter, logger });
@@ -317,10 +322,10 @@ describe("a database restored while the app runs", () => {
   });
 });
 
-describe("a strict app's export", () => {
+describe("an app with a forget ledger's export", () => {
   const strictly = (batchSize: number): RuntimeConfig => ({
     dispatcher: { batchSize },
-    personalData: { forgetLedger: { store: memory(), strict: true } },
+    personalData: { forgetLedger: { store: memory() } },
   });
 
   const accesses = (logger: ReturnType<typeof recordingLogger>) =>
@@ -946,7 +951,7 @@ describe("a database restored while the app was stopped", () => {
     },
   );
 
-  it("is declared without a ledger by bounda restored, which every running instance learns", async () => {
+  it("is declared by bounda restored, which every running instance learns", async () => {
     const path = files().storage;
     const one = createNodeSqliteAdapter(path);
     const runningLogger = recordingLogger();

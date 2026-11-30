@@ -71,6 +71,7 @@ export default defineConfig({
     personalData: {
       keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location }),
       tenantKeys: postgresql({ url: process.env.TENANT_KEYS_URL!, location }),
+      forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL!, location }) },
     },
   },
 });
@@ -130,6 +131,7 @@ export default defineConfig({
         location: "ch",
         safeguard: "adequacy",
       }),
+      forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL!, location: "eu" }) },
     },
   },
 });
@@ -332,11 +334,26 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   location is checked, since a store named to be emptied must open wherever it is; the record of
   processing lists each. See
   [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store).
-- **`personalData.forgetLedger`**, none by default. Where every forgetting is recorded outside the
+- **`personalData.forgetLedger`**, required when the app declares personal data, except over
+  `memory()`: when the registry marks a field `personal()` or `person()`, in an event's or a
+  command's payload, a process's state or a read model, or `app/personal-data.ts` declares a
+  category. Where every forgetting, restriction, redaction and disclosure is recorded outside the
   database, before it commits, by person's id, event id, time, reason and the fingerprints of the
-  keys it destroys, and how the app reconciles with it. Without it, a
-  restored backup brings back everyone forgotten after it was taken. See
-  [backups](/guides/personal-data/#backups). It holds:
+  keys it destroys, and how the app reconciles with it, since a restored backup would otherwise
+  bring back everyone forgotten after it was taken. Such an app without it does not start, with a
+  `ConfigurationError` that names what declares personal data and what to set; so does one that
+  names `formerForgetLedgers` alone. With the generated `.bounda/register.d.ts`, `defineConfig`
+  makes it a type error too, unless `storage` is `memory()`. `memory()`, and SQLite in memory
+  (`sqlite({ memory: true })`), bring a ledger of their own, in memory, as nothing they keep
+  outlives the process, and so does a test app over any adapter (see
+  [testing](/guides/testing/)); a `forgetLedger` configured wins over either. An app that declares
+  no personal data needs none. Nothing is forgotten, restricted, redacted or disclosed that the
+  ledger has not taken: the call fails with [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes)
+  and changes nothing, so trying again is safe. The start waits for the reconciliation however
+  long it takes, and a ledger it cannot read fails it with
+  [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes). Commands that touch no personal data
+  never call it, and `bounda forgotten`, which reads the event store without starting the app,
+  does not need it. See [backups](/guides/personal-data/#backups). It holds:
   - **`store`**, required. The ledger: an adapter pointed at another database than `storage`, such
     as `sqlite({ path: "./ledger/forget-ledger.db" })` or `postgresql({ url })`, which creates its
     `bounda_forget_ledger` table there on first use, with `bounda_forget_ledger_marks` for the mark
@@ -347,8 +364,8 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     `@bounda-dev/cloudflare` on Cloudflare; or a ledger of your own through `defineForgetLedger`,
     whose `location` option declares where it keeps its entries, as the record of processing states
     it and a `storage` that declares a [location](#data-location) requires.
-    Every forgetting writes its intention to it before it commits, and the runtime copies every
-    `PersonalDataForgotten` to it again from the stream in the background. An adapter pointing at
+    The runtime also copies every `PersonalDataForgotten` to it again from the stream in the
+    background, which marks each intention committed. An adapter pointing at
     the storage's own database fails the start.
   - **`reconcileEvery`**, `5m` by default (`DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS` in
     `@bounda-dev/core/config`). The app reads the ledger when it starts and, while it runs, again
@@ -357,17 +374,6 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     backup rolled back, or one whose commit never happened; a restore the instances find
     reconciles at once. A Durable Object only runs a round on the passes it wakes for anyway; it
     reconciles on every start.
-  - **`strict`**, `false` by default. When `false`, a forgetting whose intention the ledger does
-    not take is logged and commits all the same, for the stream to copy later, but for one the
-    ledger's fence refuses, the tenant frozen or forgotten, which fails either way, and a ledger that
-    cannot be read at start, or a reconciliation longer than `timeout`, does not fail it: the app
-    logs an error and reconciles in the background, and `getLag()` reports
-    `forgetLedger: { reconciled: false }` meanwhile. When `true`, nothing is forgotten that the
-    ledger has not recorded: a forgetting whose intention it does not take fails with
-    [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and forgets nobody, so trying again is
-    safe; and the start waits for the reconciliation however long it takes, and a ledger it cannot
-    read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes). `bounda forgotten`
-    needs neither, since it reads the event store alone.
   - **`keepFor`**, none by default. How long an entry is kept after the forgetting; set it longer
     than the oldest backup you can restore. The instance that runs a periodic round prunes the
     older entries after it, so a SQL ledger is pruned only while an app of the tenant runs; KV expires each key on its own, and `bounda forget-ledger expire` gives
@@ -376,8 +382,8 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     data told, which clears a tenant's entries whatever `keepFor` says.
   - **`timeout`**, `10s` by default (`DEFAULT_FORGET_LEDGER_TIMEOUT_MS` in
     `@bounda-dev/core/config`). How long each call to the ledger may take before it is given up
-    with [`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes), and how long a start that is not
-    strict waits for the reconciliation.
+    with [`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes). It bounds each call alone: the start
+    waits for the reconciliation as a whole however long it takes.
 - **`personalData.formerForgetLedgers`**, none by default. The forget ledgers a tenant's entries
   were kept in before `forgetLedger.store`, as a move to another store leaves them, which hold
   those entries until they are pruned or the tenant is forgotten: nothing else names them. The app

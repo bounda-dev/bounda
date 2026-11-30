@@ -22,6 +22,11 @@ describe("boot", () => {
       config: {
         storage: sqlite({ path: join(directory, "storefront.db") }),
         ports: { order: { notifier: "memory" }, payment: { gateway: "fake" } },
+        runtime: {
+          personalData: {
+            forgetLedger: { store: sqlite({ path: join(directory, "forget-ledger.db") }) },
+          },
+        },
       },
       signals: false,
       logger: silentLogger,
@@ -44,6 +49,11 @@ describe("boot", () => {
       config: {
         storage: sqlite({ path: join(directory, "storefront.db") }),
         ports: { order: { notifier: "memory" }, payment: { gateway: "fake" } },
+        runtime: {
+          personalData: {
+            forgetLedger: { store: sqlite({ path: join(directory, "forget-ledger.db") }) },
+          },
+        },
       },
       signals: false,
       logger: silentLogger,

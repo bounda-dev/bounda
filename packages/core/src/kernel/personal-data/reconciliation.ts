@@ -15,7 +15,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
 import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
@@ -442,7 +442,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     return "redaction";
   }
   if (entry.disclosure !== undefined) {
-    const { disclosure } = entry;
+    const portOf = currentPort(recipients);
+    const disclosure = { ...entry.disclosure, port: portOf(entry.disclosure.port) };
     if (record) {
       const [{ events }, held] = await Promise.all([
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
@@ -456,7 +457,14 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       }
       await intentions.disclose([{ person: personId, ...disclosure }], forgottenAt);
     }
-    if (!(await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } }))) {
+    if (
+      !(await discloseAgain({
+        storage,
+        concurrencyRetries,
+        entry: { ...entry, disclosure },
+        portOf,
+      }))
+    ) {
       return null;
     }
     logger.info("disclosure recorded again from the forget ledger", {

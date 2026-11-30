@@ -28,7 +28,7 @@ import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
 import { createKeptDeadLetterStore } from "./dead-letter-store.ts";
 import { createMemoryEventNotifier } from "./event-notifier.ts";
 import { createMemoryEventStore } from "./event-store.ts";
-import { createMemoryForgetLedgers } from "./forget-ledger.ts";
+import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "./forget-ledger.ts";
 import { createKeptIdempotencyStore } from "./idempotency-store.ts";
 import { createKeptInboxLedger } from "./inbox-ledger.ts";
 import { createMemoryIndexKeyStore } from "./index-key-store.ts";
@@ -477,6 +477,8 @@ export const memory: MemoryFunction = (options = {}) => {
     }),
     createTenantKeyStore: async () => tenantKeys,
     ephemeralKeys: ephemeral,
+    // Kept where `createForgetLedger` keeps it, so `inspect` reads it, as the keys are.
+    ephemeralForgetLedger: defineMemoryForgetLedger(forgetLedgers, placementOf(options)),
     inspect: async () => [
       ...storageTables(),
       storageTable({ table: "checkpoints", key: ["subscriber"], rows: checkpoints.rows() }),
