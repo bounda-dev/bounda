@@ -757,6 +757,29 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         // retention's forgetting among it, comes after.
         await restores?.settled();
       }
+      // Before anything this pass writes, so the reconciliation compares where each entry was
+      // written with the database as the pass found it: an event the pass appends may take the
+      // position of one a copy lost.
+      const forgottenAgain = (await reconciliation?.sweep(clock.now())) ?? 0;
+      // A committed forgetting the ledger holds and the database does not: the database went
+      // back, though the generation did not show it, as for a copy taken just before a forget.
+      if (reconciliation !== undefined && restores !== undefined) {
+        const undone = reconciliation.undone();
+        if (undone > 0) {
+          try {
+            handled = await restores.declare({ reconciled: true });
+            settling = true;
+            reconciliation.declared(undone);
+            await restart(handled.first, true);
+          } catch (error) {
+            logger.error(
+              "the restore the forget ledger tells could not be declared; it is tried again",
+              { error },
+            );
+          }
+        }
+      }
+      if (settling) await restores?.settled();
       const claimedAt = clock.now();
       const due = await claimDue(claimedAt);
       // The batch is claimed already: an error escaping here would leave every entry to lapse, and
@@ -795,26 +818,6 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       const forgotten = (await retention?.sweep(claimedAt)) ?? 0;
       const rewrapped = (await rotation?.sweep(claimedAt)) ?? 0;
       const resealed = (await reseal?.sweep(claimedAt)) ?? 0;
-      const forgottenAgain = (await reconciliation?.sweep(claimedAt)) ?? 0;
-      // A committed forgetting the ledger holds and the database does not: the database went
-      // back, though the generation did not show it, as for a copy taken just before a forget.
-      if (reconciliation !== undefined && restores !== undefined) {
-        const undone = reconciliation.undone();
-        if (undone > 0) {
-          try {
-            handled = await restores.declare({ reconciled: true });
-            settling = true;
-            reconciliation.declared(undone);
-            await restart(handled.first, true);
-          } catch (error) {
-            logger.error(
-              "the restore the forget ledger tells could not be declared; it is tried again",
-              { error },
-            );
-          }
-        }
-      }
-      if (settling) await restores?.settled();
       const purged = (await letterRetention?.sweep(claimedAt)) ?? 0;
       const purgedFailures = (await failureRetention?.sweep(claimedAt)) ?? 0;
       const backfilled = (await backfill?.sweep(claimedAt)) ?? 0;

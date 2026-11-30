@@ -980,8 +980,9 @@ const createWorld = (
   };
   // Where a pass that counted a restore left the database once it handled it: its retention runs
   // after, and forgets anew at the pass's time, where a forgetting the ledger held is committed
-  // again at the time it was first made, which may be the pass's own. What the database held when
-  // the pass began, another instance's retention among it, is handled as it stands.
+  // again at the time it was first made, which may be the pass's own, and so does the scrub of a
+  // redaction it claims after, which redacts anew what was written since. What the database held
+  // when the pass began, another instance's retention among it, is handled as it stands.
   const handledBy = (passAt: number, found: Snapshot): Handled => {
     const held = new Set(found.events.map(({ id }) => id));
     const rows = db
@@ -995,10 +996,11 @@ const createWorld = (
     })[];
     const handling = rows.filter(
       ({ id, type, timestamp, payload }) =>
-        type !== "PersonalDataForgotten" ||
         held.has(id) ||
         Date.parse(timestamp) < passAt ||
-        (JSON.parse(payload) as { reason?: unknown }).reason !== "retention",
+        (type === "PersonalDataForgotten"
+          ? (JSON.parse(payload) as { reason?: unknown }).reason !== "retention"
+          : type !== "PersonalDataRedacted"),
     );
     const last = handling.at(-1);
     return {
@@ -1668,7 +1670,14 @@ const createWorld = (
         const records = await recordsHeld();
         await former.clear();
         await former.append(await ledger.entries());
-        if (action.kind === "moveBare") await ledger.dropEntries();
+        if (action.kind === "moveBare") {
+          await ledger.dropEntries();
+          // On KV, what an instance's start owed its entries is in the store left, which no app
+          // reads: the marks, which moved with the ledger, are all its reads will show.
+          for (const live of instances) {
+            if (live?.owed === true) live.owed = markProves("whole", snapshotOf(db));
+          }
+        }
         await recordsLost(records);
         return;
       }
@@ -2188,6 +2197,52 @@ const COUNTEREXAMPLES: readonly {
     lags: [0],
     skews: [SKEW_MS, SKEW_MS, -SKEW_MS],
     counted: 1,
+  },
+  {
+    name: "counts nothing on KV for a copy found only by entries a start could not show yet, once the ledger moved without them",
+    kind: "kv",
+    actions: [
+      { kind: "backUp", slot: 0 },
+      {
+        kind: "together",
+        first: by("forgetUncommitted", 0, 0),
+        second: by("write", 0),
+      },
+      by("forget", 0, 0),
+      restore(0, ["crash", "pass"]),
+      by("start", 0),
+      { kind: "age" },
+      { kind: "moveBare" },
+      by("touch", 0, 0),
+    ],
+    counted: 0,
+  },
+  {
+    name: "counts a restore at the pass whose reconciliation reads an intention written where the copy had gone further, before the pass's retention takes that position",
+    kind: "sql",
+    actions: [
+      { kind: "together", first: by("write", 0), second: by("forgetRetried", 1, 0) },
+      { kind: "together", first: by("start", 1), second: by("start", 0) },
+      { kind: "backUp", slot: 1 },
+      { kind: "age" },
+      { kind: "together", first: by("write", 1), second: by("forgetUncommitted", 1, 0) },
+      restore(1, ["pass", "stop"]),
+    ],
+    counted: 1,
+  },
+  {
+    name: "counts on KV a declaration made once the scrub of a redaction, claimed after the pass handled a restore, wrote past where handling left the database",
+    kind: "kv",
+    actions: [
+      by("write", 0),
+      by("redactRetried", 0, 0),
+      by("touch", 0, 0),
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      restore(0, ["pass", "pass"]),
+      by("declare", 0),
+      by("forget", 0, 0),
+    ],
+    counted: 2,
   },
   {
     name: "counts a restore under the running app whose only witness stops before it looks again",
