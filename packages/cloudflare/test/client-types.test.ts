@@ -234,7 +234,9 @@ describe("the keeper", () => {
       // @ts-expect-error the keeper shares the jurisdiction of the app's cloudflare(), not another adapter's
       durableObjectTenantKeys({ storage: { kind: "bounda-adapter", name: "sqlite", options: {} } });
     void elsewhere;
-    expectTypeOf(createBoundaKeeper({ config: { storage } })).toEqualTypeOf<BoundaKeeperClass>();
+    expectTypeOf(
+      createBoundaKeeper({ config: { storage }, registry: {} as Registry }),
+    ).toEqualTypeOf<BoundaKeeperClass>();
     expectTypeOf<ReturnType<BoundaKeeperMethods["getTenantKeys"]>>().toEqualTypeOf<
       Promise<RpcOutcome<VersionedTenantKeyRecord | null>>
     >();

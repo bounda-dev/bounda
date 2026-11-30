@@ -30,6 +30,8 @@ describe("hostLogOf", () => {
     const env = { AUDIT_URL: "https://audit.example" };
     await hostLogOf({
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {},
           onHostRejection: (args) => {
@@ -50,7 +52,7 @@ describe("hostLogOf", () => {
   it("goes to the logger at info without app/audit.ts, on the wall clock by default", async () => {
     const { logger, entries } = createRecordingLogger();
     const before = Date.now();
-    for (const registry of [undefined, {}]) {
+    for (const registry of [undefined, { aggregates: {}, readModels: {} }]) {
       await hostLogOf({ registry, env: {}, logger })({ ...refusal, tenant: null, actor: null });
     }
     expect(entries).toEqual([
@@ -74,6 +76,8 @@ describe("hostLogOf", () => {
   it("rejects with what app/audit.ts throws", async () => {
     const record = hostLogOf({
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {},
           onHostRejection: async () => {
@@ -92,6 +96,8 @@ describe("hostLogOf", () => {
       expect(() =>
         hostLogOf({
           registry: {
+            aggregates: {},
+            readModels: {},
             audit: { onPersonalDataAccess: () => {}, onHostRejection } as never,
           },
           env: {},

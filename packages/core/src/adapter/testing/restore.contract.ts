@@ -9,6 +9,7 @@ import {
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import { type BoundaApp, createApp } from "../../kernel/app.ts";
 import { EARLIER_ANSWERS_FILED } from "../../kernel/personal-data/earlier-answers.ts";
 import {
@@ -1129,9 +1130,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         },
       };
       const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
-      expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toEqual({
+      expect(
+        await pruneTenantForgetLedger({ logger: silentLogger, registry, config, env, now: later }),
+      ).toEqual({
         tenant: DEFAULT_TENANT,
         before: forgottenAt,
+        entries: 0,
         unapplied: true,
         named: true,
         stranded: false,
@@ -1149,9 +1153,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       await expectReadable(restored, "bob");
 
       // Beside the running app, now that its database holds every entry.
-      expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toEqual({
+      expect(
+        await pruneTenantForgetLedger({ logger: silentLogger, registry, config, env, now: later }),
+      ).toEqual({
         tenant: DEFAULT_TENANT,
         before: new Date(later.getTime() - 24 * 60 * 60_000).toISOString(),
+        entries: 1,
         unapplied: false,
         named: true,
         stranded: false,
@@ -1239,9 +1246,18 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           },
         };
         const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toEqual({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toEqual({
           tenant: DEFAULT_TENANT,
           before: minutes(-4),
+          entries: 2,
           unapplied: true,
           named: true,
           stranded: false,
@@ -1257,9 +1273,18 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             reached: { generation: Number.MAX_SAFE_INTEGER, position: 0 },
           },
         ]);
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toEqual({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toEqual({
           tenant: DEFAULT_TENANT,
           before: minutes(-3),
+          entries: 1,
           unapplied: true,
           named: true,
           stranded: false,
@@ -1326,9 +1351,18 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           },
         };
         const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toEqual({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toEqual({
           tenant: DEFAULT_TENANT,
           before: minutes(-5),
+          entries: 1,
           unapplied: true,
           named: true,
           stranded: false,
@@ -1338,7 +1372,15 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         // Once redacted, ana's email reads as redacted: nothing is left for the intention to seal.
         await first.app.redact("ana", { events: [redacted] } as never);
         await first.app.runUntilIdle();
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toMatchObject({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toMatchObject({
           before: new Date(later.getTime() - 24 * 60 * 60_000).toISOString(),
           unapplied: false,
         });
@@ -1385,6 +1427,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
         const pruned = () =>
           pruneTenantForgetLedger({
+            logger: silentLogger,
             registry,
             config,
             env,
@@ -1394,6 +1437,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect(await pruned()).toEqual({
           tenant: DEFAULT_TENANT,
           before: bob.forgottenAt,
+          entries: 1,
           unapplied: true,
           named: false,
           stranded: true,
@@ -1459,6 +1503,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect(await pruned()).toEqual({
           tenant: DEFAULT_TENANT,
           before: new Date(later.getTime() - 24 * 60 * 60_000).toISOString(),
+          entries: 1,
           unapplied: false,
           named: false,
           stranded: false,
@@ -1534,7 +1579,15 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           },
         };
         const later = new Date(Date.parse(appliedAt) + 2 * 24 * 60 * 60_000);
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toMatchObject({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toMatchObject({
           unapplied: true,
           named: true,
         });
@@ -1544,7 +1597,15 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await expectForgottenIn(again, "bob");
         expect(await forgettings(again.app, "bob")).toEqual([bob.eventId]);
         await again.app.stop();
-        expect(await pruneTenantForgetLedger({ registry, config, env, now: later })).toMatchObject({
+        expect(
+          await pruneTenantForgetLedger({
+            logger: silentLogger,
+            registry,
+            config,
+            env,
+            now: later,
+          }),
+        ).toMatchObject({
           unapplied: false,
         });
         expect(await ledgers.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toEqual([]);
@@ -1632,6 +1693,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         const later = new Date(START.getTime() + 2 * 24 * 60 * 60_000);
         expect(
           await pruneTenantForgetLedger({
+            logger: silentLogger,
             registry,
             config: config("1d"),
             env,
@@ -1642,6 +1704,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         ).toEqual({
           tenant: DEFAULT_TENANT,
           before: new Date(later.getTime() - 24 * 60 * 60_000).toISOString(),
+          entries: 1,
           unapplied: false,
           named: false,
           stranded: false,

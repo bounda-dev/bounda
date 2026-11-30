@@ -5,6 +5,8 @@ import type {
 } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AccessOutcome } from "../../modules/audit.ts";
+import type { RecordAccess } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
 import { openTextWith, textPersons } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS, stillOpens } from "../personal-data/held-text.ts";
@@ -67,6 +69,7 @@ export interface CreateSubscriberFailureRetentionArgs {
   readonly retentionMs: number;
   readonly clock: Clock;
   readonly logger: Logger;
+  readonly recordAccess: RecordAccess;
 }
 
 export interface CreateSubscriberFailureRetentionFunction {
@@ -108,8 +111,23 @@ export const createSubscriberFailureRetention: CreateSubscriberFailureRetentionF
   retentionMs,
   clock,
   logger,
+  recordAccess,
 }) => {
   const running = new Set(subscribers);
+  // Work of the runtime, recorded once it removed a failure: a record the hook fails to take is
+  // logged, and the retention goes on.
+  const recordPurge = (failures: number, outcome: AccessOutcome, error: unknown): Promise<void> =>
+    failures === 0
+      ? Promise.resolve()
+      : recordAccess({
+          operation: "purgeSubscriberFailures",
+          detail: { failures },
+          actor: undefined,
+          persons: [],
+          personCount: 0,
+          outcome,
+          error,
+        }).catch(() => undefined);
   const pause = createPause();
   let unreadUntil = Number.NEGATIVE_INFINITY;
 
@@ -156,9 +174,9 @@ export const createSubscriberFailureRetention: CreateSubscriberFailureRetentionF
     sweep: async (now) => {
       const at = now.getTime();
       if (pause.isPaused(at) || at < unreadUntil) return 0;
+      let purged = 0;
       try {
         const found = await standing(at);
-        let purged = 0;
         let kept = false;
         for (const { failure, holders } of found.due) {
           if (await store.remove(failure, holders)) purged += 1;
@@ -170,12 +188,14 @@ export const createSubscriberFailureRetention: CreateSubscriberFailureRetentionF
           : Math.min(readAgainAt(found, at) ?? Number.POSITIVE_INFINITY, at + retentionMs);
         pause.resume();
         if (purged > 0) logger.debug("subscriber failures past the retention purged", { purged });
-        return purged;
       } catch (error) {
         pause.pause(at);
         logger.error("subscriber failures past the retention could not be purged", { error });
+        await recordPurge(purged, "failed", error);
         return 0;
       }
+      await recordPurge(purged, "ok", undefined);
+      return purged;
     },
     nextDueAt: async () => {
       const at = clock.now().getTime();

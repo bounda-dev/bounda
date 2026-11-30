@@ -327,6 +327,8 @@ describe("the runner of a forgotten tenant", () => {
       forgotten: () => new TenantForgottenError("default", "2026-01-01T00:00:00.000Z"),
       discharge: async () => null,
       retain: async () => undefined,
+      recordForgetting: async () => null,
+      recordAt: null,
       ledgerCleared: async () => null,
       fileKeysDestroyed: async () => true,
       resettle: async () => {
@@ -385,6 +387,8 @@ describe("the runner of a forgotten tenant", () => {
         return null;
       },
       retain: async () => undefined,
+      recordForgetting: async () => null,
+      recordAt: null,
       ledgerCleared: async () => null,
       fileKeysDestroyed: async () => true,
       resettle: async () => undefined,
@@ -445,6 +449,8 @@ describe("the runner of a forgotten tenant", () => {
         return null;
       },
       retain: async () => undefined,
+      recordForgetting: async () => null,
+      recordAt: null,
       ledgerCleared: async () => null,
       fileKeysDestroyed: async () => true,
       resettle: async () => undefined,
@@ -487,6 +493,8 @@ describe("the runner of a forgotten tenant", () => {
       retain: async (now) => {
         retained.push(now.toISOString());
       },
+      recordForgetting: async () => null,
+      recordAt: null,
       ledgerCleared: async () => null,
       fileKeysDestroyed: async () => true,
       resettle: async () => undefined,
@@ -515,6 +523,97 @@ describe("the runner of a forgotten tenant", () => {
     expect(await runner.runUntilIdle(5)).toBe(true);
     expect(discharges).toBe(2);
     expect(retained).toHaveLength(3);
+    await storage.close();
+  });
+
+  it("tries the forgetting's record once due, and is next due at the earlier of it and the discharge", async () => {
+    const adapter = memory();
+    const storage = await adapter.createStorage();
+    const at = (time: string) => new Date(`2026-01-01T${time}.000Z`);
+    const clock = createFixedClock(at("00:00:00"));
+    const discharges: (Date | null)[] = [at("00:01:00"), null];
+    const records: (Date | null)[] = [at("00:00:30"), at("00:02:00"), null];
+    const tried: string[] = [];
+    const runner = createForgottenRunner({
+      tracer,
+      storage: storage as never,
+      config: resolveConfig({ storage: adapter }),
+      notices: {} as never,
+      delivery: { deliver: async () => "told" } as never,
+      recordAccess: async () => undefined,
+      restores: { check: async () => null } as never,
+      tenantKeys: { status: async () => null as never },
+      forgotten: () => new TenantForgottenError("default", "2026-01-01T00:00:00.000Z"),
+      discharge: async () => discharges.shift() ?? null,
+      retain: async () => undefined,
+      recordForgetting: async (now) => {
+        tried.push(now.toISOString());
+        return records.shift() ?? null;
+      },
+      recordAt: at("00:00:00"),
+      ledgerCleared: async () => null,
+      fileKeysDestroyed: async () => true,
+      resettle: async () => undefined,
+      lowered: async () => false,
+      pendingRetries: ignoredRetries,
+      ids: createSequentialIdGenerator(),
+      clock,
+      logger: silentLogger,
+      errorText: "omit",
+    });
+    expect(await runner.nextDueAt()).toEqual(at("00:00:00"));
+    await runner.runUntilIdle(5);
+    expect(tried).toEqual(["2026-01-01T00:00:00.000Z"]);
+    // The record is due before the discharge.
+    expect(await runner.nextDueAt()).toEqual(at("00:00:30"));
+    clock.set(at("00:00:30"));
+    await runner.runUntilIdle(5);
+    // The discharge is due before the record.
+    expect(await runner.nextDueAt()).toEqual(at("00:01:00"));
+    await runner.runUntilIdle(5);
+    expect(tried).toHaveLength(2);
+    clock.set(at("00:01:00"));
+    await runner.runUntilIdle(5);
+    expect(tried).toHaveLength(2);
+    expect(await runner.nextDueAt()).toEqual(at("00:02:00"));
+    clock.set(at("00:02:00"));
+    await runner.runUntilIdle(5);
+    expect(tried).toHaveLength(3);
+    expect(await runner.nextDueAt()).toBeNull();
+    await storage.close();
+  });
+
+  it("has nothing left to record once the call that made the forgetting recorded it", async () => {
+    const adapter = memory();
+    const storage = await adapter.createStorage();
+    const runner = createForgottenRunner({
+      tracer,
+      storage: storage as never,
+      config: resolveConfig({ storage: adapter }),
+      notices: {} as never,
+      delivery: { deliver: async () => "told" } as never,
+      recordAccess: async () => undefined,
+      restores: { check: async () => null } as never,
+      tenantKeys: { status: async () => null as never },
+      forgotten: () => new TenantForgottenError("default", "2026-01-01T00:00:00.000Z"),
+      discharge: async () => null,
+      retain: async () => undefined,
+      recordForgetting: async () => {
+        throw new Error("never tried");
+      },
+      recordAt: new Date("2026-01-01T00:00:30.000Z"),
+      ledgerCleared: async () => null,
+      fileKeysDestroyed: async () => true,
+      resettle: async () => undefined,
+      lowered: async () => false,
+      pendingRetries: ignoredRetries,
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(new Date("2026-01-01T00:00:00.000Z")),
+      logger: silentLogger,
+      errorText: "omit",
+    });
+    runner.forgettingRecorded();
+    expect(await runner.nextDueAt()).toBeNull();
     await storage.close();
   });
 
@@ -547,6 +646,8 @@ describe("the runner of a forgotten tenant", () => {
       retain: async () => {
         retains += 1;
       },
+      recordForgetting: async () => null,
+      recordAt: null,
       ledgerCleared: async () => null,
       fileKeysDestroyed: async () => true,
       resettle: async () => undefined,

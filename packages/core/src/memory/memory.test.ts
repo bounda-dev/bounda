@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isAdapter } from "../adapter/adapter.ts";
 import { testKeyedPerson, testPersonalKey } from "../adapter/testing/fixtures.ts";
 import {
+  accessLogContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -61,6 +62,7 @@ describe("memory adapter", () => {
   inspectionContract({ create: async () => memory() });
   subscriberFailureStoreContract({ create: storage });
   deadLetterRetentionContract({ create: async () => memory() });
+  accessLogContract({ create: async () => memory() });
   subscriberFailureRetentionContract({ create: async () => memory() });
   forgetLedgerContract({
     create: async () => {

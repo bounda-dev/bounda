@@ -8,6 +8,7 @@ import { HELD_RECHECK_MS } from "../../kernel/personal-data/held-text.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-source.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Adapter } from "../adapter.ts";
@@ -95,8 +96,17 @@ export const deadLetterRetentionContract: DeadLetterRetentionContractFunction = 
     const resolvedLetter = async () => {
       const adapter = await create();
       const clock = createFixedClock(new Date("2026-05-01T00:00:00.000Z"));
+      const accesses: PersonalDataAccess[] = [];
       const app: BoundaApp<Registry> = await createApp<Registry>({
-        registry,
+        registry: {
+          ...registry,
+          audit: {
+            onPersonalDataAccess: ({ access }: { access: PersonalDataAccess }) => {
+              accesses.push(access);
+            },
+            onHostRejection: () => undefined,
+          },
+        } as Registry,
         config: {
           storage: adapter,
           runtime: {
@@ -127,11 +137,19 @@ export const deadLetterRetentionContract: DeadLetterRetentionContractFunction = 
       expect(await kept()).toEqual([
         expect.objectContaining({ person: "c-1", resolvedAt: clock.now().toISOString() }),
       ]);
-      return { app, clock, kept, id: letter.id, due: new Date(clock.now().getTime() + DAY) };
+      const purges = () => accesses.filter(({ operation }) => operation === "purgeDeadLetters");
+      return {
+        app,
+        clock,
+        kept,
+        purges,
+        id: letter.id,
+        due: new Date(clock.now().getTime() + DAY),
+      };
     };
 
-    it("removes a resolved letter past the retention, kept while its person is restricted", async () => {
-      const { app, clock, kept, due } = await resolvedLetter();
+    it("removes a resolved letter past the retention, kept while its person is restricted, and records the removal", async () => {
+      const { app, clock, kept, purges, due } = await resolvedLetter();
       expect(await app.nextDueAt()).toEqual(due);
       await app.restrict("c-1", { ground: "legal-claims" });
       clock.set(due);
@@ -139,9 +157,19 @@ export const deadLetterRetentionContract: DeadLetterRetentionContractFunction = 
       expect(await kept()).toHaveLength(1);
       expect((await app.status()).deadLetterRetention).toMatchObject({ held: 1 });
       await app.unrestrict("c-1", { notice: "given" });
+      expect(purges()).toEqual([]);
       clock.set(new Date(due.getTime() + HELD_RECHECK_MS));
       await app.runUntilIdle();
       expect(await kept()).toEqual([]);
+      expect(purges()).toEqual([
+        expect.objectContaining({
+          actor: null,
+          persons: [],
+          personCount: 0,
+          outcome: "ok",
+          detail: { letters: 1 },
+        }),
+      ]);
     });
 
     it("removes the letter of a person forgotten while restricted, whose restriction outlives them", async () => {

@@ -124,6 +124,38 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
       }
     });
 
+    it("keeps a forgetting's record not yet in the access log, who claims it, and drops it once written without", async () => {
+      const store = await create();
+      try {
+        const unrecorded = (actor: string | null): TenantKeyRecord => ({
+          store: "store-1",
+          keys: [],
+          forgotten: {
+            at: "2026-02-01T00:00:00.000Z",
+            eventId: "e-1",
+            unrecorded: {
+              actor,
+              claimedBy: "instance-1",
+              claimedUntil: "2026-02-01T00:02:00.000Z",
+            },
+          },
+        });
+        await store.put("acme", unrecorded("dpo-1"), null);
+        expect(await store.get("acme")).toEqual({ ...unrecorded("dpo-1"), revision: 1 });
+        await store.put("acme", unrecorded(null), 1);
+        expect(await store.get("acme")).toEqual({ ...unrecorded(null), revision: 2 });
+        const recorded: TenantKeyRecord = {
+          store: "store-1",
+          keys: [],
+          forgotten: { at: "2026-02-01T00:00:00.000Z", eventId: "e-1" },
+        };
+        await store.put("acme", recorded, 2);
+        expect(await store.get("acme")).toEqual({ ...recorded, revision: 3 });
+      } finally {
+        await store.close?.();
+      }
+    });
+
     it("keeps a freeze and the declarations of recipients a frozen start left, and drops them once written without", async () => {
       const store = await create();
       try {

@@ -1,4 +1,5 @@
-import type { Clock } from "../../contracts/clock.ts";
+import { type Clock, systemClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import {
   type AccessOutcome,
@@ -8,6 +9,7 @@ import {
   type PersonalDataAccess,
 } from "../../modules/audit.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
+import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { errorIdentity } from "../shared/retry.ts";
 import { accessUnrecorded } from "../telemetry.ts";
@@ -31,6 +33,12 @@ const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
   "reconciliation",
   "removeStaleTenantKeys",
   "removeKeyCopies",
+  "pruneForgetLedger",
+  "expireForgetLedger",
+  "purgeDeadLetters",
+  "purgeSubscriberFailures",
+  "retireTenantKeys",
+  "reseal",
 ]);
 
 // Named as a log line names it, never quoted: its message may quote what the call read.
@@ -230,3 +238,62 @@ export const recordedChange: RecordedChangeFunction = async (record, run) => {
   await record("ok", undefined, detail);
   return result;
 };
+
+export interface AccessLogOfArgs {
+  // Left out, or without `app/audit.ts`, the records go to `logger` at `info`.
+  readonly registry: Pick<Registry, "audit"> | undefined;
+  readonly logger: Logger;
+  readonly clock?: Clock | undefined;
+}
+
+export interface AccessLogOfFunction {
+  (args: AccessLogOfArgs): (env: AppEnv, tenant: string) => RecordAccess;
+}
+
+// The access log of work that runs with no app, as an app's own records: throws
+// `ConfigurationError` when the registry's `app/audit.ts` does not export `onPersonalDataAccess`.
+export const accessLogOf: AccessLogOfFunction = ({ registry, logger, clock = systemClock }) => {
+  const audit = registry?.audit;
+  const hook: unknown =
+    audit === undefined ? undefined : Reflect.get(audit, "onPersonalDataAccess");
+  if (audit !== undefined && typeof hook !== "function") {
+    throw new ConfigurationError(
+      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+    );
+  }
+  return (env, tenant) =>
+    createAccessLog({ hook: hook as OnPersonalDataAccess | undefined, env, tenant, logger, clock });
+};
+
+export interface LedgerPruneRecord {
+  readonly outcome: CallOutcome;
+  readonly error: unknown;
+  readonly before: string;
+  // How many entries it removed; a prune that rejected may have removed some it cannot tell.
+  readonly entries: number;
+}
+
+// Records a prune of the forget ledger the runtime made on its own; never rejects.
+export interface RecordLedgerPrune {
+  (record: LedgerPruneRecord): Promise<void>;
+}
+
+export interface LedgerPruneRecorderFunction {
+  (recordAccess: RecordAccess | undefined): RecordLedgerPrune;
+}
+
+// Work of the runtime: a record the hook fails to take is logged, and the work goes on.
+export const ledgerPruneRecorder: LedgerPruneRecorderFunction =
+  (recordAccess) =>
+  async ({ outcome, error, before, entries }) => {
+    if (outcome === "ok" && entries === 0) return;
+    await recordAccess?.({
+      operation: "pruneForgetLedger",
+      detail: outcome === "ok" ? { before, entries, named: true } : null,
+      actor: undefined,
+      persons: [],
+      personCount: 0,
+      outcome,
+      error,
+    }).catch(() => undefined);
+  };
