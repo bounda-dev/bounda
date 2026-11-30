@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
-import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  LedgerDisclosure,
+} from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type {
   PendingRecipientDeclaration,
@@ -1575,6 +1579,100 @@ describe("recipients of personal data", () => {
     expect(parts.at(-1)).toMatchObject({ kind: "end", counts: { persons: 2, recipients: 3 } });
   });
 
+  it("keeps every transfer a recipient received a person's data under, and lists each apart in recipientsOf, the export and the tenant export, and counts each once forgotten", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const scc = { ...BREVO, country: "US", safeguard: "standard-contractual-clauses" } as const;
+    const first = await start({ told, adapter, registry: registryWith({ told, crm: scc }) });
+    await first.register("c-1", "1 Main St");
+    await first.commands.syncCustomer?.({ customerId: "c-1" });
+    await first.app.stop();
+    // The recipient comes under the decision on the Data Privacy Framework since.
+    const later = new Date("2026-03-02T00:00:00.000Z");
+    const adequate = {
+      ...scc,
+      safeguard: "adequacy",
+      adequacyScope: "data-privacy-framework",
+    } as const;
+    const second = await start({
+      told,
+      adapter,
+      clock: createFixedClock(later),
+      registry: registryWith({ told, crm: adequate }),
+    });
+    await second.commands.syncCustomer?.({ customerId: "c-1" });
+    await second.commands.syncCustomer?.({ customerId: "c-1" });
+    const identity = { port: "customer.crm", name: "Brevo", kind: "third-party", country: "US" };
+    const transfers = [
+      {
+        ...identity,
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+        status: "disclosed",
+        categories: [
+          { name: "contact", basis: "consent" },
+          { name: "invoices", basis: "legal-obligation" },
+        ],
+        firstDisclosedAt: START.toISOString(),
+        lastDisclosedAt: START.toISOString(),
+        declared: true,
+      },
+      {
+        ...identity,
+        transfer: {
+          safeguard: "adequacy",
+          article: "45",
+          regime: "US",
+          partialAdequacy: PARTIAL_ADEQUACY.US,
+        },
+        status: "disclosed",
+        categories: [
+          { name: "contact", basis: "consent" },
+          { name: "invoices", basis: "legal-obligation" },
+        ],
+        firstDisclosedAt: later.toISOString(),
+        lastDisclosedAt: later.toISOString(),
+        declared: true,
+      },
+    ];
+    const ofCrm = (listed: readonly { readonly port: string; readonly status: string }[]) =>
+      listed.filter(({ port, status }) => port === "customer.crm" && status === "disclosed");
+    expect(ofCrm(await second.app.recipientsOf("c-1"))).toEqual(transfers);
+    const exported = await second.app.exportPersonalData("c-1");
+    expect(ofCrm(exported.recipients)).toEqual(transfers);
+    await second.app.freezeTenant("default");
+    const parts: TenantExportPart[] = [];
+    for await (const part of await second.app.exportTenant("default")) parts.push(part);
+    await second.app.unfreezeTenant("default");
+    expect(
+      ofCrm(parts.flatMap((part) => (part.kind === "recipient" ? [part.recipient] : []))),
+    ).toEqual(transfers.map((transfer) => ({ ...transfer, persons: 1 })));
+    await second.app.forget("c-1");
+    await second.app.runUntilIdle();
+    expect(told.filter(({ port }) => port === "customer.crm")).toHaveLength(1);
+    const counted = (await forgottenIn(second.app)).filter(({ port }) => port === "customer.crm");
+    expect(
+      counted.map(({ transfer, status, persons, categories }) => ({
+        safeguard: transfer?.safeguard,
+        status,
+        persons,
+        categories,
+      })),
+    ).toEqual(
+      ["adequacy", "standard-contractual-clauses"].map((safeguard) => ({
+        safeguard,
+        status: "disclosed",
+        // The invoices the legal obligation keeps are still listed with it.
+        persons: 0,
+        categories: [{ name: "contact", basis: "consent", persons: 1 }],
+      })),
+    );
+  });
+
   // What the tenant export says of the recipients forgotten persons were listed with.
   const forgottenIn = async (app: BoundaApp) => {
     await app.freezeTenant("default");
@@ -1859,6 +1957,102 @@ describe("recipients and the forget ledger", () => {
     await app.forget("c-9");
     await app.runUntilIdle();
     expect(told.map(({ port, person }) => [port, person])).toEqual([["customer.mailer", "c-9"]]);
+  });
+
+  it("keeps a later transfer of a disclosure in the ledger under an entry of its own, and records it again beside the one the store holds when the store lost it", async () => {
+    const ledgerAdapter = memory();
+    const scc = { ...BREVO, country: "US", safeguard: "standard-contractual-clauses" } as const;
+    const adequate = {
+      ...scc,
+      safeguard: "adequacy",
+      adequacyScope: "data-privacy-framework",
+    } as const;
+    const startOn = async (
+      storage: Adapter,
+      crm: RecipientDeclaration<string>,
+      now: Date,
+    ): Promise<BoundaApp> => {
+      const app = await createApp({
+        registry: registryWithDoubles(
+          registryWith({ told: [], crm }),
+          {
+            customer: { mailer: sender([]), crm: sender([]) },
+            customers: { audience: sender([]) },
+          },
+          () => {},
+        ),
+        config: {
+          storage,
+          ports: {},
+          runtime: { personalData: { forgetLedger: { store: ledgerAdapter } } },
+        } as never,
+        clock: createFixedClock(now),
+        ids: createSequentialIdGenerator({ prefix: `transfers-${now.getTime()}` }),
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const commands = (app: BoundaApp) =>
+      app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>;
+    const storage = memory();
+    const first = await startOn(storage, scc, START);
+    await commands(first).registerCustomer?.({
+      customerId: "c-1",
+      email: "c-1@example.com",
+      address: "1 Main St",
+    });
+    await commands(first).syncCustomer?.({ customerId: "c-1" });
+    await first.runUntilIdle();
+    await first.stop();
+    const later = new Date("2026-03-02T00:00:00.000Z");
+    const second = await startOn(storage, adequate, later);
+    await commands(second).syncCustomer?.({ customerId: "c-1" });
+    await second.stop();
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const entries = (await ledger.read({ limit: 100 })).filter(
+      ({ disclosure }) => disclosure?.port === "customer.crm",
+    );
+    // One entry for each category under each transfer, each under an id of its own.
+    expect(
+      entries
+        .map(({ forgottenAt, disclosure }) => [
+          forgottenAt,
+          disclosure?.transfer?.safeguard,
+          disclosure?.category,
+        ])
+        .sort(),
+    ).toEqual([
+      [START.toISOString(), "standard-contractual-clauses", "contact"],
+      [START.toISOString(), "standard-contractual-clauses", "invoices"],
+      [later.toISOString(), "adequacy", "contact"],
+      [later.toISOString(), "adequacy", "invoices"],
+    ]);
+    expect(new Set(entries.map(({ eventId }) => eventId)).size).toBe(4);
+    // A copy that kept the first transfer and lost the later one.
+    const copy = memory();
+    const restored = await copy.createStorage();
+    await restored.transact((transaction) =>
+      transaction.recipients.disclose(
+        entries
+          .filter(({ forgottenAt }) => forgottenAt === START.toISOString())
+          .map(({ disclosure }) => ({ person: "c-1", ...(disclosure as LedgerDisclosure) })),
+        START.toISOString(),
+      ),
+    );
+    await restored.close();
+    const third = await startOn(copy, adequate, new Date("2026-03-03T00:00:00.000Z"));
+    expect(
+      (await third.recipientsOf("c-1"))
+        .filter(({ port }) => port === "customer.crm")
+        .map(({ status, transfer, firstDisclosedAt }) => [
+          status,
+          transfer?.safeguard,
+          firstDisclosedAt,
+        ]),
+    ).toEqual([
+      ["disclosed", "standard-contractual-clauses", START.toISOString()],
+      ["disclosed", "adequacy", later.toISOString()],
+    ]);
   });
 
   it("presumes nothing after a restore when the ledger keeps every disclosure", async () => {

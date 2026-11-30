@@ -619,7 +619,8 @@ personal data that declares no location, so the record cannot say whether it is 
 
 Lists the recipients of personal data: every port that declares one, and every one the store
 remembers data went to. With a person, prints as JSON what `app.recipientsOf` answers, the
-recipients of their data as they may ask for them (article 19); it is recorded in the access log,
+recipients of their data as they may ask for them (article 19), a recipient once under each
+transfer their data went to it under (article 15(2)); it is recorded in the access log,
 as `recipientsOf`, with `--actor`. It boots the project as `bounda dead-letters` does.
 
 ```bash
@@ -640,7 +641,7 @@ recipients
 Each line names the port, its recipient as the port declares it now, with its kind, country, the
 transfer out of the European Economic Area, by the legal regime it goes to, its safeguard and the
 article it rests on, and the categories it receives, and how
-many persons the store recorded as disclosed to it; under it, whether the worker is still telling
+many persons the store recorded as disclosed to it, each once however many transfers; under it, whether the worker is still telling
 it, presumed, what was recorded before it was declared, and how many of its notices wait as failed
 [dead letters](#bounda-dead-letters). A port the app no longer declares says so: its notices wait as
 dead letters until it is declared again or an operator tells its recipient and discards them. With

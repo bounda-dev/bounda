@@ -121,8 +121,8 @@ export interface ForgetLedgerEntry {
   readonly redaction?: LedgerRedaction;
   /**
    * Present on an entry that records a disclosure to a recipient rather than a forgetting, whose
-   * `eventId` is derived from the person, the port, the recipient and the category, `forgottenAt`
-   * is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
+   * `eventId` is derived from the person, the port, the recipient's name, kind and country, the
+   * transfer and the category, `forgottenAt` is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
    * holds data of has to outlive a restore, so it is told when they are forgotten.
    */
   readonly disclosure?: LedgerDisclosure;

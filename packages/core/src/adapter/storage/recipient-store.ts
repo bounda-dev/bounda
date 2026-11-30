@@ -25,8 +25,8 @@ export interface Disclosure {
 }
 
 /**
- * A disclosure as the store keeps it: when it was first and last recorded, as ISO timestamps, under
- * the identity and transfer it was first recorded with.
+ * A disclosure as the store keeps it: when it was first and last recorded under its identity and
+ * transfer, as ISO timestamps.
  */
 export interface StoredDisclosure extends Disclosure {
   readonly firstAt: string;
@@ -99,15 +99,17 @@ export interface ForgottenRecipient {
  * forgotten persons each was listed with. Rows hold ids, names, times and counts alone, never a
  * value.
  *
- * `disclose` records disclosures at `at`: a new one with both times at it and its transfer as given,
- * a known one with its last moved forward, never back, its identity and transfer as first recorded;
- * it resolves to those it had not recorded before. `forget` removes
+ * `disclose` records disclosures at `at`, one apart from another by person, port, the recipient's
+ * name, kind and country, transfer and category, so a later one to a recipient under another
+ * identity or transfer is kept beside the first (article 15(2)): a new one with both times at it, a
+ * known one with its last moved forward, never back; it resolves to those it had not recorded
+ * before. `forget` removes
  * the person's disclosures of those categories, of every category when `null`. `declare` records
  * each port it has not seen with `presumedThrough` at `position`, updates the categories of those
  * it has, and resolves to every port declared; `presumeThrough` moves every port's `presumedThrough` up to
  * `position`, never down, for a database whose disclosures since may have been lost. `rename` moves
  * what the store holds under the port `from` to the port `to`, a disclosure held under both kept
- * once, from the first time to the last, with the identity and transfer it has under `to`, a declaration held under both presumed through the
+ * once, from the first time to the last, a declaration held under both presumed through the
  * later position, and counts held under both summed. `caughtUp` moves a port's `caughtUpThrough`
  * up to `position`, never down. `countForgotten` adds each count's `persons` to what the store
  * holds for its identity, status and category, from none; `forgottenCounts` resolves to every count
@@ -160,11 +162,18 @@ export interface DisclosureKeyFunction {
 }
 
 /**
- * What tells one disclosure from another: the person, the port, the recipient's name and the
- * category.
+ * What tells one disclosure from another: the person, the port, the recipient's identity, its
+ * name, kind and country, the transfer and the category.
  */
-export const disclosureKey: DisclosureKeyFunction = ({ person, port, recipient, category }) =>
-  JSON.stringify([person, port, recipient, category]);
+export const disclosureKey: DisclosureKeyFunction = ({
+  person,
+  port,
+  recipient,
+  kind,
+  country,
+  transfer,
+  category,
+}) => JSON.stringify([person, port, recipient, kind, country, transferText(transfer), category]);
 
 export interface ForgottenKeyFunction {
   (counted: ForgottenRecipient): string;

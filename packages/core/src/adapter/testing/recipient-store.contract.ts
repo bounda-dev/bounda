@@ -152,7 +152,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       );
     });
 
-    it("keeps a disclosure's transfer as it was given, every field, and the one it was first recorded with when recorded again", async () => {
+    it("keeps a disclosure's transfer as it was given, every field, and a later one to the recipient under another transfer or identity apart, from its own first time", async () => {
       // What the lists would not derive for the country: kept as given all the same.
       const given: RecipientTransfer = { ...ADEQUACY, regime: "EEA" };
       expect(
@@ -165,17 +165,45 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           at(1),
         ),
       ).toHaveLength(3);
+      const later = [
+        disclosure({ transfer: SCC }),
+        disclosure({ category: "profile", transfer: null }),
+        disclosure({ kind: "third-party", transfer: given }),
+        disclosure({ country: "CA", transfer: { ...given, regime: "CA" } }),
+      ];
+      expect(
+        await storage.recipients.disclose([...later, disclosure({ transfer: given })], at(2)),
+      ).toEqual(later);
+      // The same transfer, its fields in another order, is the disclosure already held.
+      const reordered = {
+        partialAdequacy: ADEQUACY.partialAdequacy,
+        regime: ADEQUACY.regime,
+        article: ADEQUACY.article,
+        safeguard: ADEQUACY.safeguard,
+      } as RecipientTransfer;
       expect(
         await storage.recipients.disclose(
-          [disclosure({ transfer: SCC }), disclosure({ category: "profile", transfer: null })],
-          at(2),
+          [disclosure({ category: "profile", transfer: reordered })],
+          at(3),
         ),
       ).toEqual([]);
       const kept = [
         { ...disclosure({ transfer: given }), firstAt: at(1), lastAt: at(2) },
         {
+          ...disclosure({ country: "CA", transfer: { ...given, regime: "CA" } }),
+          firstAt: at(2),
+          lastAt: at(2),
+        },
+        { ...disclosure({ transfer: SCC }), firstAt: at(2), lastAt: at(2) },
+        { ...disclosure({ kind: "third-party", transfer: given }), firstAt: at(2), lastAt: at(2) },
+        {
           ...disclosure({ category: "profile", transfer: ADEQUACY }),
           firstAt: at(1),
+          lastAt: at(3),
+        },
+        {
+          ...disclosure({ category: "profile", transfer: null }),
+          firstAt: at(2),
           lastAt: at(2),
         },
       ];
@@ -184,6 +212,43 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         { ...disclosure({ person: "c-2", transfer: null }), firstAt: at(1), lastAt: at(1) },
       ]);
       expect((await storage.recipients.disclosuresOfMany(["c-1"])).get("c-1")).toEqual(kept);
+      // A person disclosed under several transfers is one person, of each category once.
+      expect(await storage.recipients.summary()).toEqual([{ port: "customer.mailer", persons: 2 }]);
+      expect(await storage.recipients.received()).toEqual(
+        new Map([["customer.mailer", ["contact", "profile"]]]),
+      );
+      expect(
+        await storage.recipients.personsOf({ port: "customer.mailer", after: null, limit: 10 }),
+      ).toEqual(["c-1", "c-2"]);
+      await storage.recipients.forget("c-1", ["contact"]);
+      expect(await storage.recipients.disclosures("c-1")).toEqual(kept.slice(4));
+    });
+
+    it("orders a person's disclosures to a recipient of a category from the first, then by kind, country and transfer", async () => {
+      const bcr: RecipientTransfer = {
+        ...SCC,
+        safeguard: "binding-corporate-rules",
+        article: "47",
+      };
+      const rows = [
+        disclosure({ kind: "third-party" }),
+        disclosure({ transfer: bcr }),
+        disclosure({ country: "CA", transfer: { ...SCC, regime: "CA" } }),
+        disclosure(),
+      ];
+      await storage.recipients.disclose([disclosure({ transfer: ADEQUACY })], at(2));
+      await storage.recipients.disclose(rows, at(1));
+      expect(
+        (await storage.recipients.disclosures("c-1")).map(
+          ({ kind, country, transfer, firstAt }) => [kind, country, transfer?.safeguard, firstAt],
+        ),
+      ).toEqual([
+        ["processor", "CA", "standard-contractual-clauses", at(1)],
+        ["processor", "US", "binding-corporate-rules", at(1)],
+        ["processor", "US", "standard-contractual-clauses", at(1)],
+        ["third-party", "US", "standard-contractual-clauses", at(1)],
+        ["processor", "US", "adequacy", at(2)],
+      ]);
     });
 
     it("keeps the forgotten persons apart from the disclosures, which a forgetting does not touch", async () => {
@@ -434,7 +499,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-1")).toHaveLength(4);
     });
 
-    it("moves a disclosure with its transfer, keeping the one held under the new key when both hold it", async () => {
+    it("moves a disclosure with its transfer, each transfer apart, and one held under both keys once", async () => {
       await storage.recipients.disclose(
         [
           disclosure({ port: "customer.newsletter", transfer: ADEQUACY }),
@@ -442,10 +507,15 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         ],
         at(1),
       );
+      await storage.recipients.disclose(
+        [disclosure({ port: "customer.newsletter", transfer: null })],
+        at(2),
+      );
       await storage.recipients.disclose([disclosure({ transfer: null })], at(3));
       await storage.recipients.rename("customer.newsletter", "customer.mailer");
       expect(await storage.recipients.disclosures("c-1")).toEqual([
-        { ...disclosure({ transfer: null }), firstAt: at(1), lastAt: at(3) },
+        { ...disclosure({ transfer: ADEQUACY }), firstAt: at(1), lastAt: at(1) },
+        { ...disclosure({ transfer: null }), firstAt: at(2), lastAt: at(3) },
         {
           ...disclosure({ category: "profile", transfer: ADEQUACY }),
           firstAt: at(1),
