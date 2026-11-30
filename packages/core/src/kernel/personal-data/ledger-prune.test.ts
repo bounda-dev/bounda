@@ -715,7 +715,7 @@ describe("pruning a forget ledger with no app running", () => {
     const { withStorage } = opening(database({ events: [forgetting] }));
     expect(
       await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
-    ).toEqual({ before: CUTOFF, unapplied: false });
+    ).toEqual({ before: CUTOFF, unapplied: false, entries: 1 });
   });
 
   it("removes a disclosure a forgetting of its category came after, which told the recipient", async () => {

@@ -373,7 +373,9 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     // A forgetting the database lost, landed late, as a write given up for its timeout lands.
     await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
 
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({
       before: new Date(START.getTime() - DAY).toISOString(),
       unapplied: true,
     });
@@ -392,7 +394,9 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
     await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
 
-    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({
       before: new Date(START.getTime() - DAY).toISOString(),
       unapplied: true,
     });
@@ -417,6 +421,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
         ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
       }));
       await pruneTenantForgetLedger({
+        logger: silentLogger,
         registry,
         config: configOf(storage, lagging, "30d"),
         now: LATER,
