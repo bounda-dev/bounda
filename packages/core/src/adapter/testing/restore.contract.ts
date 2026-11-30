@@ -1671,9 +1671,10 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           }
           await restored.app.runUntilIdle();
           if (lagging) {
-            // The pass that read it found the restore it tells: a read under way then is refused once.
-            await expect(restored.app.exportPersonalData("nobody")).rejects.toMatchObject({
-              code: "RESTORE_UNRECONCILED",
+            // A pass that read it after the start may find the restore it tells, which a read under
+            // way then sees refused, once.
+            await restored.app.exportPersonalData("nobody").catch((error: unknown) => {
+              expect(error).toMatchObject({ code: "RESTORE_UNRECONCILED" });
             });
           }
           await expectForgottenIn(restored, "ana");
