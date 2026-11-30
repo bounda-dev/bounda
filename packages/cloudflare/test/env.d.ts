@@ -2,6 +2,7 @@ import type {
   Bare,
   EuKeeper,
   EuStore,
+  ExpiringLedgerStore,
   FormerKeeper,
   Keeper,
   KeptKeeper,
@@ -33,6 +34,9 @@ declare global {
       readonly RETAINED_STORE: DurableObjectNamespace<InstanceType<typeof RetainedStore>>;
       readonly WRAPPED_STORE: DurableObjectNamespace<InstanceType<typeof WrappedStore>>;
       readonly LEDGER_STORE: DurableObjectNamespace<InstanceType<typeof LedgerStore>>;
+      readonly EXPIRING_LEDGER_STORE: DurableObjectNamespace<
+        InstanceType<typeof ExpiringLedgerStore>
+      >;
       readonly SNAPSHOT_STORE: DurableObjectNamespace<InstanceType<typeof SnapshotStore>>;
       readonly WITNESSED_STORE: DurableObjectNamespace<InstanceType<typeof WitnessedStore>>;
       readonly FORGET_LEDGER: KVNamespace;

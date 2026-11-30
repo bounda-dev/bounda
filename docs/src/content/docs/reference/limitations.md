@@ -116,17 +116,21 @@ is what is not sealed:
 - **What a port that declares no recipient sends out.** A port that declares a
   [recipient](/guides/personal-data/#recipients) has each disclosure recorded, as `disclosure`;
   one that declares none is, to Bounda, a port that sends no personal data out.
-- **A change whose process dies before its record.** A [forgetting, a restriction or a
-  redaction](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it
-  commits, so one whose process dies in between has none. Its event stays in the store, naming
-  whoever acted, and the forget ledger's entry with it; a record taken first would claim changes
-  that never committed. Work of the runtime whose record the hook fails to take goes on, the record
-  logged at `error` instead of reaching the sink.
+- **A change whose process dies before its record.** A [forgetting, a restriction, a redaction,
+  a prune, a purge, keys destroyed, or an entry a ledger such as Workers KV will erase on its
+  own](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it commits,
+  so one whose process dies in between has none. A person's
+  forgetting, restriction and redaction leave their event in the store, naming whoever acted, and
+  the forget ledger's entry with it; a record taken first would claim changes that never
+  committed. A prune, a purge, a retirement of the tenant's older keys and a reseal's destruction
+  of keys leave no event, and the store says only that what went is gone. Work of the runtime
+  whose record the hook fails to take goes on, the record logged at `error` instead of reaching
+  the sink. A tenant's forgetting is the exception: [recorded
+  once](/guides/personal-data/#a-forgetting-recorded-once) by another instance when its call dies,
+  and twice, with the same `eventId`, only when a process dies after the hook took the record and
+  before the tenant key store dropped it, or the tenant key store does not answer then.
 - **A starting tenant that is no name.** `removeStaleTenantKeys` refuses a `tenant` of `""` before
   it knows which tenant a record would go to, and records nothing, as `as` refuses an actor.
-- **Settling a forgotten tenant on another instance.** The record of `forgetTenant` is the
-  caller's: an instance that finds the tenant forgotten and deletes what is left records nothing of
-  its own, since the forgetting it finishes is the key's destruction, recorded once.
 
 ## The host log
 

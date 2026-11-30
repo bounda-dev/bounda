@@ -5,8 +5,12 @@ import type {
   ForgetLedgerPosition,
 } from "../../adapter/storage/forget-ledger.ts";
 import { resolveConfig } from "../../config/schema.ts";
-import type { Config, ResolvedConfig } from "../../config/types.ts";
+import type { Config, ErrorText, ResolvedConfig } from "../../config/types.ts";
+import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { Logger } from "../../contracts/logger.ts";
+import { checkActor } from "../../contracts/metadata.ts";
+import type { ForgetLedgerPruneAccess } from "../../modules/audit.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { validateRegistry } from "../../modules/validate.ts";
@@ -15,9 +19,11 @@ import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
+import { guardedLogger } from "../shared/guarded-logger.ts";
 import { RESTORE_COVERED } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
+import { accessLogOf, ledgerPruneRecorder, recordedChange } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { withEncryptedFiles } from "./encrypted-files.ts";
@@ -113,6 +119,7 @@ export interface PruneAsAppliedArgs {
 
 export interface PrunedAsApplied {
   readonly before: string;
+  readonly entries: number;
   // `before` stopped short of `keepFor`, at the oldest entry the database has yet to apply.
   readonly unapplied: boolean;
 }
@@ -424,10 +431,15 @@ const oldestUnapplied = async (
 const removeApplied = async (
   ledger: Required<Pick<ForgetLedger, "prune">>,
   { oldest, cutoff, unapplied }: AppliedBefore,
+  changing: () => void = () => undefined,
 ): Promise<PrunedAsApplied> => {
   const before = unapplied?.before ?? cutoff;
-  if (oldest !== null && before > oldest) await ledger.prune({ before });
-  return { before, unapplied: unapplied !== null };
+  let entries = 0;
+  if (oldest !== null && before > oldest) {
+    changing();
+    entries = await ledger.prune({ before });
+  }
+  return { before, entries, unapplied: unapplied !== null };
 };
 
 // Removes the entries older than `keepFor` the database can no longer need.
@@ -471,10 +483,28 @@ export interface PruneTenantForgetLedgerArgs {
    * Defaults to the current time.
    */
   readonly now?: Date;
+  /**
+   * Where the access log's record of the prune goes when the registry has no `app/audit.ts`, at
+   * `info`, and where a record its hook fails to take goes, at `error`.
+   */
+  readonly logger: Logger;
+  /**
+   * Whether a log line quotes the error it names, as `runtime.telemetry.errorText` says for an app:
+   * what the host resolves, such as `BOUNDA_ERROR_TEXT`. Defaults to `"omit"`.
+   */
+  readonly errorText?: ErrorText | undefined;
+  /**
+   * Who prunes, named in the record, as `as` names who acts.
+   */
+  readonly actor?: string | undefined;
 }
 
 export interface PrunedTenantForgetLedger {
   readonly tenant: string;
+  /**
+   * How many entries it removed.
+   */
+  readonly entries: number;
   /**
    * The store holds no entry of the tenant older than this any more: `keepFor` before `now`, or,
    * when `unapplied`, the time of the oldest entry the tenant's database has yet to apply.
@@ -598,8 +628,69 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
   store,
   through,
   now = new Date(),
+  logger,
+  errorText = "omit",
+  actor,
 }) => {
   const tenant = tenantIdOf(asked);
+  const recordAccess = accessLogOf({ registry, logger: guardedLogger(logger, errorText) })(
+    env,
+    tenant,
+  );
+  // An actor `as` would refuse is named nowhere, as what it refuses may be an email.
+  let by: string | undefined;
+  return recordedChange(
+    (outcome, error, detail: ForgetLedgerPruneAccess["detail"]) =>
+      recordAccess({
+        operation: "pruneForgetLedger",
+        detail,
+        actor: by,
+        persons: [],
+        personCount: 0,
+        outcome,
+        error,
+      }),
+    async (report) => {
+      if (actor !== undefined) checkActor(actor);
+      by = actor;
+      const pruned = await pruneOpened({
+        config,
+        registry,
+        env,
+        tenant,
+        store,
+        through,
+        now,
+        changing: report.changing,
+      });
+      report.changed({ before: pruned.before, entries: pruned.entries, named: pruned.named });
+      return pruned;
+    },
+  );
+};
+
+interface PruneOpenedArgs {
+  readonly config: Config;
+  readonly registry: Registry;
+  readonly env: AppEnv;
+  readonly tenant: string;
+  readonly store: ForgetLedgerSource | undefined;
+  readonly through: string | undefined;
+  readonly now: Date;
+  // Before the prune, past which a rejection may follow a change.
+  readonly changing: () => void;
+}
+
+const pruneOpened = async ({
+  config,
+  registry,
+  env,
+  tenant,
+  store,
+  through,
+  now,
+  changing,
+}: PruneOpenedArgs): Promise<PrunedTenantForgetLedger> => {
   const opened = await prunable({
     config,
     env,
@@ -666,7 +757,7 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
     });
     return {
       tenant,
-      ...(await removeApplied(pruning, applied)),
+      ...(await removeApplied(pruning, applied, changing)),
       named: followed,
       stranded: applied.stranded,
     };
@@ -713,3 +804,62 @@ export const withTenantStorage: WithTenantStorageFunction = ({ config, env, tena
       }
     },
   });
+
+export interface ForgetLedgerPruneLogOfArgs {
+  /**
+   * The project's registry, whose `app/audit.ts` receives each record; without it, the records go
+   * to `logger` at `info`.
+   */
+  readonly registry: Registry;
+  readonly logger: Logger;
+  /**
+   * Defaults to the wall clock.
+   */
+  readonly clock?: Clock | undefined;
+}
+
+export interface ForgetLedgerPruneRecord {
+  /**
+   * What `onPersonalDataAccess` receives as `env`: `process.env`, or the Worker's.
+   */
+  readonly env: object;
+  readonly tenant: string;
+  /**
+   * The time no entry left is older than.
+   */
+  readonly before: string;
+  /**
+   * How many entries the prune removed.
+   */
+  readonly entries: number;
+}
+
+export interface RecordForgetLedgerPrune {
+  (record: ForgetLedgerPruneRecord): Promise<void>;
+}
+
+export interface ForgetLedgerPruneLogOfFunction {
+  (args: ForgetLedgerPruneLogOfArgs): RecordForgetLedgerPrune;
+}
+
+/**
+ * The access log of a forget ledger that prunes itself past `keepFor`, out of any app, as the
+ * keeper of `@bounda-dev/cloudflare` does on its alarm: each prune that removed an entry is
+ * recorded as `pruneForgetLedger`, `actor` `null`, and one that removed none is not. The function
+ * it returns never rejects: a record the hook fails to take goes to `logger` at `error`. Throws
+ * `ConfigurationError` when the registry's `app/audit.ts` does not export `onPersonalDataAccess`.
+ */
+export const forgetLedgerPruneLogOf: ForgetLedgerPruneLogOfFunction = ({
+  registry,
+  logger,
+  clock,
+}) => {
+  const accessLog = accessLogOf({ registry, logger, clock });
+  return async ({ env, tenant, before, entries }) =>
+    ledgerPruneRecorder(accessLog(env as AppEnv, tenant))({
+      outcome: "ok",
+      error: undefined,
+      before,
+      entries,
+    });
+};

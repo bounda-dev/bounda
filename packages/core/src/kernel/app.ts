@@ -5,7 +5,10 @@ import type { DeadLetterKind } from "../adapter/storage/dead-letter-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
 import type { DeclaredRecipient } from "../adapter/storage/recipient-store.ts";
 import { fenceError } from "../adapter/storage/tenant-fence.ts";
-import type { PendingRecipientDeclaration } from "../adapter/storage/tenant-key-store.ts";
+import type {
+  PendingRecipientDeclaration,
+  TenantForgetting,
+} from "../adapter/storage/tenant-key-store.ts";
 import { checkConfigNames } from "../config/names.ts";
 import { resolveConfig } from "../config/schema.ts";
 import type {
@@ -23,6 +26,7 @@ import {
   RebuildSupersededError,
   RestoreUnreconciledError,
   TenantForgottenError,
+  TenantFrozenError,
   ValidationError,
 } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
@@ -34,6 +38,7 @@ import type {
   ExportOutcome,
   OnHostRejection,
   OnPersonalDataAccess,
+  RetireTenantKeysAccess,
 } from "../modules/audit.ts";
 import type {
   ForgetOptions,
@@ -71,8 +76,10 @@ import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts
 import { createForgottenRunner, type ForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { createHostLog, recordedRejections } from "./host-log.ts";
 import {
+  type ChangeReport,
   checked,
   createAccessLog,
+  ledgerPruneRecorder,
   type RecordAccessArgs,
   recorded,
   recordedChange,
@@ -115,9 +122,11 @@ import {
   TENANT_CHECK_INTERVAL_MS,
   type TenantForgottenResult,
 } from "./personal-data/forgotten-tenant.ts";
+import { HOLD_MS } from "./personal-data/hold.ts";
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
 import { marksPersonalFields } from "./personal-data/marks.ts";
 import {
@@ -208,6 +217,7 @@ import { createScheduledCommandWorker } from "./scheduler/worker.ts";
 import { startedBy } from "./shared/causation.ts";
 import { withCommittedEvents } from "./shared/committed-events.ts";
 import { guardedLogger } from "./shared/guarded-logger.ts";
+import { LEASE_MS } from "./shared/lease.ts";
 import { ignoredRetries, type PendingRetries } from "./shared/pending-retries.ts";
 import { createRestoreWatch, GENERATION_INTERVAL_MS, type Restored } from "./shared/restores.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
@@ -1025,7 +1035,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       if (ledger.close !== undefined) opened.unshift(ledger.close.bind(ledger));
       forgetLedger = {
         config: ledgerConfig,
-        store: boundForgetLedger({ ledger, timeoutMs: ledgerConfig.timeoutMs, clock }),
+        store: boundForgetLedger({
+          // A ledger that erases its entries on its own is recorded as it takes them.
+          ledger:
+            keepForMs === null || ledger.prune !== undefined
+              ? ledger
+              : expiringLedger({
+                  ledger,
+                  keepForMs,
+                  clock,
+                  recordAccess: (args) => recordAccess(args),
+                }),
+          timeoutMs: ledgerConfig.timeoutMs,
+          clock,
+        }),
       };
     }
     const intentionsOf = (strict: boolean) =>
@@ -1317,8 +1340,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             reconcileEveryMs: forgetLedger.config.reconcileEveryMs,
             tenant: tenantId,
             logger,
+            recordPrune: ledgerPruneRecorder(recordAccess),
           });
-    const forgottenRunnerOf = (keys: NonNullable<typeof hierarchy>): ForgottenRunner => {
+    const forgottenRunnerOf = (
+      keys: NonNullable<typeof hierarchy>,
+      recordAt: Date | null,
+    ): ForgottenRunner => {
       const told = {
         ...appStorage({
           storage: writtenForgotten,
@@ -1397,6 +1424,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         retain: async (now) => {
           await forgottenLedger?.retain(now);
         },
+        recordForgetting: (now) => takeOverForgettingRecord(keys, now),
+        recordAt,
         ledgerCleared: async () => (forgottenLedger === null ? null : forgottenLedger.cleared()),
         // Read again, as another instance may have destroyed them.
         fileKeysDestroyed: async () => (await keys.tenantKeys.refresh())?.files === undefined,
@@ -1434,6 +1463,118 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       return removal;
     };
     const removeKeyCopies = (): Promise<RemovedStaleTenantKeys> => copiesRemoved(true);
+    // Who claims the record of a forgetting for the access log: this instance, by an id of its own,
+    // which takes none of the app's ids.
+    const recordClaimant = crypto.randomUUID();
+    // The forgettings whose calls run here, which record them: never taken over here meanwhile.
+    const ownRecords = new Set<string>();
+    const claimRecord = (keys: NonNullable<typeof hierarchy>, eventId: string, now: Date) =>
+      keys.tenantKeys.claimForgettingRecord({
+        eventId,
+        by: recordClaimant,
+        now,
+        until: new Date(now.getTime() + LEASE_MS),
+      });
+    // Once the log took it: a record still marked untaken is taken again by another instance.
+    const recordTaken = (keys: NonNullable<typeof hierarchy>): Promise<void> =>
+      keys.tenantKeys.settleForgettingRecord(recordClaimant, true).catch((error: unknown) => {
+        logger.error(
+          "the tenant's forgetting is recorded, but the tenant key store could not say so: another instance records it again",
+          { tenant: tenantId, error },
+        );
+      });
+    // The record of the call that wrote the forgetting `eventId`, taken as long as no other instance
+    // took it, as one does once the claim runs out: one record of the forgetting whatever dies.
+    const ownForgettingRecord = async (
+      eventId: string,
+      record: () => Promise<void>,
+    ): Promise<void> => {
+      // Written only by a call that had the keys.
+      const keys = hierarchy as NonNullable<typeof hierarchy>;
+      try {
+        await ownRecordOf(keys, eventId, record);
+      } finally {
+        ownRecords.delete(eventId);
+      }
+    };
+    const ownRecordOf = async (
+      keys: NonNullable<typeof hierarchy>,
+      eventId: string,
+      record: () => Promise<void>,
+    ): Promise<void> => {
+      // A store that does not answer leaves the call recorded all the same.
+      const claimed = await claimRecord(keys, eventId, clock.now()).catch(() => undefined);
+      if (claimed !== undefined && "heldUntil" in claimed) {
+        // Held or taken by another instance, which records it, or never written.
+        if (keys.tenantKeys.forgotten()?.eventId === eventId) return;
+        return record();
+      }
+      try {
+        await record();
+      } catch (error) {
+        await keys.tenantKeys.settleForgettingRecord(recordClaimant, false).catch(() => undefined);
+        throw error;
+      }
+      await recordTaken(keys);
+      forgottenRunner?.forgettingRecorded();
+    };
+    // Records the forgetting a call made and recorded nothing of, as one whose process died after
+    // it destroyed the key, once the call no longer holds it: resolves `null` once nothing is left
+    // to record, or to when to try again. Never rejects.
+    const takeOverForgettingRecord = async (
+      keys: NonNullable<typeof hierarchy>,
+      now: Date,
+    ): Promise<Date | null> => {
+      try {
+        const forgetting = await keys.tenantKeys.refresh().catch((error: unknown) => {
+          // A record the store no longer holds, or cannot read, is not read again: said once.
+          if (!(error instanceof ConfigurationError)) throw error;
+          logger.error("the tenant's forgetting could not be recorded: its record cannot be read", {
+            tenant: tenantId,
+            error,
+          });
+          return null;
+        });
+        if (forgetting?.unrecorded === undefined) return null;
+        // Its call, running here, records it; asked again once it did.
+        if (ownRecords.has(forgetting.eventId)) return new Date(now.getTime() + HOLD_MS);
+        const claimed = await claimRecord(keys, forgetting.eventId, now);
+        if (!("claimed" in claimed)) return claimed.heldUntil;
+        const keyCopies = await copiesRemoved(false);
+        try {
+          await recordAccess({
+            operation: "forgetTenant",
+            detail: {
+              eventId: forgetting.eventId,
+              takenOver: true,
+              keyCopies: {
+                removed: keyCopies.removed.length,
+                refused: keyCopies.refused.length,
+                unreached: keyCopies.unreached.length,
+              },
+            },
+            actor: claimed.claimed.actor ?? undefined,
+            persons: [],
+            personCount: 0,
+            outcome: "ok",
+            error: undefined,
+          });
+        } catch {
+          await keys.tenantKeys
+            .settleForgettingRecord(recordClaimant, false)
+            .catch(() => undefined);
+          return new Date(now.getTime() + HOLD_MS);
+        }
+        await recordTaken(keys);
+        return null;
+      } catch (error) {
+        logger.error("the tenant's forgetting could not be recorded; it is tried again", {
+          tenant: tenantId,
+          error,
+        });
+        return new Date(now.getTime() + HOLD_MS);
+      }
+    };
     const forgottenAtStart = hierarchy?.tenantKeys.forgotten() ?? null;
     if (hierarchy !== null && forgottenAtStart !== null) {
       await settleForgotten(forgottenAtStart);
@@ -1445,7 +1586,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         forgottenApp<R>({
           config,
           role: config.runtime.role,
-          runner: forgottenRunnerOf(hierarchy),
+          runner: forgottenRunnerOf(
+            hierarchy,
+            await takeOverForgettingRecord(hierarchy, clock.now()),
+          ),
           forgotten: forgottenError,
           forgetting: forgottenAtStart,
           tenant: tenantId,
@@ -1662,6 +1806,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       retentionMs: config.runtime.deadLetters.retentionMs,
       clock,
       logger,
+      recordAccess,
     });
     const redactions: Redactions = {
       storage: written,
@@ -1723,6 +1868,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             batchSize: config.runtime.dispatcher.batchSize,
             clock,
             logger,
+            recordAccess,
           });
     const rotation =
       hierarchy === null
@@ -1908,6 +2054,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       retentionMs: config.runtime.subscriberFailures.retentionMs,
       clock,
       logger,
+      recordAccess,
     });
     const dispatcher = createDispatcher({
       tracer: appTracer,
@@ -2274,7 +2421,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           if (forgetting !== null) await settleForgotten(forgetting);
         }
         wrapping.close();
-        const runner = forgottenRunnerOf(keys);
+        const runner = forgottenRunnerOf(keys, await takeOverForgettingRecord(keys, clock.now()));
         forgottenRunner = runner;
         if (started && stopping === undefined) runner.start();
         return runner;
@@ -2323,6 +2470,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       { despiteLegalObligations = false }: ForgetTenantOptions,
       actor: string | undefined,
       changing: () => void,
+      writes: (eventId: string | null) => void,
     ): Promise<TenantForgottenResult> => {
       const keys = keysFor("forgetTenant");
       if (name !== tenantId) {
@@ -2348,9 +2496,24 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }
       if (earlier === null) await fileEncryptions.refuseClear();
       changing();
-      const forgetting =
-        earlier ??
-        (await keys.tenantKeys.forget({ at: clock.now().toISOString(), eventId: ids.next() }));
+      // Its record, which this call takes, or another instance once the claim runs out. A call that
+      // finds the tenant forgotten by another first is recorded as one more call.
+      const forgetNow = (): Promise<TenantForgetting> => {
+        const now = clock.now();
+        const eventId = ids.next();
+        ownRecords.add(eventId);
+        writes(eventId);
+        return keys.tenantKeys.forget({
+          at: now.toISOString(),
+          eventId,
+          unrecorded: {
+            actor: actor ?? null,
+            claimedBy: recordClaimant,
+            claimedUntil: new Date(now.getTime() + LEASE_MS).toISOString(),
+          },
+        });
+      };
+      const forgetting = earlier ?? (await forgetNow());
       await settleForgotten(forgetting, { actor, mayBeCopy: earlier !== null });
       if (earlier === null) {
         logger.warn("tenant forgotten", { tenant: tenantId, eventId: forgetting.eventId });
@@ -2453,10 +2616,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
       return versions;
     };
-    const retireTenantKeys = async (): Promise<readonly string[]> => {
+    const retireTenantKeys = async (
+      report: ChangeReport<NonNullable<RetireTenantKeysAccess["detail"]>>,
+    ): Promise<readonly string[]> => {
       const { tenantKeys } = keysFor("retireTenantKeys");
       const { previous, since } = await tenantKeys.kids();
-      if (previous.length === 0) return [];
+      if (previous.length === 0) {
+        report.changed({ versions: 0, files: 0 });
+        return [];
+      }
       if (reseal !== undefined && (await reseal.holdsSuperseded())) {
         throw runtimeText(
           new ValidationError(
@@ -2483,9 +2651,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           ),
         );
       }
+      // Read again, so a forgetting or a freeze refuses the call before it changes anything.
+      if ((await tenantKeys.refresh()) !== null) throw forgottenError();
+      const frozenAt = tenantKeys.frozenAt();
+      if (frozenAt !== null) throw new TenantFrozenError(tenantId, frozenAt);
+      report.changing();
       const retired = await tenantKeys.retire();
-      logger.info("older versions of the tenant key retired", { tenant: tenantId, retired });
-      return retired;
+      report.changed({ versions: retired.versions.length, files: retired.files });
+      logger.info("older versions of the tenant key retired", {
+        tenant: tenantId,
+        retired: retired.versions,
+      });
+      return retired.versions;
     };
     const clientAs = (
       actor: string | undefined,
@@ -2847,28 +3024,37 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             errorText,
             operation: "forgetTenant",
             actor,
-            run: () =>
-              recordedChange(
-                (outcome, error, detail: RecordAccessArgs<"forgetTenant">["detail"]) =>
-                  recordAccess({
-                    operation: "forgetTenant",
-                    detail,
-                    actor,
-                    persons: [],
-                    personCount: 0,
-                    outcome,
-                    error,
-                  }),
+            run: () => {
+              // The forgetting this call writes, whose record it takes as any instance would.
+              let written: string | null = null;
+              return recordedChange(
+                (outcome, error, detail: RecordAccessArgs<"forgetTenant">["detail"]) => {
+                  const record = (): Promise<void> =>
+                    recordAccess({
+                      operation: "forgetTenant",
+                      detail,
+                      actor,
+                      persons: [],
+                      personCount: 0,
+                      outcome,
+                      error,
+                    });
+                  return written === null ? record() : ownForgettingRecord(written, record);
+                },
                 async (report) => {
                   const forgotten = await forgetThisTenant(
                     name,
                     options ?? {},
                     actor,
                     report.changing,
+                    (eventId) => {
+                      written = eventId;
+                    },
                   );
                   const copies = forgotten.keyCopies;
                   report.changed({
                     eventId: forgotten.eventId,
+                    takenOver: false,
                     keyCopies: {
                       removed: copies.removed.length,
                       refused: copies.refused.length,
@@ -2877,7 +3063,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   });
                   return forgotten;
                 },
-              ),
+              );
+            },
           }),
         exportTenant: (name) =>
           tracedOperation({
@@ -2917,7 +3104,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             errorText,
             operation: "retireTenantKeys",
             actor,
-            run: () => retireTenantKeys(),
+            run: () =>
+              recordedChange(
+                (outcome, error, detail: NonNullable<RetireTenantKeysAccess["detail"]> | null) =>
+                  recordAccess({
+                    operation: "retireTenantKeys",
+                    detail,
+                    actor,
+                    persons: [],
+                    personCount: 0,
+                    outcome,
+                    error,
+                  }),
+                (report) => retireTenantKeys(report),
+              ),
           }),
         as: (next) => {
           checkActor(next);

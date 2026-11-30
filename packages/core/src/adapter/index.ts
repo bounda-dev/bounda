@@ -251,5 +251,6 @@ export type {
   TenantKeyRecord,
   TenantKeyStore,
   TenantKeysPage,
+  UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "./storage/tenant-key-store.ts";

@@ -505,6 +505,7 @@ describe("defineConfig", () => {
         },
         prune: async (args) => {
           expectTypeOf(args).toEqualTypeOf<PruneForgetLedgerArgs>();
+          return 0;
         },
         readMark: async (name) => {
           expectTypeOf(name).toEqualTypeOf<string>();
@@ -610,7 +611,7 @@ describe("defineConfig", () => {
     expectTypeOf<PruneForgetLedgerArgs>().toEqualTypeOf<{ readonly before: string }>();
     expectTypeOf<ForgetLedger["visibilityDelayMs"]>().toEqualTypeOf<number | undefined>();
     expectTypeOf<ForgetLedger["prune"]>().toEqualTypeOf<
-      ((args: PruneForgetLedgerArgs) => Promise<void>) | undefined
+      ((args: PruneForgetLedgerArgs) => Promise<number>) | undefined
     >();
     defineConfig({
       storage: sqlite,

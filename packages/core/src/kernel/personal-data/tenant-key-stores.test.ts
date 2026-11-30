@@ -390,6 +390,8 @@ describe("removeStaleTenantKeys", () => {
       tenant: "hooli",
       actor: "ops-9",
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access, tenant }) => {
             records.push({ tenant, access });
@@ -570,6 +572,8 @@ describe("removeStaleTenantKeys", () => {
         env,
         tenant: "hooli",
         registry: {
+          aggregates: {},
+          readModels: {},
           audit: {
             onPersonalDataAccess: () => {
               throw new Error("audit sink down");
@@ -607,6 +611,8 @@ describe("removeStaleTenantKeys", () => {
       tenant: "hooli",
       only: ["acme"],
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: () => {
             throw new Error("audit sink down");
@@ -629,7 +635,11 @@ describe("removeStaleTenantKeys", () => {
         config,
         env,
         tenant: "hooli",
-        registry: { audit: { onHostRejection: () => undefined } as never },
+        registry: {
+          aggregates: {},
+          readModels: {},
+          audit: { onHostRejection: () => undefined } as never,
+        },
       }),
     ).rejects.toThrow(
       new ConfigurationError(
@@ -831,6 +841,8 @@ describe("removeStaleTenantKeys", () => {
       env,
       despiteLostKeys: true,
       registry: {
+        aggregates: {},
+        readModels: {},
         audit: {
           onPersonalDataAccess: ({ access, tenant }) => {
             outcomes.push([tenant, access.outcome, access.detail]);

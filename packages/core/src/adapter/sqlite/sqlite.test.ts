@@ -21,6 +21,7 @@ import {
   testDeadLetter,
 } from "../testing/fixtures.ts";
 import {
+  accessLogContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -167,6 +168,7 @@ describe("the SQLite stores on node:sqlite", () => {
   tenantExportContract({ create: async () => nodeSqlite().adapter });
   deadLetterRetentionContract({ create: async () => nodeSqlite().adapter });
   subscriberFailureRetentionContract({ create: async () => nodeSqlite().adapter });
+  accessLogContract({ create: async () => nodeSqlite().adapter });
   checkpointStoreContract({ create: async () => (await storage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await storage()).inboxLedger });
   deadLetterStoreContract({ create: storage });

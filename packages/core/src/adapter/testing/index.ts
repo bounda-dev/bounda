@@ -1,4 +1,9 @@
 export type {
+  AccessLogContractArgs,
+  AccessLogContractFunction,
+} from "./access-log.contract.ts";
+export { accessLogContract } from "./access-log.contract.ts";
+export type {
   CheckpointStoreContractArgs,
   CheckpointStoreContractFunction,
 } from "./checkpoint-store.contract.ts";

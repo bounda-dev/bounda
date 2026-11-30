@@ -6,6 +6,7 @@ import type {
   TenantForgetting,
   TenantKeyRecord,
   TenantKeyStore,
+  UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "../../adapter/storage/tenant-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -71,6 +72,27 @@ export interface TenantKeyStatus {
  * the record is read again past it, so a version rotated in, retired or forgotten elsewhere is
  * seen within that time.
  */
+export interface ClaimForgettingRecordArgs {
+  readonly eventId: string;
+  readonly by: string;
+  readonly now: Date;
+  readonly until: Date;
+}
+
+// Taken, or not: held by another until a time, or `null` with nothing left to record.
+export type ClaimedForgettingRecord =
+  | { readonly claimed: UnrecordedForgetting }
+  | { readonly heldUntil: Date | null };
+
+const NOTHING_TO_RECORD: ClaimedForgettingRecord = { heldUntil: null };
+
+export interface RetiredKeys {
+  // The ids of the versions of the tenant's key removed.
+  readonly versions: readonly string[];
+  // How many keys of database files removed.
+  readonly files: number;
+}
+
 export interface TenantKeys {
   readonly tenant: string;
   /**
@@ -115,10 +137,11 @@ export interface TenantKeys {
   rotate(): Promise<string>;
   /**
    * Removes every version but the one in force, and the earlier keys of each database file found
-   * encrypted under its new one, and resolves to the ids of the versions it removed: what was
-   * wrapped under them, and the copies of the files under those keys, never open again.
+   * encrypted under its new one, and resolves to the ids of the versions it removed and how many
+   * file keys: what was wrapped under them, and the copies of the files under those keys, never
+   * open again.
    */
-  retire(): Promise<readonly string[]>;
+  retire(): Promise<RetiredKeys>;
   /**
    * Destroys every version, recording the forgetting, and resolves to the forgetting the record
    * holds, this one or an earlier. The keys of the tenant's database files are kept, under the
@@ -144,6 +167,17 @@ export interface TenantKeys {
    * held any: the files, and every copy of them, never open again.
    */
   releaseFiles(): Promise<boolean>;
+  /**
+   * Takes the record for the access log of the forgetting `eventId` names on behalf of `by` until
+   * `until`, unless another holds it past `now`: resolves to it, or to until when another holds it,
+   * `null` when that forgetting has nothing left to record, or is not the one the record holds.
+   */
+  claimForgettingRecord(args: ClaimForgettingRecordArgs): Promise<ClaimedForgettingRecord>;
+  /**
+   * Ends what `by` claimed: removes the record once the access log took it, or gives the claim up
+   * for another to take at once. Leaves a record another holds now as it is.
+   */
+  settleForgettingRecord(by: string, recorded: boolean): Promise<void>;
   /**
    * Rewraps under the master key in force every version wrapped under a previous one, and
    * resolves to how many it rewrapped.
@@ -543,9 +577,12 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
     },
     retire: async () => {
       let retired: readonly string[] = [];
+      // Counted again on each attempt the update makes.
+      let droppedFiles = 0;
       await update(async (current) => {
         const keys = writable(current);
         retired = keys.slice(1).map(({ kid }) => kid);
+        droppedFiles = 0;
         if (retired.length === 0) return null;
         const version = inForce(keys);
         const to = { kid: version.kid, key: await unwrapped(version) };
@@ -560,6 +597,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
         });
         const at = clock.now().toISOString();
         const dropped = files.filter((file) => !kept.includes(file));
+        droppedFiles = dropped.length;
         return withFiles(
           {
             ...current,
@@ -581,7 +619,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
         );
       });
       for (const kid of retired) kept.delete(kid);
-      return retired;
+      return { versions: retired, files: droppedFiles };
     },
     forget: async (forgetting) => {
       const written = await update(async (current) => {
@@ -638,6 +676,40 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
         if (kept.length === held.length) return null;
         const { pendingRecipients: _, ...rest } = current;
         return kept.length === 0 ? rest : { ...rest, pendingRecipients: kept };
+      });
+    },
+    claimForgettingRecord: async ({ eventId, by, now, until }) => {
+      let claimed: ClaimedForgettingRecord = NOTHING_TO_RECORD;
+      await update((current) => {
+        const { forgotten } = current;
+        claimed = NOTHING_TO_RECORD;
+        if (forgotten?.eventId !== eventId || forgotten.unrecorded === undefined) return null;
+        const { unrecorded } = forgotten;
+        const heldUntil = Date.parse(unrecorded.claimedUntil);
+        if (unrecorded.claimedBy !== by && heldUntil > now.getTime()) {
+          claimed = { heldUntil: new Date(heldUntil) };
+          return null;
+        }
+        const taken = { ...unrecorded, claimedBy: by, claimedUntil: until.toISOString() };
+        claimed = { claimed: taken };
+        return { ...current, forgotten: { ...forgotten, unrecorded: taken } };
+      });
+      return claimed;
+    },
+    settleForgettingRecord: async (by, recorded) => {
+      await update((current) => {
+        const { forgotten } = current;
+        if (forgotten === null || forgotten.unrecorded?.claimedBy !== by) return null;
+        const { unrecorded, ...forgetting } = forgotten;
+        return {
+          ...current,
+          forgotten: recorded
+            ? forgetting
+            : {
+                ...forgetting,
+                unrecorded: { ...unrecorded, claimedUntil: new Date(0).toISOString() },
+              },
+        };
       });
     },
     releaseFiles: async () => {
