@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import type { EphemeralKeys } from "../../adapter/adapter.ts";
+import type { Adapter, EphemeralKeys } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
@@ -507,7 +507,8 @@ describe("a database restored while the app was stopped", () => {
     expect(restarts(again)).toEqual([]);
   });
 
-  it("is reconciled as after a restore by the start after one that found it and could not read the ledger", async () => {
+  // A copy restored while the app was stopped, found by a start whose ledger reads fail.
+  const foundByAFailedStart = async ({ keeping = true }: { readonly keeping?: boolean } = {}) => {
     const paths = files();
     const store = createNodeSqliteAdapter(paths.storage);
     const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
@@ -537,15 +538,38 @@ describe("a database restored while the app was stopped", () => {
     await before.app.stop();
     restore(store.db, copy);
     down = true;
-    await expect(start({ adapter: store.adapter, runtime })).rejects.toThrow(
+    // The row kept for the next start, which a database that takes no write of it does not keep.
+    const refusing: Adapter = {
+      ...store.adapter,
+      createStorage: async () => {
+        const opened = await store.adapter.createStorage();
+        return {
+          ...opened,
+          checkpointStore: {
+            ...opened.checkpointStore,
+            set: (name, position) =>
+              !keeping && name === FORGET_LEDGER_RESTORED
+                ? Promise.reject(new Error("the database takes no write"))
+                : opened.checkpointStore.set(name, position),
+          },
+        };
+      },
+    };
+    const logger = recordingLogger();
+    await expect(start({ adapter: refusing, runtime, logger })).rejects.toThrow(
       ForgetLedgerUnreconciledError,
     );
+    down = false;
     const row = () =>
       store.db
         .prepare(`SELECT "position" FROM "bounda_checkpoints" WHERE "subscriber" = ?`)
         .get(FORGET_LEDGER_RESTORED);
+    return { store, ledgerAdapter, runtime, row, logger };
+  };
+
+  it("is reconciled as after a restore by the start after one that found it and could not read the ledger", async () => {
+    const { store, ledgerAdapter, runtime, row } = await foundByAFailedStart();
     expect(row()).toEqual({ position: 1 });
-    down = false;
     // An intention the copy lost the commit of, younger than the grace a forgetting still
     // committing is given: after a restore, nothing is committing it.
     await (await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
@@ -567,6 +591,17 @@ describe("a database restored while the app was stopped", () => {
     expect(forgotten).toEqual(["c-1"]);
     expect(row()).toBeUndefined();
     expect((await after.app.status()).restoresFound).toBe(1);
+  });
+
+  it("says so when the start that found a restore could not keep it for the next, and fails with the ledger", async () => {
+    const { row, logger } = await foundByAFailedStart({ keeping: false });
+    expect(row()).toBeUndefined();
+    expect(logger.logged).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        message: "the restore the start found could not be kept for the next start",
+      }),
+    );
   });
 
   it("is found from a forgetting the ledger holds and the copy does not, though the mark reads stale", async () => {

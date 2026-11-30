@@ -36,6 +36,7 @@ import {
   FORGET_LEDGER_HELD_UNTIL,
   FORGET_LEDGER_LANDED,
   FORGET_LEDGER_REREAD_MS,
+  FORGET_LEDGER_RESTORED,
 } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -1472,6 +1473,10 @@ describe("the forget ledger", () => {
       cause: down,
     });
     expect(closed).toBe(1);
+    // No restore found: the next start reconciles as any other, a young entry given its grace.
+    expect(await (await storage.createStorage()).checkpointStore.get(FORGET_LEDGER_RESTORED)).toBe(
+      0,
+    );
     let answer: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => {
       answer = resolve;
