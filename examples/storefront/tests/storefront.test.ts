@@ -46,9 +46,11 @@ const start = async ({ failingIntents = 0, failingRefunds = 0 }: StartArgs = {})
       return { refundId: `re_${refund.idempotencyKey}` };
     },
   };
+  // The project's runtime, its forget ledger's file left out: a test app keeps one in memory.
+  const { personalData: _, ...runtime } = config.runtime;
   const test = await createTestApp({
     registry,
-    config: { runtime: config.runtime },
+    config: { runtime },
     adapter: sqlite({ memory: true }),
     ports: {
       order: { notifier: async (confirmation) => void sent.push(confirmation) },

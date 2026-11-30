@@ -13,6 +13,7 @@ reports/
 !packages/cli/src/fixtures/**/.bounda/
 examples/**/+types/
 examples/*/data/
+examples/*/ledger/
 examples/*/build/
 .react-router/
 .astro/
