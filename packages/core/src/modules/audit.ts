@@ -533,7 +533,8 @@ export interface ResealAccess extends AccessRecord {
  * tenant itself; one it names among `formerForgetLedgers`, `former`; or one another tenant's
  * configuration, `namedBy`, names, which holds entries of the tenant from before its ledger moved.
  * `ok` once the store holds nothing of the tenant, `failed` when the clear failed, which is tried
- * again. `detail` is `null` for a clear that failed.
+ * again. `detail` is `null` for a clear that failed. A sweep of a Workers KV ledger that removes
+ * what landed after the clear is recorded the same way, `namedBy` the tenant.
  */
 export interface ForgetLedgerClearAccess extends AccessRecord {
   readonly operation: "clearForgetLedger";
