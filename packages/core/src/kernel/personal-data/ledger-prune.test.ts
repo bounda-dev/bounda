@@ -696,6 +696,19 @@ describe("pruning a forget ledger with no app running", () => {
     }
   });
 
+  it("removes a committed disclosure a forgetting of its category came after, however late it was written, as it holds no event to tell a restore by", async () => {
+    const forgetting = {
+      type: "PersonalDataForgotten",
+      timestamp: at(2),
+      payload: { categories: ["contact"], expired: [] },
+    } as unknown as StoredEvent;
+    const ledger = await ledgerWith([entry("1", 3, { disclosure: DISCLOSURE })]);
+    const { withStorage } = opening(database({ events: [forgetting] }));
+    expect(
+      await prune({ ledger, forgotten: unknown, withStorage, keepForMs: KEEP_FOR_MS, now: NOW }),
+    ).toEqual({ before: CUTOFF, unapplied: false });
+  });
+
   it("removes a disclosure a forgetting of its category came after, which told the recipient", async () => {
     const forgetting = (
       timestamp: string,

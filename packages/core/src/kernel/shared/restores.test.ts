@@ -2198,12 +2198,16 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
   });
 
   it("stops at the generation it moved to past a mark left behind, so the next start reads no value raised before a lower one, after a move too", async () => {
-    for (const active of [false, true]) {
-      await stopsPastLeftBehind(active);
+    for (const [active, between] of [
+      [false, false],
+      [true, false],
+      [true, true],
+    ] as const) {
+      await stopsPastLeftBehind(active, between);
     }
   });
 
-  const stopsPastLeftBehind = async (active: boolean) => {
+  const stopsPastLeftBehind = async (active: boolean, between: boolean) => {
     const { checkpointStore, ledger, time, watchOver } = await setUpLagging();
     time.now = 10 * LAG;
     const covered = at(time.now - 2 * LAG).getTime();
@@ -2221,6 +2225,12 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
     time.now += LAG;
     expect(await watch.check(at(time.now), { active })).toBeNull();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
+    if (between) {
+      // That move was the check's own: the next one moves nothing for what came before it.
+      time.now += GENERATION_INTERVAL_MS;
+      expect(await watch.check(at(time.now))).toBeNull();
+      expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
+    }
     time.now += 1;
     await watch.flush();
     time.now += LAG;

@@ -171,6 +171,51 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect(await entriesOf(ledger)).toEqual(["cy", "ana"]);
   });
 
+  it("prunes by time a ledger of your own without readLanded", async () => {
+    const storage = memory();
+    const ledgerAdapter = memory();
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await ledgerAdapter.createForgetLedger({ tenant });
+      return ledger;
+    });
+    const config = configOf(storage, byTime, "30d");
+    await start(config).then((app) => app.stop());
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
+
+    expect(await pruneTenantForgetLedger({ registry, config, now: LATER })).toMatchObject({
+      before: new Date(START.getTime() - DAY).toISOString(),
+      unapplied: true,
+    });
+    expect(await entriesOf(ledger)).toEqual(["cy"]);
+  });
+
+  it("reads again, on a ledger whose reads lag, what landed within its delay before the database's cursor", async () => {
+    for (const [visibilityDelayMs, kept] of [
+      [undefined, []],
+      [1, ["cy"]],
+    ] as const) {
+      const storage = memory();
+      const ledgerAdapter = memory();
+      await start(configOf(storage, ledgerAdapter, "30d")).then((app) => app.stop());
+      const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
+      const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+      // Read past it, as a read that showed it would leave the cursor.
+      await (await storage.createStorage()).checkpointStore.set(FORGET_LEDGER_LANDED, landed + 1);
+      const lagging = defineForgetLedger(async ({ tenant }) => ({
+        ...(await ledgerAdapter.createForgetLedger({ tenant })),
+        ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
+      }));
+      await pruneTenantForgetLedger({
+        registry,
+        config: configOf(storage, lagging, "30d"),
+        now: LATER,
+      });
+      expect(await entriesOf(ledger)).toEqual(kept);
+    }
+  });
+
   it("prunes past keepFor, without opening its database, a tenant forgotten while its ledger did not answer", async () => {
     const base = memory();
     let opened = 0;
