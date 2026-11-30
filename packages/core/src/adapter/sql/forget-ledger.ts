@@ -574,7 +574,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
   };
   return {
     ...(storeId === undefined ? {} : { storeId }),
-    append: async (entries) => {
+    append: async (entries, { landedAfter = 0 } = {}) => {
       await prepared();
       const appended = onePerEvent(entries);
       await fenced.write(async (tx) => {
@@ -587,7 +587,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
           `INSERT INTO ${landing} ("tenant", "landed") VALUES (${p(1)}, ${greatest}(${p(2)}, ${highest})) ON CONFLICT ("tenant") DO UPDATE SET "landed" = ${greatest}(${landing}."landed" + ${p(5)}, EXCLUDED."landed") RETURNING "landed"`,
           [
             tenant,
-            Date.now() * LANDED_PER_MS + appended.length - 1,
+            Math.max(Date.now() * LANDED_PER_MS, landedAfter + 1) + appended.length - 1,
             tenant,
             appended.length,
             appended.length,

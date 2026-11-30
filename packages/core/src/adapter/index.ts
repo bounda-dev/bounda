@@ -76,6 +76,7 @@ export type {
   ResealedEvent,
 } from "./storage/event-store.ts";
 export type {
+  AppendForgetLedgerOptions,
   ByForgetLedgerOrderFunction,
   ByLandingFunction,
   CreateForgetLedgerArgs,

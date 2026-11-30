@@ -73,7 +73,11 @@ const settle = async (
     readModels: [],
     tenant: "acme",
     forgetting: FORGETTING,
-    ledger: { read, fence: { read: async () => ({ state: "open" }), set: async (fence) => fence } },
+    ledger: {
+      read,
+      readMark: async () => [],
+      fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+    },
     left: null,
     mayBeCopy: true,
     ports: [{ port: "customer.crm", categories: ["contact"] }],
@@ -286,6 +290,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
           steps.push("ledger read");
           return [];
         },
+        readMark: async () => [],
         fence: fenceOf("ledger"),
       },
       left: null,
@@ -323,6 +328,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       forgetting: FORGETTING,
       ledger: {
         read: async () => [],
+        readMark: async () => [],
         fence: {
           read: async () => ({ state: "open" }),
           set: async () => {

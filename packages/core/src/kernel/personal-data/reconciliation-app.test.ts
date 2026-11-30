@@ -27,6 +27,7 @@ import { createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
+import { landedRowIn } from "./landing.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import {
   FORGET_LEDGER_ATTEMPTS,
@@ -376,12 +377,15 @@ describe("the forget ledger", () => {
     await ledger.append([entry("c-1", "read-before", new Date(START.getTime() + 60_000))]);
     const [read] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
     const written = await storage.createStorage();
-    await written.checkpointStore.set(FORGET_LEDGER_LANDED, (read?.landed ?? 0) + 1);
+    // The store's row, its mark raised by the first start.
+    const row = (await landedRowIn(ledger)) ?? "";
+    await written.checkpointStore.set(row, (read?.landed ?? 0) + 1);
     // Far older than the cursor's time, landed after it.
     await ledger.append([entry("c-2", "landed-late", new Date(START.getTime() - 86_400_000))]);
     const { forgotten } = await start({ storage, forgetLedger: ledgerAdapter });
     expect(await forgotten()).toEqual([["c-2", "requested"]]);
     const late = (await ledger.readLanded?.({ limit: 10 }))?.at(-1);
+    expect(await written.checkpointStore.get(row)).toBe(late?.landed);
     expect(await written.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(late?.landed);
   });
 

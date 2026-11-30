@@ -560,9 +560,9 @@ const faultyLedger = (source: ForgetLedgerSource) => {
     opened.push(inner);
     return {
       ...inner,
-      append: async (entries) => {
+      append: async (entries, options) => {
         down();
-        return inner.append(entries);
+        return inner.append(entries, options);
       },
       read: async (readArgs) => {
         down();
@@ -608,6 +608,8 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
   // When each entry's intention, and its committed copy, first landed; one not here, written
   // outside the app, shows at once.
   const landed = new Map<string, number>();
+  // Where each landed, in milliseconds: when it was written, or past where it was told.
+  const landings = new Map<string, number>();
   const landingOf = (eventId: string, committed: boolean): string =>
     `${eventId}\u0000${committed ? "committed" : "intended"}`;
   const shows = (key: string): boolean =>
@@ -636,11 +638,15 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
     return {
       ...inner,
       visibilityDelayMs: LAG_MS,
-      append: async (entries) => {
-        await inner.append(entries);
+      append: async (entries, options) => {
+        await inner.append(entries, options);
+        const now = clock.now().getTime();
+        const at = Math.max(now, Math.floor((options?.landedAfter ?? 0) / LANDED_PER_MS) + 1);
         for (const { eventId, committed } of entries) {
           const key = landingOf(eventId, committed !== false);
-          if (!landed.has(key)) landed.set(key, clock.now().getTime());
+          if (landed.has(key)) continue;
+          landed.set(key, now);
+          landings.set(key, at);
         }
       },
       read: async ({ after, limit }) =>
@@ -651,14 +657,15 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
           })
           .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
           .slice(0, limit),
-      // As Workers KV lands a write: at the time it was written, a read showing it that long after.
+      // As Workers KV lands a write: at the time it was written, or past where it was told, a read
+      // showing it that long after it was written.
       readLanded: async ({ after, limit }) =>
         (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))
           .flatMap((entry): LandedForgetLedgerEntry[] => {
             const shown = shownAs(entry);
             if (shown === null) return [];
             const at =
-              landed.get(landingOf(entry.eventId, shown.committed !== false)) ??
+              landings.get(landingOf(entry.eventId, shown.committed !== false)) ??
               Date.parse(entry.forgottenAt);
             return [{ ...shown, landed: at * LANDED_PER_MS }];
           })
@@ -1509,6 +1516,55 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           stranded: false,
         });
         expect(await ledger.read({ limit: 10 })).toEqual([]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "applies again to a copy a forgetting written in the store the ledger moved to by a writer whose clock runs behind where the copy read the store it left",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        // The store the ledger leaves, whose writers' clocks ran an hour ahead.
+        const left = createMemoryForgetLedgers({ now: () => Date.now() + 3_600_000 });
+        const before = defineForgetLedger(({ tenant }) => left.ledgerOf(tenant));
+        const first = await start(target.storage, before, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(first, person);
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        await first.app.stop();
+        // Its start reads ana's entries, where they landed.
+        clock.advance(60_000);
+        const again = await start(target.storage, before, BEFORE_ROTATION, clock);
+        await again.app.runUntilIdle();
+        await target.backUp();
+        await again.app.stop();
+
+        // Moved: this store's writers' clocks run behind every landing the copy read.
+        clock.advance(60_000);
+        const moved = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await moved.app.forget("bob");
+        await moved.app.runUntilIdle();
+        await moved.app.stop();
+        const ledger = await ledgerOf(target.forgetLedger);
+        stops.push(async () => ledger.close?.());
+        const [bob] = (await ledger.read({ limit: 10 })).filter(
+          ({ personId }) => personId === "bob",
+        );
+        expect(bob).toBeDefined();
+        expect(
+          (await ledger.readLanded?.({ limit: 10 }))?.every(
+            ({ landed }) => landed > (Date.now() + 3_600_000 - 600_000) * LANDED_PER_MS,
+          ),
+        ).toBe(true);
+
+        // The copy read the store left an hour ahead, and none of this one.
+        const storage = await target.restore();
+        clock.advance(60_000);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await restored.app.runUntilIdle();
+        await expectForgottenIn(restored, "bob");
+        expect(await forgettings(restored.app, "bob")).toEqual([bob?.eventId]);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

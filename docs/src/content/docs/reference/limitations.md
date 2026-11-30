@@ -54,8 +54,17 @@ get today. Each item says why, so nobody discovers it the hard way:
   `formerForgetLedgers` until it holds nothing. Move a ledger with its entries. On Cloudflare no
   command applies by hand what a store left behind holds, since `bounda forget-ledger stranded`
   and `apply` open the tenant's database, which only its object opens: there, move a ledger with
-  its entries, or its entries the object's database lacks after a restore are applied by nothing.
-  See [Moving the ledger](/guides/personal-data/#moving-the-ledger).
+  its entries, or its entries the object's database lacks after a restore are applied by nothing. A copy is a store of its own, read from its first entry, when the
+  configuration names it otherwise than the store it was copied from, as an adapter with other
+  options or a definition whose `storeId` is other text: the mark that tells a store apart
+  (`forget-ledger:store`) is kept under a name of the configuration's. A copy reached through the
+  same configuration, as a server a name moved to, or opened by a definition that gives no
+  `storeId` as text, shares the original's mark: while an instance still writes the original, it
+  moves the cursor the two share past what the copy takes meanwhile; `bounda forget-ledger
+  stranded` lists it, with the writes the copy lacks. A ledger moved without its entries starts a
+  store of its own. See
+  [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short) and
+  [Moving the ledger](/guides/personal-data/#moving-the-ledger).
 - **Copies of a tenant's key no configuration reaches.** A tenant key store is reached only through
   a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the
   key, not where it was kept before. A store no configuration names any more is not read at all,

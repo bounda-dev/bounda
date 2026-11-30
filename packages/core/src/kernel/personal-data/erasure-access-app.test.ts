@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -502,5 +504,43 @@ describe("the access log of the operations that change personal data", () => {
     expect(access).toMatchObject({ operation: "forget", outcome: "ok" });
     expect(await eventOf(access.detail.eventId)).toMatchObject({ type: "PersonalDataForgotten" });
     expect(await app.deadLetters.list()).toEqual([]);
+  });
+});
+
+describe("the access log of a ledger that erases its entries on its own", () => {
+  it("records when what each append wrote goes only with keepFor, and of a ledger without prune", async () => {
+    const recorded = async (keepFor: "30d" | undefined, prunes: boolean) => {
+      const ledgers = createMemoryForgetLedgers();
+      const store = defineForgetLedger(({ tenant }): ForgetLedger => {
+        const { prune, ...rest } = ledgers.ledgerOf(tenant);
+        return prunes && prune !== undefined ? { ...rest, prune } : rest;
+      });
+      const accesses: PersonalDataAccess[] = [];
+      const { app } = await createTestApp({
+        registry,
+        config: {
+          runtime: {
+            personalData: {
+              forgetLedger: { store, ...(keepFor === undefined ? {} : { keepFor }) },
+            },
+          },
+        },
+        onPersonalDataAccess: async ({ access }) => {
+          accesses.push(access);
+        },
+      });
+      stops.push(() => app.stop());
+      await commandsOf(app).registerCustomer({
+        customerId: "c-1",
+        email: "c-1@example.com",
+        name: "name of c-1",
+      });
+      await app.forget("c-1");
+      await app.runUntilIdle();
+      return accesses.filter(({ operation }) => operation === "expireForgetLedger").length;
+    };
+    expect(await recorded("30d", false)).toBeGreaterThan(0);
+    expect(await recorded(undefined, false)).toBe(0);
+    expect(await recorded("30d", true)).toBe(0);
   });
 });
