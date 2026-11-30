@@ -238,6 +238,20 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     await app.stop();
   });
 
+  it("in place through the adapter, in an app with no personal data and no forget ledger, is taken before a freeze", async () => {
+    const path = fresh("store");
+    const copy = fresh("backup");
+    const { adapter, db } = createNodeSqliteAdapter(path);
+    const app = await createApp({ registry: unmarked, config: { storage: adapter } });
+    await register(app, "c-1");
+    db.exec(`VACUUM INTO '${copy}'`);
+    await register(app, "c-2");
+    await adapter.restore?.({ copy });
+    await app.freezeTenant("default");
+    expect(await app.status()).toMatchObject({ restoresFound: 1, frozenTenant: { whole: true } });
+    await app.stop();
+  });
+
   it("in place through the adapter, in an app with no personal data and no forget ledger, is counted once and taken by the instance that finds it first, running or started after", async () => {
     for (const running of [true, false]) {
       const path = fresh("store");
@@ -254,6 +268,8 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
         await adapter.restore?.({ copy });
         await app.runUntilIdle();
         expect((await app.status()).restoresFound).toBe(1);
+        // Without a ledger to reconcile, what it reads is handed out.
+        expect(await app.deadLetters.list()).toEqual([]);
         await app.stop();
       } else {
         await before.stop();
