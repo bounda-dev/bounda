@@ -985,10 +985,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       if (restoring === "hot") {
         restored = rotated;
         await restored.app.runUntilIdle();
-        // What a read under way when the ledger reconciled with the copy read is refused once.
-        await expect(restored.app.exportPersonalData("nobody")).rejects.toMatchObject({
-          code: "RESTORE_UNRECONCILED",
-        });
+        // Settled by the pass that delivered it, after which a read is served.
+        expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
       } else {
         restored = await start(storage, target.forgetLedger, ROTATED, clock);
       }
@@ -1200,10 +1198,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           : await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
       await restored.app.runUntilIdle();
       if (restoring === "hot") {
-        // What a read under way when the ledger reconciled with the copy read is refused once.
-        await expect(restored.app.exportPersonalData("nobody")).rejects.toMatchObject({
-          code: "RESTORE_UNRECONCILED",
-        });
+        // Settled by the pass that delivered it, after which a read is served.
+        expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
       }
       expect(await forgettings(restored.app, "ana")).toEqual(anaForgotten);
       await expectForgottenIn(restored, "ana");
@@ -1670,13 +1666,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             clock.advance(LAG_MS + 1);
           }
           await restored.app.runUntilIdle();
-          if (lagging) {
-            // A pass that read it after the start may find the restore it tells, which a read under
-            // way then sees refused, once.
-            await restored.app.exportPersonalData("nobody").catch((error: unknown) => {
-              expect(error).toMatchObject({ code: "RESTORE_UNRECONCILED" });
-            });
-          }
+          // Settled by the pass that read it, whichever look found the restore it tells.
+          expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
           await expectForgottenIn(restored, "ana");
           expect(await forgettings(restored.app, "ana")).toEqual(kept);
           await expectReadable(restored, "bob");
@@ -1713,10 +1704,14 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           await target.restore(openedAs(moved.app.config.storage));
           clock.advance(GENERATION_INTERVAL_MS);
           await moved.app.runUntilIdle();
-          // What a read under way when the ledger reconciled with the copy read is refused once.
-          await expect(moved.app.exportPersonalData("nobody")).rejects.toMatchObject({
-            code: "RESTORE_UNRECONCILED",
-          });
+          if (lagging) {
+            // Not settled before the reads that lag are read once more, what they may show then
+            // included.
+            clock.advance(LAG_MS + 1);
+            await moved.app.runUntilIdle();
+          }
+          // Settled by the pass that delivered it, after which a read is served.
+          expect((await moved.app.exportPersonalData("nobody")).events).toEqual([]);
           await expectForgottenIn(moved, "ana");
           expect(await forgettings(moved.app, "ana")).toEqual(kept);
           await expectReadable(moved, "bob");

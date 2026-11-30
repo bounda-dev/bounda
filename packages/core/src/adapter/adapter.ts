@@ -364,6 +364,15 @@ export interface EphemeralKeys {
 }
 
 /**
+ * An adapter that brings a forget ledger of its own, as `memory()` and SQLite in memory do: an app
+ * that declares personal data needs no `runtime.personalData.forgetLedger` over it, and
+ * `defineConfig` asks for none.
+ */
+export interface BringsForgetLedger {
+  readonly ephemeralForgetLedger: ForgetLedgerDefinition;
+}
+
+/**
  * A set of Bounda's tables versioned together: `storage`, the write side; `checkpoints`, the
  * positions of the subscribers, which read models in a database of their own keep there too;
  * `forget-ledger`, a forget ledger's table, wherever it lives; and `tenant-keys`, a tenant key

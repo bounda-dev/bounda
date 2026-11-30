@@ -1332,14 +1332,12 @@ describe("the forget ledger", () => {
     await other.app.runUntilIdle();
     expect(reads).toBe(4);
     expect(await one.forgotten()).toEqual([["c-1", "requested"]]);
-    // The read that finds the restore the reconciliation declared reads the ledger once more.
-    await expect(one.customer("c-1")).rejects.toMatchObject({ code: "RESTORE_UNRECONCILED" });
-    expect(reads).toBe(5);
+    // Settled by the pass that delivered it: the read is served.
     expect(await one.customer("c-1")).toBeNull();
     other.clock.advance(60_000);
     await other.app.runUntilIdle();
     await one.app.runUntilIdle();
-    expect(reads).toBe(6);
+    expect(reads).toBe(5);
   });
 
   it("waits for another instance's failure before its periodic reconciliation", async () => {

@@ -1,3 +1,4 @@
+import type { BringsForgetLedger } from "../adapter/adapter.ts";
 import type { AppDeclaresPersonalData, AppPortsConfig } from "../register/index.ts";
 import type { Config, ForgetLedgerConfig, ProjectConfig, TenantConfigArgs } from "./types.ts";
 
@@ -22,11 +23,12 @@ export type WithExactPorts<C> = C extends { readonly ports: infer Given }
 
 /**
  * The forget ledger a project that declares personal data must name, as the app refuses to start
- * without one: `runtime.personalData.forgetLedger`, unless `storage` is `memory()`, which brings
- * its own. Nothing for a project that declares none.
+ * without one: `runtime.personalData.forgetLedger`, unless `storage` brings its own
+ * (`BringsForgetLedger`), as `memory()` and SQLite in memory do. Nothing for a project that
+ * declares none.
  */
 export type WithForgetLedger<C> = (AppDeclaresPersonalData extends true
-  ? C extends { readonly storage: { readonly name: "memory" } }
+  ? C extends { readonly storage: BringsForgetLedger }
     ? unknown
     : {
         readonly runtime: { readonly personalData: { readonly forgetLedger: ForgetLedgerConfig } };

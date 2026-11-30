@@ -2150,6 +2150,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A restore this instance found, until the forget ledger is reconciled with it: an app with a
     // ledger hands out nothing it reads meanwhile.
     let unreconciled: { readonly cause?: unknown } | null = null;
+    // Where the stream stood when the dispatcher's pass under way began.
+    let headOfPass = 0;
     let settling: Promise<unknown> | null = null;
     // What a read hands out is vouched for: a read model of a database not back where it stood is
     // refused, and an app with a ledger checks after every read, the newest event seen included,
@@ -2256,6 +2258,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // Nothing is delivered on a restored database before whom it brought back is forgotten again:
       // the pass then delivers that forgetting to the read models.
       beforePass: async () => {
+        headOfPass = await written.eventStore.lastPosition();
         await tenantCheck();
         await freezeKeeper.keep();
         await fences.check();
@@ -2268,6 +2271,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         if (found !== null) await restartFound(found);
         // A read model's database restored apart from the stream is projected back before it serves.
         await readModelDatabases.check();
+      },
+      // A restore settles once the ledger is reconciled with it, and read through, and the read
+      // models delivered what that committed: a pass that moved none.
+      afterPass: async (advanced, only) => {
+        if (unreconciled === null || reconciliation === undefined || advanced) return;
+        if (only !== undefined && only !== "projection") return;
+        if (!reconciliation.reconciled() || reconciliation.nextDueAt() !== null) return;
+        // Nothing committed since the pass began, which delivered nothing.
+        if ((await written.eventStore.lastPosition()) === headOfPass) unreconciled = null;
       },
       paused: fences.frozen,
       refused: fences.refused,
@@ -2507,7 +2519,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               await settlePending();
               await copies?.retry();
               const found = await restores.check(clock.now());
-              if (found !== null && (await restartFound(found)) > 0) {
+              // Caught up whatever it committed, so the pass that ends it settles the restore.
+              if (found !== null) {
+                await restartFound(found);
                 await dispatcher.catchUp("projection");
               }
               await readModelDatabases.check();

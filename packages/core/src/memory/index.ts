@@ -1,5 +1,6 @@
 import type {
   Adapter,
+  BringsForgetLedger,
   CreateReadModelArgs,
   CreateReadModelRebuildArgs,
   ReadModelRebuild,
@@ -58,7 +59,7 @@ export type MemoryOptions = DataLocationOptions;
 /**
  * The adapter `memory()` returns: what `bounda.config.ts` holds under `storage` or `readModels`.
  */
-export type MemoryAdapter = Adapter<"memory", MemoryOptions>;
+export type MemoryAdapter = Adapter<"memory", MemoryOptions> & BringsForgetLedger;
 
 export interface MemoryFunction {
   (options?: MemoryOptions): MemoryAdapter;

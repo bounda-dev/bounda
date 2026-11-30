@@ -719,6 +719,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     });
     purgedAt = Number.NEGATIVE_INFINITY;
     waits.clear();
+    // Before the app hears of it: nothing reads the ledger reconciled with what the copy undid.
+    const reconciling = reconciled ? undefined : reconciliation?.restored(first);
     await onRestored?.();
     letterRetention?.restored();
     failureRetention?.restored();
@@ -726,7 +728,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       retention?.restored(first),
       rotation?.restored(first),
       reseal?.restored(),
-      reconciled ? undefined : reconciliation?.restored(first),
+      reconciling,
       backfill?.restored(first),
     ]);
   };

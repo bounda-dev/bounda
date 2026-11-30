@@ -1128,6 +1128,8 @@ describe("an instance in the web role", () => {
           message === "the database went back to an earlier copy; background jobs start over",
       ),
     ).toHaveLength(1);
+    // Settled by the watch, which caught the read models up: the next read is served.
+    expect((await app.exportPersonalData("nobody")).events).toEqual([]);
   });
 
   it("waits while the tenant is frozen, and finds the restore once it thaws", async () => {

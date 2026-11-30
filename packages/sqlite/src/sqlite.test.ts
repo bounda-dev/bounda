@@ -51,7 +51,7 @@ import { createTestApp } from "@bounda-dev/core/testing";
 import { type Client, createClient, type ResultSet } from "@libsql/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSqliteDatabase } from "./database.ts";
-import { sqlite } from "./index.ts";
+import { type SqliteAdapter, sqlite } from "./index.ts";
 import { resolveSqliteOptions } from "./options.ts";
 
 const rowsOf = (result: ResultSet): Record<string, unknown>[] =>
@@ -59,7 +59,7 @@ const rowsOf = (result: ResultSet): Record<string, unknown>[] =>
     Object.fromEntries(result.columns.map((column, index) => [column, row[index] ?? null])),
   );
 
-const openStorage = (adapter = sqlite({ memory: true })): Promise<Storage> =>
+const openStorage = (adapter: SqliteAdapter = sqlite({ memory: true })): Promise<Storage> =>
   adapter.createStorage();
 
 describe("sqlite adapter in memory", () => {

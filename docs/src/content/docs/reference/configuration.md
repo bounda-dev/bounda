@@ -343,7 +343,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   bring back everyone forgotten after it was taken. Such an app without it does not start, with a
   `ConfigurationError` that names what declares personal data and what to set; so does one that
   names `formerForgetLedgers` alone. With the generated `.bounda/register.d.ts`, `defineConfig`
-  makes it a type error too, unless `storage` is `memory()`. `memory()`, and SQLite in memory
+  makes it a type error too, unless `storage` brings one. `memory()`, and SQLite in memory
   (`sqlite({ memory: true })`), bring a ledger of their own, in memory, as nothing they keep
   outlives the process, and so does a test app over any adapter (see
   [testing](/guides/testing/)); a `forgetLedger` configured wins over either. An app that declares

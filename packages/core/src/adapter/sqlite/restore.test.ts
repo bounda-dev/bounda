@@ -163,8 +163,7 @@ describe("a restore under a running app", { timeout: ON_DISK_TIMEOUT_MS }, () =>
     const app = await createApp({ registry, config });
     await restore();
     await app.runUntilIdle();
-    // What a read under way when the ledger reconciled with the copy read is refused once.
-    await expect(nameOf(app, "c-1")).rejects.toMatchObject({ code: "RESTORE_UNRECONCILED" });
+    // Settled by the pass that delivered it: the read is served.
     expect(await nameOf(app, "c-1")).toBeNull();
     await app.stop();
   });

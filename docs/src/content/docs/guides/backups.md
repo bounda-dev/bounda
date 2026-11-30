@@ -150,8 +150,12 @@ A restore found then, or one the ledger is not yet reconciled with, refuses the 
 not be read: the reconciliation runs at once, and the read models project what it committed again
 before anything is served. A read under way when the ledger gets reconciled is still refused
 once, since it read before; the read after succeeds, and a refused read is in the [access
-log](/guides/personal-data/#who-opened-what) as `failed`. `bounda restored`, and
-`app.restored()`, settle the restore, reconciled and projected, before they resolve. Each read costs the reads of the check,
+log](/guides/personal-data/#who-opened-what) as `failed`. A restore a pass of the worker or the
+watch of a `web` instance finds is settled by them: once the ledger is reconciled with it and read
+through, a ledger whose reads lag read once more after its delay, and a pass of the read models
+delivers nothing more, reads are served again without one being refused. `bounda restored`, and
+`app.restored()`, settle the restore, reconciled and projected, before they resolve. Each read
+costs the reads of the check,
 shared by the reads that run at once; an export checks once its header is read and once for each
 page that holds anything for the person, before it hands out any of it.
 

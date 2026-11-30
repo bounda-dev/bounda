@@ -64,6 +64,7 @@ import {
 import type {
   Adapter,
   AdapterDefinition,
+  BringsForgetLedger,
   CheckPlacementArgs,
   CheckPlacementFunction,
   DataLocationOptions,
@@ -108,12 +109,13 @@ import {
   type TenantKeyStoreDefinition,
   type WithForgetLedger,
 } from "@bounda-dev/core/config";
-import { type MemoryOptions, memory } from "@bounda-dev/core/memory";
+import { type MemoryAdapter, type MemoryOptions, memory } from "@bounda-dev/core/memory";
 import { describe, expectTypeOf, it } from "vitest";
 import type { z } from "zod";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
 
 declare const sqlite: AdapterDefinition<"sqlite", { path: string }>;
+declare const sqliteInMemory: AdapterDefinition<"sqlite", { memory: true }> & BringsForgetLedger;
 declare const env: Readonly<Record<string, string | undefined>>;
 
 /**
@@ -791,6 +793,10 @@ describe("the forget ledger a project that declares personal data names", () => 
     });
     defineConfig({ storage: sqlite, ports, runtime: { personalData: { forgetLedger: ledger } } });
     defineConfig({ storage: memory(), ports });
+    // A storage that brings a ledger of its own, as SQLite in memory does, needs none either.
+    defineConfig({ storage: sqliteInMemory, ports });
+    expectTypeOf<MemoryAdapter>().toExtend<BringsForgetLedger>();
+    expectTypeOf<typeof sqlite>().not.toExtend<BringsForgetLedger>();
     // @ts-expect-error a function of the tenant names one too
     defineConfig(() => ({ storage: sqlite, ports }));
     defineConfig(() => ({
