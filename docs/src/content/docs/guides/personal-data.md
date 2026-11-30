@@ -3434,7 +3434,10 @@ The ledger hands its entries out in the order it took them, so an entry that lan
 time, as one whose call was given up for the ledger's timeout and committed only later, is read all
 the same: a SQL or Durable Object ledger numbers each write as it commits, behind every one before,
 and Workers KV stamps each with the time its object wrote it, which a read past the cursor reads a
-minute back from. No clock decides what a read reaches. Every write lands past the highest landing
+minute back from, and hands out nothing put after a write of the object's own still under way. That
+last holds while the object runs: a write still under way when the object is reset, as a restore of
+its storage resets it, may land after the next object read past it, and is never read (see
+[Limitations](/reference/limitations/)). No clock decides what a read reaches. Every write lands past the highest landing
 the database has read, whatever the clock of the instance that writes it says, so one written by an
 instance whose clock runs behind, or in a store the ledger just moved to, is read all the same. The
 database keeps a cursor for each store the ledger is kept in, told apart by a mark the store holds
@@ -3504,7 +3507,11 @@ reads](/guides/backups/#strict-reads).
 
 A strict app loses no forgetting to a restore: each is in the ledger before it commits. One that is
 not strict loses only a forgetting whose intention the ledger did not take, while it was down or
-slow, and that the subscriber had not copied yet when the database was lost. Keep the
+slow, and that the subscriber had not copied yet when the database was lost. On Workers KV such an
+intention may still land after the ledger's `timeout`, and is read while the object that wrote it
+runs; once that object is reset, by the restore itself as on a Durable Object, it is read only if
+it lands before the next object reads past where it was stamped, which Cloudflare does not bound
+(see [Limitations](/reference/limitations/)). Keep the
 `forget-ledger` subscriber's lag near zero, as for any other.
 
 ### Keeping the ledger short

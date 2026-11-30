@@ -352,7 +352,9 @@ export const createKvForgetLedger: CreateKvForgetLedgerFunction = ({
   let drained: (() => void)[] = [];
   // When each append under way put its keys: a read hands out no entry put after the earliest,
   // since the reconciliation reads past the latest landing it was handed, and an append given up
-  // for the ledger's timeout may still land.
+  // for the ledger's timeout may still land. Kept in memory alone: nothing outside a storage a
+  // restore takes back records a put but the put, so what is under way when the object is reset is
+  // a write the ledger did not take in time.
   const underWay = new Map<number, number>();
   const storedFence = async (): Promise<TenantFence> => {
     const stored = await namespace.get(fenceKey);
@@ -641,7 +643,11 @@ const isKvNamespace = (value: unknown): value is KVNamespace =>
  * one reached through an id without a name. KV lists a new key within about a minute, so an object
  * that starts, or finds a restore, reads the ledger once more after `KV_LIST_DELAY_MS`: a
  * forgetting made in the last minute before a restore is applied by then, and `app.restored()`
- * called within that minute of a start, where it would count nothing, resolves only after it. A binding missing from
+ * called within that minute of a start, where it would count nothing, resolves only after it. A read
+ * hands out no entry put after a write of the object's own still under way; one still under way when
+ * the object is reset, as a restore of its storage resets it, may land later than the next object
+ * read past it, and is never read: an app that is not strict loses to a restore what KV did not take
+ * within the ledger's `timeout`, a strict one nothing. A binding missing from
  * the object's `env` fails its start with `ConfigurationError`, and so does opening it outside a
  * Worker. KV holds its keys to no
  * jurisdiction, so an app whose `cloudflare()` names one refuses it with `ConfigurationError`,
