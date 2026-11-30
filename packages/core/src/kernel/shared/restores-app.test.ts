@@ -600,6 +600,7 @@ describe("a database restored while the app was stopped", () => {
       expect.objectContaining({
         level: "error",
         message: "the restore the start found could not be kept for the next start",
+        fields: expect.objectContaining({ errorName: "Error" }),
       }),
     );
   });
