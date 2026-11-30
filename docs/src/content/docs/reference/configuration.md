@@ -324,9 +324,11 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)). See
   [the tenant key store](/guides/personal-data/#the-tenant-key-store).
 - **`personalData.formerTenantKeys`**, none by default. The tenant key stores a tenant's key was
-  kept in before `tenantKeys`, which hold a copy of its record until it is removed. The app never
-  opens one when it starts; `forgetTenant`, `removeKeyCopies()`, `bounda tenant-key status`,
-  `remove-stale` and `rewrap-master` read each, and on Cloudflare `createWorker`'s `scheduled`. No
+  kept in before `tenantKeys`, which hold a copy of its record until it is removed. An app opens
+  them when it starts only while `tenantKeys` holds no record of its tenant, and moves its record
+  from there into `tenantKeys`, refusing to start rather than make a key anew while one cannot be
+  read; `forgetTenant`, `removeKeyCopies()`, `bounda tenant-key status`, `remove-stale` and
+  `rewrap-master` read each, and on Cloudflare `createWorker`'s `scheduled`. No
   location is checked, since a store named to be emptied must open wherever it is; the record of
   processing lists each. See
   [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store).

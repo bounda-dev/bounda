@@ -40,6 +40,8 @@ import {
   type RefusedStaleTenantKey,
   type Registry,
   type RemovedStaleTenantKeys,
+  type RemovedTenantKeyCopy,
+  type RemoveKeyCopiesOptions,
   type RemoveStaleTenantKeysArgs,
   type RewrappedTenantKeys,
   type RewrapTenantKeysArgs,
@@ -640,7 +642,9 @@ describe("the copies of tenants' keys across tenant key stores", () => {
         readonly files: readonly string[];
       };
     }>();
-    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<"forgotten" | "holds" | "differs" | "lacks">();
+    expectTypeOf<NamedTenantKeys>().toEqualTypeOf<
+      "forgotten" | "anew" | "holds" | "differs" | "lacks"
+    >();
     expectTypeOf<FailedTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly error: unknown;
@@ -653,16 +657,25 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf<RemoveStaleTenantKeysArgs["despiteLostKeys"]>().toEqualTypeOf<
       boolean | undefined
     >();
+    expectTypeOf<RemoveStaleTenantKeysArgs["despiteForgetting"]>().toEqualTypeOf<
+      boolean | undefined
+    >();
     expectTypeOf(removeStaleTenantKeys).returns.toEqualTypeOf<Promise<RemovedStaleTenantKeys>>();
     expectTypeOf<RemovedStaleTenantKeys>().toEqualTypeOf<{
-      readonly removed: readonly StaleTenantKey[];
+      readonly removed: readonly RemovedTenantKeyCopy[];
       readonly refused: readonly RefusedStaleTenantKey[];
       readonly unreached: readonly UnreachedTenant[];
+    }>();
+    expectTypeOf<RemovedTenantKeyCopy>().toExtend<StaleTenantKey>();
+    expectTypeOf<Omit<RemovedTenantKeyCopy, keyof StaleTenantKey>>().toEqualTypeOf<{
+      readonly moved: boolean;
     }>();
     expectTypeOf<RefusedStaleTenantKey>().toEqualTypeOf<{
       readonly tenant: string;
       readonly namedBy: string;
       readonly former: boolean;
+      readonly moved: boolean;
+      readonly named: NamedTenantKeys | null;
       readonly error: unknown;
     }>();
   });
@@ -705,8 +718,11 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly TenantKeySource[]
     >();
     expectTypeOf<BoundaApp["removeKeyCopies"]>().toEqualTypeOf<
-      () => Promise<RemovedStaleTenantKeys>
+      (options?: RemoveKeyCopiesOptions) => Promise<RemovedStaleTenantKeys>
     >();
+    expectTypeOf<RemoveKeyCopiesOptions>().toEqualTypeOf<{
+      readonly despiteForgetting?: boolean;
+    }>();
     expectTypeOf(listTenantsWithKeyCopies)
       .parameter(0)
       .toEqualTypeOf<ListTenantsWithKeyCopiesArgs>();

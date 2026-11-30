@@ -31,6 +31,7 @@ import {
   type RedactOptions,
   type Registry,
   type RemovedStaleTenantKeys,
+  type RemoveKeyCopiesOptions,
   type RestrictOptions,
   type RotateTenantKeyOptions,
   type StoredDispatch,
@@ -120,10 +121,12 @@ export interface BoundaObjectMethods {
   /**
    * Removes every copy of the object's tenant's key left in a store its configuration names among
    * `formerTenantKeys`, as `BoundaApp.removeKeyCopies` does, the object being the one writer of
-   * its tenant's record: what `createWorker`'s `scheduled` calls on every tenant such a store
-   * holds.
+   * its tenant's record, its start having moved first the only record of its tenant into the
+   * store in force: what `createWorker`'s `scheduled` calls on every tenant such a store holds.
+   * `despiteForgetting` removes too a copy of its tenant's forgetting the store in force holds a
+   * live record against, for a tenant meant to live again, from a Worker of your own.
    */
-  removeKeyCopies(): Promise<RpcOutcome<RemovedStaleTenantKeys>>;
+  removeKeyCopies(options?: RemoveKeyCopiesOptions): Promise<RpcOutcome<RemovedStaleTenantKeys>>;
   status(): Promise<RpcOutcome<AppStatus>>;
   /**
    * Each subscriber's last failure with its text opened, recorded in the access log as
@@ -516,8 +519,8 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       });
     }
 
-    removeKeyCopies(): Promise<RpcOutcome<RemovedStaleTenantKeys>> {
-      return settle(() => this.#ready().removeKeyCopies());
+    removeKeyCopies(options?: RemoveKeyCopiesOptions): Promise<RpcOutcome<RemovedStaleTenantKeys>> {
+      return settle(() => this.#ready().removeKeyCopies(options));
     }
 
     status(): Promise<RpcOutcome<AppStatus>> {

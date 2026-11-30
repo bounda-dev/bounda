@@ -349,7 +349,11 @@ the tenant: nothing lands after the forgetting, nor after the ledger's clear, an
 raced it either landed first, and its recipient is told, or never reached its port. A copy of the
 tenant's key left in a tenant key store its configuration no longer names goes with it, in an app
 that knows the whole project, and `bounda tenant-key status` names one left
-([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)).
+([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)); a
+tenant's only record left there moves into the store in force when its app starts, or with
+`bounda tenant-key remove-stale`, so no key of a tenant stays where nothing erases it. A tenant
+forgotten and later made anew is named by `status`, its forgetting kept until the operator forgets
+it again or removes that copy explicitly, recorded.
 What a copy kept in the clear is in the [limitations](/reference/limitations/).
 
 **The record of an erasure.** The access log records every forgetting, whoever makes it, as the
@@ -360,7 +364,8 @@ retention commits; `forgetTenant`; a hand application of the forget ledger, `for
 `applyAgain`, entries reached in another tenant's store included, refused while the ledger cannot
 be reconciled first, and each reconciliation that commits forgettings again after a restore, the
 one a record of a hand application tells on a copy taken before it included; each
-stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes;
+stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes,
+saying whether it moved the tenant's only record first;
 and what goes without a person being asked about: each prune of the forget ledger past `keepFor`,
 `bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
 its own, recorded as each entry is written with when it goes, each pass of the retention

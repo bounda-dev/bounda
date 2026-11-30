@@ -60,8 +60,9 @@ get today. Each item says why, so nobody discovers it the hard way:
   a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the
   key, not where it was kept before. A store no configuration names any more is not read at all,
   so a copy of a tenant's key there stays, under the master key, until the store is cleared by
-  hand. Name the store a tenant moved from among `formerTenantKeys` until `bounda tenant-key
-  status` finds no copy in it; see
+  hand, and a tenant whose only record is there starts with a key made anew, that record left the
+  only key of its data. Name the store a tenant moved from among `formerTenantKeys`, where its start
+  finds the record and moves it, until `bounda tenant-key status` finds no copy in it; see
   [Moving a tenant's key to another store](/guides/personal-data/#moving-a-tenants-key-to-another-store).
   KV stores and keepers are read from a Worker alone, through
   [`createWorker`'s `scheduled`](/adapters/cloudflare/#moving-tenant-keys), never from the Node CLI.
