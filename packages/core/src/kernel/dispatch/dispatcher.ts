@@ -173,6 +173,8 @@ export interface CreateDispatcherArgs {
    * store was restored under the app.
    */
   readonly beforePass?: () => Promise<unknown>;
+  // Runs at the end of every pass that delivered to the projections.
+  readonly afterPass?: () => Promise<unknown>;
   // Whether the passes wait, read after `beforePass`: a pass that finds it so delivers nothing.
   readonly paused?: () => boolean;
   // Told of a delivery the tenant's fence refused, which counts as no failure.
@@ -218,6 +220,7 @@ export const createDispatcher: CreateDispatcherFunction = ({
   notifier,
   lastFailures,
   beforePass,
+  afterPass,
   paused,
   refused = () => undefined,
   clock,
@@ -406,6 +409,7 @@ export const createDispatcher: CreateDispatcherFunction = ({
       await record(subscriber.name, delivery);
       advanced = moving.has(delivery.outcome) || advanced;
     }
+    if (only === undefined || only === "projection") await afterPass?.();
     return advanced;
   };
 

@@ -1,4 +1,5 @@
 import { createEphemeralKeys } from "../../kernel/personal-data/ephemeral-keys.ts";
+import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "../../memory/forget-ledger.ts";
 import type {
   Adapter,
   CreateReadModelArgs,
@@ -157,6 +158,11 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
     }
   };
   const ephemeralKeys = ephemeral ? createEphemeralKeys() : undefined;
+  // As its keys, a database in the process alone keeps its forget ledger there: no backup of it
+  // comes back.
+  const ephemeralForgetLedger = ephemeral
+    ? defineMemoryForgetLedger(createMemoryForgetLedgers(), placement ?? {})
+    : undefined;
   // A database in the process alone is this adapter's, whatever another's options say.
   const ownStore = {};
   return {
@@ -165,6 +171,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
     options,
     ...placement,
     ...(ephemeralKeys === undefined ? {} : { ephemeralKeys }),
+    ...(ephemeralForgetLedger === undefined ? {} : { ephemeralForgetLedger }),
     ...(encryptedFile === undefined ? {} : { encryptedFile }),
     ...(fileEncryption === undefined ? {} : { fileEncryption }),
     ...(openCopy === undefined

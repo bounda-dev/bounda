@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   type Adapter,
+  type BringsForgetLedger,
   type EncryptedFile,
   type FileKey,
   type FileKeyAccess,
@@ -27,6 +28,8 @@ import { resolveSqliteOptions, type SqliteOptions } from "./options.ts";
 export type SqliteAdapter = Adapter<"sqlite", SqliteOptions>;
 
 export interface SqliteFunction {
+  // In memory, the database brings its forget ledger, as it brings its keys.
+  (options: SqliteOptions & { readonly memory: true }): SqliteAdapter & BringsForgetLedger;
   (options: SqliteOptions): SqliteAdapter;
 }
 
@@ -201,6 +204,8 @@ const encryptedFileAt = (options: SqliteOptions & { readonly path: string }): En
  * app starts with the file to itself, and from then on only the app, or a tool that reads the
  * tenant's keys as `withEncryptedFiles` does, opens it.
  */
-export const sqlite: SqliteFunction = (options) => libsqlAdapter(options, undefined);
+export const sqlite: SqliteFunction = (options: SqliteOptions) =>
+  // Typed by the overloads: in memory, `createSqliteAdapter` gives it the ledger they say.
+  libsqlAdapter(options, undefined) as SqliteAdapter & BringsForgetLedger;
 
 export type { SqliteOptions } from "./options.ts";

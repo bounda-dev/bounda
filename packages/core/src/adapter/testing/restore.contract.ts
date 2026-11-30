@@ -342,6 +342,35 @@ const clear = {
   },
 } as unknown as Registry;
 
+// Tallies that name nobody: an app that declares no personal data, which needs no forget ledger,
+// and whose restores are counted all the same.
+const unmarked = {
+  aggregates: {
+    tally: {
+      stateFingerprint: "restore-contract-unmarked",
+      state: { initialState: { count: 0 } },
+      events: {
+        tallied: {
+          payload: ({ z }: EventPayloadArgs) => z.object({ count: z.number() }),
+          evolve: ({ state }: { state: { count: number } }) => ({ count: state.count + 1 }),
+        },
+      },
+      commands: {
+        tally: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ tallyId: notPersonal(z.string()) }),
+            handler: ({ events }: { events: Builders }) => [events.tallied?.({ count: 1 })],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
 // The customers with their email sealed at rest, found by its blind index, and no projection of
 // the forgetting: nothing but the key forgets them; and a handle derived from the email, which
 // only a rebuild takes back once the email is redacted.
@@ -535,7 +564,6 @@ type Commands = Readonly<
 >;
 interface StartOptions {
   readonly role?: RuntimeRole;
-  readonly strict?: boolean;
   readonly registry?: Registry;
   readonly formers?: readonly ForgetLedgerSource[];
   readonly keepFor?: DurationInput;
@@ -788,13 +816,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       forgetLedger: ForgetLedgerSource | null,
       keyWrapper: KeyWrapperDefinition,
       clock: Clock,
-      {
-        role = "all",
-        strict = false,
-        registry: chosen = registry,
-        formers = [],
-        keepFor,
-      }: StartOptions = {},
+      { role = "all", registry: chosen = registry, formers = [], keepFor }: StartOptions = {},
     ): Promise<Started> => {
       const app = await createApp({
         registry: chosen,
@@ -811,14 +833,15 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
                     forgetLedger: {
                       store: forgetLedger,
                       reconcileEvery: RECONCILE_EVERY_MS,
-                      strict,
                       ...(keepFor === undefined ? {} : { keepFor }),
                     },
                   }),
               ...(formers.length === 0 ? {} : { formerForgetLedgers: formers }),
             },
             policies: { retry: { strategy: "none" } },
-            overrides: { customer: { snapshot: { every: 1 } } },
+            ...(chosen.aggregates.customer === undefined
+              ? {}
+              : { overrides: { customer: { snapshot: { every: 1 } } } }),
           },
         },
         clock,
@@ -962,6 +985,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       if (restoring === "hot") {
         restored = rotated;
         await restored.app.runUntilIdle();
+        // Settled by the pass that delivered it, after which a read is served.
+        expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
       } else {
         restored = await start(storage, target.forgetLedger, ROTATED, clock);
       }
@@ -1172,6 +1197,10 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           ? first
           : await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
       await restored.app.runUntilIdle();
+      if (restoring === "hot") {
+        // Settled by the pass that delivered it, after which a read is served.
+        expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
+      }
       expect(await forgettings(restored.app, "ana")).toEqual(anaForgotten);
       await expectForgottenIn(restored, "ana");
       await expectReadable(restored, "bob");
@@ -1637,6 +1666,14 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             clock.advance(LAG_MS + 1);
           }
           await restored.app.runUntilIdle();
+          if (lagging) {
+            // The read that shows the restore it tells is read once more after the delay, for
+            // what that restore may have lost besides.
+            clock.advance(LAG_MS + 1);
+            await restored.app.runUntilIdle();
+          }
+          // Settled by the pass that read it, whichever look found the restore it tells.
+          expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
           await expectForgottenIn(restored, "ana");
           expect(await forgettings(restored.app, "ana")).toEqual(kept);
           await expectReadable(restored, "bob");
@@ -1673,6 +1710,14 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           await target.restore(openedAs(moved.app.config.storage));
           clock.advance(GENERATION_INTERVAL_MS);
           await moved.app.runUntilIdle();
+          if (lagging) {
+            // Not settled before the reads that lag are read once more, what they may show then
+            // included.
+            clock.advance(LAG_MS + 1);
+            await moved.app.runUntilIdle();
+          }
+          // Settled by the pass that delivered it, after which a read is served.
+          expect((await moved.app.exportPersonalData("nobody")).events).toEqual([]);
           await expectForgottenIn(moved, "ana");
           expect(await forgettings(moved.app, "ana")).toEqual(kept);
           await expectReadable(moved, "bob");
@@ -2224,20 +2269,29 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    // A tally of the app that declares no personal data, handled through.
+    const tally = async ({ app, commands }: Started, tallyId: string): Promise<void> => {
+      await commands.tally?.({ tallyId });
+      await app.runUntilIdle();
+    };
+
     it(
-      "starts over when an operator says a database without a forget ledger was restored, which bounda forget --from then forgets again",
+      "refuses to start without a forget ledger an app that declares personal data, and counts once a restore an operator declares of one that declares none",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
-        const first = await start(target.storage, null, BEFORE_ROTATION, clock);
-        await write(first, "ana");
+        await expect(start(target.storage, null, BEFORE_ROTATION, clock)).rejects.toThrow(
+          "The registry marks fields personal() or person(), so runtime.personalData.forgetLedger is required",
+        );
+        const options = { registry: unmarked };
+        const first = await start(target.storage, null, BEFORE_ROTATION, clock, options);
+        await tally(first, "t-1");
         await target.backUp();
-        await first.app.forget("ana");
-        await first.app.runUntilIdle();
+        await tally(first, "t-2");
         await first.app.stop();
 
         const storage = await target.restore();
-        const restored = await start(storage, null, BEFORE_ROTATION, clock);
+        const restored = await start(storage, null, BEFORE_ROTATION, clock, options);
         // Nothing outside the database says it went back; a restore made in place counted itself,
         // and declaring it after counts it no more, nor does declaring it again.
         expect((await restored.app.status()).restoresFound).toBeLessThanOrEqual(1);
@@ -2245,9 +2299,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect((await restored.app.status()).restoresFound).toBe(1);
         await restored.app.restored();
         expect((await restored.app.status()).restoresFound).toBe(1);
-        expect(await restored.app.forgetAgain([{ personId: "ana" }])).toEqual(["ana"]);
-        await restored.app.runUntilIdle();
-        await expectForgottenIn(restored, "ana");
       },
       RESTORE_CASE_TIMEOUT_MS,
     );
@@ -2551,7 +2602,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "counts once a restore found while the ledger's entries could not be read, which a later start reconciles",
+      "counts once a restore found by a start the ledger's entries could not be read for, which a later start reconciles",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
@@ -2565,9 +2616,10 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
 
         const storage = await target.restore();
         state.entriesFailing = true;
-        const found = await start(storage, definition, BEFORE_ROTATION, clock);
-        expect((await found.app.status()).restoresFound).toBe(1);
-        await found.app.stop();
+        // Found before the reconciliation, which fails the start.
+        await expect(start(storage, definition, BEFORE_ROTATION, clock)).rejects.toThrow(
+          ForgetLedgerUnreconciledError,
+        );
         state.entriesFailing = false;
         const reconciled = await start(storage, definition, BEFORE_ROTATION, clock);
         expect(await forgettings(reconciled.app, "ana")).toEqual(anaForgotten);
@@ -2852,22 +2904,23 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "counts, without a ledger, a restore an operator declares of a copy taken after the last one was handled",
+      "counts, in an app with no personal data and no ledger, a restore an operator declares of a copy taken after the last one was handled",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
-        const first = await start(target.storage, null, BEFORE_ROTATION, clock);
-        await write(first, "ana");
+        const options = { registry: unmarked };
+        const first = await start(target.storage, null, BEFORE_ROTATION, clock, options);
+        await tally(first, "t-1");
         await first.app.restored();
         expect((await first.app.status()).restoresFound).toBe(1);
         // Written to, copied, written to again, then put back to the copy.
-        await write(first, "bob");
+        await tally(first, "t-2");
         await target.backUp();
-        await write(first, "cy");
+        await tally(first, "t-3");
         await first.app.stop();
 
         const storage = await target.restore();
-        const restored = await start(storage, null, BEFORE_ROTATION, clock);
+        const restored = await start(storage, null, BEFORE_ROTATION, clock, options);
         await restored.app.restored();
         expect((await restored.app.status()).restoresFound).toBe(2);
         await restored.app.restored();
@@ -3002,13 +3055,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "does not start on a restored copy a strict ledger cannot read, and applies the whole restore once it can",
+      "does not start on a restored copy a ledger cannot read, and applies the whole restore once it can",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
         const { definition, state } = faultyLedger(target.forgetLedger);
-        const strict = { strict: true };
-        const first = await start(target.storage, definition, BEFORE_ROTATION, clock, strict);
+        const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
         await write(first, "ana");
         await write(first, "bob");
         await target.backUp();
@@ -3019,11 +3071,11 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
 
         const storage = await target.restore();
         state.failing = true;
-        await expect(start(storage, definition, BEFORE_ROTATION, clock, strict)).rejects.toThrow(
+        await expect(start(storage, definition, BEFORE_ROTATION, clock)).rejects.toThrow(
           ForgetLedgerUnreconciledError,
         );
         state.failing = false;
-        const restored = await start(storage, definition, BEFORE_ROTATION, clock, strict);
+        const restored = await start(storage, definition, BEFORE_ROTATION, clock);
         expect(await forgettings(restored.app, "ana")).toEqual(anaForgotten);
         expect(await forgettings(restored.app, "bob")).toEqual(bobForgotten);
         await expectForgottenIn(restored, "ana");
@@ -3110,7 +3162,11 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
               storage: storageTarget.storage,
               readModels: { sealedCustomers: rows },
               runtime: {
-                personalData: { keyWrapper: BEFORE_ROTATION, tenantKeys },
+                personalData: {
+                  keyWrapper: BEFORE_ROTATION,
+                  tenantKeys,
+                  forgetLedger: { store: storageTarget.forgetLedger },
+                },
                 policies: { retry: { strategy: "none" } },
               },
             },
@@ -3241,7 +3297,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       rows: Adapter,
       forgetLedger: ForgetLedgerSource,
       clock: Clock,
-      { strict = false }: { readonly strict?: boolean } = {},
     ): Promise<Started> => {
       const app = await createApp({
         registry: clear,
@@ -3252,7 +3307,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             personalData: {
               keyWrapper: BEFORE_ROTATION,
               tenantKeys,
-              forgetLedger: { store: forgetLedger, reconcileEvery: RECONCILE_EVERY_MS, strict },
+              forgetLedger: { store: forgetLedger, reconcileEvery: RECONCILE_EVERY_MS },
             },
             policies: { retry: { strategy: "none" } },
           },
@@ -3283,7 +3338,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     // ana and bob registered before the copy of the stream; eve after it, ana was forgotten and bob
     // restricted after it: the read model's database holds what the stream the restore undoes
     // wrote, and the copy's positions are taken again by what the ledger commits once more.
-    const aheadOfTheCopy = async (strict: boolean) => {
+    const aheadOfTheCopy = async () => {
       const storageTarget = await create();
       const rowsTarget = await create();
       const clock = createFixedClock(START);
@@ -3292,7 +3347,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         rowsTarget.storage,
         storageTarget.forgetLedger,
         clock,
-        { strict },
       );
       for (const person of ["ana", "bob"]) await write(first, person);
       await storageTarget.backUp();
@@ -3328,7 +3382,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     it(
       "projects again from the start, before it serves, a read model in a database of its own that holds what the stream a restore undid wrote",
       async () => {
-        const { storageTarget, rowsTarget, clock, first } = await aheadOfTheCopy(false);
+        const { storageTarget, rowsTarget, clock, first } = await aheadOfTheCopy();
         await first.app.stop();
         const storage = await storageTarget.restore();
         const restored = await openSplit(
@@ -3354,9 +3408,9 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it.skipIf(!hot)(
-      "refuses, in a strict app, a query read from a stream restored under it, and serves the read model in a database of its own once projected again",
+      "refuses a query read from a stream restored under it, and serves the read model in a database of its own once projected again",
       async () => {
-        const { storageTarget, first } = await aheadOfTheCopy(true);
+        const { storageTarget, first } = await aheadOfTheCopy();
         await storageTarget.restore(openedAs(first.app.config.storage));
         await expect(first.app.exportPersonalData("bob")).rejects.toMatchObject({
           code: "RESTORE_UNRECONCILED",
@@ -3369,7 +3423,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     // ana registered and was projected, the read model's database was copied, and ana forgotten.
-    const behindTheStream = async (strict: boolean) => {
+    const behindTheStream = async () => {
       const storageTarget = await create();
       const rowsTarget = await create();
       const clock = createFixedClock(START);
@@ -3378,7 +3432,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         rowsTarget.storage,
         storageTarget.forgetLedger,
         clock,
-        { strict },
       );
       await write(first, "ana");
       await write(first, "bob");
@@ -3392,7 +3445,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     it(
       "catches up, before it serves, a read model in a database of its own restored from before a forgetting",
       async () => {
-        const { storageTarget, rowsTarget, clock, first } = await behindTheStream(false);
+        const { storageTarget, rowsTarget, clock, first } = await behindTheStream();
         await first.app.stop();
         const rows = await rowsTarget.restore();
         const restored = await openSplit(
@@ -3416,7 +3469,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     it(
       "serves nothing of a read model in a database of its own restored from before a forgetting while the tenant is frozen, and catches it up once it thaws",
       async () => {
-        const { storageTarget, rowsTarget, clock, first } = await behindTheStream(false);
+        const { storageTarget, rowsTarget, clock, first } = await behindTheStream();
         const keyed = openedAs(first.app.config.storage);
         await first.app.stop();
         const rows = await rowsTarget.restore();
@@ -3446,9 +3499,9 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it.skipIf(!hot)(
-      "refuses, in a strict app, a query of a read model whose database of its own was restored under it from before a forgetting, until it caught up",
+      "refuses a query of a read model whose database of its own was restored under it from before a forgetting, until it caught up",
       async () => {
-        const { rowsTarget, first } = await behindTheStream(true);
+        const { rowsTarget, first } = await behindTheStream();
         await rowsTarget.restore(openedAs(first.app.config.readModels.contacts));
         const refused = contactOf(first, "ana");
         await expect(refused).rejects.toBeInstanceOf(ReadModelRestoringError);
@@ -3464,14 +3517,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it.skipIf(!hot)(
-      "refuses every read of a strict app while the ledger cannot be reconciled with a restore under it, and serves once it is",
+      "refuses every read while the ledger cannot be reconciled with a restore under it, and serves once it is",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
         const { definition, state } = faultyLedger(target.forgetLedger);
-        const first = await start(target.storage, definition, BEFORE_ROTATION, clock, {
-          strict: true,
-        });
+        const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
         await write(first, "ana");
         await target.backUp();
         await first.app.forget("ana");

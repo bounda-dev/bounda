@@ -78,6 +78,15 @@ without either, the app serves `default`. Naming `default` is naming that same t
 export-tenant default` hands back, and `bounda forget-tenant default` forgets, what an app that
 names no tenant wrote, its forget ledger included. An empty `--tenant` is refused.
 
+## The forget ledger
+
+Every command that boots the app starts it as any start does: in an app that declares personal
+data, it reconciles the [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it)
+first, so the ledger must be reachable, and one that cannot be read fails the command with
+[`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes) before it does anything. `bounda
+forgotten` reads the event store without starting the app, so it needs no ledger and runs while
+the ledger is down.
+
 ```bash
 bounda status --tenant acme
 ```
@@ -401,8 +410,8 @@ refused or the project could not be loaded.
 ## `bounda restored`
 
 Says the database was restored from a copy while the app was stopped, for an app without a
-[forget ledger](/guides/personal-data/#backups), whose mark tells it on its own. It boots the
-project as `bounda dead-letters` does.
+[forget ledger](/guides/personal-data/#backups), whose mark tells it on its own, as an app that
+declares no personal data is. It boots the project as `bounda dead-letters` does.
 
 ```bash
 bounda restored
@@ -413,7 +422,8 @@ restore recorded: 1 found so far; the background jobs start over from the copy, 
 ```
 
 The restore is counted, so every running instance starts its background jobs over; the holds of
-failures the copy brought back are cleared; and with a ledger, it is reconciled at once. A
+failures the copy brought back are cleared; and with a ledger, the restore is settled, the ledger
+reconciled and the read models projected, before it resolves. A
 restore is counted once: run again after it failed, it finishes the same declaration (once the
 database was written to, it counts another). With a ledger whose mark it cannot raise, it fails
 having counted nothing. While the database stands exactly where handling the last restore left
@@ -425,8 +435,7 @@ nothing counted: the database stands exactly where handling the last restore lef
 ```
 
 A copy taken at that very moment is the same database, and the ledger cannot tell it either until
-the instances move their counter: if that is the copy you restored, `--again` counts it. Run it
-after `bounda forget --from` when restoring without a ledger (see
+the instances move their counter: if that is the copy you restored, `--again` counts it (see
 [restores](/guides/personal-data/#restores)). Options: `--again`, and `--root`, `--config`,
 `--registry`, `--error-text`, as for `bounda rebuild`. Exit codes: `0` recorded, or nothing to
 count, even when how many restores were found could not be read back, which it says in place of
@@ -711,10 +720,11 @@ corrected value with the app's own command.
 
 ## `bounda forgotten` and `bounda forget --from`
 
-Apply again, by hand, the forgettings a restored backup undid, for an app without a
-[forget ledger](/guides/personal-data/#backups). `bounda forget` boots the project as
-`bounda dead-letters` does; `bounda forgotten` only opens the project's storage and reads its
-event store, without starting the app, so a strict forget ledger that is down does not stop it.
+Apply again, by hand, the forgettings a restored backup undid that the
+[forget ledger](/guides/personal-data/#forgetting-again-by-hand) no longer holds, as for a backup
+older than its `keepFor`. `bounda forget` boots the project as `bounda dead-letters` does;
+`bounda forgotten` only opens the project's storage and reads its event store, without starting
+the app, so a forget ledger that is down does not stop it.
 
 ```bash
 bounda forgotten --since 2026-11-01T03:00:00Z > forgotten.jsonl
@@ -734,9 +744,9 @@ database before it is restored, or regularly next to the backups.
 `bounda forget --from <file>` commits again each forgetting listed, of the categories it asked for
 or of the person as a whole, under its own id, time and reason, unless the database holds it, and
 only while the person holds a key in force the line covers and names, as a reconciliation would;
-with a forget ledger configured, it reconciles the ledger first, as `bounda forget-ledger apply`
-does, and records each in the ledger first, as the record of its application, made now, which the reconciliation of a copy taken before then reads and commits again,
-and forgets no one the ledger does not record, strict or not. A line may also be a bare person's id,
+it reconciles the forget ledger first, as `bounda forget-ledger apply` does, and records each in
+the ledger first, as the record of its application, made now, which the reconciliation of a copy
+taken before then reads and commits again, and forgets no one the ledger does not record. A line may also be a bare person's id,
 forgotten as a whole, as a request, whenever they hold a key; blank lines are skipped. A line that
 records a change of restrictions, a redaction, a disclosure or an application by hand, as a forget
 ledger keeps one, is refused: [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
@@ -1195,10 +1205,10 @@ covers every copy taken before it.
 | `--root`, `--config`, `--registry`, `--error-text` | both | As for `bounda rebuild` |
 
 `stranded` refuses a configuration without `runtime.personalData.forgetLedger` or
-`formerForgetLedgers`, and both a storage
-only its host opens, as a Durable Object's; without a ledger, `apply` applies each entry with
+`formerForgetLedgers`, and both a storage only its host opens, as a Durable Object's; without a
+ledger, which only an app that declares no personal data runs, `apply` applies each entry with
 nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
-record fails the command, strict or not, once the entries before it are applied: run it again when
+record fails `apply` once the entries before it are applied: run it again when
 the ledger is back, as what is applied is held already. Exit codes: `0` done, `1` bad arguments,
 `2` the project could not be loaded, the listing or the apply failed, a tenant's stores could not
 be listed, or a store could not be opened for the tenant, so a store only it names may hold more,

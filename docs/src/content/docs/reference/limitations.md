@@ -44,14 +44,10 @@ get today. Each item says why, so nobody discovers it the hard way:
   bound on when a put lands ([how KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/),
   [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)), and a reset does
   not take back one already sent. A write that lands below where the next object has read, less
-  the minute KV may take to list a key, is never read. A strict app loses nothing by it: KV took
-  every intention before its commit, and what is under way is a copy of one, or an intention whose
-  call failed. One that is not strict loses to a restore a forgetting, restriction, redaction or
-  disclosure whose writes KV did not take within the ledger's `timeout`, as it loses one KV never
-  takes; without a restore the `forget-ledger` subscriber copies the forgettings, restrictions and
-  redactions again. Nothing but the put itself records such a write outside the restored storage,
-  so no record written before it would outlive the reset either. Strict
-  or not, a key KV lists more than that minute after it was put, which Cloudflare allows, is read
+  the minute KV may take to list a key, is never read. No forgetting is lost by it: KV took every
+  intention before its commit, and what is under way is a copy of one, or an intention whose call
+  failed, which changed nothing. A key KV lists more than that minute after it was put, which
+  Cloudflare allows, is read
   only if the database has not read past it, less the minute, by the time KV lists it. Use
   `durableObjectForgetLedger` where none of this is acceptable: its keeper numbers each write as it
   commits, which every read sees at once, and refuses one behind its fence.

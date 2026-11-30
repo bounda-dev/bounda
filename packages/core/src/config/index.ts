@@ -37,6 +37,7 @@ export type {
   ConfigForTenantFunction,
   DefineConfigFunction,
   WithExactPorts,
+  WithForgetLedger,
 } from "./define-config.ts";
 export { configForTenant, defineConfig } from "./define-config.ts";
 export type {

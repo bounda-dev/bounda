@@ -717,13 +717,10 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     logger.warn("the database went back to an earlier copy; background jobs start over", {
       first,
     });
-    if (reconciliation === undefined) {
-      logger.error(
-        "without runtime.personalData.forgetLedger, whoever was forgotten after the copy was taken is back until forgotten again, as bounda forget --from does",
-      );
-    }
     purgedAt = Number.NEGATIVE_INFINITY;
     waits.clear();
+    // Before the app hears of it: nothing reads the ledger reconciled with what the copy undid.
+    const reconciling = reconciled ? undefined : reconciliation?.restored(first);
     await onRestored?.();
     letterRetention?.restored();
     failureRetention?.restored();
@@ -731,7 +728,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       retention?.restored(first),
       rotation?.restored(first),
       reseal?.restored(),
-      reconciled ? undefined : reconciliation?.restored(first),
+      reconciling,
       backfill?.restored(first),
     ]);
   };

@@ -15,7 +15,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
 import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
@@ -85,6 +85,11 @@ export const FORGET_LEDGER_ATTEMPTS = "forget-ledger:attempts";
  * reconciliation, or finished one at start: the others leave it until `reconcileEvery` after.
  */
 export const FORGET_LEDGER_LAST_RUN = "forget-ledger:last-run";
+
+// The checkpoint row a start that found a restore and could not read the ledger through leaves
+// set, `1`: the next start reconciles as after a restore, young entries included, as no instance
+// learns of that restore again.
+export const FORGET_LEDGER_RESTORED = "forget-ledger:restored";
 
 // How many entries a reconciliation reads at once: a store that lists from its newest entry, as
 // KV does, lists again for every page.
@@ -442,7 +447,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     return "redaction";
   }
   if (entry.disclosure !== undefined) {
-    const { disclosure } = entry;
+    const portOf = currentPort(recipients);
+    const disclosure = { ...entry.disclosure, port: portOf(entry.disclosure.port) };
     if (record) {
       const [{ events }, held] = await Promise.all([
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
@@ -456,7 +462,14 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       }
       await intentions.disclose([{ person: personId, ...disclosure }], forgottenAt);
     }
-    if (!(await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } }))) {
+    if (
+      !(await discloseAgain({
+        storage,
+        concurrencyRetries,
+        entry: { ...entry, disclosure },
+        portOf,
+      }))
+    ) {
       return null;
     }
     logger.info("disclosure recorded again from the forget ledger", {

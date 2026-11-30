@@ -139,6 +139,10 @@ declare const sqlite: AdapterDefinition<"sqlite", { path: string }>;
 declare const keys: TenantKeySource;
 const ports = { order: { inventory: "memory" } } as const;
 
+// The fixture declares personal data, so every config here names a forget ledger, as
+// `defineConfig` requires of it.
+declare const ledger: { readonly store: Adapter };
+
 describe("the tenant's client calls", () => {
   it("forget the tenant, rotate its key and retire its older versions", () => {
     expectTypeOf<BoundaClient["forgetTenant"]>().toEqualTypeOf<
@@ -263,7 +267,11 @@ describe("the tenant in the configuration", () => {
   it("takes a function of the tenant, checked as the configuration it returns", () => {
     const perTenant = defineConfig(({ tenant }) => {
       expectTypeOf(tenant).toEqualTypeOf<string>();
-      return { storage: sqlite, ports, runtime: { role: "all" } } as const;
+      return {
+        storage: sqlite,
+        ports,
+        runtime: { role: "all", personalData: { forgetLedger: ledger } },
+      } as const;
     });
     expectTypeOf(perTenant).parameter(0).toEqualTypeOf<TenantConfigArgs>();
     expectTypeOf(perTenant).toExtend<ProjectConfig>();
@@ -288,6 +296,7 @@ describe("the tenant in the configuration", () => {
       ports,
       runtime: {
         personalData: {
+          forgetLedger: ledger,
           keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
           tenantKeys: sqlite as unknown as TenantKeySource,
         },
@@ -330,13 +339,21 @@ describe("the tenant in the configuration", () => {
     expectTypeOf<StoreDefinitionOptions>().toEqualTypeOf<DataLocationOptions>();
     // @ts-expect-error a location is a jurisdiction's name, such as "eu"
     defineTenantKeyStore(() => ({}) as TenantKeyStore, { location: 7 });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { tenantKeys: own } } });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { tenantKeys: keys } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, tenantKeys: own } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, tenantKeys: keys } },
+    });
     defineConfig({
       storage: sqlite,
       ports,
       // @ts-expect-error a path is not a store
-      runtime: { personalData: { tenantKeys: "./keys/tenant-keys.db" } },
+      runtime: { personalData: { forgetLedger: ledger, tenantKeys: "./keys/tenant-keys.db" } },
     });
   });
 });
@@ -696,7 +713,7 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       storage: sqlite,
       ports,
       // @ts-expect-error a path is not a ledger
-      runtime: { personalData: { formerForgetLedgers: ["./ledger/old.db"] } },
+      runtime: { personalData: { forgetLedger: ledger, formerForgetLedgers: ["./ledger/old.db"] } },
     });
     expectTypeOf<ResolvedConfig["runtime"]["personalData"]["formerForgetLedgers"]>().toEqualTypeOf<
       readonly ForgetLedgerSource[]
@@ -707,13 +724,15 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     defineConfig({
       storage: sqlite,
       ports,
-      runtime: { personalData: { tenantKeys: keys, formerTenantKeys: [keys] } },
+      runtime: {
+        personalData: { forgetLedger: ledger, tenantKeys: keys, formerTenantKeys: [keys] },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
       // @ts-expect-error a path is not a store
-      runtime: { personalData: { formerTenantKeys: ["./keys/old.db"] } },
+      runtime: { personalData: { forgetLedger: ledger, formerTenantKeys: ["./keys/old.db"] } },
     });
     expectTypeOf<ResolvedConfig["runtime"]["personalData"]["formerTenantKeys"]>().toEqualTypeOf<
       readonly TenantKeySource[]

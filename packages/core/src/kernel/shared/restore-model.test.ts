@@ -21,6 +21,7 @@ import {
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import { ForgetLedgerUnreconciledError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
@@ -896,8 +897,8 @@ const createWorld = (
     }
   };
   // Whether the entry stands in the ledger as a write that landed once its object no longer held
-  // it under way, below where a read reads from: what the ledger did not take in time, which a
-  // restore that lost its commit loses with it, as an app that is not strict may.
+  // it under way, below where a read reads from: what the ledger did not take in time, an intention
+  // whose call failed and committed nothing, or the copy of one it took.
   const unreadLate = async (entry: ForgetLedgerEntry): Promise<boolean> => {
     if (kind === "sql") return false;
     const standing = (await ledger.landed(false)).find(({ eventId }) => eventId === entry.eventId);
@@ -1256,17 +1257,24 @@ const createWorld = (
       kind === "kv" && proof === null && open.length > 0 && (await ledgerProves("whole", "whole"));
     const clock = createFixedClock(new Date(now));
     const underWay = new Set<number>();
-    const app = await createApp<Registry>({
-      registry,
-      config: configOf(skewOf(), underWay),
-      env: {},
-      ids: createSequentialIdGenerator({ prefix }),
-      clock,
-      logger: logger(instance),
-    }).catch((error: unknown) => {
+    let app: BoundaApp<Registry>;
+    try {
+      app = await createApp<Registry>({
+        registry,
+        config: configOf(skewOf(), underWay),
+        env: {},
+        ids: createSequentialIdGenerator({ prefix }),
+        clock,
+        logger: logger(instance),
+      });
+    } catch (error) {
       ledger.retire(underWay);
-      throw error;
-    });
+      if (!(error instanceof ForgetLedgerUnreconciledError)) throw error;
+      // A look all the same: the start counted what it found before the ledger, which it could not
+      // read, failed it.
+      looked(proof);
+      return;
+    }
     const live: Live = {
       app,
       clock,
@@ -2504,7 +2512,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts once a restore found while the ledger took nothing, reconciled at a later start",
+    name: "counts once a restore found while the ledger took nothing, reconciled at a later start, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "ledger", mode: "dropping" },
@@ -2513,7 +2521,9 @@ const COUNTEREXAMPLES: readonly {
       by("forget", 0),
       restore(0, ["pass", "pass"]),
     ],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "counts once a restore one instance counted and another, which saw its newest event go, stops after",
@@ -2567,7 +2577,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 3,
   },
   {
-    name: "counts a restore that lost a committed forgetting whose person an earlier intention forgot again first",
+    name: "counts a restore that lost a committed forgetting whose person an earlier intention forgot again first, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       by("write", 0),
@@ -2577,7 +2587,9 @@ const COUNTEREXAMPLES: readonly {
       by("forget", 0),
       restore(1, ["crash", "pass"]),
     ],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "counts at start an intention written past the copy, though nobody is forgotten again, and a declaration after it nothing",
@@ -2687,7 +2699,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a retention's forgetting a copy lost, written since the latest restore counted, though the ledger took it only later",
+    name: "counts on KV a retention's forgetting a copy lost, written since the latest restore counted, though the ledger took it only later, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       by("write", 0),
@@ -2698,7 +2710,9 @@ const COUNTEREXAMPLES: readonly {
       restore(1, ["crash", "pass"]),
       { kind: "together", first: by("pass", 0), second: { kind: "prune" } },
     ],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "counts on KV a declaration after one the reads do not show yet past it, in the database's count too",
@@ -2771,7 +2785,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts once on SQL a restore that lost a forgetting whose commit the ledger took only after the restore was counted and reconciled",
+    name: "counts once on SQL a restore that lost a forgetting whose commit the ledger took only after the restore was counted and reconciled, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "ledger", mode: "dropping" },
@@ -2782,10 +2796,12 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
       { kind: "pass", instance: 0 },
     ] as Action[],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
-    name: "counts on KV a restore that lost a forgetting written after the latest restore counted, which no reconciliation had read through yet",
+    name: "counts on KV a restore that lost a forgetting written after the latest restore counted, which no reconciliation had read through yet, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       { kind: "backUp", slot: 0 },
@@ -2807,7 +2823,9 @@ const COUNTEREXAMPLES: readonly {
         second: { kind: "stop", instance: 0 },
       },
     ] as Action[],
-    counted: 2,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 1,
   },
   {
     name: "tells on KV nothing more by an intention written, before the latest restore counted, where the database had gone further than it stands",
@@ -2973,7 +2991,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 2,
   },
   {
-    name: "counts a restore that lost a retention's forgetting written after the latest restore counted, nothing left to apply of it",
+    name: "counts a restore that lost a retention's forgetting written after the latest restore counted, nothing left to apply of it, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -2992,7 +3010,9 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 0, round: ["pass", "crash"] },
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
     ] as Action[],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "proves nothing by a forgetting written before the latest restore counted, which the database lacks again",
@@ -3021,7 +3041,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a copy that lost the generation a declaration's wait moved, from what the instance read then",
+    name: "counts on KV a copy that lost the generation a declaration's wait moved, from what the instance read then, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       { kind: "write", instance: 0 },
@@ -3032,7 +3052,9 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 1, round: ["pass", "pass"] },
       { kind: "declare", instance: 0 },
     ] as Action[],
-    counted: 2,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 1,
   },
   {
     name: "counts a restore a pass finds by the forgetting its reconciliation reads, written after the latest restore counted",
@@ -3093,7 +3115,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 2,
   },
   {
-    name: "counts a restore told by entries that land in the ledger later than a reconciliation by time reads again before its cursor",
+    name: "counts a restore told by entries that land in the ledger later than a reconciliation by time reads again before its cursor, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -3111,7 +3133,9 @@ const COUNTEREXAMPLES: readonly {
       },
       { kind: "write", instance: 0 },
     ] as Action[],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "counts once a restore that a mark raised before it was counted, which the ledger took only after, tells again",
@@ -3379,7 +3403,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "counts on KV a copy that lost the generation a declaration's wait moved, the instance judged only by its looks",
+    name: "counts on KV a copy that lost the generation a declaration's wait moved, the instance judged only by its looks, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       {
@@ -3399,7 +3423,9 @@ const COUNTEREXAMPLES: readonly {
         second: { kind: "start", instance: 0 },
       },
     ] as Action[],
-    counted: 2,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 1,
   },
   {
     name: "counts once a restore whose stop raised a mark at the very time another instance counted it",
@@ -3810,7 +3836,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "proves nothing by a commit beside a hand application that its look did not read",
+    name: "proves nothing by a commit beside a hand application that its look did not read, now with what the ledger refused left uncommitted",
     kind: "sql",
     actions: [
       { kind: "write", instance: 0 },
@@ -3825,7 +3851,9 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 0, round: ["pass", "stop"] },
       { kind: "prune" },
     ] as readonly Action[],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "counts once a copy the adapter put back in place under the running app, which a pass takes",
@@ -4211,7 +4239,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 0,
   },
   {
-    name: "applies on KV a forgetting the ledger did not take in time whose writes land, once the object that put them was reset by the restore, before the next one reads past them",
+    name: "applies on KV a forgetting the ledger did not take in time whose writes land, once the object that put them was reset by the restore, before the next one reads past them, now with what the ledger refused left uncommitted",
     kind: "kv",
     actions: [
       by("write", 0),
@@ -4229,7 +4257,9 @@ const COUNTEREXAMPLES: readonly {
       by("pass", 0),
     ],
     lags: [0],
-    counted: 1,
+    // A trace from before the ledger refused every write it did not take: what it refuses now
+    // never commits, so the copy loses less, and the model and the runtime agree on the count.
+    counted: 0,
   },
   {
     name: "applies a forgetting the ledger took only later into a store it moved to without its entries, once it lands there, not by when it landed in the store left",
@@ -4247,6 +4277,17 @@ const COUNTEREXAMPLES: readonly {
     ],
     lags: [],
     counted: 2,
+  },
+  {
+    name: "counts once a restore a start counted before the ledger it could not read failed it, which a later start reconciles",
+    kind: "sql",
+    actions: [
+      { kind: "ledger", mode: "dropping" },
+      { kind: "backUpThenApply", slot: 0, instance: 0 },
+      { kind: "restoreInPlace", slot: 0, round: ["stop", "pass"] },
+      { kind: "declare", instance: 0 },
+    ],
+    counted: 1,
   },
 ];
 

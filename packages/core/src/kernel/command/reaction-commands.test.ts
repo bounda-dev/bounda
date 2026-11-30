@@ -85,24 +85,21 @@ const withLedger = async (categories = personalCategories) => {
     personalCategories: categories,
     batchSize: 10,
     intentions: createForgetIntentions({
-      ledger: {
-        store: boundForgetLedger({
-          ledger: {
-            readMark: async () => [],
-            raiseMark: async () => undefined,
-            clear: async () => true,
-            fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-            append: async (appended) => {
-              recorded.push(...appended);
-              keysAtRecord.push(await harness.storage.personalKeys.get("c-1", "default"));
-            },
-            read: async () => [],
+      ledger: boundForgetLedger({
+        ledger: {
+          readMark: async () => [],
+          raiseMark: async () => undefined,
+          clear: async () => true,
+          fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+          append: async (appended) => {
+            recorded.push(...appended);
+            keysAtRecord.push(await harness.storage.personalKeys.get("c-1", "default"));
           },
-          timeoutMs: 1_000,
-          clock: harness.clock,
-        }),
-        strict: true,
-      },
+          read: async () => [],
+        },
+        timeoutMs: 1_000,
+        clock: harness.clock,
+      }),
       ids,
       clock: harness.clock,
       logger,

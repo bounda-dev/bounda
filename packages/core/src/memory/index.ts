@@ -1,5 +1,6 @@
 import type {
   Adapter,
+  BringsForgetLedger,
   CreateReadModelArgs,
   CreateReadModelRebuildArgs,
   ReadModelRebuild,
@@ -28,7 +29,7 @@ import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
 import { createKeptDeadLetterStore } from "./dead-letter-store.ts";
 import { createMemoryEventNotifier } from "./event-notifier.ts";
 import { createMemoryEventStore } from "./event-store.ts";
-import { createMemoryForgetLedgers } from "./forget-ledger.ts";
+import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "./forget-ledger.ts";
 import { createKeptIdempotencyStore } from "./idempotency-store.ts";
 import { createKeptInboxLedger } from "./inbox-ledger.ts";
 import { createMemoryIndexKeyStore } from "./index-key-store.ts";
@@ -58,7 +59,7 @@ export type MemoryOptions = DataLocationOptions;
 /**
  * The adapter `memory()` returns: what `bounda.config.ts` holds under `storage` or `readModels`.
  */
-export type MemoryAdapter = Adapter<"memory", MemoryOptions>;
+export type MemoryAdapter = Adapter<"memory", MemoryOptions> & BringsForgetLedger;
 
 export interface MemoryFunction {
   (options?: MemoryOptions): MemoryAdapter;
@@ -113,6 +114,7 @@ export const memory: MemoryFunction = (options = {}) => {
   const tables = new Map<string, LiveTable>();
   const shadows = new Map<string, MemoryTable<Record<string, unknown>>>();
   const forgetLedgers = createMemoryForgetLedgers();
+  const ownForgetLedgers = createMemoryForgetLedgers();
   const tenantKeys = createMemoryTenantKeyStore();
   const ephemeral = createEphemeralKeys(tenantKeys);
   const restrictedPersons = createMemoryRestrictedPersons();
@@ -477,6 +479,8 @@ export const memory: MemoryFunction = (options = {}) => {
     }),
     createTenantKeyStore: async () => tenantKeys,
     ephemeralKeys: ephemeral,
+    // Apart from the ledgers other apps keep here, which name this adapter as their store.
+    ephemeralForgetLedger: defineMemoryForgetLedger(ownForgetLedgers, placementOf(options)),
     inspect: async () => [
       ...storageTables(),
       storageTable({ table: "checkpoints", key: ["subscriber"], rows: checkpoints.rows() }),
@@ -496,7 +500,7 @@ export const memory: MemoryFunction = (options = {}) => {
       storageTable({
         table: "forgetLedger",
         key: ["tenant", "eventId"],
-        rows: forgetLedgers.rows(),
+        rows: [...forgetLedgers.rows(), ...ownForgetLedgers.rows()],
       }),
       storageTable({ table: "tenantKeys", key: ["tenant"], rows: tenantKeys.rows() }),
       ...[...tables.entries()].map(([name, { current }]) => readModelTable(name, current)),

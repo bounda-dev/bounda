@@ -1145,15 +1145,15 @@ describe("bounda forgotten and bounda forget", () => {
     expect(forgetting?.metadata.actor).toBe("operator-1");
   });
 
-  it("lists what the database holds without starting the app, so a strict ledger that is down does not stop it", async () => {
-    const strict = ["--config", "strict-ledger.config.ts"];
-    const listed = await cli(["forgotten", "--since", "0", ...strict], fixture);
+  it("lists what the database holds without starting the app, so a ledger that is down does not stop it", async () => {
+    const down = ["--config", "ledger-down.config.ts"];
+    const listed = await cli(["forgotten", "--since", "0", ...down], fixture);
     expect(listed).toMatchObject({ code: EXIT_OK, stdout: "" });
     expect(besidesLogs(listed.stderr)).toBe("0 persons forgotten\n");
-    const booted = await cli(["dead-letters", "list", ...strict], fixture);
+    const booted = await cli(["dead-letters", "list", ...down], fixture);
     expect(booted.code).toBe(EXIT_FAILURE);
     expect(booted.stderr).toContain(
-      "error: The forget ledger could not be read, and runtime.personalData.forgetLedger.strict keeps the app from starting until it is",
+      "error: The forget ledger could not be read, and the app does not start until it is reconciled with it",
     );
   });
 
@@ -2114,7 +2114,8 @@ describe("bounda status", () => {
       /^personal data backfill: (no personal data marked|sealed through position \d+, caught up)$/,
     );
     expect(background.slice(1).filter((line) => line !== "")).toEqual([
-      "forget ledger: not configured",
+      // In memory, with the storage's own: memory() brings one to an app that marks personal data.
+      expect.stringMatching(/^forget ledger: reconciled, applied through .+, last run \S+$/),
       expect.stringMatching(
         /^tenant: (no keys: no personal data marked|default, key \S+, wrapped under master key ephemeral-\S+)$/,
       ),
@@ -2174,7 +2175,7 @@ describe("bounda status", () => {
     const quiet = await cli(["status", ...failing, "--json"], fixture);
     expect(quiet.code).toBe(EXIT_OK);
     const status = JSON.parse(quiet.stdout);
-    expect(status).toMatchObject({ schema: [], forgetLedger: null });
+    expect(status).toMatchObject({ schema: [], forgetLedger: { reconciled: true } });
     expect(status.subscriberFailures).toContainEqual(
       expect.objectContaining({ subscriber: "projection:failingTotals", errorName: "Error" }),
     );

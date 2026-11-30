@@ -871,6 +871,7 @@ describe("forgetTenant", () => {
     const copy = join(directory, "copy.db");
     const tenantKeys = createMemoryTenantKeyStore();
     const env = { BOUNDA_MASTER_KEY: randomKey() };
+    const ledger = memory();
     const start = async (adapter: Adapter): Promise<BoundaApp> => {
       const app = await createApp({
         registry,
@@ -880,6 +881,7 @@ describe("forgetTenant", () => {
             personalData: {
               keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
               tenantKeys: defineTenantKeyStore(() => tenantKeys),
+              forgetLedger: { store: ledger },
             },
           },
         },
@@ -1511,7 +1513,7 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
     ]);
   });
 
-  it("are cleared from the former stores of a configuration that names no ledger in force, and never twice from the one in force defined again", async () => {
+  it("are cleared from the former stores beside the ledger the storage brings, or the one in force, and never twice from the one in force defined again", async () => {
     const inForce = createMemoryForgetLedgers();
     // Two definitions of one store, told apart by its storeId once opened.
     const definedOver = () =>
@@ -1544,10 +1546,9 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
       await app.runUntilIdle();
       expect(await former.ledgerOf(DEFAULT_TENANT).read({ limit: 10 })).toEqual([]);
       expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
+      // Without one named, memory() brings the ledger in force.
       expect(clears(entries)).toEqual([
-        ...(forgetLedger === undefined
-          ? []
-          : [[null, [], "ok", { namedBy: DEFAULT_TENANT, former: false }]]),
+        [null, [], "ok", { namedBy: DEFAULT_TENANT, former: false }],
         [null, [], "ok", { namedBy: DEFAULT_TENANT, former: true }],
       ]);
       await app.stop();
@@ -1583,8 +1584,11 @@ describe("the forgotten tenant's entries in the forget ledgers' stores left behi
     expect((await app.status()).forgottenTenant).toMatchObject({ forgetLedgerCleared: true });
   });
 
-  it("says nothing of a ledger's clear for a configuration that names none, in force or former", async () => {
-    const app = await createApp({ registry, config: { storage: memory() } });
+  it("says nothing of a ledger's clear for an app that declares no personal data and names none, in force or former", async () => {
+    const app = await createApp({
+      registry: { aggregates: {}, readModels: {} },
+      config: { storage: memory() },
+    });
     stops.push(() => app.stop());
     await app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
     await app.runUntilIdle();

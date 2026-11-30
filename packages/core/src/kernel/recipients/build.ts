@@ -57,6 +57,14 @@ export interface RecipientsRuntime {
   readonly byOwner: Readonly<Record<string, Readonly<Record<string, RecipientRuntime>>>>;
 }
 
+export interface CurrentPortFunction {
+  (recipients: RecipientsRuntime): (port: string) => string;
+}
+
+// The key a port goes by now, of a key it had before a rename: the one it was given otherwise.
+export const currentPort: CurrentPortFunction = (recipients) => (port) =>
+  recipients.byPort[port]?.port ?? port;
+
 // The recipients of an app that declares none.
 export const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: {} };
 

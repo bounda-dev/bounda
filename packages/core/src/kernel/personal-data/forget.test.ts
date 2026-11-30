@@ -544,21 +544,18 @@ describe("forgetPersonalData", () => {
         recipients: NO_RECIPIENTS,
         storage,
         intentions: createForgetIntentions({
-          ledger: {
-            store: boundForgetLedger({
-              ledger: {
-                readMark: async () => [],
-                raiseMark: async () => undefined,
-                clear: async () => true,
-                fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-                append: async () => undefined,
-                read: async () => [],
-              },
-              timeoutMs: 1_000,
-              clock,
-            }),
-            strict: true,
-          },
+          ledger: boundForgetLedger({
+            ledger: {
+              readMark: async () => [],
+              raiseMark: async () => undefined,
+              clear: async () => true,
+              fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+              append: async () => undefined,
+              read: async () => [],
+            },
+            timeoutMs: 1_000,
+            clock,
+          }),
           ids,
           clock,
           logger,
@@ -672,23 +669,20 @@ describe("forgetIntended", () => {
     const recorded: ForgetLedgerEntry[] = [];
     const clock = createFixedClock();
     const intentions = createForgetIntentions({
-      ledger: {
-        store: boundForgetLedger({
-          ledger: {
-            readMark: async () => [],
-            raiseMark: async () => undefined,
-            clear: async () => true,
-            fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
-            append: async (entries) => {
-              recorded.push(...entries);
-            },
-            read: async () => [],
+      ledger: boundForgetLedger({
+        ledger: {
+          readMark: async () => [],
+          raiseMark: async () => undefined,
+          clear: async () => true,
+          fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+          append: async (entries) => {
+            recorded.push(...entries);
           },
-          timeoutMs: 1_000,
-          clock,
-        }),
-        strict: true,
-      },
+          read: async () => [],
+        },
+        timeoutMs: 1_000,
+        clock,
+      }),
       ids,
       clock,
       logger: createRecordingLogger().logger,

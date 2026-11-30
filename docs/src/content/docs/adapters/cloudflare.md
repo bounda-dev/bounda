@@ -250,7 +250,10 @@ history ages out.
 ## The forget ledger
 
 Cloudflare restores a Durable Object's storage to a point in time, which brings back the keys of
-everyone forgotten after it. `durableObjectForgetLedger({ storage })` keeps the record of every
+everyone forgotten after it. So an app that declares personal data, a field marked `personal()` or
+`person()` or a category in `app/personal-data.ts`, names a forget ledger, the keeper's or a KV
+namespace's: its object does not start without one, with a `ConfigurationError`.
+`durableObjectForgetLedger({ storage })` keeps the record of every
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
 that starts forgets again whoever its restored storage brought back; restoring the storage restarts
 the object. A read sees every write at once, and with `keepFor` the keeper removes each entry once
@@ -258,7 +261,8 @@ past it on its own alarm, whether the tenant's object is awake or not. The perio
 never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
-with `strict`, a forgetting the keeper does not take fails and forgets nobody. Once a [forgotten
+a forgetting the keeper does not take fails and forgets nobody, and an object whose keeper cannot
+be read does not start. Once a [forgotten
 tenant](/guides/personal-data/#forgetting-a-tenant)'s recipients are all told, its object has the
 keeper remove every entry and mark of its ledger, and the alarm with them, before it empties its
 own storage; the keeper keeps the tenant's key record, which records the forgetting. The ledger's
@@ -284,9 +288,8 @@ still under way, as one given up for the timeout, so the database never reads pa
 holds that in memory, and a write still under way when the object is reset, by a restore of its
 storage, an eviction or a deploy, may land at any time after, where nothing holds the next object's
 reads: one landing below where that object has read is never read. Without a restore the
-`forget-ledger` subscriber copies a forgetting to the ledger again; after one, a strict app loses
-nothing, since KV took each intention before its commit, and one that is not strict loses what KV
-did not take within the `timeout` (see [Limitations](/reference/limitations/)). Each raise of a mark writes a key of its own, its value and the
+`forget-ledger` subscriber copies a forgetting to the ledger again; after one, nothing is lost,
+since KV took each intention before its commit (see [Limitations](/reference/limitations/)). Each raise of a mark writes a key of its own, its value and the
 time it was raised at, so a mark never goes down whatever the raise read, and the runtime tells a
 value raised before the object started, which a listing may show a minute late, from one raised
 since: a restore of the object's storage is counted at its start when the listing shows the marks

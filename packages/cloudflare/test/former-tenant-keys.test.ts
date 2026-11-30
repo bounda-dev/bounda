@@ -356,6 +356,7 @@ describe("the Worker's schedule over former stores", () => {
             personalData: {
               keyWrapper: movedConfig.runtime.personalData.keyWrapper,
               tenantKeys: holding(records),
+              forgetLedger: movedConfig.runtime.personalData.forgetLedger,
             },
           },
         },
@@ -402,6 +403,7 @@ describe("the Worker's schedule over former stores", () => {
             keyWrapper: movedConfig.runtime.personalData.keyWrapper,
             tenantKeys: holding(records),
             formerTenantKeys: [holding(records)],
+            forgetLedger: movedConfig.runtime.personalData.forgetLedger,
           },
         },
       },
@@ -434,6 +436,7 @@ describe("the Worker's schedule over former stores", () => {
               throw new Error("store unavailable");
             }),
           ],
+          forgetLedger: movedConfig.runtime.personalData.forgetLedger,
         },
       },
     });

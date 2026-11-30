@@ -121,6 +121,7 @@ interface DiscloseLostAgainArgs {
   readonly storage: Pick<Storage, "transact" | "checkpointStore">;
   readonly ledger: ReadLedger;
   readonly concurrencyRetries: number;
+  readonly portOf: (port: string) => string;
 }
 
 // The disclosures past the database's cursor, as a reconciliation reads them: what a copy of the
@@ -130,13 +131,19 @@ const discloseLostAgain = async ({
   storage,
   ledger,
   concurrencyRetries,
+  portOf,
 }: DiscloseLostAgainArgs): Promise<{ readonly failed: unknown } | null> => {
   const disclose = async (page: readonly ForgetLedgerEntry[]): Promise<void> => {
     for (const listed of page) {
       const entry = appliedEntryOf(listed);
       const { disclosure } = entry;
       if (disclosure !== undefined) {
-        await discloseAgain({ storage, concurrencyRetries, entry: { ...entry, disclosure } });
+        await discloseAgain({
+          storage,
+          concurrencyRetries,
+          entry: { ...entry, disclosure },
+          portOf,
+        });
       }
     }
   };
@@ -214,6 +221,11 @@ export interface SettleTenantForgettingArgs {
    */
   readonly mayBeCopy: boolean;
   readonly ports: readonly RecipientPort[];
+  /**
+   * The key a port goes by now, of a key it had before a rename, which a disclosure the ledger
+   * kept may name.
+   */
+  readonly portOf: (port: string) => string;
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -246,6 +258,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   left,
   mayBeCopy,
   ports,
+  portOf,
   ids,
   clock,
   logger,
@@ -272,7 +285,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   // A recipient of a disclosure the database lost would hear nothing of the forgetting.
   const lost =
     unrecorded && ledger !== null
-      ? await discloseLostAgain({ storage, ledger, concurrencyRetries })
+      ? await discloseLostAgain({ storage, ledger, concurrencyRetries, portOf })
       : null;
   if (lost !== null) {
     logger.error(
@@ -282,7 +295,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   }
   const lostLeft =
     unrecorded && left !== null
-      ? await discloseLeftAgain({ storage, left, concurrencyRetries })
+      ? await discloseLeftAgain({ storage, left, concurrencyRetries, portOf })
       : null;
   if (lostLeft !== null) {
     logger.error(

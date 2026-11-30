@@ -13,6 +13,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { expectForgotten } from "../../testing/expect-forgotten.ts";
 import { createApp } from "../app.ts";
+import { ledgerFor } from "../test-support.ts";
 import {
   BACKFILL_EXPIRY_MS,
   BACKFILL_FOLLOW_INTERVAL_MS,
@@ -185,7 +186,13 @@ const start = async ({
   const clock = createFixedClock(now);
   const app = await createApp({
     registry: registryOf(marks),
-    config: { storage: adapter, runtime },
+    config: {
+      storage: adapter,
+      runtime: {
+        ...runtime,
+        personalData: { forgetLedger: { store: ledgerFor(adapter) }, ...runtime.personalData },
+      },
+    },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock,
     logger,

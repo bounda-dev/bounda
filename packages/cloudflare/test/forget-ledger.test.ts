@@ -966,11 +966,9 @@ describe("a KV put still under way when its object is reset by a restore", () =>
   // starts on it.
   const scenario = async ({
     tenant,
-    strict,
     held,
   }: {
     readonly tenant: string;
-    readonly strict: boolean;
     readonly held: (name: string) => boolean;
   }) => {
     const stub = env.LEDGER_STORE.get(env.LEDGER_STORE.idFromName(tenant));
@@ -983,7 +981,7 @@ describe("a KV put still under way when its object is reset by a restore", () =>
     const configOf = (binding: string, storage: DurableObjectStorage) => ({
       ...configForObject(config, storage),
       runtime: {
-        personalData: { ...keys, forgetLedger: { store: kvForgetLedger({ binding }), strict } },
+        personalData: { ...keys, forgetLedger: { store: kvForgetLedger({ binding }) } },
       },
     });
     const now = vi.spyOn(Date, "now").mockReturnValue(T0);
@@ -1050,10 +1048,9 @@ describe("a KV put still under way when its object is reset by a restore", () =>
     return { kv, next, noteOf, ledgerNames, now, forgotten };
   };
 
-  it("applies, when strict, a forgetting whose committed copy was still under way, from the intention KV took before the commit, however late the copy lands", async () => {
+  it("applies a forgetting whose committed copy was still under way, from the intention KV took before the commit, however late the copy lands", async () => {
     const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
       tenant: `reset-strict-${crypto.randomUUID()}`,
-      strict: true,
       held: committedKey,
     });
     try {
@@ -1089,14 +1086,14 @@ describe("a KV put still under way when its object is reset by a restore", () =>
     }
   });
 
-  it("applies, when not strict, a forgetting whose writes were still under way, once they land before the database read past them", async () => {
+  it("applies, as asked, a forgetting refused for its writes still under way, once they land before the database read past them", async () => {
     const { kv, next, noteOf, now, forgotten } = await scenario({
       tenant: `reset-landed-${crypto.randomUUID()}`,
-      strict: false,
       held: entryKey,
     });
     try {
-      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
+      // KV did not take the intention in time: nobody was forgotten, and the call says so.
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "refused", held: true });
       const outcome = await next(async (app) => {
         const before = await noteOf(app, "ada");
         await kv.land();
@@ -1110,14 +1107,14 @@ describe("a KV put still under way when its object is reset by a restore", () =>
     }
   });
 
-  it("leaves, when not strict, a forgetting whose writes land only after the database read past where they land, as one the ledger never took", async () => {
+  it("leaves a forgetting refused for its writes still under way, which land only after the database read past where they land, as one the ledger never took", async () => {
     const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
       tenant: `reset-unread-${crypto.randomUUID()}`,
-      strict: false,
       held: entryKey,
     });
     try {
-      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
+      // KV did not take the intention in time: nobody was forgotten, and the call says so.
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "refused", held: true });
       const outcome = await next(async (app) => {
         now.mockReturnValue(T0 + 2 * KV_LIST_DELAY_MS);
         await app.forget("bob");
@@ -1543,7 +1540,35 @@ describe("a Durable Object's forgetting and the KV ledger", () => {
     });
   });
 
-  it("forgets nobody, when strict, while KV does not take the intention", async () => {
+  it("refuses to start an object whose app declares personal data without a forget ledger in KV or a keeper", async () => {
+    const stub = env.BARE.get(env.BARE.newUniqueId());
+    const refused = await runInDurableObject(stub, async (_instance, state) =>
+      createApp({
+        registry: quietRegistry,
+        config: configForObject(
+          { storage: cloudflare(), runtime: { personalData: keys } },
+          state.storage,
+        ),
+        env,
+        clock,
+      }).then(
+        async (app) => {
+          await app.stop();
+          return null;
+        },
+        (error: unknown) => ({
+          configuration: error instanceof ConfigurationError,
+          message: (error as Error).message,
+        }),
+      ),
+    );
+    expect(refused).toEqual({
+      configuration: true,
+      message: expect.stringContaining("so runtime.personalData.forgetLedger is required"),
+    });
+  });
+
+  it("forgets nobody while KV does not take the intention", async () => {
     const stub = env.LEDGER_STORE.get(env.LEDGER_STORE.idFromName("strict-tenant"));
     const store = connect<typeof quietRegistry>(stub);
     await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "bell" });
@@ -1559,7 +1584,7 @@ describe("a Durable Object's forgetting and the KV ledger", () => {
           runtime: {
             personalData: {
               ...keys,
-              forgetLedger: { store: kvForgetLedger({ binding: "DOWN" }), strict: true },
+              forgetLedger: { store: kvForgetLedger({ binding: "DOWN" }) },
             },
           },
         },

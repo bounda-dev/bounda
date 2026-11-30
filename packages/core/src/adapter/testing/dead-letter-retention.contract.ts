@@ -7,6 +7,7 @@ import { type BoundaApp, createApp } from "../../kernel/app.ts";
 import { HELD_RECHECK_MS } from "../../kernel/personal-data/held-text.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-source.ts";
+import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -114,6 +115,7 @@ export const deadLetterRetentionContract: DeadLetterRetentionContractFunction = 
             personalData: {
               keyWrapper: masterKey({ from: "RETENTION_KEY" }),
               tenantKeys: defineTenantKeyStore(() => createMemoryTenantKeyStore()),
+              forgetLedger: { store: memory() },
             },
           },
         },

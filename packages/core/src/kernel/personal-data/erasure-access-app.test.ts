@@ -328,7 +328,7 @@ describe("the access log of the operations that change personal data", () => {
     });
     const { app } = await createTestApp({
       registry,
-      config: { runtime: { personalData: { forgetLedger: { store: flaky, strict: true } } } },
+      config: { runtime: { personalData: { forgetLedger: { store: flaky } } } },
       onPersonalDataAccess: ({ access }) => {
         accesses.push(access);
       },

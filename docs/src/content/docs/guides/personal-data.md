@@ -1187,11 +1187,10 @@ worker's log, show both.
 A person who [contested the accuracy](#restricting-processing) of their data is usually restricted
 while it is checked: `redact` is allowed then, as `forget` and the export are, and the command that
 appends the correction names the person's consent, `app.commands.correctEmail(payload, {
-processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. With a
-[forget ledger](#backups), a redaction is in the ledger before it commits, with the events and
-fields it was asked for, and a restore of a copy taken before it, or a commit that never happened,
-redacts them again at the next reconciliation, under its own id and time; without a ledger,
-`bounda restored` and `redact` again are how an operator puts it back. A redaction racing a
+processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. A redaction
+is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
+for, and a restore of a copy taken before it, or a commit that never happened, redacts them again
+at the next reconciliation, under its own id and time. A redaction racing a
 forgetting is settled by whichever commits first, the other finding nothing left to open. Every
 [recipient](#recipients) that received data of the person in a category redacted is told, and a
 read model may project the event from `projections/bounda/personal-data-redacted.ts`, typed
@@ -1832,12 +1831,12 @@ person, port, recipient and category kept one.
 
 ### Disclosures and restores
 
-With a [forget ledger](#backups), the first disclosure of each category of a person to a recipient
-under each identity and transfer goes to the ledger before the port is called, with the recipient's
-identity and the transfer it rests on then, so a restore that loses it records it again at the next reconciliation, with the
-transfer the ledger kept, unless a forgetting of that category came after it. Without one, once the
-database is known to have gone back, by `bounda restored` or the restore watch, every recipient is
-presumed to hold the data of every person whose data existed then.
+The first disclosure of each category of a person to a recipient under each identity and transfer
+goes to the [forget ledger](#backups) before the port is called, with the recipient's identity and
+the transfer it rests on then, so a restore that loses it records it again at the next
+reconciliation, with the transfer the ledger kept, unless a forgetting of that category came after
+it. One the ledger does not take fails the call to the port with
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) before the port is reached.
 
 ### Telling the person
 
@@ -2054,12 +2053,11 @@ each of the three by the runtime (article 19). They are typed
 
 ### Restrictions and restores
 
-With a [forget ledger](#backups), every change of a person's restrictions is in it before it
-commits, as a forgetting is: a restore of a copy taken before a restriction restricts the person
+Every change of a person's restrictions is in the [forget ledger](#backups) before it commits, as a
+forgetting is: a restore of a copy taken before a restriction restricts the person
 again, and one taken before a lift lifts them again, each change with its id and time, in order.
 A change the ledger holds whose commit never happened is committed by the next reconciliation,
-unless a later change of the person's restrictions is in the store. Without a ledger, `bounda
-restored` and `restrict` again are how an operator puts them back.
+unless a later change of the person's restrictions is in the store.
 
 ### From the command line
 
@@ -2368,6 +2366,7 @@ export default defineConfig({
     personalData: {
       keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
       tenantKeys: sqlite({ path: "./keys/tenant-keys.db" }),
+      forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }) },
     },
   },
 });
@@ -2390,10 +2389,11 @@ storage that declares a [location](/reference/configuration/#data-location) refu
 declared anywhere else, or nowhere: whoever holds the key can open what it protects.
 
 An app whose registry marks a field `personal` needs both `keyWrapper` and `tenantKeys`: without
-either it does not start, and the `ConfigurationError` says what to set. The one exception is
-`memory()`, whose data goes with the process: it brings a master key WebCrypto generates and that
-can never be exported, and a tenant key store in memory, both gone with the process too. A test app
-over any adapter gets the same (see [In tests](#in-tests)).
+either it does not start, and the `ConfigurationError` says what to set; nor without a
+[forget ledger](#the-forget-ledger). The one exception is `memory()`, whose data goes with the
+process: it brings a master key WebCrypto generates and that can never be exported, a tenant key
+store and a forget ledger in memory, all gone with the process too. A test app over any adapter
+gets the same (see [In tests](#in-tests)).
 
 A project from `create-bounda` comes with both: a master key generated for it in `.env` on Node, or
 in `.dev.vars` on Cloudflare, both left out of Git, and a tenant key store where each runtime keeps
@@ -2453,6 +2453,7 @@ export default defineConfig({
     personalData: {
       keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
       tenantKeys: postgresql({ url: process.env.TENANT_KEYS_URL }),
+      forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL }) },
     },
   },
 });
@@ -2505,6 +2506,7 @@ another tenant's. Which tenant an app serves depends on the host:
       personalData: {
         keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
         tenantKeys: postgresql({ url: process.env.TENANT_KEYS_URL }),
+        forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL }) },
       },
     },
   }));
@@ -2826,6 +2828,7 @@ export default defineConfig({
     personalData: {
       keyWrapper: kms,
       tenantKeys: sqlite({ path: "./keys/tenant-keys.db", location: "eu" }),
+      forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db", location: "eu" }) },
     },
   },
 });
@@ -2874,6 +2877,7 @@ export default defineConfig({
     personalData: {
       keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch", safeguard: "adequacy" }),
       tenantKeys: sqlite({ path: "./keys/tenant-keys.db", location: "ch", safeguard: "adequacy" }),
+      forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db", location: "eu" }) },
     },
   },
 });
@@ -3299,8 +3303,20 @@ thing with less: the SQLite file already is one, written atomically. An adapter 
 storage's own database, which a restore would roll back with it, fails the start with a
 `ConfigurationError`. The table keeps each tenant's entries apart, so tenants can share one
 ledger. A project from `create-bounda` on Node comes with one: `./ledger/forget-ledger.db` with
-SQLite, left out of Git, or a third PostgreSQL database in `FORGET_LEDGER_URL`; on Cloudflare, the
-keeper below.
+SQLite, left out of Git, or a third PostgreSQL database in `FORGET_LEDGER_URL`, since the
+instances of a server deployment share one ledger, which a file on one host is not; on Cloudflare,
+the keeper below.
+
+An app that declares personal data, a field marked `personal()` or `person()` anywhere in the
+registry, a read model that projects bounda's `PersonalDataForgotten`, or a category in
+`app/personal-data.ts`, does not start without a ledger: `createApp`,
+and so `boot`, the CLI, the [React Router host](/guides/react-router/) and a Durable Object, fails
+with a `ConfigurationError` that names what declares it and what to set, and with the generated
+`.bounda/register.d.ts`, `defineConfig` makes it a type error. `memory()`, and SQLite in memory
+(`sqlite({ memory: true })`), bring a ledger of their own in memory, as they bring their keys,
+since nothing they keep outlives the process to be restored;
+so does a test app over any adapter (see [In tests](#in-tests)). A configured `forgetLedger`
+always wins. An app that declares no personal data has no person to forget, and needs none.
 
 On Cloudflare a restore of a Durable Object's storage goes back to a point in time, the ledger
 with it if it lived there, so the ledger lives in the tenant's keeper, another Durable Object in
@@ -3385,8 +3401,15 @@ one only the tenant's own object writes, as KV is, may check it in that object.
 ### What the runtime does with it
 
 Every forgetting writes its intention to the ledger first, and commits after: `forget`, a policy
-or process, the retention, `forgetAgain`. The intention is the entry the forgetting will be: its
-event's id and time are set before the transaction, and the transaction appends the event with
+or process, the retention, `forgetAgain`. So does every restriction, lift, redaction and first
+disclosure. Nothing is forgotten, restricted, redacted or disclosed that the ledger has not taken:
+an intention it does not take, refused or not answered within its `timeout`, fails the call with
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes), the ledger's error as its `cause`, and
+nothing is changed, so trying again is safe; a policy's run fails and is retried as any other, a
+port that would disclose is not called, and the retention holds the person and tries again later.
+Commands that touch no personal data never call the ledger.
+
+The intention is the entry the forgetting will be: its event's id and time are set before the transaction, and the transaction appends the event with
 them, so the ledger and the database name one forgetting by one id. A policy's or process's
 `forget` writes it just before its run's transaction opens, once the run has decided. The entry
 reads `committed: false` until the commit returns, which appends it again as committed, as the
@@ -3394,7 +3417,7 @@ stream's copy does after: a committed entry the database lacks was undone by a r
 intention it lacks may never have committed.
 
 An intention the ledger's fence refuses, the tenant [frozen](#freezing-a-tenant) or forgotten,
-fails the forgetting with the fence's error, strict ledger or not, and nothing is written. What
+fails the forgetting with the fence's error, and nothing is written. What
 happens to an intention whose commit does not happen, because the process stopped in between or
 the database refused the transaction, is the same in every case: the next reconciliation
 commits it, since forgetting is what was asked, and counts no [restore](#restores) for it. A `forget` that rejects after its intention was
@@ -3421,12 +3444,9 @@ it in `intended`, as it counts every entry it applies, by kind.
 The event store is also the ledger's outbox: a subscriber of the dispatcher, `forget-ledger`,
 copies every `PersonalDataForgotten` to the ledger again in batches, with a policy's guarantee,
 and the ledger keeps one entry per event however often it receives it, committed from the first
-copy. So a forgetting whose
-intention the ledger refused, or did not take within its `timeout`, which an app that is not
-strict logs as a warning and commits all the same, still reaches it: a batch the ledger refuses is
-delivered again, and the subscriber's lag in `getLag` and `bounda.dispatcher.lag` shows how far
-behind it is. While an intention the ledger did not take in time is still pending, the next
-forgettings do not wait for it, and leave their copy to the subscriber. Configuring a ledger on an
+copy. So an intention whose commit the process did not live to append again as committed is
+marked committed all the same: a batch the ledger refuses is delivered again, and the subscriber's
+lag in `getLag` and `bounda.dispatcher.lag` shows how far behind it is. Configuring a ledger on an
 app that already forgot people copies those forgettings first.
 
 When the app starts, before it serves anything, it reads the ledger past a cursor the database
@@ -3476,46 +3496,35 @@ restarts it anyway. A database restored under a running app is reconciled at onc
 pass that [finds the restore](#restores).
 
 Each call to the ledger is given up after its `timeout`, ten seconds unless you set it, with
-[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes); the call may still land after it. A ledger
-that cannot be read when the app starts does not stop it: the app logs an error, starts, and its
-worker tries again after 30 seconds, then twice as long after each failure, up to an hour.
-The wait is kept in `bounda_checkpoints`, beside the cursor, so every instance waits for the
-longest and a restart backs off from where it was, though a start always tries once; the first
-reconciliation that succeeds clears it.
-A reconciliation that takes longer than the `timeout` as a whole, each call within it, is left to
-finish in the background, with an error logged, and the app starts.
-Until then `getLag()` says `forgetLedger: { reconciled: false }`, and a person the restore
-brought back can be read; alert on it. An app without a ledger reports `forgetLedger: null`.
-
-To never forget anyone the ledger has not recorded, nor serve before the ledger was read, make it
-strict:
-
-```ts
-forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }), strict: true },
-```
-
-A strict app forgets nobody whose intention the ledger did not take: `forget`, `forgetAgain` and
-a policy's `forget` fail with [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes), the
-ledger's error as its `cause`, and nothing is forgotten, so trying again is safe; a policy's run
-fails and is retried as any other, and the retention holds the person and tries again later. It
-waits at start for the reconciliation however long it takes, each call within the `timeout`, and a
-ledger it cannot read fails the start with
+[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes); the call may still land after it. The
+`timeout` bounds each call, not the start: the start waits for the reconciliation however long it
+takes, and a ledger it cannot read fails it with
 [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause`;
-starting again tries again. The CLI's commands that start the app need the ledger then;
-`bounda forgotten` does not, since it reads the event store alone. Availability now depends on the
-ledger's: give it a store at least as available as the database. While it runs, a strict app also
-checks after every query, export and read of the dead letters that the database did not go back to an earlier copy, and
-hands out nothing read from one before the ledger is reconciled with it: see [strict
-reads](/guides/backups/#strict-reads).
+starting again tries again. The CLI's commands that start the app need the ledger too;
+`bounda forgotten` does not, since it reads the event store without starting the app. A round that
+fails while the app runs is tried again by the worker after 30 seconds, then twice as long after
+each failure, up to an hour. The wait is kept in `bounda_checkpoints`, beside the cursor, so every
+instance waits for the longest and a restart backs off from where it was, though a start always
+tries once; the first reconciliation that succeeds clears it. While the last round failed, or a
+restore found under the running app is not reconciled yet, `getLag()` says
+`forgetLedger: { reconciled: false }`; alert on it. An
+app without a ledger, one that declares no personal data, reports `forgetLedger: null`.
 
-A strict app loses no forgetting to a restore: each is in the ledger before it commits. One that is
-not strict loses only a forgetting whose intention the ledger did not take, while it was down or
-slow, and that the subscriber had not copied yet when the database was lost. On Workers KV such an
-intention may still land after the ledger's `timeout`, and is read while the object that wrote it
-runs; once that object is reset, by the restore itself as on a Durable Object, it is read only if
-it lands before the next object reads past where it was stamped, which Cloudflare does not bound
-(see [Limitations](/reference/limitations/)). Keep the
-`forget-ledger` subscriber's lag near zero, as for any other.
+While it runs, the app also checks after every query, export and read of the dead letters and the
+subscribers' failures that the database did not go back to an earlier copy, and hands out nothing
+read from one before the ledger is reconciled with it: see
+[reads after a restore](/guides/backups/#reads-after-a-restore).
+
+The availability of everything personal depends on the ledger's: while it is down, forgetting,
+restricting, redacting and disclosing fail with an error worth retrying, and the app does not
+start, though a running app goes on serving every other command. Give it a store at least as
+available as the database. In exchange no forgetting is lost to a restore: each is in the ledger
+before it commits. On Workers KV an intention the ledger did not take within its `timeout`, whose
+forgetting failed, may still land after it, and is then applied by a later reconciliation that
+reads it, as forgetting is what was asked; one that lands only after the object that wrote it was
+reset is read only if it lands before the next object reads past where it was stamped, which
+Cloudflare does not bound (see [Limitations](/reference/limitations/)). Keep the `forget-ledger`
+subscriber's lag near zero, as for any other.
 
 ### Keeping the ledger short
 
@@ -3692,8 +3701,8 @@ its delay after it is first read and after each restore found, which gives it a 
 the ledger in force; a ledger without `readLanded` is read whole every time. The app opens each
 former ledger when its reconciliation first reads it, at the start, and keeps it open until it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
-is held and tried again as for a ledger in force that cannot be read, and fails the start of a
-strict ledger, and so does freezing a tenant, which applies every entry the database lacks first.
+is held and tried again as for a ledger in force that cannot be read, and fails the start, and so
+does freezing a tenant, which applies every entry the database lacks first.
 Each is opened with the `keepFor` of the ledger in force, as every walk opens it, so a keeper left
 behind keeps its entries that long, and until the tenant is forgotten without one. A
 configuration may name former ledgers and no ledger in force: the reconciliation reads them alone,
@@ -3744,11 +3753,11 @@ A store no configuration names, in force or former, is not reached at all: keep 
 `formerForgetLedgers` until it holds nothing, or until no backup older than the move is restorable
 and you clear it by hand.
 
-### Without a ledger
+### Forgetting again by hand
 
-The CLI does the same by hand. Before restoring, while the old database can still be read, or
-regularly, as part of the backups, save who was forgotten since the copy you will restore was
-taken:
+The CLI applies forgettings again by hand, for what the ledger no longer holds, as when restoring
+a backup older than `keepFor`, whose entries it pruned. Before restoring, while the old database can still be read, or regularly, as part of
+the backups, save who was forgotten since the copy you will restore was taken:
 
 ```bash
 bounda forgotten --since 2026-11-01T03:00:00Z > forgotten.jsonl
@@ -3764,20 +3773,16 @@ bounda forget --from forgotten.jsonl
 the event store without starting the app; `bounda forget --from` commits again each forgetting
 listed, of the categories it asked for or of the person as a whole, under its own id, time and
 reason, as a reconciliation would: unless the database holds it, and only while the person holds a
-key in force it covers and names. With a ledger configured, it records each in the ledger first,
-as the record of its application, made now, so a backup taken before then, restored, forgets the
-person again at its next reconciliation, and forgets no one the ledger does not take. A
+key in force it covers and names. It records each in the ledger first, as the record of its
+application, made now, so a backup taken before then, restored, forgets the person again at its
+next reconciliation, and forgets no one the ledger does not take. A
 line may also be a bare person's id, for a list kept some other way, which is forgotten as a whole,
 as a request, whenever the person holds a key: list only those forgotten after the copy was taken.
 `--actor <id>` names who does it on each `PersonalDataForgotten` it appends.
-`app.forgetAgain(entries, { actor })` is the same in code, each entry with its `categories`. Then
-run `bounda restored`, so the jobs start over from the copy ([restores](#restores)). Without a
-backup in play, `bounda forget <person>` forgets a person from the command line, `--category`
+`app.forgetAgain(entries, { actor })` is the same in code, each entry with its `categories`.
+Without a backup in play, `bounda forget <person>` forgets a person from the command line, `--category`
 naming the categories alone, and `bounda personal-data export <person>` prints their data: see
 the [CLI](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
-
-Without either, a restored backup brings back the data of everyone forgotten after it was taken,
-until they are forgotten again.
 
 ### Restores
 
@@ -3803,9 +3808,9 @@ and `bounda status` counts the restores found. How it is found depends on when t
 
 | The copy was restored | Found by | What is guaranteed |
 | --- | --- | --- |
-| under the running app | every instance, on its next pass, before it delivers an event or claims a scheduled command, or within five seconds in the `web` role; with a strict ledger, also after every query and export | Any copy taken before the last write the instances saw, before the newest event an instance read or committed, or, with a forget ledger, before the last mark the ledger holds, which an instance that stops after the copy came back raises past what it saw. A copy taken after all of them differs from the database in nothing but waits, which the jobs read again anyway. |
+| under the running app | every instance, on its next pass, before it delivers an event or claims a scheduled command, or within five seconds in the `web` role; with a forget ledger, also after every query and export | Any copy taken before the last write the instances saw, before the newest event an instance read or committed, or, with a forget ledger, before the last mark the ledger holds, which an instance that stops after the copy came back raises past what it saw. A copy taken after all of them differs from the database in nothing but waits, which the jobs read again anyway. |
 | while the app was stopped, with a forget ledger | the first instance to start, before it serves anything; on Workers KV, when its reads show the marks already, and otherwise once they do, a minute later | Any copy taken before the last mark the ledger holds, which follows every move of the counter and a stop after any write, before a commit the ledger holds and the copy does not, however young, or before the newest event an intention in the ledger saw. A copy goes unseen only when nothing reached the ledger after it was taken, no move of the counter, no commit and no intention written past it: that takes a crash within five seconds of the writes the copy lacks, or a ledger down from them until the app stopped. What the ledger holds of them as intentions is applied again all the same, and `bounda restored` counts the restore. |
-| while the app was stopped, without a ledger | `bounda restored`, which you run after restoring, or the first instance to start after `bounda restore`, which counts the restore in the copy it puts back | What you declare, or what `bounda restore` counted: the database alone cannot tell a copy from itself. |
+| while the app was stopped, without a ledger, in an app that declares no personal data | `bounda restored`, which you run after restoring, or the first instance to start after `bounda restore`, which counts the restore in the copy it puts back | What you declare, or what `bounda restore` counted: the database alone cannot tell a copy from itself. |
 
 Under the running app, every instance moves a counter in `bounda_checkpoints` one forward after
 it wrote, at most every five seconds, and remembers what it read: a copy holds less, and the
@@ -3880,7 +3885,8 @@ instance that compared every mark does the same once a minute: a mark holds the 
 last few minutes however long the object runs and however often it restarts, which is all a read
 lists. This takes one instance at a time, as a
 Durable Object is, whose clocks agree to within the time a restart takes. A ledger that reads what was written, in
-a SQL database or `durableObjectForgetLedger`, tells it all at start. Without a ledger, run, after
+a SQL database or `durableObjectForgetLedger`, tells it all at start. An app without a ledger, one
+that declares no personal data, has nothing outside the database that says it went back: run, after
 restoring:
 
 ```bash
@@ -3932,9 +3938,10 @@ tenant's key the reseal replaced, and opens nothing once they are retired.
 
 ## In tests
 
-A test app needs no master key nor tenant key store: without them, `createTestApp` keeps keys of
-its own in memory for each adapter it is given, the same for every test app over that adapter, so
-one opens what another sealed. Tests that open one database through adapters of their own, as two
+A test app needs no master key, tenant key store nor forget ledger: without them, `createTestApp`
+keeps keys and a ledger of its own in memory for each adapter it is given, the same for every test
+app over that adapter, so one opens what another sealed and reconciles with what another recorded.
+A `forgetLedger` the test configures is used instead. Tests that open one database through adapters of their own, as two
 instances of the app would, pass the same `createTestKeys()` to each:
 
 ```ts

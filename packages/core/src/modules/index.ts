@@ -138,6 +138,7 @@ export type {
   ForgetsPersonalData,
   HasPersonalFields,
   HoldsText,
+  MarksPersonalData,
   NotPersonalFunction,
   NotPersonalSchema,
   PersonalFunction,
@@ -147,6 +148,7 @@ export type {
   PersonalStateFieldsOf,
   PersonFunction,
   PersonSchema,
+  ViewMarksPersonalData,
 } from "./personal.ts";
 export type {
   AutomatedDecision,

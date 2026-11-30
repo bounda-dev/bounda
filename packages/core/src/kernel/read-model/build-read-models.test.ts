@@ -6,7 +6,13 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
-import { buildReadModels, checkReadModelPersons, personalDataOf } from "./build-read-models.ts";
+import {
+  buildReadModels,
+  checkReadModelPersons,
+  personalDataOf,
+  readModelsMarkPersonalData,
+  readModelsProjectForgetting,
+} from "./build-read-models.ts";
 
 const view = { fields: ({ f }: FieldsArgs) => ({ orderId: f.string().primaryKey() }) };
 
@@ -229,5 +235,59 @@ describe("checkReadModelPersons", () => {
         'Read model "totals" exports holdsPersonalData = false, so it marks no field with .personal() or .person()',
       ),
     );
+  });
+});
+
+describe("readModelsMarkPersonalData", () => {
+  const registryOf = (...views: readonly ((args: FieldsArgs) => FieldsRecord)[]) =>
+    ({
+      readModels: Object.fromEntries(
+        views.map((fields, index) => [`model${index}`, { view: { fields } }]),
+      ),
+    }) as unknown as Pick<Registry, "readModels">;
+
+  it("tells a read model that marks a field personal or person, beside others, from none", () => {
+    const plain = ({ f: fields }: FieldsArgs) => ({ id: fields.string().primaryKey() });
+    expect(readModelsMarkPersonalData(registryOf())).toBe(false);
+    expect(readModelsMarkPersonalData(registryOf(plain))).toBe(false);
+    expect(
+      readModelsMarkPersonalData(
+        registryOf(plain, ({ f: fields }) => ({
+          id: fields.string().primaryKey(),
+          customerId: fields.string().person(),
+        })),
+      ),
+    ).toBe(true);
+    expect(
+      readModelsMarkPersonalData(
+        registryOf(({ f: fields }) => ({
+          id: fields.string().primaryKey(),
+          note: fields.string().personal(),
+        })),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("readModelsProjectForgetting", () => {
+  const registryOf = (...projections: readonly object[]) =>
+    ({
+      readModels: Object.fromEntries(
+        projections.map((projected, index) => [`model${index}`, { projections: projected }]),
+      ),
+    }) as unknown as Pick<Registry, "readModels">;
+
+  it("tells a read model that projects bounda's PersonalDataForgotten from one that projects other events", () => {
+    const forgetting = { bounda: { personalDataForgotten: { project: () => undefined } } };
+    expect(readModelsProjectForgetting(registryOf())).toBe(false);
+    expect(
+      readModelsProjectForgetting(
+        registryOf(
+          { customer: { customerRegistered: {} } },
+          { bounda: { processingRestricted: {} } },
+        ),
+      ),
+    ).toBe(false);
+    expect(readModelsProjectForgetting(registryOf({ customer: {} }, forgetting))).toBe(true);
   });
 });

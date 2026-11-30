@@ -5,6 +5,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { type BoundaApp, createApp } from "../../kernel/app.ts";
+import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { QueryOptions } from "../../modules/query.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -243,7 +244,10 @@ export const restrictedSqlContract: RestrictedSqlContractFunction = ({ create })
       const target = await create();
       const app: BoundaApp<Registry> = await createApp<Registry>({
         registry: registryFor(target),
-        config: { storage: target.storage },
+        config: {
+          storage: target.storage,
+          runtime: { personalData: { forgetLedger: { store: memory() } } },
+        },
         ids: createSequentialIdGenerator({ prefix: "restricted-sql" }),
         clock: createFixedClock(new Date("2026-05-01T00:00:00.000Z")),
       });

@@ -139,7 +139,6 @@ describe("resolveConfig", () => {
           forgetLedger: {
             store: forgetLedger,
             reconcileEvery: "1m",
-            strict: true,
             keepFor: "90d",
             timeout: "3s",
           },
@@ -181,7 +180,6 @@ describe("resolveConfig", () => {
       forgetLedger: {
         store: forgetLedger,
         reconcileEveryMs: 60_000,
-        strict: true,
         keepForMs: 7_776_000_000,
         timeoutMs: 3_000,
       },
@@ -197,7 +195,6 @@ describe("resolveConfig", () => {
     expect(defaulted).toEqual({
       store: ledgerDatabase,
       reconcileEveryMs: DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
-      strict: false,
       keepForMs: null,
       timeoutMs: DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
     });
@@ -433,12 +430,17 @@ describe("resolveConfig", () => {
         }),
       ).toContain(`runtime.personalData.forgetLedger.${option}: Expected a duration longer than 0`);
     }
-    expect(
-      message({
-        storage: sqlite,
-        runtime: { personalData: { forgetLedger: { store: forgetLedger, strict: "yes" } } },
-      }),
-    ).toContain("runtime.personalData.forgetLedger.strict");
+    // Gone: the ledger is always strict, which a configuration that still names it is told.
+    for (const strict of [true, false, "yes"]) {
+      expect(
+        message({
+          storage: sqlite,
+          runtime: { personalData: { forgetLedger: { store: forgetLedger, strict } } },
+        }),
+      ).toBe(
+        "Invalid bounda.config.ts:\n  runtime.personalData.forgetLedger.strict: strict is gone: the forget ledger is always strict, so nothing is forgotten, restricted, redacted or disclosed that it has not taken, and the app does not start until it is reconciled; remove the option",
+      );
+    }
     const keeping = (forgetLedgerOptions: object) =>
       message({
         storage: sqlite,

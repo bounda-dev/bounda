@@ -154,9 +154,9 @@ have work to do when it happens.
 - **What left the store.** Logs that printed a payload, the external systems a policy wrote to,
   and backups. A backup of the whole database restores the keys too, wrapped: with the master key
   it is a copy of the data of everyone it holds, including a person forgotten after it was taken.
-  With a [forget ledger](/guides/personal-data/#backups), a record of every forgetting kept
-  outside the database, the app forgets those persons again when it starts on the restored copy,
-  so a restore is no longer outside; a backup that sits unrestored still is. Rotating the tenant's
+  Every app that declares personal data keeps a [forget ledger](/guides/personal-data/#backups), a
+  record of every forgetting outside the database, and forgets those persons again when it starts
+  on the restored copy, so a restore is no longer outside; a backup that sits unrestored still is. Rotating the tenant's
   key and retiring the older version once those backups expire makes them unreadable as a whole,
   and forgetting a tenant makes what every copy of its database sealed unreadable at once.
 - **Errors.** A dead letter keeps the error a handler threw, its message and stack encrypted with

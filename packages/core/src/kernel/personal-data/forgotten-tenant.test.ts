@@ -85,6 +85,7 @@ const settle = async (
     clock: createFixedClock(new Date(AT)),
     logger: silentLogger,
     concurrencyRetries: 3,
+    portOf: (port: string) => port,
     context: startedBy("c", undefined),
   });
   const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
@@ -177,6 +178,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
       clock: createFixedClock(new Date(AT)),
       logger,
       concurrencyRetries: 3,
+      portOf: (port: string) => port,
       context: startedBy("c", undefined),
     });
     const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
@@ -296,6 +298,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       left: null,
       mayBeCopy: false,
       ports: [],
+      portOf: (port: string) => port,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(new Date(AT)),
       logger: silentLogger,
@@ -343,6 +346,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       clock: createFixedClock(new Date(AT)),
       logger,
       concurrencyRetries: 3,
+      portOf: (port: string) => port,
       context: startedBy("c", undefined),
     });
     expect(entries.map(({ level, message, fields }) => [level, message, fields?.tenant])).toEqual([

@@ -210,11 +210,14 @@ See [testing on Cloudflare](/adapters/cloudflare/#testing).
 </TabItem>
 </Tabs>
 
-A test app needs no master key nor tenant key store: given neither, it keeps keys of its own in
-memory for each adapter, so every test app over the same adapter opens what another sealed. Tests
-that open one database through two adapters, as two instances would, pass the same
-`createTestKeys()` from `@bounda-dev/core/testing` to each as `runtime.personalData` (see
-[Personal data in tests](/guides/personal-data/#in-tests)).
+A test app needs no master key, tenant key store nor forget ledger: given none, it keeps keys
+of its own in memory for each adapter, so every test app over the same adapter opens what another
+sealed, and an app that declares personal data keeps its forget ledger in memory too, the same for
+every test app over that adapter. A `forgetLedger` the test configures wins. Tests that open one
+database through two adapters, as two instances would, pass the same `createTestKeys()` from
+`@bounda-dev/core/testing` to each as `runtime.personalData`, and one forget ledger, such as
+`forgetLedger: { store: ledger }` with one `memory()` for both: each adapter keeps a ledger of its
+own otherwise (see [Personal data in tests](/guides/personal-data/#in-tests)).
 
 ## Doubles
 

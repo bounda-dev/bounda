@@ -71,28 +71,30 @@ describe("errors", () => {
     expect(error.code).toBe("FORGET_LEDGER_UNRECONCILED");
     expect(error.name).toBe("ForgetLedgerUnreconciledError");
     expect(error.cause).toBe(cause);
-    expect(error.message).toContain("runtime.personalData.forgetLedger.strict");
+    expect(error.message).toBe(
+      "The forget ledger could not be read, and the app does not start until it is reconciled with it",
+    );
   });
 
-  it("say a strict forget ledger refused the forgetting, with why", () => {
+  it("say the forget ledger refused the intention, with why", () => {
     const cause = new Error("down");
     const error = new ForgetLedgerUnavailableError(cause);
     expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
     expect(error.name).toBe("ForgetLedgerUnavailableError");
     expect(error.cause).toBe(cause);
     expect(error.message).toBe(
-      "The forget ledger did not take the forgetting, and runtime.personalData.forgetLedger.strict forgets nobody it has not recorded: nothing was forgotten, try again",
+      "The forget ledger did not take the intention, and nothing is forgotten, restricted, redacted or disclosed that it has not recorded: nothing was changed, try again",
     );
     expect(new ForgetLedgerUnavailableError(cause, "forgetting").message).toBe(error.message);
   });
 
-  it("say the forget ledger refused what is applied again by hand, strict or not, with why", () => {
+  it("say the forget ledger refused what is applied again by hand, with why", () => {
     const cause = new Error("down");
     const error = new ForgetLedgerUnavailableError(cause, "by hand");
     expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
     expect(error.cause).toBe(cause);
     expect(error.message).toBe(
-      "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again",
+      "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
     );
   });
 
@@ -122,11 +124,11 @@ describe("errors", () => {
     );
   });
 
-  it("say a strict read waits for the ledger, with its error only when it failed", () => {
+  it("say a read waits for the ledger, with its error only when it failed", () => {
     const waiting = new RestoreUnreconciledError();
     expect(waiting.code).toBe("RESTORE_UNRECONCILED");
     expect(waiting.message).toBe(
-      "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: runtime.personalData.forgetLedger.strict hands out nothing read from it until it is",
+      "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is",
     );
     expect("cause" in waiting).toBe(false);
     const down = new Error("the ledger is down");

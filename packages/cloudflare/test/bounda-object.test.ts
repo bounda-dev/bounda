@@ -10,6 +10,7 @@ import {
 } from "@bounda-dev/core";
 import { createSqliteAdapter } from "@bounda-dev/core/adapter/sqlite";
 import { masterKey } from "@bounda-dev/core/config";
+import { memory } from "@bounda-dev/core/memory";
 import { expectForgotten, expectRedacted } from "@bounda-dev/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { durableObjectAdapter } from "../src/adapter.ts";
@@ -1325,6 +1326,7 @@ describe("BOUNDA_ERROR_TEXT", () => {
             personalData: {
               keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
               tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
+              forgetLedger: { store: memory() },
             },
           },
         },

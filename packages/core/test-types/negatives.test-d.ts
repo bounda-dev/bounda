@@ -17,7 +17,7 @@ import {
   type ProcessStateOf,
   type Table,
 } from "@bounda-dev/core";
-import type { AdapterDefinition } from "@bounda-dev/core/adapter";
+import type { Adapter, AdapterDefinition } from "@bounda-dev/core/adapter";
 import { defineConfig } from "@bounda-dev/core/config";
 import { describe, expectTypeOf, it } from "vitest";
 import type { Commands } from "./fixtures/order-app/.bounda/types.ts";
@@ -38,6 +38,9 @@ type OrderPaymentModule =
   typeof import("./fixtures/order-app/app/domain/order/processes/order-payment/index.ts");
 
 declare const sqlite: AdapterDefinition<"sqlite", { path: string }>;
+// The fixture declares personal data, so every config here names a forget ledger, as
+// `defineConfig` requires of it.
+declare const ledger: { readonly store: Adapter };
 
 describe("what does not compile", () => {
   it("an at- handler for a field that is not a deadline() of the state", () => {
@@ -909,24 +912,38 @@ describe("what does not compile", () => {
 
   it("a ports configuration that leaves a choice open or names what does not exist", () => {
     // @ts-expect-error inventory has two implementations, so the config must choose one
-    defineConfig({ storage: sqlite });
-    // @ts-expect-error inventory has two implementations, so the config must choose one
-    defineConfig({ storage: sqlite, ports: { order: {} } });
-    // @ts-expect-error "fak" is not an implementation of inventory
-    defineConfig({ storage: sqlite, ports: { order: { inventory: "fak" } } });
+    defineConfig({ runtime: { personalData: { forgetLedger: ledger } }, storage: sqlite });
     defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      // @ts-expect-error inventory has two implementations, so the config must choose one
+      ports: { order: {} },
+    });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      // @ts-expect-error "fak" is not an implementation of inventory
+      ports: { order: { inventory: "fak" } },
+    });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error notifier is not a port of order
       ports: { order: { inventory: "fake", notifier: "x" } },
     });
     defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error customer has no ports
       ports: { order: { inventory: "fake" }, customer: {} },
     });
     const fromEnvironment: string = "fake";
-    // @ts-expect-error a plain string is not one of the implementation names
-    defineConfig({ storage: sqlite, ports: { order: { inventory: fromEnvironment } } });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      // @ts-expect-error a plain string is not one of the implementation names
+      ports: { order: { inventory: fromEnvironment } },
+    });
   });
 
   it("an unqualified event name in a process config", () => {

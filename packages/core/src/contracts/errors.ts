@@ -284,24 +284,23 @@ export class ConfigurationError extends BoundaError {
 }
 
 /**
- * Thrown by `createApp` when `runtime.personalData.forgetLedger.strict` is set and the forget
- * ledger could not be read through: the app does not start, since a person a restored backup
- * brought back could otherwise be read. `cause` is why the ledger failed. Starting again retries.
+ * Thrown by `createApp` when the forget ledger could not be read through: the app does not start,
+ * since a person a restored backup brought back could otherwise be read. `cause` is why the ledger
+ * failed. Starting again retries.
  */
 export class ForgetLedgerUnreconciledError extends BoundaError {
   constructor(cause: unknown) {
     super(
       "FORGET_LEDGER_UNRECONCILED",
-      "The forget ledger could not be read, and runtime.personalData.forgetLedger.strict keeps the app from starting until it is",
+      "The forget ledger could not be read, and the app does not start until it is reconciled with it",
       { cause },
     );
   }
 }
 
 /**
- * Thrown, when `runtime.personalData.forgetLedger.strict` is set, by a read that found the database
- * restored from an earlier copy, or that ran while the forget ledger was not yet reconciled with
- * such a copy: what it read may hold a person forgotten or restricted since, so nothing is handed
+ * Thrown, in an app with a forget ledger, by a read that found the database restored from an
+ * earlier copy, or that ran while the forget ledger was not yet reconciled with such a copy: what it read may hold a person forgotten or restricted since, so nothing is handed
  * out. Transient: the same read succeeds once the ledger is reconciled. `cause` is why the ledger
  * failed, when it did.
  */
@@ -309,16 +308,16 @@ export class RestoreUnreconciledError extends BoundaError {
   constructor(cause?: unknown) {
     super(
       "RESTORE_UNRECONCILED",
-      "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: runtime.personalData.forgetLedger.strict hands out nothing read from it until it is",
+      "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is",
       cause === undefined ? undefined : { cause },
     );
   }
 }
 
 /**
- * Thrown by `forget`, and by every other forgetting, when `runtime.personalData.forgetLedger.strict`
- * is set and the forget ledger did not take the forgetting's intention: nothing was forgotten, and
- * calling again tries again. Thrown too, strict or not, by `applyAgain` and `forgetAgain`, which
+ * Thrown by `forget`, and by every other forgetting, restriction, redaction and disclosure, when the
+ * forget ledger did not take its intention: nothing was changed, and calling again tries again.
+ * Thrown too by `applyAgain` and `forgetAgain`, which
  * apply nothing by hand the ledger could not be reconciled first for, or does not record: what
  * they applied before is held, so applying the same list again is safe. `cause` is why the ledger
  * failed, a `ForgetLedgerTimeoutError` when it did not answer in time.
@@ -331,8 +330,8 @@ export class ForgetLedgerUnavailableError extends BoundaError {
     super(
       "FORGET_LEDGER_UNAVAILABLE",
       refused === "by hand"
-        ? "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again"
-        : "The forget ledger did not take the forgetting, and runtime.personalData.forgetLedger.strict forgets nobody it has not recorded: nothing was forgotten, try again",
+        ? "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again"
+        : "The forget ledger did not take the intention, and nothing is forgotten, restricted, redacted or disclosed that it has not recorded: nothing was changed, try again",
       { cause },
     );
   }
@@ -340,8 +339,8 @@ export class ForgetLedgerUnavailableError extends BoundaError {
 
 /**
  * A call to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`:
- * the `cause` of `ForgetLedgerUnavailableError` and `ForgetLedgerUnreconciledError`, and what the
- * app logs when the ledger is not strict. The call may still land after it.
+ * the `cause` of `ForgetLedgerUnavailableError` and `ForgetLedgerUnreconciledError`. The call may
+ * still land after it.
  */
 export class ForgetLedgerTimeoutError extends BoundaError {
   readonly operation: string;

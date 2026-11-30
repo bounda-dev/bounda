@@ -117,9 +117,9 @@ import { forgetPersonalData } from "./personal-data/forget.ts";
 import {
   type BoundedForgetLedger,
   boundForgetLedger,
+  type ForgetLedgerSource,
   openForgetLedger,
   physicalStoreOf,
-  waitForLedger,
 } from "./personal-data/forget-ledger.ts";
 import { createForgottenLedger } from "./personal-data/forgotten-ledger.ts";
 import {
@@ -135,12 +135,14 @@ import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { type Landing, landingLedger } from "./personal-data/landing.ts";
 import { expiringLedger } from "./personal-data/ledger-expiry.ts";
+import { declaresPersonalData, withForgetLedgerInForce } from "./personal-data/ledger-in-force.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
 import { pruneAsApplied } from "./personal-data/ledger-prune.ts";
 import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left.ts";
-import { marksPersonalFields } from "./personal-data/marks.ts";
+import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
 import {
   createForgetLedgerReconciliation,
+  FORGET_LEDGER_RESTORED,
   type ForgetAgainEntry,
   type ForgetLedgerReconciliation,
 } from "./personal-data/reconciliation.ts";
@@ -193,6 +195,8 @@ import {
   buildReadModels,
   checkReadModelPersons,
   readModelsMarkPersonal,
+  readModelsMarkPersonalData,
+  readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
 import {
@@ -205,7 +209,7 @@ import {
 } from "./read-model/rebuild.ts";
 import { createResealReadModels } from "./read-model/reseal-read-models.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
-import { buildRecipients } from "./recipients/build.ts";
+import { buildRecipients, currentPort } from "./recipients/build.ts";
 import { createDisclosures, PersonalDataChangedError } from "./recipients/gate.ts";
 import { recipientsOf as listRecipientsOf, recipientStatuses } from "./recipients/listing.ts";
 import {
@@ -327,7 +331,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * `ValidationError` an empty id, or categories that are empty or that the app does not have.
    * With `runtime.personalData.forgetLedger`, the forgetting is in the ledger before it commits:
    * one that rejects after that still forgets what it asked for at the next reconciliation, and
-   * calling again is safe; a strict ledger that does not take it rejects with
+   * calling again is safe; a ledger that does not take it rejects with
    * `ForgetLedgerUnavailableError`, forgetting nothing. Recorded in the access log however it
    * ends, naming no one, with the forgetting's event; a hook that throws once it forgot leaves the
    * record at the logger at `error` and rejects with what it threw.
@@ -621,15 +625,16 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * reconciliation does: unless the store holds the `PersonalDataForgotten` the entry names by
    * `eventId`, and only while the person holds a key in force it covers and names, any such key
    * when it names none; a whole entry under its own id, time and reason, a bare
-   * person's id as a request. What `bounda forget --from` runs, for a backup restored without
-   * `runtime.personalData.forgetLedger`; with one, the ledger is reconciled first, as `applyAgain`
-   * does, and each is recorded in it first: a bare id as
+   * person's id as a request. What `bounda forget --from` runs, for persons forgotten again by
+   * hand, as a backup older than the ledger's `keepFor` needs; with
+   * `runtime.personalData.forgetLedger`, the ledger is reconciled first, as `applyAgain` does, and
+   * each is recorded in it first: a bare id as
    * `forget` records it, a whole entry as the record of its application, made now and naming it,
    * which the reconciliation of a copy taken before then reads and commits again. Resolves to the
    * ids of the persons it forgot, in order. Rejects with `ValidationError` an entry without a
    * person's id, or an `actor` that `as` would refuse, before forgetting anyone; with
-   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take one, having
-   * forgotten those before it. Recorded in the access log as `forget` is, with how many it forgot.
+   * `ForgetLedgerUnavailableError` once the ledger does not take one, having forgotten those
+   * before it. Recorded in the access log as `forget` is, with how many it forgot.
    */
   forgetAgain(
     entries: readonly ForgetAgainEntry[],
@@ -649,8 +654,8 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * reconciliation reads it is left to the reconciliation. Safe to run again: what the database
    * holds is `held`. Resolves to what each one did. Rejects with `ValidationError` an entry
    * without a person's id, or an `actor` that `as` would refuse, before applying any; with
-   * `ForgetLedgerUnavailableError`, strict or not, once the ledger does not take a record, having
-   * applied those before it. Recorded in the access log as `forget` is, with what it did of each
+   * `ForgetLedgerUnavailableError` once the ledger does not take a record, having applied those
+   * before it. Recorded in the access log as `forget` is, with what it did of each
    * kind.
    */
   applyAgain(
@@ -908,6 +913,11 @@ export interface AssembleAppArgs<R extends Registry> {
    * text of errors it makes the app log and trace is not searched.
    */
   readonly searchErrorText?: boolean;
+  /**
+   * Given by `createTestApp`: the forget ledger, in memory, of an app that declares personal data
+   * and names none, over an adapter that brings none.
+   */
+  readonly testForgetLedger?: ForgetLedgerSource | undefined;
 }
 
 // The calls that change one person's data, each recorded with the event it appended.
@@ -960,6 +970,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   onHostRejection,
   witness,
   searchErrorText = true,
+  testForgetLedger,
   project,
 }: AssembleAppArgs<R>): Promise<BoundaApp<R>> => {
   const tenantId = tenantIdOf(tenant);
@@ -1034,7 +1045,27 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await filesStore?.close?.();
     });
     const keyedConfig = files.config;
-    const config = files.store === null ? unkeyed : resolveConfig(keyedConfig);
+    const resolved = files.store === null ? unkeyed : resolveConfig(keyedConfig);
+    const aggregates = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
+    checkReadModelPersons({ registry, aggregates });
+    checkClassification(registry);
+    const processDefinitions = buildProcesses({ registry, aggregates, config: resolved });
+    const marksPersonal =
+      marksPersonalFields({ aggregates, processes: processDefinitions }) ||
+      readModelsMarkPersonal(registry);
+    const config = withForgetLedgerInForce({
+      config: resolved,
+      declared: declaresPersonalData({
+        marks:
+          marksPersonalData({ aggregates, processes: processDefinitions }) ||
+          readModelsMarkPersonalData(registry),
+        forgets: readModelsProjectForgetting(registry),
+        module: registry.personalData,
+      }),
+      fallback:
+        testForgetLedger ??
+        (isAdapter(resolved.storage) ? resolved.storage.ephemeralForgetLedger : undefined),
+    });
     if (!isAdapter(config.storage)) {
       throw new ConfigurationError(
         `storage "${config.storage.name}" is a definition without factories. Import the adapter package's factory.`,
@@ -1094,21 +1125,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         landing: landed.landing,
       };
     }
-    const intentionsOf = (strict: boolean) =>
-      createForgetIntentions({
-        ledger:
-          forgetLedger === null
-            ? null
-            : { store: forgetLedger.store, strict: strict || forgetLedger.config.strict },
-        ids,
-        clock,
-        logger,
-        // Read when an intention is written, by then the watch below exists.
-        reached: () => restores.reached(),
-      });
-    const intentions = intentionsOf(false);
-    // What is applied again by hand is applied only once the ledger holds its record.
-    const handIntentions = intentionsOf(true);
+    const intentions = createForgetIntentions({
+      ledger: forgetLedger?.store ?? null,
+      ids,
+      clock,
+      logger,
+      // Read when an intention is written, by then the watch below exists.
+      reached: () => restores.reached(),
+    });
     // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
     let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
     const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
@@ -1219,10 +1243,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ...Object.values(registry.aggregates),
       ...Object.values(registry.readModels),
     ].some((entry) => Object.keys(entry.recipients ?? {}).length > 0);
-    const aggregates = buildAggregates({ registry, ports: ports.byAggregate, config });
-    checkReadModelPersons({ registry, aggregates });
-    checkClassification(registry);
-    const processDefinitions = buildProcesses({ registry, aggregates, config });
     // The hierarchy owns the store from here, closing it when it fails.
     filesStore = null;
     const hierarchy = await openKeyHierarchy({
@@ -1234,9 +1254,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       store: files.store,
       claims: files.claims,
       tenant: tenantId,
-      personal:
-        marksPersonalFields({ aggregates, processes: processDefinitions }) ||
-        readModelsMarkPersonal(registry),
+      personal: marksPersonal,
       env,
       clock,
     });
@@ -1420,6 +1438,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         left: ledgersLeft,
         mayBeCopy,
         ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
+        portOf: currentPort(recipients),
         ids,
         clock,
         logger,
@@ -1954,10 +1973,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       forgetLedger === null && formerLedgers === null
         ? null
         : {
-            config: {
-              strict: forgetLedger?.config.strict ?? false,
-              timeoutMs: ledgerTimeoutMs,
-            },
             reconciliation: createForgetLedgerReconciliation({
               ledger: forgetLedger?.store ?? null,
               ...(forgetLedger === null ? {} : { landing: forgetLedger.landing }),
@@ -2132,14 +2147,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reached: written.checkpointStore,
       logger,
     });
-    // A restore this instance found, until the forget ledger is reconciled with it: a strict app
-    // hands out nothing it reads meanwhile.
+    // A restore this instance found, until the forget ledger is reconciled with it: an app with a
+    // ledger hands out nothing it reads meanwhile.
     let unreconciled: { readonly cause?: unknown } | null = null;
-    const strict = forgetLedger?.config.strict === true;
     let settling: Promise<unknown> | null = null;
     // What a read hands out is vouched for: a read model of a database not back where it stood is
-    // refused, and a strict app checks after every read, the newest event seen included, that the
-    // database did not go back meanwhile and that the ledger is reconciled with any restore found.
+    // refused, and an app with a ledger checks after every read, the newest event seen included,
+    // that the database did not go back meanwhile and that the ledger is reconciled with any
+    // restore found.
     const vouchBefore = async (...names: readonly string[]): Promise<void> => {
       for (const name of names) await readModelDatabases.vouch(name);
     };
@@ -2147,7 +2162,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A restore is settled once the ledger is reconciled with it and the read models projected
     // what that committed again; what was read before then is refused.
     const settleRestore = async (): Promise<void> => {
-      // A strict app has a ledger.
+      // Called only in an app with a ledger.
       const result = await (reconciliation as ForgetLedgerReconciliation).reconcile(clock.now());
       if (typeof result === "number") {
         await dispatcher.catchUp("projection");
@@ -2155,7 +2170,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       } else unreconciled = { cause: result.failed };
     };
     const vouchAfter = async (...names: readonly string[]): Promise<void> => {
-      if (!strict) return;
+      if (forgetLedger === null) return;
       const found = await restores.check(clock.now());
       // Finding it marks it unreconciled, as every restore this instance learns of.
       if (found !== null) await restartFound(found);
@@ -2253,6 +2268,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         if (found !== null) await restartFound(found);
         // A read model's database restored apart from the stream is projected back before it serves.
         await readModelDatabases.check();
+      },
+      // A restore settles once the ledger is reconciled with it, and read through, and every read
+      // model delivered what that committed.
+      afterPass: async () => {
+        if (unreconciled === null || reconciliation === undefined) return;
+        // Due again until it read the ledger through after the restore, a ledger whose reads lag
+        // once more after their delay.
+        if (reconciliation.nextDueAt() !== null) return;
+        const head = await written.eventStore.lastPosition();
+        for (const { name, kind } of subscribers) {
+          // One backing off, or behind what was committed since the pass began, has not.
+          if (kind === "projection" && (await dispatcher.positionOf(name)) < head) return;
+        }
+        unreconciled = null;
       },
       paused: fences.frozen,
       refused: fences.refused,
@@ -2455,8 +2484,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A copy restored while the app was stopped holds less than the forget ledger's mark: the
     // holds it brought back are cleared before anything runs, and the reconciliation below forgets
     // again whom it brought back.
+    let foundAtStart = false;
     const startRestores = async (): Promise<void> => {
       const found = await restores.start();
+      foundAtStart = found !== null;
       if (found !== null) await worker.restored(found);
     };
     // A frozen tenant compares its database with the ledger once it thaws, as a start does.
@@ -2464,7 +2495,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // Run before a pass of the dispatcher, which then projects what it committed again.
       deferred.push(async () => {
         await startRestores();
-        await reconciliation?.reconcile(clock.now());
+        const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
+        if (unsettled && !foundAtStart) await reconciliation?.restored(false);
+        const thawed = await reconciliation?.reconcile(clock.now());
+        if (unsettled && typeof thawed === "number") {
+          await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
+        }
         await restores.settled();
         // A step of its own, right after this one, so a declaration that fails is made again
         // alone.
@@ -2490,7 +2526,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               await settlePending();
               await copies?.retry();
               const found = await restores.check(clock.now());
-              if (found !== null && (await restartFound(found)) > 0) {
+              // Caught up whatever it committed, so the pass that ends it settles the restore.
+              if (found !== null) {
+                await restartFound(found);
                 await dispatcher.catchUp("projection");
               }
               await readModelDatabases.check();
@@ -2510,27 +2548,31 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     };
     let unwatch: (() => void) | undefined;
     // Before the app serves anything: a backup restored brings back persons forgotten since, and
-    // the read models that show them hear of it by the time the start resolves. A ledger that
-    // does not answer in time is left to finish behind the start, as one that fails is retried,
-    // unless the ledger is strict, whose start waits and fails with it.
+    // the read models that show them hear of it by the time the start resolves. The start waits
+    // for the ledger however long it takes, and fails with it.
     if (reconciling !== null && !frozenAtStart) {
-      const { strict, timeoutMs } = reconciling.config;
-      const started = reconciling.reconciliation.reconcile(clock.now());
-      const forgotten = strict ? await started : await waitForLedger(clock, timeoutMs, started);
-      if (forgotten === "late") {
-        logger.error(
-          "forget ledger did not answer in time; the app starts and reconciles in the background",
-          { timeoutMs },
-        );
-      } else if (typeof forgotten !== "number") {
-        if (strict) throw new ForgetLedgerUnreconciledError(forgotten.failed);
-      } else {
-        // The ledger held a committed entry the database lacks, or one written where the database
-        // had gone further than it stands: a restore, whatever the mark said.
-        await declareUndone();
-        if (forgotten > 0) await dispatcher.catchUp("projection");
+      const { reconciliation: atStart } = reconciling;
+      const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
+      if (unsettled && !foundAtStart) await atStart.restored(false);
+      const forgotten = await atStart.reconcile(clock.now());
+      if (typeof forgotten !== "number") {
+        // A restore the start counted is taken as found, so the next start, which learns of it
+        // from the row alone, reconciles it again without counting it twice.
+        if (foundAtStart) {
+          await written.checkpointStore.set(FORGET_LEDGER_RESTORED, 1).catch((error: unknown) => {
+            logger.error("the restore the start found could not be kept for the next start", {
+              error,
+            });
+          });
+        }
+        await restores.settled();
+        throw new ForgetLedgerUnreconciledError(forgotten.failed);
       }
-      // Reconciled, or the start failed already.
+      if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
+      // The ledger held a committed entry the database lacks, or one written where the database
+      // had gone further than it stands: a restore, whatever the mark said.
+      await declareUndone();
+      if (forgotten > 0) await dispatcher.catchUp("projection");
       unreconciled = null;
     }
     // Nor before a read model whose database of its own was restored apart from the stream is back
@@ -2712,7 +2754,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const found = await restores.check(clock.now());
       if (found !== null) {
         await restartFound(found);
-        if (strict) await settleRestore();
+        if (forgetLedger !== null) await settleRestore();
       }
       const frozen = await freezeStores({
         ...fencedStores,
@@ -3365,7 +3407,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           forgetEntriesAgain({
             storage: written,
             ledger: forgetLedger?.store ?? null,
-            intentions: handIntentions,
+            intentions,
             ids,
             clock,
             logger,
@@ -3412,7 +3454,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           applyEntriesAgain({
             storage: written,
             ledger: forgetLedger?.store ?? null,
-            intentions: handIntentions,
+            intentions,
             ids,
             clock,
             logger,
@@ -3435,7 +3477,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restored: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
         const declared = await restores.declare({ again });
         // Counted nothing: the restore it would declare was handled already.
-        if (declared.counted) await restartFound(declared.found ?? declared);
+        if (declared.counted) {
+          await restartFound(declared.found ?? declared);
+          // Settled before it resolves, as no read is under way that the restore could have fed.
+          if (forgetLedger !== null) await settleRestore();
+        }
         return { counted: declared.counted };
       },
     });

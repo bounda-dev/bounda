@@ -162,12 +162,16 @@ const countingReads = (adapter: Adapter, reads: Reads): Adapter => ({
       ...storage,
       eventStore: {
         ...storage.eventStore,
-        readAll: counted(reads, async (args) => {
-          const meanwhile = reads.meanwhile;
-          reads.meanwhile = undefined;
-          await meanwhile?.();
-          return storage.eventStore.readAll(args);
-        }),
+        readAll: async (args) =>
+          // The look for a restore under the app reads one event, after each page: not the export's.
+          args.limit === 1
+            ? storage.eventStore.readAll(args)
+            : counted(reads, async () => {
+                const meanwhile = reads.meanwhile;
+                reads.meanwhile = undefined;
+                await meanwhile?.();
+                return storage.eventStore.readAll(args);
+              })(),
       },
       persons: { ...storage.persons, scan: counted(reads, (args) => storage.persons.scan(args)) },
       personalKeys: {
@@ -768,6 +772,7 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
             personalData: {
               keyWrapper: masterKey({ from: "EXPORT_KEY" }),
               tenantKeys: defineTenantKeyStore(() => createMemoryTenantKeyStore()),
+              forgetLedger: { store: memory() },
             },
           },
         },

@@ -753,11 +753,22 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     await commands.echoEmail?.({ customerId: "ana" });
     await app.runUntilIdle();
     const wrong = await holding("ana", "ana@old.example");
-    const before = await adapter.inspect();
+    // The database's tables, beside the forget ledger the adapter keeps.
+    const database = async () =>
+      ((await adapter.inspect?.()) ?? []).filter(({ store }) => store !== "forgetLedger");
+    const before = await database();
     const exportedBefore = await exported("ana");
     await expect(app.redact("ana", { events: wrong })).rejects.toThrow("the disk is full");
-    // Not an event resealed, a snapshot removed, an answer forgotten or the event appended.
-    expect(await adapter.inspect()).toEqual(before);
+    // Not an event resealed, a snapshot removed, an answer forgotten or the event appended; the
+    // intention is in the ledger, which the next reconciliation commits.
+    expect(await database()).toEqual(before);
+    // In memory, the ledger the adapter brings is among its tables.
+    const ledger = ((await adapter.inspect?.()) ?? []).find(
+      ({ store }) => store === "forgetLedger",
+    );
+    if (ledger !== undefined) {
+      expect(ledger.rows).toEqual([expect.objectContaining({ personId: "ana", committed: false })]);
+    }
     expect({ ...(await exported("ana")), exportedAt: null }).toEqual({
       ...exportedBefore,
       exportedAt: null,

@@ -146,10 +146,10 @@ describe("an app started for a forgotten tenant", () => {
       tenant: "default",
       forgottenAt: forgetting.forgottenAt,
     });
-    // The notice of the forgetting is not delivered yet; there is no ledger to clear.
+    // The notice of the forgetting is not delivered yet, so the test app's ledger is not cleared.
     expect((await app.status()).forgottenTenant).toEqual({
       recipientsTold: false,
-      forgetLedgerCleared: null,
+      forgetLedgerCleared: false,
       fileKeysDestroyed: true,
     });
     expect(await app.nextDueAt()).toBeNull();
@@ -162,7 +162,7 @@ describe("an app started for a forgotten tenant", () => {
     expect((await app.getLag()).maxLag).toBe(0);
     expect((await app.status()).forgottenTenant).toEqual({
       recipientsTold: true,
-      forgetLedgerCleared: null,
+      forgetLedgerCleared: true,
       fileKeysDestroyed: true,
     });
     // With no recipient to tell, the notices leave no letter.

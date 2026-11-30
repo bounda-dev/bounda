@@ -1,4 +1,5 @@
 import type { PortsConfig } from "../config/types.ts";
+import type { MarksPersonalData, ViewMarksPersonalData } from "../modules/personal.ts";
 import type { Registry } from "../modules/registry.ts";
 
 /**
@@ -44,6 +45,61 @@ export type AppPersonalCategory = Register extends {
 }
   ? C
   : string;
+
+type ValuesOf<Entries> = Entries extends unknown ? Entries[keyof Entries] : never;
+
+type AggregateOf<R extends Registry> = ValuesOf<R["aggregates"]>;
+
+type EventModulesOf<Aggregate> = Aggregate extends { readonly events: infer Events }
+  ? ValuesOf<Events>
+  : never;
+
+type EntryModulesOf<Aggregate, Key extends "commands" | "processes"> = Aggregate extends {
+  readonly [K in Key]: infer Entries;
+}
+  ? ValuesOf<Entries> extends infer Entry
+    ? Entry extends { readonly module: infer Module }
+      ? Module
+      : never
+    : never
+  : never;
+
+type ViewOf<ReadModel> = ReadModel extends { readonly view: infer View } ? View : never;
+
+type ProjectsForgetting<ReadModel> = ReadModel extends {
+  readonly projections: { readonly bounda: { readonly personalDataForgotten: unknown } };
+}
+  ? true
+  : false;
+
+/**
+ * Whether a registry declares personal data: it marks a field `personal()` or `person()`, of an
+ * event's or a command's payload, of a process's state, or of a read model, or a read model
+ * projects bounda's `PersonalDataForgotten`.
+ */
+export type RegistryDeclaresPersonalData<R extends Registry> = true extends
+  | MarksPersonalData<EventModulesOf<AggregateOf<R>>>
+  | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "commands">>
+  | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "processes">>
+  | ViewMarksPersonalData<ViewOf<ValuesOf<R["readModels"]>>>
+  | ProjectsForgetting<ValuesOf<R["readModels"]>>
+  ? true
+  : false;
+
+/**
+ * Whether the current project, as registered through {@link Register}, declares personal data, as
+ * `RegistryDeclaresPersonalData` says, or a category in `app/personal-data.ts`. `false` when no
+ * project is registered.
+ */
+export type AppDeclaresPersonalData = Register extends {
+  readonly registry: infer R extends Registry;
+}
+  ? true extends
+      | RegistryDeclaresPersonalData<R>
+      | ([AppPersonalCategory] extends [never] ? false : true)
+    ? true
+    : false
+  : false;
 
 /**
  * The type of the `ports` section of the current project's configuration: the one

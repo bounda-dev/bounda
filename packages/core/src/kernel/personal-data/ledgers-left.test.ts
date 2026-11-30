@@ -252,6 +252,7 @@ describe("the disclosures the stores left hold", () => {
     const result = await discloseLeftAgain({
       storage,
       concurrencyRetries: 3,
+      portOf: (port: string) => port,
       left: async () => ({
         stores: [
           storeLeft({
@@ -287,7 +288,7 @@ describe("the disclosures the stores left hold", () => {
     const storage = await memory().createStorage();
     const failure = new Error("down");
     const read = (left: () => Promise<LedgersLeft>) =>
-      discloseLeftAgain({ storage, concurrencyRetries: 3, left });
+      discloseLeftAgain({ storage, concurrencyRetries: 3, left, portOf: (port) => port });
     expect(
       await read(async () => {
         throw failure;

@@ -10,6 +10,7 @@ import type {
 import { personalDataExportJson } from "../../kernel/personal-data/export-json.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../../kernel/personal-data/tenant-key-source.ts";
+import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import { PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
@@ -268,6 +269,7 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
               keyWrapper: masterKey({ from: "EXPORT_KEY" }),
               // Apart from the database, as it lives in production.
               tenantKeys: defineTenantKeyStore(() => createMemoryTenantKeyStore()),
+              forgetLedger: { store: memory() },
             },
           },
         },

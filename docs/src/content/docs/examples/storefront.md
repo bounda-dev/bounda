@@ -91,6 +91,10 @@ export default defineConfig({
 });
 ```
 
+Orders name their customer with `person()`, so the whole file also keeps a
+[forget ledger](/guides/personal-data/#the-forget-ledger) apart from the database, in
+`./ledger/forget-ledger.db` (`STOREFRONT_LEDGER_DB`): without one the app does not start.
+
 **A checkout that can be sent again.** The checkout makes an
 [idempotency key](/guides/idempotent-commands/) once and sends it with every attempt. A retry
 after a response lost on the way back answers what the first attempt did, instead of the

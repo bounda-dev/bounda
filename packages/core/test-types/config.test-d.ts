@@ -3,6 +3,7 @@ import type {
   AdequacyScopeOf,
   AdequateCountry,
   AdequateLocation,
+  AppDeclaresPersonalData,
   AppStatus,
   CountryCode,
   DataArea,
@@ -15,6 +16,8 @@ import type {
   IsAdequateFunction,
   IsDataLocationFunction,
   LegalRegime,
+  MarksPersonalData,
+  NotPersonalSchema,
   PartialAdequacy,
   PartialAdequacyOfFunction,
   PartiallyAdequateCountry,
@@ -22,15 +25,20 @@ import type {
   PersonalDataExport,
   PersonalDataExportHeader,
   PersonalDataForgottenReason,
+  PersonalSchema,
+  PersonSchema,
   RecipientKind,
   RecipientStatus,
   RecipientTransfer,
   RedactedEvent,
   RegimeOfFunction,
+  Registry,
+  RegistryDeclaresPersonalData,
   StoreSafeguard,
   SubscriberFailureRetentionStanding,
   TransferSafeguard,
   UnreadableRetentionStatus,
+  ViewMarksPersonalData,
 } from "@bounda-dev/core";
 import {
   ConfigurationError,
@@ -56,6 +64,7 @@ import {
 import type {
   Adapter,
   AdapterDefinition,
+  BringsForgetLedger,
   CheckPlacementArgs,
   CheckPlacementFunction,
   DataLocationOptions,
@@ -98,11 +107,15 @@ import {
   type ResolvedConfig,
   type StoreDefinitionOptions,
   type TenantKeyStoreDefinition,
+  type WithForgetLedger,
 } from "@bounda-dev/core/config";
-import { type MemoryOptions, memory } from "@bounda-dev/core/memory";
+import { type MemoryAdapter, type MemoryOptions, memory } from "@bounda-dev/core/memory";
 import { describe, expectTypeOf, it } from "vitest";
+import type { z } from "zod";
+import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
 
 declare const sqlite: AdapterDefinition<"sqlite", { path: string }>;
+declare const sqliteInMemory: AdapterDefinition<"sqlite", { memory: true }> & BringsForgetLedger;
 declare const env: Readonly<Record<string, string | undefined>>;
 
 /**
@@ -110,6 +123,10 @@ declare const env: Readonly<Record<string, string | undefined>>;
  * implementations, so every config here has to choose one.
  */
 const ports = { order: { inventory: "fake" } } as const;
+
+// The fixture declares personal data, so every config here names a forget ledger, as
+// `defineConfig` requires of it, unless its storage is `memory()`.
+const ledger = { store: memory() };
 
 describe("errorFields", () => {
   it("logs an error by its class and code, its text optional, under the rule of the configuration", () => {
@@ -156,26 +173,47 @@ describe("errorFields", () => {
 
 describe("defineConfig", () => {
   it("keeps the literal type of what it is given", () => {
-    const config = defineConfig({ storage: sqlite, ports, runtime: { role: "worker" } });
+    const config = defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger }, role: "worker" },
+    });
     expectTypeOf(config.runtime.role).toEqualTypeOf<"worker">();
     expectTypeOf(config.storage).toEqualTypeOf<AdapterDefinition<"sqlite", { path: string }>>();
     expectTypeOf(config.ports.order.inventory).toEqualTypeOf<"fake">();
   });
 
   it("checks the ports section against the project's ports", () => {
-    defineConfig({ storage: sqlite, ports: { order: { inventory: "memory" } } });
     defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      ports: { order: { inventory: "memory" } },
+    });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       ports: { order: { inventory: "fake", mailer: "memory", reminders: "fake" } },
     });
     const chosen = env.INVENTORY === "memory" ? "memory" : "fake";
-    defineConfig({ storage: sqlite, ports: { order: { inventory: chosen } } });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      ports: { order: { inventory: chosen } },
+    });
   });
 
   it("checks a read model's ports in the same section", () => {
-    defineConfig({ storage: sqlite, ports: { ...ports, orderSummary: { rates: "fixed" } } });
-    // @ts-expect-error "ecb" is not an implementation of rates
-    defineConfig({ storage: sqlite, ports: { ...ports, orderSummary: { rates: "ecb" } } });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      ports: { ...ports, orderSummary: { rates: "fixed" } },
+    });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      storage: sqlite,
+      // @ts-expect-error "ecb" is not an implementation of rates
+      ports: { ...ports, orderSummary: { rates: "ecb" } },
+    });
   });
 
   it("checks duration strings at compile time", () => {
@@ -183,6 +221,7 @@ describe("defineConfig", () => {
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         commands: { timeout: "10s" },
         policies: { timeout: "30s" },
         processes: { timeout: "7d", handlerTimeout: "1m" },
@@ -194,12 +233,16 @@ describe("defineConfig", () => {
     defineConfig({
       storage: sqlite,
       ports,
-      runtime: { commands: { idempotencyKeyLifetime: "48h" } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        commands: { idempotencyKeyLifetime: "48h" },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         commands: {
           // @ts-expect-error "two days" is not a duration string
           idempotencyKeyLifetime: "two days",
@@ -210,6 +253,7 @@ describe("defineConfig", () => {
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         overrides: {
           order: { snapshot: { every: 200 } },
           customer: { snapshot: { every: 50, verify: 0.1, version: 2 } },
@@ -219,27 +263,34 @@ describe("defineConfig", () => {
     defineConfig({
       storage: sqlite,
       ports,
-      runtime: { dispatcher: { pollInterval: 250 } },
-    });
-    defineConfig({
-      storage: sqlite,
-      ports,
-      runtime: { dispatcher: { projectionBatchTime: "500ms" } },
-    });
-    defineConfig({
-      storage: sqlite,
-      ports,
-      runtime: { dispatcher: { projectionBatchTime: 0 } },
-    });
-    defineConfig({
-      storage: sqlite,
-      ports,
-      runtime: { dispatcher: { catchUp: { timeout: "5s", pollInterval: 20 } } },
+      runtime: { personalData: { forgetLedger: ledger }, dispatcher: { pollInterval: 250 } },
     });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
+        dispatcher: { projectionBatchTime: "500ms" },
+      },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger }, dispatcher: { projectionBatchTime: 0 } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        dispatcher: { catchUp: { timeout: "5s", pollInterval: 20 } },
+      },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: ledger },
         dispatcher: {
           catchUp: {
             // @ts-expect-error "two seconds" is not a duration string
@@ -251,12 +302,16 @@ describe("defineConfig", () => {
     defineConfig({
       storage: sqlite,
       ports,
-      runtime: { dispatcher: { backoff: { baseDelay: "250ms", maxDelay: 60_000 } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        dispatcher: { backoff: { baseDelay: "250ms", maxDelay: 60_000 } },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         dispatcher: {
           backoff: {
             // @ts-expect-error "a minute" is not a duration string
@@ -269,30 +324,41 @@ describe("defineConfig", () => {
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         dispatcher: {
           // @ts-expect-error "half a second" is not a duration string
           projectionBatchTime: "half a second",
         },
       },
     });
-    // @ts-expect-error "7 days" is not a duration string
-    defineConfig({ storage: sqlite, ports, runtime: { policies: { timeout: "7 days" } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      // @ts-expect-error "7 days" is not a duration string
+      runtime: { personalData: { forgetLedger: ledger }, policies: { timeout: "7 days" } },
+    });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         commands: {
           // @ts-expect-error "ten seconds" is not a duration string
           timeout: "ten seconds",
         },
       },
     });
-    // @ts-expect-error "48x" uses an unknown unit
-    defineConfig({ storage: sqlite, ports, runtime: { processes: { timeout: "48x" } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      // @ts-expect-error "48x" uses an unknown unit
+      runtime: { personalData: { forgetLedger: ledger }, processes: { timeout: "48x" } },
+    });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
+        personalData: { forgetLedger: ledger },
         processes: {
           // @ts-expect-error "a minute" is not a duration string
           handlerTimeout: "a minute",
@@ -303,41 +369,67 @@ describe("defineConfig", () => {
 
   it("rejects unknown keys and wrong roles", () => {
     // @ts-expect-error storag is not a config key
-    defineConfig({ storag: sqlite, ports });
+    defineConfig({ runtime: { personalData: { forgetLedger: ledger } }, storag: sqlite, ports });
     expectTypeOf<Config>().not.toHaveProperty("rootDir");
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error concurrencyRetries is not overridden per aggregate
-      runtime: { overrides: { order: { commands: { concurrencyRetries: 1 } } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error concurrencyRetries is not overridden per aggregate
+        overrides: { order: { commands: { concurrencyRetries: 1 } } },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error idempotencyKeyLifetime is not overridden per aggregate
-      runtime: { overrides: { order: { commands: { idempotencyKeyLifetime: "1h" } } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error idempotencyKeyLifetime is not overridden per aggregate
+        overrides: { order: { commands: { idempotencyKeyLifetime: "1h" } } },
+      },
     });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { retention: "30d" } } });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { retention: 86_400_000 } } });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { retention: "6y" } } });
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { retention: "18mo" } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, retention: "30d" } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, retention: 86_400_000 } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, retention: "6y" } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, retention: "18mo" } },
+    });
     defineConfig({
       storage: sqlite,
       ports,
       // @ts-expect-error "a month" is not a duration string
-      runtime: { personalData: { retention: "a month" } },
+      runtime: { personalData: { forgetLedger: ledger, retention: "a month" } },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error the retention is app-wide, never per aggregate
-      runtime: { overrides: { order: { personalData: { retention: "30d" } } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error the retention is app-wide, never per aggregate
+        overrides: { order: { personalData: { retention: "30d" } } },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
       runtime: {
         personalData: {
+          forgetLedger: ledger,
           retention: "30d",
           keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", previous: ["BOUNDA_MASTER_KEY_OLD"] }),
         },
@@ -347,45 +439,65 @@ describe("defineConfig", () => {
       storage: sqlite,
       ports,
       // @ts-expect-error the master key is named by its variable, never given as a value
-      runtime: { personalData: { keyWrapper: "BOUNDA_MASTER_KEY" } },
+      runtime: { personalData: { forgetLedger: ledger, keyWrapper: "BOUNDA_MASTER_KEY" } },
     });
     defineConfig({
       storage: sqlite,
       ports,
       // @ts-expect-error a wrapper is given through defineKeyWrapper, not as it is
-      runtime: { personalData: { keyWrapper: {} as KeyWrapper } },
+      runtime: { personalData: { forgetLedger: ledger, keyWrapper: {} as KeyWrapper } },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error the key wrapper is app-wide, never per aggregate
-      runtime: { overrides: { order: { personalData: { keyWrapper: masterKey({ from: "K" }) } } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error the key wrapper is app-wide, never per aggregate
+        overrides: { order: { personalData: { keyWrapper: masterKey({ from: "K" }) } } },
+      },
     });
-    defineConfig({ storage: sqlite, ports, runtime: { deadLetters: { retention: "30d" } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger }, deadLetters: { retention: "30d" } },
+    });
     defineConfig({
       storage: sqlite,
       ports,
       // @ts-expect-error "a month" is not a duration string
-      runtime: { deadLetters: { retention: "a month" } },
+      runtime: { personalData: { forgetLedger: ledger }, deadLetters: { retention: "a month" } },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error the retention of dead letters is app-wide, never per aggregate
-      runtime: { overrides: { order: { deadLetters: { retention: "30d" } } } },
-    });
-    defineConfig({ storage: sqlite, ports, runtime: { subscriberFailures: { retention: "7d" } } });
-    defineConfig({
-      storage: sqlite,
-      ports,
-      // @ts-expect-error "a week" is not a duration string
-      runtime: { subscriberFailures: { retention: "a week" } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error the retention of dead letters is app-wide, never per aggregate
+        overrides: { order: { deadLetters: { retention: "30d" } } },
+      },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error the retention of subscriber failures is app-wide, never per aggregate
-      runtime: { overrides: { order: { subscriberFailures: { retention: "7d" } } } },
+      runtime: { personalData: { forgetLedger: ledger }, subscriberFailures: { retention: "7d" } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error "a week" is not a duration string
+        subscriberFailures: { retention: "a week" },
+      },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error the retention of subscriber failures is app-wide, never per aggregate
+        overrides: { order: { subscriberFailures: { retention: "7d" } } },
+      },
     });
     // Resolved letters are always purged: the retention has a default, never `null`.
     expectTypeOf<ResolvedConfig["runtime"]["deadLetters"]>().toEqualTypeOf<{
@@ -406,8 +518,16 @@ describe("defineConfig", () => {
       SubscriberFailureRetentionStanding | UnreadableRetentionStatus
     >();
     expectTypeOf<DeadLetterRetentionStanding>().not.toHaveProperty("unreadable");
-    defineConfig({ storage: sqlite, ports, runtime: { telemetry: { errorText: "include" } } });
-    defineConfig({ storage: sqlite, ports, runtime: { telemetry: { errorText: "omit" } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger }, telemetry: { errorText: "include" } },
+    });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger }, telemetry: { errorText: "omit" } },
+    });
     expectTypeOf<NonNullable<NonNullable<Config["runtime"]>["telemetry"]>>().toEqualTypeOf<{
       readonly errorText?: ErrorText;
     }>();
@@ -415,24 +535,35 @@ describe("defineConfig", () => {
       storage: sqlite,
       ports,
       // @ts-expect-error errorText is "omit" or "include", never a boolean
-      runtime: { telemetry: { errorText: true } },
+      runtime: { personalData: { forgetLedger: ledger }, telemetry: { errorText: true } },
     });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error what the telemetry carries is app-wide, never per aggregate
-      runtime: { overrides: { order: { telemetry: { errorText: "include" } } } },
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error what the telemetry carries is app-wide, never per aggregate
+        overrides: { order: { telemetry: { errorText: "include" } } },
+      },
     });
-    // @ts-expect-error batch is not a role
-    defineConfig({ storage: sqlite, ports, runtime: { role: "batch" } });
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error every is a number of events
-      runtime: { overrides: { order: { snapshot: { every: "200" } } } },
+      // @ts-expect-error batch is not a role
+      runtime: { personalData: { forgetLedger: ledger }, role: "batch" },
     });
     defineConfig({
       storage: sqlite,
+      ports,
+      runtime: {
+        personalData: { forgetLedger: ledger },
+        // @ts-expect-error every is a number of events
+        overrides: { order: { snapshot: { every: "200" } } },
+      },
+    });
+    // On memory(), which brings its forget ledger, so the refusal is the snapshot's alone.
+    defineConfig({
+      storage: memory(),
       ports,
       // @ts-expect-error snapshots are opted into per aggregate, not app-wide
       runtime: { snapshot: { every: 200 } },
@@ -440,8 +571,12 @@ describe("defineConfig", () => {
   });
 
   it("requires storage to be an adapter definition", () => {
-    // @ts-expect-error a plain object is not an adapter definition
-    defineConfig({ storage: { path: "./x.db" }, ports });
+    defineConfig({
+      runtime: { personalData: { forgetLedger: ledger } },
+      // @ts-expect-error a plain object is not an adapter definition
+      storage: { path: "./x.db" },
+      ports,
+    });
   });
 
   it("types the key wrappers: masterKey names variables, defineKeyWrapper builds one from env", () => {
@@ -481,7 +616,11 @@ describe("defineConfig", () => {
       wrap: async (key: Uint8Array) => key,
       unwrap: async () => new Uint8Array(),
     }));
-    defineConfig({ storage: sqlite, ports, runtime: { personalData: { keyWrapper: kms } } });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger, keyWrapper: kms } },
+    });
   });
 
   it("takes as forget ledger an adapter of another database or a ledger definition", () => {
@@ -543,7 +682,6 @@ describe("defineConfig", () => {
           forgetLedger: {
             store: own,
             reconcileEvery: "1m",
-            strict: true,
             keepFor: "35d",
             timeout: "5s",
           },
@@ -553,7 +691,6 @@ describe("defineConfig", () => {
     expectTypeOf<ForgetLedgerConfig>().toEqualTypeOf<{
       readonly store: ForgetLedgerSource;
       readonly reconcileEvery?: DurationInput;
-      readonly strict?: boolean;
       readonly keepFor?: DurationInput;
       readonly timeout?: DurationInput;
     }>();
@@ -634,11 +771,99 @@ describe("defineConfig", () => {
     defineConfig({
       storage: sqlite,
       ports,
-      // @ts-expect-error strict is a boolean
-      runtime: { personalData: { forgetLedger: { store: own, strict: "yes" } } },
+      // @ts-expect-error strict is gone: the ledger is always strict
+      runtime: { personalData: { forgetLedger: { store: own, strict: true } } },
     });
     // @ts-expect-error a ledger reads in pages
     defineForgetLedger(() => ({ append: async () => {}, read: async () => [] as string[] }));
+  });
+});
+
+describe("the forget ledger a project that declares personal data names", () => {
+  it("is required of the fixture, which marks fields personal(), unless its storage is memory()", () => {
+    expectTypeOf<AppDeclaresPersonalData>().toEqualTypeOf<true>();
+    expectTypeOf<RegistryDeclaresPersonalData<typeof registry>>().toEqualTypeOf<true>();
+    // @ts-expect-error a project that declares personal data names a forget ledger
+    defineConfig({ storage: sqlite, ports });
+    defineConfig({
+      storage: sqlite,
+      ports,
+      // @ts-expect-error former ledgers alone are no ledger in force
+      runtime: { personalData: { formerForgetLedgers: [memory()] } },
+    });
+    defineConfig({ storage: sqlite, ports, runtime: { personalData: { forgetLedger: ledger } } });
+    defineConfig({ storage: memory(), ports });
+    // A storage that brings a ledger of its own, as SQLite in memory does, needs none either.
+    defineConfig({ storage: sqliteInMemory, ports });
+    expectTypeOf<MemoryAdapter>().toExtend<BringsForgetLedger>();
+    expectTypeOf<typeof sqlite>().not.toExtend<BringsForgetLedger>();
+    // @ts-expect-error a function of the tenant names one too
+    defineConfig(() => ({ storage: sqlite, ports }));
+    defineConfig(() => ({
+      storage: sqlite,
+      ports,
+      runtime: { personalData: { forgetLedger: ledger } },
+    }));
+    expectTypeOf<WithForgetLedger<{ readonly storage: typeof sqlite }>>().toEqualTypeOf<
+      {
+        readonly runtime: { readonly personalData: { readonly forgetLedger: ForgetLedgerConfig } };
+      } & unknown
+    >();
+  });
+
+  it("counts a read model that projects the forgetting, whatever it marks", () => {
+    type ReadModel = Registry["readModels"][string];
+    type With<Projections extends ReadModel["projections"]> = {
+      readonly aggregates: Record<never, Registry["aggregates"][string]>;
+      readonly readModels: {
+        readonly directory: Omit<ReadModel, "projections"> & { readonly projections: Projections };
+      };
+    };
+    expectTypeOf<RegistryDeclaresPersonalData<With<Record<never, never>>>>().toEqualTypeOf<false>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<
+        With<{
+          readonly bounda: {
+            readonly personalDataForgotten: ReadModel["projections"][string][string];
+          };
+        }>
+      >
+    >().toEqualTypeOf<true>();
+  });
+
+  it("tells a module that marks a field personal() or person() from one that marks none", () => {
+    type Payload<Shape extends z.ZodRawShape> = {
+      readonly payload: (args: never) => z.ZodObject<Shape>;
+    };
+    type State<Shape extends z.ZodRawShape> = {
+      readonly state: (args: never) => z.ZodObject<Shape>;
+    };
+    expectTypeOf<
+      MarksPersonalData<Payload<{ name: PersonalSchema<z.ZodString> }>>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      MarksPersonalData<Payload<{ id: PersonSchema<z.ZodString> }>>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      MarksPersonalData<Payload<{ id: z.ZodOptional<PersonSchema<z.ZodString>> }>>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      MarksPersonalData<State<{ id: PersonSchema<z.ZodString> }>>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      MarksPersonalData<Payload<{ total: NotPersonalSchema<z.ZodNumber> }>>
+    >().toEqualTypeOf<false>();
+    expectTypeOf<MarksPersonalData<Payload<{ total: z.ZodNumber }>>>().toEqualTypeOf<false>();
+    expectTypeOf<
+      ViewMarksPersonalData<{
+        readonly fields: (args: never) => { id: { readonly mark: "person" } };
+      }>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      ViewMarksPersonalData<{
+        readonly fields: (args: never) => { total: { readonly mark: "not-personal" } };
+      }>
+    >().toEqualTypeOf<false>();
   });
 });
 

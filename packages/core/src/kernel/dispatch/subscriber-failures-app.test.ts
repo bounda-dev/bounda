@@ -23,7 +23,7 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { masterKey } from "../personal-data/master-key.ts";
-import { readPart } from "../test-support.ts";
+import { ledgerFor, readPart } from "../test-support.ts";
 
 // The projection quotes the personal field it read, as a careless one does, while `failing.on`.
 const failing = { on: false };
@@ -212,7 +212,13 @@ const start = async (adapter: Adapter, of: Registry = registry, runtime?: Runtim
   const clock = createFixedClock(new Date("2026-05-01T00:00:00.000Z"));
   const app = await createApp<Registry>({
     registry: of,
-    config: { storage: adapter, ...(runtime === undefined ? {} : { runtime }) },
+    config: {
+      storage: adapter,
+      runtime: {
+        ...runtime,
+        personalData: { forgetLedger: { store: ledgerFor(adapter) }, ...runtime?.personalData },
+      },
+    },
     ids: createSequentialIdGenerator({ prefix: `app-${started}` }),
     clock,
     logger,
@@ -449,7 +455,7 @@ describe("the status of the app", () => {
       restoresFound: 0,
       subscriberFailures: [],
       personalDataBackfill: { caughtUp: false },
-      forgetLedger: null,
+      forgetLedger: { reconciled: true, appliedThrough: null, held: null },
       tenant: { tenant: "default", forgottenAt: null, previous: [] },
       keyRotation: { previous: [], pending: 0 },
       retention: { categories: [], keptBeyond: 0 },

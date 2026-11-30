@@ -98,9 +98,9 @@ const start = async (
   return { app, register, eventOf };
 };
 
-// What refuses an application by hand, strict or not.
+// What refuses an application by hand.
 const BY_HAND =
-  "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded, strict or not: nothing more was applied, what was applied before is held, try again";
+  "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again";
 
 // Old enough for a reconciliation to commit it again, and far before what it reads again.
 const LOST = new Date(START.getTime() - DAY);
@@ -302,7 +302,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     );
   });
 
-  it("applies nothing a ledger that is not strict does not record, and applies what is before it", async () => {
+  it("applies nothing the ledger does not record, and applies what is before it", async () => {
     const storage = memory();
     const kept = memory();
     let refusing = false;
@@ -791,7 +791,7 @@ describe("applying a forget ledger's entries again by hand", () => {
       registry,
       config: {
         storage: memory(),
-        runtime: { personalData: { forgetLedger: { store: failing, strict: true } } },
+        runtime: { personalData: { forgetLedger: { store: failing } } },
       },
       clock: createFixedClock(START),
       logger,

@@ -357,22 +357,3 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
     late: () => late > 0,
   };
 };
-
-export interface WaitForLedgerFunction {
-  <T>(clock: Clock, timeoutMs: number, work: Promise<T>): Promise<T | "late">;
-}
-
-/**
- * `work`, or `"late"` once `timeoutMs` has passed without it settling.
- */
-export const waitForLedger: WaitForLedgerFunction = async (clock, timeoutMs, work) => {
-  let cancel: () => void = () => undefined;
-  const late = new Promise<"late">((resolve) => {
-    cancel = clock.after(timeoutMs, () => resolve("late"));
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    cancel();
-  }
-};

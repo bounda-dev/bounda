@@ -11,7 +11,6 @@ import {
   defineForgetLedger,
   isForgetLedgerSource,
   openForgetLedger,
-  waitForLedger,
 } from "./forget-ledger.ts";
 import { createLedgerOutbox, FORGET_LEDGER_SUBSCRIBER, forgettingEntry } from "./ledger-outbox.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -349,27 +348,6 @@ describe("a forget ledger's source", () => {
     expect(
       await openForgetLedger({ source: memory(), storage, env: {}, tenant: DEFAULT_TENANT }),
     ).not.toBeNull();
-  });
-});
-
-describe("the wait for the forget ledger", () => {
-  it("resolves what the ledger answers in time and lets its timer go, or late once it passes", async () => {
-    const clock = createFixedClock(new Date("2026-01-01T00:00:00.000Z"));
-    expect(await waitForLedger(clock, 500, Promise.resolve(3))).toBe(3);
-    expect(clock.pending()).toBe(0);
-    await expect(waitForLedger(clock, 500, Promise.reject(new Error("down")))).rejects.toThrow(
-      "down",
-    );
-    expect(clock.pending()).toBe(0);
-    let settled: unknown;
-    void waitForLedger(clock, 500, new Promise<never>(() => undefined)).then((outcome) => {
-      settled = outcome;
-    });
-    clock.advance(499);
-    await Promise.resolve();
-    expect(settled).toBeUndefined();
-    clock.advance(1);
-    await vi.waitFor(() => expect(settled).toBe("late"));
   });
 });
 

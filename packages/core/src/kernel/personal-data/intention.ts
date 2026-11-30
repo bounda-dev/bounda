@@ -56,17 +56,15 @@ export interface ForgetIntentions {
    */
   intend(args: IntendArgs): Promise<ForgetIntention>;
   /**
-   * Records an entry in the ledger, as an intention until the stream copies its commit. A strict
-   * ledger that does not take it rejects with
-   * `ForgetLedgerUnavailableError`, and a ledger whose fence refuses it with the fence's error,
-   * whether it is strict or not; any other failure is logged, and the stream copies the
-   * forgetting once it commits.
+   * Records an entry in the ledger, as an intention until the stream copies its commit. A ledger
+   * that does not take it rejects with `ForgetLedgerUnavailableError`, and one whose fence refuses
+   * it with the fence's error.
    */
   record(entry: ForgetLedgerEntry): Promise<void>;
   /**
    * Records each disclosure in the ledger, under an id derived from what tells it apart, so
-   * recording it again changes nothing. A strict ledger that does not take them rejects with
-   * `ForgetLedgerUnavailableError`, before the port is called; any other failure is logged.
+   * recording it again changes nothing. A ledger that does not take them rejects with
+   * `ForgetLedgerUnavailableError`, before the port is called.
    */
   disclose(disclosures: readonly PersonLedgerDisclosure[], at: string): Promise<void>;
 }
@@ -120,10 +118,7 @@ export interface CreateForgetIntentionsArgs {
   /**
    * `null` without a ledger: nothing is recorded, and no key is read for it.
    */
-  readonly ledger: {
-    readonly store: BoundedForgetLedger;
-    readonly strict: boolean;
-  } | null;
+  readonly ledger: BoundedForgetLedger | null;
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -141,8 +136,7 @@ export interface CreateForgetIntentionsFunction {
 /**
  * Every forgetting writes its intention first, so the ledger holds it whether or not the commit
  * happens: an intention whose commit does not happen is committed by the next reconciliation,
- * since forgetting is what was asked. While a call given up for its timeout is still pending, a
- * ledger that is not strict is skipped, rather than each forgetting waiting on one that hangs.
+ * since forgetting is what was asked.
  */
 export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   ledger,
@@ -151,21 +145,15 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   logger,
   reached,
 }) => {
-  const append = async (
-    entries: () => Promise<readonly ForgetLedgerEntry[]>,
-    lost: string,
-  ): Promise<void> => {
+  const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
     if (ledger === null) return;
-    const { store, strict } = ledger;
-    if (!strict && store.late()) return;
     const appended = await entries();
     try {
-      await store.append(appended);
+      await ledger.append(appended);
     } catch (error) {
       // The tenant takes no write: what the ledger refused, the database refuses too.
       if (isFenceError(error)) throw error;
-      if (strict) throw new ForgetLedgerUnavailableError(error);
-      logger.warn(lost, { error });
+      throw new ForgetLedgerUnavailableError(error);
     }
   };
   // Without where the database stood, the entry tells no restore its commit missed, and misleads
@@ -180,10 +168,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     }
   };
   const record = (entry: ForgetLedgerEntry): Promise<void> =>
-    append(
-      async () => [{ ...entry, committed: false, ...(await stood()) }],
-      "forget ledger did not take the forgetting; it commits, and the stream copies it",
-    );
+    append(async () => [{ ...entry, committed: false, ...(await stood()) }]);
   return {
     intend: async ({ personId, reason, scope, ends, keys }) => {
       const eventId = ids.next();
@@ -205,18 +190,16 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     },
     record,
     disclose: (disclosures, at) =>
-      append(
-        async () =>
-          disclosures.map(({ person, ...disclosure }) => ({
-            personId: person,
-            categories: null,
-            eventId: disclosureEntryId({ person, ...disclosure }),
-            forgottenAt: at,
-            reason: "requested",
-            disclosure,
-            committed: false,
-          })),
-        "forget ledger did not take the disclosure; a restore that loses it would not tell its recipient",
+      append(async () =>
+        disclosures.map(({ person, ...disclosure }) => ({
+          personId: person,
+          categories: null,
+          eventId: disclosureEntryId({ person, ...disclosure }),
+          forgottenAt: at,
+          reason: "requested",
+          disclosure,
+          committed: false,
+        })),
       ),
   };
 };
