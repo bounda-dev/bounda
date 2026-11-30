@@ -158,6 +158,7 @@ import { recordedTenantExport, streamTenantExport } from "./personal-data/tenant
 import { guardClient } from "./personal-data/tenant-guard.ts";
 import {
   type AppProject,
+  moveFormerTenantKey,
   type RemovedStaleTenantKeys,
   removeKeyCopiesOf,
 } from "./personal-data/tenant-key-stores.ts";
@@ -661,16 +662,29 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
   /**
    * Removes every copy of the tenant's key left in a tenant key store its configuration no longer
    * names, on the terms `removeStaleTenantKeys` sets, despite no lost key, as `forgetTenant` does
-   * once the tenant is forgotten. The tenant's own app is the one writer of its record, so it
-   * removes a copy from a store each tenant's own writer alone writes too, as KV is. Given
-   * `project`, as `boot` creates the app, it reaches every store the project's configurations can
-   * name; without it, those its own configuration names, `formerTenantKeys` included, as a Durable
-   * Object's, which `createWorker`'s `scheduled` calls for every tenant a former store holds.
+   * once the tenant is forgotten; a start runs it first while the store in force holds no record
+   * of the tenant and a former store may, so its only record moves into the store in force rather
+   * than a key being made anew, and the start is refused while one may hold it and none moved.
+   * The tenant's own app is the one writer of its record, so it removes a copy from a store each
+   * tenant's own writer alone writes too, as KV is. Given `project`, as `boot` creates the app, it
+   * reaches every store the project's configurations can name; without it, those its own
+   * configuration names, `formerTenantKeys` included, as a Durable Object's, which
+   * `createWorker`'s `scheduled` calls for every tenant a former store holds.
    * Serves a forgotten tenant too. Never rejects: what it leaves is in `refused` and `unreached`,
    * and logged. Each copy judged is recorded in the access log, naming no one; a record the hook
-   * fails to take is logged at `error`.
+   * fails to take is logged at `error`. A copy holding the tenant's forgetting while the store in
+   * force holds a live record of it is left unless `despiteForgetting`.
    */
-  removeKeyCopies(): Promise<RemovedStaleTenantKeys>;
+  removeKeyCopies(options?: RemoveKeyCopiesOptions): Promise<RemovedStaleTenantKeys>;
+}
+
+export interface RemoveKeyCopiesOptions {
+  /**
+   * Removes too a copy holding the tenant's forgetting while the store in force holds a live
+   * record of it, the tenant made anew since: only for a tenant meant to live again, as
+   * `bounda tenant-key remove-stale --despite-forgetting` does in Node. Defaults to `false`.
+   */
+  readonly despiteForgetting?: boolean;
 }
 
 export interface RestoredOptions {
@@ -981,11 +995,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     clock,
     ...(test === undefined ? { config: unkeyed.ports } : { test }),
   });
+  const recordAccess = createAccessLog({
+    hook: test === undefined ? registry.audit?.onPersonalDataAccess : onPersonalDataAccess,
+    env,
+    tenant: tenantId,
+    logger,
+    clock,
+  });
   // What a start that fails has to close, in the order `stop` closes it.
   const opened: (() => Promise<void>)[] = [];
   try {
+    // Before anything reads the store in force, which creates the tenant's record when it holds none.
+    await moveFormerTenantKey({ config: unkeyed, env, tenant: tenantId, recordAccess });
     // Read before the storage opens: its file, and the read models', open under the tenant's keys.
     const files = await openEncryptedFiles({
+      formersRead: true,
       config: rawConfig,
       master,
       tenantKeys: keySources.tenantKeys,
@@ -1253,13 +1277,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
-    const recordAccess = createAccessLog({
-      hook: test === undefined ? registry.audit?.onPersonalDataAccess : onPersonalDataAccess,
-      env,
-      tenant: tenantId,
-      logger,
-      clock,
-    });
     const recordRejection = createHostLog({
       hook: test === undefined ? registry.audit?.onHostRejection : onHostRejection,
       env,
@@ -1440,7 +1457,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // time.
     let removing: Promise<unknown> = Promise.resolve();
     // Recorded copy by copy, unless a forgetting counts them in its own record.
-    const copiesRemoved = (recorded: boolean): Promise<RemovedStaleTenantKeys> => {
+    const copiesRemoved = (
+      recorded: boolean,
+      despiteForgetting?: boolean,
+    ): Promise<RemovedStaleTenantKeys> => {
       const removal = removing.then(async () => {
         const keyCopies = await removeKeyCopiesOf({
           project,
@@ -1448,6 +1468,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           env,
           tenant: tenantId,
           recordAccess: recorded ? recordAccess : null,
+          despiteForgetting,
         });
         if (keyCopies.refused.length + keyCopies.unreached.length > 0) {
           logger.error("copies of the tenant's key left", {
@@ -1462,7 +1483,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       removing = removal;
       return removal;
     };
-    const removeKeyCopies = (): Promise<RemovedStaleTenantKeys> => copiesRemoved(true);
+    const removeKeyCopies = (options?: RemoveKeyCopiesOptions): Promise<RemovedStaleTenantKeys> =>
+      copiesRemoved(true, options?.despiteForgetting === true);
     // Who claims the record of a forgetting for the access log: this instance, by an id of its own,
     // which takes none of the app's ids.
     const recordClaimant = crypto.randomUUID();

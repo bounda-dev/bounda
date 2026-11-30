@@ -269,7 +269,7 @@ export interface ForgottenAppArgs {
   readonly forgetting: TenantForgetting;
   readonly tenant: string;
   // The copies of the tenant's key its forgetting left, each recorded.
-  readonly removeKeyCopies: () => Promise<RemovedStaleTenantKeys>;
+  readonly removeKeyCopies: BoundaApp["removeKeyCopies"];
   // The same, as `forgetTenant` tries them again, counted in its own record.
   readonly copiesOfForgetting: () => Promise<RemovedStaleTenantKeys>;
   readonly recordAccess: RecordAccess;

@@ -2,6 +2,7 @@ import {
   errorFields,
   type FailedTenantKey,
   type RefusedStaleTenantKey,
+  type RemovedTenantKeyCopy,
   type StaleTenantKey,
   type TenantKeysInspection,
   type UnreachedTenant,
@@ -38,6 +39,8 @@ export const formatStale: FormatStaleFunction = (stale) => {
   switch (named) {
     case "forgotten":
       return `${copy}, though it is forgotten: ${remove}`;
+    case "anew":
+      return `${copy}, holding its forgetting, while the store its own configuration names holds a live record of it, made anew since: forget it with bounda forget-tenant ${tenant} if it is not meant to live again, after which the copy goes, or remove the copy with bounda tenant-key remove-stale ${tenant} --despite-forgetting`;
     case "holds":
       return retired.versions.length + retired.files.length === 0
         ? `${copy}; the store its own configuration names holds the same key: ${remove}`
@@ -45,7 +48,7 @@ export const formatStale: FormatStaleFunction = (stale) => {
     case "differs":
       return `${copy}, holding ${lostOf(lost)}, which the store its own configuration names neither holds nor retired`;
     case "lacks":
-      return `${copy}, the only one: the store its own configuration names holds no record of it`;
+      return `${copy}, the only one: the store its own configuration names holds no record of it: move it there with bounda tenant-key remove-stale ${tenant}, or start ${tenant}'s app, which moves it, once its configuration names a tenant key store`;
   }
 };
 
@@ -63,8 +66,8 @@ const failedLines = (failed: readonly FailedTenantKey[], errorText: ErrorText) =
 
 const refusedLines = (refused: readonly RefusedStaleTenantKey[], errorText: ErrorText) =>
   refused.map(
-    ({ tenant, error, ...at }) =>
-      `error: ${tenant}'s copy in ${storeOf(at)} was not removed: ${messageOf(error, errorText)}`,
+    ({ tenant, error, moved, ...at }) =>
+      `error: ${tenant}'s copy in ${storeOf(at)} was ${moved ? "moved into the store its own configuration names but " : ""}not removed: ${messageOf(error, errorText)}`,
   );
 
 export interface FormatTenantKeysStatusFunction {
@@ -81,6 +84,8 @@ export const formatTenantKeysStatus: FormatTenantKeysStatusFunction = (
     ({ named, lost }) =>
       named === "forgotten" && (lost.versions.length > 0 || lost.files.length > 0),
   ).length;
+  const only = new Set(stale.filter(({ named }) => named === "lacks").map(({ tenant }) => tenant));
+  const anew = new Set(stale.filter(({ named }) => named === "anew").map(({ tenant }) => tenant));
   return {
     out: [
       `${stores} tenant key store(s) read`,
@@ -102,6 +107,16 @@ export const formatTenantKeysStatus: FormatTenantKeysStatusFunction = (
         : [
             `error: ${forgottenCopies} copy(ies) of forgotten tenants' keys left: remove them with bounda tenant-key remove-stale`,
           ]),
+      ...(only.size === 0
+        ? []
+        : [
+            `error: ${only.size} tenant(s) whose record only a store their configuration does not name holds: move them with bounda tenant-key remove-stale, or start their apps, once their configurations name a tenant key store`,
+          ]),
+      ...(anew.size === 0
+        ? []
+        : [
+            `error: ${anew.size} tenant(s) forgotten and made anew since, their forgetting in a store their configuration does not name: forget each not meant to live again, or remove its copy with bounda tenant-key remove-stale --despite-forgetting`,
+          ]),
     ],
   };
 };
@@ -121,8 +136,48 @@ export const formatKeyCopiesLeft: FormatKeyCopiesLeftFunction = (
 ) => [...unreachedLines(unreached, errorText), ...refusedLines(refused, errorText)];
 
 export interface FormatRemovedCopyFunction {
-  (copy: Pick<StaleTenantKey, "tenant" | "namedBy" | "former">): string;
+  (copy: Pick<RemovedTenantKeyCopy, "tenant" | "namedBy" | "former" | "moved">): string;
 }
 
-export const formatRemovedCopy: FormatRemovedCopyFunction = ({ tenant, ...at }) =>
-  `removed ${tenant}'s copy in ${storeOf(at)}`;
+export const formatRemovedCopy: FormatRemovedCopyFunction = ({ tenant, moved, ...at }) =>
+  moved
+    ? `moved ${tenant}'s only record from ${storeOf(at)} into the store its own configuration names, and removed it there`
+    : `removed ${tenant}'s copy in ${storeOf(at)}`;
+
+export interface TenantKeysStatusJson {
+  readonly stores: number;
+  readonly underPreviousMaster: readonly string[];
+  readonly stale: readonly StaleTenantKey[];
+  readonly failed: readonly TenantErrorJson[];
+  readonly unreached: readonly TenantErrorJson[];
+}
+
+export interface TenantErrorJson {
+  readonly tenant: string;
+  readonly errorName: string;
+  readonly errorCode: string | null;
+  readonly errorMessage: string | null;
+}
+
+export interface TenantKeysStatusJsonFunction {
+  (inspection: TenantKeysInspection, errorText: ErrorText): TenantKeysStatusJson;
+}
+
+const errorJson =
+  (errorText: ErrorText) =>
+  ({ tenant, error }: FailedTenantKey): TenantErrorJson => {
+    const { errorName, errorCode, errorMessage } = errorFields({ error, errorText });
+    return { tenant, errorName, errorCode: errorCode ?? null, errorMessage: errorMessage ?? null };
+  };
+
+// What `status --json` prints: the inspection, each error as the logger names it.
+export const tenantKeysStatusJson: TenantKeysStatusJsonFunction = (
+  { stores, underPreviousMaster, stale, failed, unreached },
+  errorText,
+) => ({
+  stores,
+  underPreviousMaster,
+  stale,
+  failed: failed.map(errorJson(errorText)),
+  unreached: unreached.map(errorJson(errorText)),
+});

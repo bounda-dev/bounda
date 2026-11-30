@@ -79,6 +79,7 @@ import {
   formatKeyCopiesLeft,
   formatRemovedCopy,
   formatTenantKeysStatus,
+  tenantKeysStatusJson,
 } from "./tenant-key-output.ts";
 import { standInWorkersRuntime } from "./workers-runtime.ts";
 
@@ -1279,8 +1280,12 @@ const runRewrapMaster = async (
 // Read-only, across every store the configuration can name: what a rotation of the master key has
 // left, and the copies of keys a move left behind. A copy of a forgotten tenant's key, or a tenant
 // not read, fails it, so a scheduled check sees it.
+interface TenantKeyStatusOptions extends ProjectOptions {
+  readonly json: boolean;
+}
+
 const runTenantKeyStatus = async (
-  options: ProjectOptions,
+  options: TenantKeyStatusOptions,
   cwd: string,
   stdout: Output,
   stderr: Output,
@@ -1290,8 +1295,12 @@ const runTenantKeyStatus = async (
   try {
     const inspection = await inspectTenantKeys(walkOf(project));
     const { out, err } = formatTenantKeysStatus(inspection, project.errorText);
-    for (const each of out) line(stdout, each);
-    for (const each of err) line(stderr, each);
+    if (options.json) {
+      line(stdout, JSON.stringify(tenantKeysStatusJson(inspection, project.errorText), null, 2));
+    } else {
+      for (const each of out) line(stdout, each);
+      for (const each of err) line(stderr, each);
+    }
     return err.length === 0 ? EXIT_OK : EXIT_FAILURE;
   } catch (error) {
     return failed(stderr, error, project.errorText);
@@ -1300,6 +1309,7 @@ const runTenantKeyStatus = async (
 
 interface RemoveStaleOptions extends ActingOptions {
   readonly despiteLostKeys: boolean;
+  readonly despiteForgetting: boolean;
 }
 
 const runRemoveStale = async (
@@ -1316,6 +1326,7 @@ const runRemoveStale = async (
       ...walkOf(project),
       ...(tenants.length === 0 ? {} : { only: tenants }),
       despiteLostKeys: options.despiteLostKeys,
+      despiteForgetting: options.despiteForgetting,
       registry: project.registry,
       logger: logTo(stderr),
       errorText: project.errorText,
@@ -2053,21 +2064,27 @@ export const runCli: RunCliFunction = async ({
     tenantKey
       .command("status")
       .description(
-        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read or a forgotten tenant's key has a copy left",
-      ),
-  ).action(async (options: ProjectOptions) => {
+        "read every tenant key store the configuration names, writing nothing: the tenants whose key is still under a previous master key, and every copy of a tenant's key in a store its configuration no longer names; exits with 2 while a store cannot be read, a forgotten tenant's key has a copy left, a tenant's only record is in such a store, or a forgotten tenant was made anew",
+      )
+      .option("--json", "print what it read as JSON", false),
+  ).action(async (options: TenantKeyStatusOptions) => {
     exitCode = await runTenantKeyStatus(options, cwd, stdout, stderr);
   });
   actingOptions(
     tenantKey
       .command("remove-stale")
       .description(
-        "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the only one is never removed",
+        "remove every copy of a tenant's key in a tenant key store its configuration no longer names, once the store it names holds the same key or the tenant's forgetting; a copy that is the tenant's only record moves into the store it names first",
       )
       .argument("[tenants...]", "the tenants whose copies to remove (default: every tenant's)")
       .option(
         "--despite-lost-keys",
         "remove too a copy holding versions or file keys the named store neither holds nor retired: what was encrypted under them opens no more",
+        false,
+      )
+      .option(
+        "--despite-forgetting",
+        "remove too a copy holding the tenant's forgetting while the named store holds a live record of it, made anew since: only for a tenant meant to live again",
         false,
       ),
   ).action(async (tenants: readonly string[], options: RemoveStaleOptions) => {
