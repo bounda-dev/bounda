@@ -345,9 +345,12 @@ describe("the former stores an app reads", () => {
     await first.stop();
     const left = await opened(before);
     expect((await left.read({ limit: 10 })).length).toBeGreaterThan(0);
-    // c-2's forgetting, landed below where the database read the store: no reconciliation reads
-    // it, and the database lacks it.
-    const lost = entry("c-2", "lost-c-2", new Date(START.getTime() + 60_000));
+    // c-2's forgetting, its commit never heard of, landed below where the database read the store:
+    // no reconciliation reads it, the database lacks it, and c-2's key is what it would take.
+    const lost: ForgetLedgerEntry = {
+      ...entry("c-2", "lost-c-2", new Date(START.getTime() + 60_000)),
+      committed: false,
+    };
     await left.append([lost]);
     const landed = (await left.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
     const row = await landedRowIn(left);

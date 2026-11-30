@@ -1280,6 +1280,31 @@ describe("the entries of a tenant no app applies", () => {
     ).toMatchObject({ named: false, former: true, unapplied: true, stranded: false });
   });
 
+  it("tells stranded, in another store, an entry after where the ledger it names, read by time, is read from", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await now.createForgetLedger({ tenant });
+      return ledger;
+    });
+    const app = await start(configOf(storage, byTime, "30d"));
+    await register(app, "bob");
+    await app.stop();
+    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      entry("bob", "lost-bob", new Date(START.getTime() + 60_000)),
+    ]);
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config: configOf(storage, byTime, "30d"),
+        store: before,
+        now: LATER,
+      }),
+    ).toMatchObject({ named: false, former: false, unapplied: true, stranded: true });
+  });
+
   it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
     const storage = memory();
     const before = memory();
