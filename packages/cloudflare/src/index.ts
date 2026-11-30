@@ -38,6 +38,13 @@ export {
   planKvForgetLedgerExpiry,
 } from "./forget-ledger.ts";
 export type {
+  KvForgottenSweep,
+  KvForgottenTenantSwept,
+  SweepForgottenKvForgetLedgerArgs,
+  SweepForgottenKvForgetLedgerFunction,
+} from "./forgotten-sweep.ts";
+export { sweepForgottenKvForgetLedger } from "./forgotten-sweep.ts";
+export type {
   BoundaKeeperClass,
   BoundaKeeperMethods,
   CreateBoundaKeeperArgs,

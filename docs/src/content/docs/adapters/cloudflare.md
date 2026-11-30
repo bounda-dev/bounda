@@ -283,7 +283,13 @@ intention has a key of its own, which its committed copy removes once it landed,
 at what another wrote: KV may not show it yet where an object runs, and an intention written there
 after its committed copy still reads committed. An intention whose put was given up for the
 ledger's timeout and landed after its committed copy is removed by the next read that lists both,
-behind the fence, as any write. Each raise of a mark writes a key of its own, its value and the
+behind the fence, as any write. A read hands out no entry put after a write of the object's own
+still under way, as one given up for the timeout, so the database never reads past it; the object
+holds that in memory, and a write still under way when the object is reset, by a restore of its
+storage, an eviction or a deploy, may land at any time after, where nothing holds the next object's
+reads: one landing below where that object has read is never read. Without a restore the
+`forget-ledger` subscriber copies a forgetting to the ledger again; after one, nothing is lost,
+since KV took each intention before its commit (see [Limitations](/reference/limitations/)). Each raise of a mark writes a key of its own, its value and the
 time it was raised at, so a mark never goes down whatever the raise read, and the runtime tells a
 value raised before the object started, which a listing may show a minute late, from one raised
 since: a restore of the object's storage is counted at its start when the listing shows the marks
@@ -297,7 +303,14 @@ restarts. A
 forgotten tenant's object deletes its keys once its recipients are told and a minute has passed
 since the forgetting, waking for it, so every key written before is listed; KV deletes one key a
 call, so each wake deletes a batch within the operations one invocation may make, and a larger
-ledger is cleared over several wakes, each going on from what the last one left. KV cannot check
+ledger is cleared over several wakes, each going on from what the last one left. The clear leaves
+a key saying so, from which the `scheduled` of `createWorker` sweeps the ledger on every run of
+its cron trigger, as `sweepForgottenKvForgetLedger` does from a Worker of your own: a put still
+under way when an object of the tenant was reset may land after the clear, and the sweep removes
+whatever lands there, looking again an hour after the clear, twice as long after each sweep that
+found nothing, up to a day, and at the next run after one that found something; each tenant it
+leaves with nothing again is recorded as `clearForgetLedger`. Give the Worker of an app on a KV
+ledger a cron trigger for it, as often as you can afford, such as hourly. KV cannot check
 one key in the same step as it writes another, so its
 [fence](/guides/personal-data/#freezing-a-tenant), a key of its own a clear leaves, is kept by the
 tenant's object, the one writer of its ledger: it refuses an append or a raised mark under the fence

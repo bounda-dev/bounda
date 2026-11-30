@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+  type BoundaApp,
   ConfigurationError,
   createApp,
   FORGET_LEDGER_GRACE_MS,
@@ -10,7 +11,11 @@ import {
 } from "@bounda-dev/core";
 import { type Adapter, LANDED_PER_MS } from "@bounda-dev/core/adapter";
 import { forgetLedgerContract } from "@bounda-dev/core/adapter/testing";
-import { masterKey } from "@bounda-dev/core/config";
+import {
+  DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
+  DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
+  masterKey,
+} from "@bounda-dev/core/config";
 import { describe, expect, it, vi } from "vitest";
 import { durableObjectAdapter } from "../src/adapter.ts";
 import { configForObject } from "../src/bounda-object.ts";
@@ -916,6 +921,226 @@ describe("restoring a Durable Object's storage with a forget ledger", () => {
       lag: { reconciled: true },
     });
     expect(outcome.nextDueAt).toBe(outcome.now + KV_LIST_DELAY_MS);
+  });
+});
+
+// KV as an object reset with puts under way leaves it: a put `held` names never answers the object
+// that made it, and lands only when the test says, as KV may take a put whose caller is gone.
+const holdingKv = (held: (name: string) => boolean) => {
+  const waiting: (() => Promise<void>)[] = [];
+  let holding = true;
+  const namespace = {
+    get: (name: string) => env.FORGET_LEDGER.get(name),
+    list: (options?: KVNamespaceListOptions) => env.FORGET_LEDGER.list(options),
+    delete: (name: string) => env.FORGET_LEDGER.delete(name),
+    put: (...args: Parameters<KVNamespace["put"]>) => {
+      if (!holding || !held(args[0])) return env.FORGET_LEDGER.put(...args);
+      waiting.push(() => env.FORGET_LEDGER.put(...args));
+      return new Promise<void>(() => undefined);
+    },
+  };
+  return {
+    namespace,
+    // The object is gone: nothing more is held.
+    reset: () => {
+      holding = false;
+    },
+    land: async () => {
+      for (const put of waiting.splice(0)) await put();
+    },
+    held: () => waiting.length,
+  };
+};
+
+type ObjectApp = BoundaApp<typeof quietRegistry>;
+
+// An entry's committed copy, under its time or where it landed; an intention's key ends `~<id>`.
+const committedKey = (name: string): boolean => /\d:[^/]*$/.test(name);
+const entryKey = (name: string): boolean => /\d[:~][^/]*$/.test(name);
+
+describe("a KV put still under way when its object is reset by a restore", () => {
+  const T0 = Date.UTC(2026, 10, 30);
+
+  // The object before the reset forgets `ada` with its puts held, the copy taken before; then its
+  // storage is restored, as `onNextSessionRestoreBookmark` and `ctx.abort()` do, and the next object
+  // starts on it.
+  const scenario = async ({
+    tenant,
+    strict,
+    held,
+  }: {
+    readonly tenant: string;
+    readonly strict: boolean;
+    readonly held: (name: string) => boolean;
+  }) => {
+    const stub = env.LEDGER_STORE.get(env.LEDGER_STORE.idFromName(tenant));
+    const store = connect<typeof quietRegistry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "bell" });
+    await store.commands.placeOrder({ orderId: "o-2", total: 9, customer: "bob", note: "door" });
+    await runInDurableObject(stub, (instance) => instance.alarm());
+    await runInDurableObject(stub, (_instance, state) => copyTables(state.storage, false));
+    const kv = holdingKv(held);
+    const configOf = (binding: string, storage: DurableObjectStorage) => ({
+      ...configForObject(config, storage),
+      runtime: {
+        personalData: { ...keys, forgetLedger: { store: kvForgetLedger({ binding }), strict } },
+      },
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(T0);
+    const forgotten = await runInDurableObject(stub, async (_instance, objectState) => {
+      const app = await createApp({
+        registry: quietRegistry,
+        config: configOf("HELD", objectState.storage),
+        env: { ...env, HELD: kv.namespace } as typeof env,
+        tenant,
+        clock,
+      });
+      // Each call to the ledger held is given up after its timeout, as the clock moves.
+      const forgetting = app.forget("ada").then(
+        () => "forgotten",
+        () => "refused",
+      );
+      for (let waits = 0; waits < 10 && kv.held() === 0; waits += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      for (let waits = 0; waits < 4; waits += 1) {
+        clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const outcome = await forgetting;
+      kv.reset();
+      copyTables(objectState.storage, true);
+      return outcome;
+    }).catch((error: unknown) => {
+      now.mockRestore();
+      throw error;
+    });
+    // The next object, on the restored storage, with KV as every other object reaches it.
+    const next = async <T>(work: (app: ObjectApp) => Promise<T>) =>
+      runInDurableObject(stub, async (_instance, objectState) => {
+        const app = await createApp({
+          registry: quietRegistry,
+          config: configOf("FORGET_LEDGER", objectState.storage),
+          env,
+          tenant,
+          clock,
+        });
+        try {
+          return await work(app);
+        } finally {
+          await app.stop();
+        }
+      });
+    const noteOf = async (app: ObjectApp, person: string) =>
+      (
+        (await app.exportPersonalData(person)).events[0]?.data as
+          | { note: string | null }
+          | undefined
+      )?.note;
+    // Whether an entry of the ledger names the person, under where it landed, among the keys `kept`.
+    const ledgerNames = async (
+      person: string,
+      kept: (name: string) => boolean = entryKey,
+    ): Promise<boolean> =>
+      (
+        await env.FORGET_LEDGER.list<{ personId: string }>({
+          prefix: `${KV_FORGET_LEDGER_ROOT}%landed/${KV_FORGET_LEDGER_ROOT}${tenant}/`,
+        })
+      ).keys.some(({ name, metadata }) => kept(name) && metadata?.personId === person);
+    return { kv, next, noteOf, ledgerNames, now, forgotten };
+  };
+
+  it("applies, when strict, a forgetting whose committed copy was still under way, from the intention KV took before the commit, however late the copy lands", async () => {
+    const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
+      tenant: `reset-strict-${crypto.randomUUID()}`,
+      strict: true,
+      held: committedKey,
+    });
+    try {
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
+      const outcome = await next(async (app) => {
+        now.mockReturnValue(T0 + 2 * KV_LIST_DELAY_MS);
+        await app.forget("bob");
+        clock.advance(KV_LIST_DELAY_MS + 1);
+        await app.runUntilIdle();
+        // The restore the marks tell is found a minute after the start, and the store read from the
+        // first again on the round after: by then the intention alone forgot ada.
+        clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
+        await app.runUntilIdle();
+        const before = await noteOf(app, "ada");
+        // The copy lands only now, below where the database has read.
+        await kv.land();
+        clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
+        await app.runUntilIdle();
+        return {
+          before,
+          ada: await noteOf(app, "ada"),
+          bob: await noteOf(app, "bob"),
+          landed: await ledgerNames("ada", committedKey),
+          forgotten: (await app.events.read({ limit: 100 })).filter(
+            (event) => event.type === "PersonalDataForgotten",
+          ).length,
+        };
+      });
+      // Each forgotten once: the copy landed late adds nothing to what its intention applied.
+      expect(outcome).toEqual({ before: null, ada: null, bob: null, landed: true, forgotten: 2 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("applies, when not strict, a forgetting whose writes were still under way, once they land before the database read past them", async () => {
+    const { kv, next, noteOf, now, forgotten } = await scenario({
+      tenant: `reset-landed-${crypto.randomUUID()}`,
+      strict: false,
+      held: entryKey,
+    });
+    try {
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
+      const outcome = await next(async (app) => {
+        const before = await noteOf(app, "ada");
+        await kv.land();
+        clock.advance(KV_LIST_DELAY_MS + 1);
+        await app.runUntilIdle();
+        return { before, after: await noteOf(app, "ada") };
+      });
+      expect(outcome).toEqual({ before: "bell", after: null });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("leaves, when not strict, a forgetting whose writes land only after the database read past where they land, as one the ledger never took", async () => {
+    const { kv, next, noteOf, ledgerNames, now, forgotten } = await scenario({
+      tenant: `reset-unread-${crypto.randomUUID()}`,
+      strict: false,
+      held: entryKey,
+    });
+    try {
+      expect({ forgotten, held: kv.held() > 0 }).toEqual({ forgotten: "forgotten", held: true });
+      const outcome = await next(async (app) => {
+        now.mockReturnValue(T0 + 2 * KV_LIST_DELAY_MS);
+        await app.forget("bob");
+        clock.advance(KV_LIST_DELAY_MS + 1);
+        await app.runUntilIdle();
+        // The restore the marks tell is found a minute after the start, and the store read from the
+        // first again on the round after.
+        clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
+        await app.runUntilIdle();
+        await kv.land();
+        clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + KV_LIST_DELAY_MS);
+        await app.runUntilIdle();
+        return {
+          ada: await noteOf(app, "ada"),
+          bob: await noteOf(app, "bob"),
+          held: await ledgerNames("ada"),
+        };
+      });
+      // The ledger holds the forgetting, below where the database reads from.
+      expect(outcome).toEqual({ ada: "bell", bob: null, held: true });
+    } finally {
+      now.mockRestore();
+    }
   });
 });
 

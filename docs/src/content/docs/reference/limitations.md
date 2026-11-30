@@ -37,6 +37,20 @@ get today. Each item says why, so nobody discovers it the hard way:
   call was given up for the ledger's timeout, is never read. Bounda's ledgers hand their entries
   out in the order they took them. See
   [the forget ledger](/guides/personal-data/#the-forget-ledger).
+- **A Workers KV write still under way when its object is reset.** The KV ledger reads no entry
+  put after a write of its object's own still under way, which the object holds in memory. A reset,
+  by a restore of the object's storage, an eviction or a deploy, leaves the next object holding
+  none of them, and a put whose object is gone may land at any time after: Cloudflare documents no
+  bound on when a put lands ([how KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/),
+  [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)), and a reset does
+  not take back one already sent. A write that lands below where the next object has read, less
+  the minute KV may take to list a key, is never read. No forgetting is lost by it: KV took every
+  intention before its commit, and what is under way is a copy of one, or an intention whose call
+  failed, which changed nothing. A key KV lists more than that minute after it was put, which
+  Cloudflare allows, is read
+  only if the database has not read past it, less the minute, by the time KV lists it. Use
+  `durableObjectForgetLedger` where none of this is acceptable: its keeper numbers each write as it
+  commits, which every read sees at once, and refuses one behind its fence.
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
   left, which no app of the tenant reads: `bounda forget-ledger prune --all-tenants` prunes them
   there and names a tenant whose database has not applied one that something still applies,
