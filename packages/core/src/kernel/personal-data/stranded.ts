@@ -75,6 +75,10 @@ export interface ListStrandedForgetLedgerEntriesFunction {
   (args: ListStrandedForgetLedgerEntriesArgs): Promise<StrandedForgetLedgerEntries>;
 }
 
+const NOTHING_READ: ReconciledReads = { reads: async () => false, before: undefined };
+
+const NONE_NAMED: Pick<ForgetLedger, "read"> = { read: async () => [] };
+
 interface ReachedStore {
   readonly source: ForgetLedgerSource;
   readonly store: unknown;
@@ -96,8 +100,8 @@ interface ReachedStore {
  * the ledger of the tenant whose configuration opened it when that opens another store for this
  * tenant, as `ForgetLedger.forTenant` does, and the tenant's database is opened as `migrateTables`
  * opens it. Rejects with `ConfigurationError`
- * without a forget ledger, for a storage only its host opens, and for a registry the app refuses
- * at its start.
+ * without a forget ledger, in force or former, for a storage only its host opens, and for a
+ * registry the app refuses at its start.
  */
 export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFunction = async ({
   config,
@@ -111,8 +115,10 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
   const tenantConfig = configForTenant({ config, tenant });
   const resolved = resolveConfig(tenantConfig);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
-  if (ledgerConfig === null) {
-    throw refused("Listing stranded entries needs runtime.personalData.forgetLedger");
+  if (ledgerConfig === null && resolved.runtime.personalData.formerForgetLedgers.length === 0) {
+    throw refused(
+      "Listing stranded entries needs runtime.personalData.forgetLedger or formerForgetLedgers",
+    );
   }
   const { storage } = resolved;
   if (!isAdapter(storage)) {
@@ -134,15 +140,13 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
     },
   });
   const own = ledgers.get(tenant);
-  const keepForMs = ledgerConfig.keepForMs ?? undefined;
+  const keepForMs = ledgerConfig?.keepForMs ?? undefined;
   let rules: ReconciliationRules | undefined;
-  const named = await openForgetLedger({
-    source: ledgerConfig.store,
-    storage,
-    env,
-    tenant,
-    keepForMs,
-  });
+  // Without a ledger in force, none whose reconciliation reads anything, as an empty one.
+  const named =
+    ledgerConfig === null
+      ? null
+      : await openForgetLedger({ source: ledgerConfig.store, storage, env, tenant, keepForMs });
   // What a store reached could not be opened for the tenant with: it may hold entries `entries`
   // lacks, as one only its tenant's ledger reaches.
   const unopened: UnreachedTenant[] = [];
@@ -152,10 +156,13 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       env,
       tenant,
       work: async (database) => {
-        const reads = await reconciledReadsOf({
-          ledger: named,
-          checkpoints: database?.checkpointStore ?? null,
-        });
+        const reads =
+          named === null
+            ? NOTHING_READ
+            : await reconciledReadsOf({
+                ledger: named,
+                checkpoints: database?.checkpointStore ?? null,
+              });
         const listed = (ledger: ForgetLedger, followed: boolean, read: ReconciledReads = reads) =>
           strandedEntries({
             storage: database,
@@ -165,11 +172,11 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             },
             now,
             ledger,
-            named: followed ? null : named,
+            named: followed ? null : (named ?? NONE_NAMED),
             reads: read,
             limit: Number.POSITIVE_INFINITY,
           });
-        const found = [...(await listed(named, true))];
+        const found = named === null ? [] : [...(await listed(named, true))];
         const seen = new Set(found.map(({ eventId }) => eventId));
         for (const { source, store, through, former } of reached) {
           if (store === own) continue;
@@ -214,6 +221,6 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
     });
     return { tenant, entries, unreached: [...unreached, ...unopened] };
   } finally {
-    await named.close?.();
+    await named?.close?.();
   }
 };

@@ -13,7 +13,7 @@ import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
 import { withoutLedger } from "../test-support.ts";
-import type { RecordAccess, RecordAccessArgs } from "./access.ts";
+import type { RecordAccess } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { type Landing, landedRowIn, landedRowOf, landingLedger } from "./landing.ts";
 import {
@@ -423,7 +423,11 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     const without = await storeOf();
     const { prune: _, ...unprunable } = without.ledger;
     const pruned: string[] = [];
-    const records: RecordAccessArgs[] = [];
+    const records: {
+      readonly operation: string;
+      readonly outcome: string;
+      readonly detail: unknown;
+    }[] = [];
     const errors: string[] = [];
     const DAY = 24 * 60 * 60_000;
     const { reconciliation } = await setUp({

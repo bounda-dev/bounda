@@ -1587,7 +1587,7 @@ describe("bounda forget-ledger prune", () => {
     const refused = await cli(["forget-ledger", "stranded"], fixture);
     expect(refused.code).toBe(EXIT_FAILURE);
     expect(besidesLogs(refused.stderr)).toBe(
-      "error: Listing stranded entries needs runtime.personalData.forgetLedger\n",
+      "error: Listing stranded entries needs runtime.personalData.forgetLedger or formerForgetLedgers\n",
     );
   });
 

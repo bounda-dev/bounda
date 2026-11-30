@@ -1405,10 +1405,40 @@ describe("the entries of a tenant no app applies", () => {
     expect(closed).toBe(4);
   });
 
+  it("lists, with no ledger in force, the entries of a former ledger from before where the reconciliation reads it, which the app applies again by hand", async () => {
+    const storage = memory();
+    const before = memory();
+    const app = await start(configOf(storage, before, "30d"));
+    await register(app, "ana", "bob");
+    await app.stop();
+    const left = await before.createForgetLedger({ tenant: DEFAULT_TENANT });
+    // bob's forgetting, landed before where the database's row of the store says it read.
+    const lost = entry("bob", "lost-bob", new Date(START.getTime() - DAY / 2));
+    await left.append([lost]);
+    const checkpoints = (await storage.createStorage()).checkpointStore;
+    const landed = (await left.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await checkpoints.set(await landedRowFor(left), landed + 1);
+    const config: Config = {
+      storage,
+      runtime: { personalData: { formerForgetLedgers: [before] } },
+    };
+    const { entries } = await listStrandedForgetLedgerEntries({ config, registry, now: LATER });
+    expect(entries).toEqual([lost]);
+    const formersOnly = await start(config);
+    expect(await formersOnly.applyAgain(entries)).toEqual([
+      { personId: "bob", eventId: "lost-bob", kind: "forgetting", outcome: "applied" },
+    ]);
+    expect(
+      (await listStrandedForgetLedgerEntries({ config, registry, now: LATER })).entries,
+    ).toEqual([]);
+  });
+
   it("refuses a configuration without a forget ledger, and a storage only its host opens", async () => {
     await expect(
       listStrandedForgetLedgerEntries({ config: { storage: memory() }, registry }),
-    ).rejects.toThrow("Listing stranded entries needs runtime.personalData.forgetLedger");
+    ).rejects.toThrow(
+      "Listing stranded entries needs runtime.personalData.forgetLedger or formerForgetLedgers",
+    );
     const hosted = {
       kind: "bounda-adapter",
       name: "cloudflare",
