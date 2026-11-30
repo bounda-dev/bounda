@@ -1717,6 +1717,8 @@ const createWorld = (
         return;
       }
       case "retainUncommitted": {
+        // The retention of an instance not running commits nothing, and refuses nothing either.
+        if (live === null || live === undefined) return;
         failNextCommit();
         try {
           await pass(action.instance, true);
