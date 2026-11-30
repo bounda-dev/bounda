@@ -229,9 +229,10 @@ interface DeadlineWait {
  * `IDEMPOTENCY_PURGE_INTERVAL_MS` a pass also purges the idempotency keys that expired. Every pass
  * sweeps the retention, unless a list it could not read holds it: its read is one an index
  * answers, as `nextDueAt` is, so a host woken for a person's deadline forgets them in that pass.
- * The rotation of the key wrapper rewraps a batch of keys on every pass the same way, and the forget
+ * The rotation of the key wrapper rewraps a batch of keys on every pass the same way. The forget
  * ledger is reconciled again when the one the start ran failed, when its entries may show late, and
- * every `reconcileEvery`. The retention of dead letters purges the resolved ones on every pass the
+ * every `reconcileEvery`, first in the pass, before anything is claimed: a restore it tells is
+ * declared and handled before a scheduled command runs or the retention forgets anyone. The retention of dead letters purges the resolved ones on every pass the
  * same way, and the backfill seals a batch of what was written before the marks of now.
  */
 export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction = ({
@@ -758,6 +759,28 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         await restores?.settled();
       }
       const claimedAt = clock.now();
+      // Before anything is claimed or written: an entry tells a restore by where the database
+      // stood when it was written, which an event this pass appended first would hide.
+      const forgottenAgain = (await reconciliation?.sweep(claimedAt)) ?? 0;
+      // A committed forgetting the ledger holds and the database does not: the database went
+      // back, though the generation did not show it, as for a copy taken just before a forget.
+      if (reconciliation !== undefined && restores !== undefined) {
+        const undone = reconciliation.undone();
+        if (undone > 0) {
+          try {
+            handled = await restores.declare({ reconciled: true });
+            settling = true;
+            reconciliation.declared(undone);
+            await restart(handled.first, true);
+          } catch (error) {
+            logger.error(
+              "the restore the forget ledger tells could not be declared; it is tried again",
+              { error },
+            );
+          }
+        }
+      }
+      if (settling) await restores?.settled();
       const due = await claimDue(claimedAt);
       // The batch is claimed already: an error escaping here would leave every entry to lapse, and
       // each would be charged an attempt it never made. Deadlines wait for the next round instead,
@@ -795,26 +818,6 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       const forgotten = (await retention?.sweep(claimedAt)) ?? 0;
       const rewrapped = (await rotation?.sweep(claimedAt)) ?? 0;
       const resealed = (await reseal?.sweep(claimedAt)) ?? 0;
-      const forgottenAgain = (await reconciliation?.sweep(claimedAt)) ?? 0;
-      // A committed forgetting the ledger holds and the database does not: the database went
-      // back, though the generation did not show it, as for a copy taken just before a forget.
-      if (reconciliation !== undefined && restores !== undefined) {
-        const undone = reconciliation.undone();
-        if (undone > 0) {
-          try {
-            handled = await restores.declare({ reconciled: true });
-            settling = true;
-            reconciliation.declared(undone);
-            await restart(handled.first, true);
-          } catch (error) {
-            logger.error(
-              "the restore the forget ledger tells could not be declared; it is tried again",
-              { error },
-            );
-          }
-        }
-      }
-      if (settling) await restores?.settled();
       const purged = (await letterRetention?.sweep(claimedAt)) ?? 0;
       const purgedFailures = (await failureRetention?.sweep(claimedAt)) ?? 0;
       const backfilled = (await backfill?.sweep(claimedAt)) ?? 0;

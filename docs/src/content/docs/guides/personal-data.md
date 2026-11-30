@@ -3670,7 +3670,9 @@ watch. Every instance also watches the newest event it read, or committed as a f
 position: events are only ever appended, so a copy that lost it is found at once, even one taken
 in the five seconds before the counter moved. A pass that finds a restore reconciles the ledger before the dispatcher delivers
 anything or the worker claims anything, so a scheduled command of someone the copy brought back
-never runs. [Backups and restores](/guides/backups/) has the steps for each engine. With a forget ledger the
+never runs; a worker's pass also runs its periodic reconciliation first, so a restore the ledger
+tells is handled before anything is claimed or the retention forgets anyone, whose forgetting would
+otherwise append an event where the copy lost one and hide it. [Backups and restores](/guides/backups/) has the steps for each engine. With a forget ledger the
 counter is also raised in the ledger, as a mark outside the database, which is how a start tells
 a copy restored while the app was stopped, and every pass reads it, before the database, so a
 copy another instance told the ledger of is found by one that saw nothing of what it lost, and

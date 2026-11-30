@@ -3596,6 +3596,24 @@ const COUNTEREXAMPLES: readonly {
     lags: [0],
     counted: 1,
   },
+  {
+    name: "counts at the pass that reads it an intention written past where a copy stands, before the retention appends where the copy lost an event",
+    kind: "sql",
+    actions: [
+      { kind: "backUp", slot: 1 },
+      { kind: "declare", instance: 0 },
+      by("start", 1),
+      restore(1, ["pass", "pass"]),
+      { kind: "together", first: { kind: "prune" }, second: by("write", 0) },
+      { kind: "backUpThenApply", slot: 1, instance: 1 },
+      by("touch", 1),
+      { kind: "together", first: by("forgetUncommitted", 0), second: by("strand", 0) },
+      { kind: "age" },
+      restore(1, ["pass", "stop"]),
+      { kind: "tick" },
+    ],
+    counted: 3,
+  },
 ];
 
 describe("restore counting, the counterexamples its model found", () => {
