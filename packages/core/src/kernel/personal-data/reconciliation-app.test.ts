@@ -331,6 +331,58 @@ describe("the former stores an app reads", () => {
     expect(closed).toBe(1);
   });
 
+  it("are pruned past keepFor in the periodic reconciliation, as the database applied them, each prune recorded as a former store's", async () => {
+    const storage = memory();
+    const before = memory();
+    const { register, app: first } = await start({
+      storage,
+      forgetLedger: before,
+      options: { keepFor: "1d" },
+    });
+    await register("c-1");
+    await register("c-2");
+    await first.forget("c-1");
+    await first.stop();
+    expect((await (await opened(before)).read({ limit: 10 })).length).toBeGreaterThan(0);
+    const clock = createFixedClock(START);
+    const { logs, logger } = recording();
+    const app = await createApp({
+      registry,
+      config: {
+        storage,
+        runtime: {
+          personalData: {
+            forgetLedger: { store: memory(), keepFor: "1d" },
+            formerForgetLedgers: [before],
+          },
+        },
+      },
+      clock,
+      logger,
+    });
+    stops.push(() => app.stop());
+    clock.advance(2 * 24 * 60 * 60_000);
+    await app.runUntilIdle();
+    expect(await (await opened(before)).read({ limit: 10 })).toEqual([]);
+    expect(
+      logs
+        .filter(([, message]) => message === PERSONAL_DATA_ACCESSED)
+        .map(([, , fields]) => fields as PersonalDataAccess)
+        .filter(({ operation }) => operation === "pruneForgetLedger")
+        .map(({ outcome, detail }) => [outcome, detail]),
+    ).toEqual([
+      [
+        "ok",
+        {
+          before: new Date(START.getTime() + 24 * 60 * 60_000).toISOString(),
+          entries: expect.any(Number),
+          named: false,
+          former: true,
+        },
+      ],
+    ]);
+  });
+
   it("are closed when a strict start fails for one that cannot be opened", async () => {
     let closed = 0;
     const reachable = defineForgetLedger(async ({ tenant }) => ({

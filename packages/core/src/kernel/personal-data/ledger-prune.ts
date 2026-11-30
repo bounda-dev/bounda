@@ -537,6 +537,11 @@ export interface PrunedTenantForgetLedger {
    */
   readonly named: boolean;
   /**
+   * Whether the store pruned is one the configuration names among `formerForgetLedgers`, opened for
+   * the tenant itself, whose app reads it and prunes it past `keepFor` on its own.
+   */
+  readonly former: boolean;
+  /**
    * Whether, in a store the configuration does not name, `unapplied` kept an entry something
    * would still apply that no app of the tenant reads: the ledger the configuration names lacks
    * it, or holds it from before what the database's reconciliation reads again. It stays unapplied
@@ -678,7 +683,12 @@ export const pruneTenantForgetLedger: PruneTenantForgetLedgerFunction = async ({
         now,
         changing: report.changing,
       });
-      report.changed({ before: pruned.before, entries: pruned.entries, named: pruned.named });
+      report.changed({
+        before: pruned.before,
+        entries: pruned.entries,
+        named: pruned.named,
+        former: pruned.former,
+      });
       return pruned;
     },
   );
@@ -768,6 +778,20 @@ const pruneOpened = async ({
       (!opened.given && storeOf(opened.source) === storeOf(opened.named)) ||
       physicalStoreOf(ledger, opened.source) === physicalStoreOf(await namedLedger(), opened.named);
     let rules: ReconciliationRules | undefined;
+    // Opened for the tenant itself, as its app opens it; told once, when first asked.
+    let formerTold: Promise<boolean> | undefined;
+    const namedFormer = (): Promise<boolean> => {
+      formerTold ??= (async () =>
+        !followed &&
+        !opened.given &&
+        (await namesFormer({
+          sources: resolved.runtime.personalData.formerForgetLedgers,
+          source: opened.source,
+          ledger,
+          open: (source) => openForgetLedger({ source, storage, env, tenant, keepForMs }),
+        })))();
+      return formerTold;
+    };
     // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
     // entry landed late would read as applied.
     const { readLanded, visibilityDelayMs } = ledger;
@@ -787,15 +811,7 @@ const pruneOpened = async ({
       now,
       followed,
       named: async (work) => work(await namedLedger()),
-      // Opened for the tenant itself, as its app opens it.
-      former: async () =>
-        !opened.given &&
-        (await namesFormer({
-          sources: resolved.runtime.personalData.formerForgetLedgers,
-          source: opened.source,
-          ledger,
-          open: (source) => openForgetLedger({ source, storage, env, tenant, keepForMs }),
-        })),
+      former: namedFormer,
       rules: () => {
         rules ??= reconciliationRulesOf({ registry, config: resolved });
         return rules;
@@ -819,6 +835,7 @@ const pruneOpened = async ({
       tenant,
       ...(await removeApplied(pruning, applied, changing)),
       named: followed,
+      former: await namedFormer(),
       stranded: applied.stranded,
     };
   } finally {

@@ -241,6 +241,7 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
             before: new Date(clock.now().getTime() - DAY).toISOString(),
             entries: 1,
             named: true,
+            former: false,
           }),
         ),
       ]);

@@ -13,9 +13,11 @@ import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
 import { withoutLedger } from "../test-support.ts";
+import type { RecordAccess, RecordAccessArgs } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { type Landing, landedRowIn, landedRowOf, landingLedger } from "./landing.ts";
 import {
+  type CreateForgetLedgerReconciliationArgs,
   createForgetLedgerReconciliation,
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_LANDED,
@@ -88,6 +90,9 @@ const setUp = async ({
   persons = [],
   clock = createFixedClock(NOW),
   logger = silentLogger,
+  keepForMs = 0,
+  pruneFormer,
+  recordAccess,
 }: {
   readonly inForce: ForgetLedger | null;
   readonly landing?: Landing;
@@ -95,6 +100,9 @@ const setUp = async ({
   readonly persons?: readonly string[];
   readonly clock?: FixedClock;
   readonly logger?: Logger;
+  readonly keepForMs?: number | null;
+  readonly pruneFormer?: CreateForgetLedgerReconciliationArgs["pruneFormer"];
+  readonly recordAccess?: RecordAccess;
 }) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
@@ -105,6 +113,8 @@ const setUp = async ({
       ledger: inForce,
       ...(landing === undefined ? {} : { landing }),
       formers,
+      ...(pruneFormer === undefined ? {} : { pruneFormer }),
+      ...(recordAccess === undefined ? {} : { recordAccess }),
       recipients: NO_RECIPIENTS,
       intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
       retentionDue: NEVER_DUE,
@@ -116,7 +126,7 @@ const setUp = async ({
       categories: buildPersonalCategories({ module: undefined, retention: null }),
       batchSize: 10,
       reconcileEveryMs: 5 * 60_000,
-      keepForMs: 0,
+      keepForMs,
       pageSize: 2,
     }),
   };
@@ -404,5 +414,82 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(0);
     expect(reconciliation.undone()).toBe(1);
     expect(reconciliation.past()).toBe(3);
+  });
+
+  it("prunes in the periodic reconciliation each former store that prunes, past keepFor, after the ledger in force, each recorded as a former store's", async () => {
+    const inForce = await storeOf();
+    const pruning = await storeOf({ entries: [entry("c-1", "e-1")] });
+    const failing = await storeOf();
+    const without = await storeOf();
+    const { prune: _, ...unprunable } = without.ledger;
+    const pruned: string[] = [];
+    const records: RecordAccessArgs[] = [];
+    const errors: string[] = [];
+    const DAY = 24 * 60 * 60_000;
+    const { reconciliation } = await setUp({
+      inForce: inForce.ledger,
+      formers: opened([
+        { ledger: pruning.ledger, landing: landingAt(1).landing },
+        {
+          ledger: { ...failing.ledger, prune: async () => 0 },
+          landing: landingAt(2).landing,
+        },
+        { ledger: unprunable, landing: landingAt(3).landing },
+      ]),
+      persons: ["c-1"],
+      keepForMs: 30 * DAY,
+      logger: {
+        ...silentLogger,
+        error: (message) => {
+          errors.push(message);
+        },
+      },
+      recordAccess: async (record) => {
+        records.push(record);
+      },
+      pruneFormer: async (ledger, now, keepForMs) => {
+        if (ledger.read === pruning.ledger.read) {
+          pruned.push(`${now.toISOString()} ${keepForMs}`);
+          return { before: "2026-01-30T00:00:00.000Z", entries: 1 };
+        }
+        throw new Error("former store down");
+      },
+    });
+    const at = new Date(NOW.getTime() + 10 * 60_000);
+    await reconciliation.sweep(at);
+    expect(pruned).toEqual([`${at.toISOString()} ${30 * DAY}`]);
+    expect(errors).toEqual(["former forget ledger could not be pruned"]);
+    expect(
+      records
+        .filter(({ operation }) => operation === "pruneForgetLedger")
+        .map(({ outcome, detail }) => [outcome, detail]),
+    ).toEqual([
+      ["ok", { before: "2026-01-30T00:00:00.000Z", entries: 1, named: false, former: true }],
+      ["failed", null],
+    ]);
+  });
+
+  it("prunes no former store without keepFor, nor without what prunes one", async () => {
+    const pruning = await storeOf({ entries: [entry("c-1", "e-1")] });
+    let asked = 0;
+    const pruneFormer = async () => {
+      asked += 1;
+      return { before: NOW.toISOString(), entries: 0 };
+    };
+    const kept = await setUp({
+      inForce: null,
+      formers: opened([{ ledger: pruning.ledger, landing: landingAt(1).landing }]),
+      keepForMs: null,
+      pruneFormer,
+    });
+    await kept.reconciliation.sweep(new Date(NOW.getTime() + 10 * 60_000));
+    const unpruned = await setUp({
+      inForce: null,
+      formers: opened([{ ledger: pruning.ledger, landing: landingAt(1).landing }]),
+      keepForMs: 60_000,
+    });
+    await unpruned.reconciliation.sweep(new Date(NOW.getTime() + 10 * 60_000));
+    expect(asked).toBe(0);
+    expect(await pruning.ledger.read({ limit: 10 })).toHaveLength(1);
   });
 });

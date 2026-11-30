@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, ProjectConfig, RuntimeRole } from "../../config/types.ts";
 import { type Clock, createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import type { DurationInput } from "../../contracts/duration.ts";
 import {
   ForgetLedgerUnreconciledError,
   ReadModelRestoringError,
@@ -537,6 +538,7 @@ interface StartOptions {
   readonly strict?: boolean;
   readonly registry?: Registry;
   readonly formers?: readonly ForgetLedgerSource[];
+  readonly keepFor?: DurationInput;
 }
 
 type Queries = Readonly<Record<string, (payload: unknown) => Promise<unknown>>>;
@@ -791,6 +793,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         strict = false,
         registry: chosen = registry,
         formers = [],
+        keepFor,
       }: StartOptions = {},
     ): Promise<Started> => {
       const app = await createApp({
@@ -809,6 +812,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
                       store: forgetLedger,
                       reconcileEvery: RECONCILE_EVERY_MS,
                       strict,
+                      ...(keepFor === undefined ? {} : { keepFor }),
                     },
                   }),
               ...(formers.length === 0 ? {} : { formerForgetLedgers: formers }),
@@ -1157,6 +1161,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         entries: 0,
         unapplied: true,
         named: true,
+        former: false,
         stranded: false,
       });
       expect((await ledger.read({ limit: 10 })).map(({ personId }) => personId)).toContain("ana");
@@ -1180,6 +1185,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         entries: 1,
         unapplied: false,
         named: true,
+        former: false,
         stranded: false,
       });
       expect(await ledger.read({ limit: 10 })).toEqual([]);
@@ -1279,6 +1285,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 2,
           unapplied: true,
           named: true,
+          former: false,
           stranded: false,
         });
         expect((await ledger.read({ limit: 1 }))[0]?.personId).toBe("ana");
@@ -1306,6 +1313,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 1,
           unapplied: true,
           named: true,
+          former: false,
           stranded: false,
         });
         expect((await ledger.read({ limit: 1 }))[0]?.forgottenAt).toBe(minutes(-3));
@@ -1384,6 +1392,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 1,
           unapplied: true,
           named: true,
+          former: false,
           stranded: false,
         });
         expect((await ledger.read({ limit: 1 }))[0]?.personId).toBe("ana");
@@ -1459,6 +1468,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 1,
           unapplied: true,
           named: false,
+          former: false,
           stranded: true,
         });
         expect(new Set((await ledger.read({ limit: 10 })).map(({ personId }) => personId))).toEqual(
@@ -1525,6 +1535,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 1,
           unapplied: false,
           named: false,
+          former: false,
           stranded: false,
         });
         expect(await ledger.read({ limit: 10 })).toEqual([]);
@@ -1669,6 +1680,45 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         RESTORE_CASE_TIMEOUT_MS,
       );
     }
+
+    it(
+      "prunes in its periodic pass a former ledger past keepFor, once the database applied what it held, its copy restored first",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const former = target.formerForgetLedger;
+        const first = await start(target.storage, former, BEFORE_ROTATION, clock, {
+          keepFor: "2d",
+        });
+        for (const person of ["ana", "bob"]) await write(first, person);
+        await first.app.runUntilIdle();
+        await target.backUp();
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        await first.app.stop();
+        const left = await ledgerOf(former);
+        stops.push(async () => left.close?.());
+        expect((await left.read({ limit: 10 })).map(({ personId }) => personId)).toContain("ana");
+
+        // The copy lacks ana's forgetting, which only the former ledger holds: the start applies it.
+        const storage = await target.restore();
+        clock.advance(60_000);
+        const moved = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          formers: [former],
+          keepFor: "2d",
+        });
+        clock.advance(LAG_MS + 1);
+        await moved.app.runUntilIdle();
+        await expectForgottenIn(moved, "ana");
+        // Past keepFor and a round of the periodic reconciliation, what it held goes: the database
+        // holds every forgetting there, and nothing applies any other entry.
+        clock.advance(RECONCILE_EVERY_MS + 3 * 24 * 60 * 60_000);
+        await moved.app.runUntilIdle();
+        if (left.prune !== undefined) expect(await left.read({ limit: 10 })).toEqual([]);
+        await expectForgottenIn(moved, "ana");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
 
     // The ledger the source opens for a tenant, as an app of that tenant does.
     const ledgerFor = async (source: ForgetLedgerSource, tenant: string): Promise<ForgetLedger> =>
@@ -1864,6 +1914,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           entries: 1,
           unapplied: false,
           named: false,
+          former: false,
           stranded: false,
         });
         expect(await stranded.read({ limit: 10 })).toEqual([]);

@@ -610,6 +610,14 @@ export interface CreateForgetLedgerReconciliationArgs {
   // The former stores, each opened once and the same every call after, read after the ledger in
   // force; none when omitted.
   readonly formers?: () => Promise<FormerLedgersOpened>;
+  // Prunes a former store past `keepFor` as the database has applied it, resolving where it
+  // stopped and how many entries it removed: what the periodic reconciliation runs on each that
+  // prunes, after the ledger in force. Former stores are left as they are without it.
+  readonly pruneFormer?: (
+    ledger: ForgetLedger & Required<Pick<ForgetLedger, "prune">>,
+    now: Date,
+    keepForMs: number,
+  ) => Promise<{ readonly before: string; readonly entries: number }>;
   readonly intentions: ForgetIntentions;
   readonly retentionDue: RetentionDueFunction;
   readonly categories: PersonalCategories;
@@ -665,6 +673,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   ledger,
   landing: given,
   formers,
+  pruneFormer,
   intentions,
   retentionDue,
   storage,
@@ -1133,17 +1142,34 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // on goes on behind.
   const recordPrune = ledgerPruneRecorder(recordAccess);
   const prune = async (at: number): Promise<void> => {
-    if (keepForMs === null || ledger?.prune === undefined) return;
+    if (keepForMs === null) return;
     const before = new Date(at - keepForMs).toISOString();
-    let entries: number;
-    try {
-      entries = await ledger.prune({ before });
-    } catch (error) {
-      logger.error("forget ledger could not be pruned", { error });
-      await recordPrune({ outcome: "failed", error, before, entries: 0 });
-      return;
+    if (ledger?.prune !== undefined) {
+      try {
+        const entries = await ledger.prune({ before });
+        await recordPrune({ outcome: "ok", error: undefined, before, entries });
+      } catch (error) {
+        logger.error("forget ledger could not be pruned", { error });
+        await recordPrune({ outcome: "failed", error, before, entries: 0 });
+      }
     }
-    await recordPrune({ outcome: "ok", error: undefined, before, entries });
+    if (formers === undefined || pruneFormer === undefined) return;
+    // Those this reconciliation just read through; one that cannot be opened is pruned once it is.
+    for (const former of (await formers()).ledgers) {
+      const { prune: removes } = former.ledger;
+      if (removes === undefined) continue;
+      try {
+        const pruned = await pruneFormer(
+          { ...former.ledger, prune: removes },
+          new Date(at),
+          keepForMs,
+        );
+        await recordPrune({ outcome: "ok", error: undefined, ...pruned, former: true });
+      } catch (error) {
+        logger.error("former forget ledger could not be pruned", { error });
+        await recordPrune({ outcome: "failed", error, before, entries: 0, former: true });
+      }
+    }
   };
 
   // Resolves whether this instance takes the periodic reconciliation: none took it within

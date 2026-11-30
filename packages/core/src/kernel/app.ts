@@ -136,6 +136,7 @@ import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { type Landing, landingLedger } from "./personal-data/landing.ts";
 import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
+import { pruneAsApplied } from "./personal-data/ledger-prune.ts";
 import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left.ts";
 import { marksPersonalFields } from "./personal-data/marks.ts";
 import {
@@ -1960,7 +1961,28 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             reconciliation: createForgetLedgerReconciliation({
               ledger: forgetLedger?.store ?? null,
               ...(forgetLedger === null ? {} : { landing: forgetLedger.landing }),
-              ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+              ...(formerLedgers === null
+                ? {}
+                : {
+                    formers: () => formerLedgers.opened(),
+                    // As `bounda forget-ledger prune` prunes a ledger the database reads, from the
+                    // row the database keeps of where it read that store.
+                    pruneFormer: (former, now, formerKeepForMs) =>
+                      pruneAsApplied({
+                        ledger: former,
+                        forgotten: async () => tenantForgotten(),
+                        withStorage: (work) => work(written),
+                        rules: () => ({
+                          categories: personalCategories,
+                          aggregates,
+                          processes: processDefinitions,
+                          batchSize: config.runtime.dispatcher.batchSize,
+                        }),
+                        keepForMs: formerKeepForMs,
+                        now,
+                        followed: true,
+                      }),
+                  }),
               intentions,
               retentionDue,
               storage: written,

@@ -203,11 +203,13 @@ describe("pruning a tenant's forget ledger with no app running", () => {
         before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
         entries: 1,
         named: true,
+        former: false,
       }),
       record(null, "ok", {
         before: new Date(LATER.getTime() - KEEP_FOR_MS).toISOString(),
         entries: 0,
         named: true,
+        former: false,
       }),
       record(null, "refused", null, "ValidationError"),
       record("ops-1", "refused", null, "ConfigurationError"),
@@ -280,7 +282,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
           errorName: null,
           errorCode: null,
           restricted: null,
-          detail: { before: START.toISOString(), entries: 2, named: true },
+          detail: { before: START.toISOString(), entries: 2, named: true, former: false },
         },
       },
     ]);
@@ -335,6 +337,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       entries: 0,
       unapplied: true,
       named: true,
+      former: false,
       stranded: false,
     });
     expect(await entriesOf(ledger)).toEqual(["cy", "ana"]);
@@ -348,6 +351,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       entries: 2,
       unapplied: false,
       named: true,
+      former: false,
       stranded: false,
     });
     expect(await entriesOf(ledger)).toEqual([]);
@@ -471,6 +475,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       entries: 1,
       unapplied: false,
       named: true,
+      former: false,
       stranded: false,
     });
     expect(opened).toBe(0);
@@ -527,6 +532,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
         entries: 0,
         unapplied: true,
         named: true,
+        former: false,
         stranded: false,
       });
       db.close();
@@ -581,6 +587,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
       entries: 0,
       unapplied: true,
       named: true,
+      former: false,
       stranded: false,
     });
     expect(await entriesOf(ledger)).toEqual(["ana"]);
@@ -828,6 +835,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       before: lost.forgottenAt,
       unapplied: true,
       named: false,
+      former: false,
     };
     expect(
       await pruneTenantForgetLedger({
@@ -889,6 +897,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       entries: 1,
       unapplied: true,
       named: false,
+      former: false,
       stranded: true,
     });
     expect(await entriesOf(left)).toEqual(["bob"]);
@@ -945,6 +954,7 @@ describe("pruning a tenant's entries in a store its configuration no longer name
       entries: 1,
       unapplied: false,
       named: false,
+      former: false,
       stranded: false,
     });
     expect(await entriesOf(left)).toEqual([]);
@@ -1172,7 +1182,7 @@ describe("the entries of a tenant no app applies", () => {
         store: before,
         now: LATER,
       }),
-    ).toMatchObject({ named: false, unapplied: true, stranded: true });
+    ).toMatchObject({ named: false, former: true, unapplied: true, stranded: true });
     // The prune stops short at what the database lacks, and keeps what came after it.
     expect(await entriesOf(left)).toEqual(["bob", "ana"]);
   });
@@ -1213,7 +1223,7 @@ describe("the entries of a tenant no app applies", () => {
         store: before,
         now: LATER,
       }),
-    ).toMatchObject({ named: false, unapplied: true, stranded: false });
+    ).toMatchObject({ named: false, former: true, unapplied: true, stranded: false });
     // Named nowhere among the former ones, it is stranded.
     const unnamed: Config = {
       storage,
@@ -1227,7 +1237,7 @@ describe("the entries of a tenant no app applies", () => {
         store: before,
         now: LATER,
       }),
-    ).toMatchObject({ named: false, unapplied: true, stranded: true });
+    ).toMatchObject({ named: false, former: false, unapplied: true, stranded: true });
     const next = await start(config);
     expect(
       (await next.events.read({ limit: 100 }))
@@ -1267,7 +1277,7 @@ describe("the entries of a tenant no app applies", () => {
         store: formerOf(),
         now: LATER,
       }),
-    ).toMatchObject({ named: false, unapplied: true, stranded: false });
+    ).toMatchObject({ named: false, former: true, unapplied: true, stranded: false });
   });
 
   it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
@@ -1513,6 +1523,7 @@ describe("a tenant's entries in a store its definition opens only for another te
       entries: 0,
       unapplied: true,
       named: false,
+      former: false,
       stranded: true,
     });
 
@@ -1551,6 +1562,7 @@ describe("a tenant's entries in a store its definition opens only for another te
       entries: 1,
       unapplied: false,
       named: false,
+      former: false,
       stranded: false,
     });
     expect(await entriesOf(betaInFirst)).toEqual([]);

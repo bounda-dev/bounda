@@ -1345,7 +1345,7 @@ describe("bounda forget-ledger prune", () => {
         persons: [],
         personCount: 0,
         outcome: "ok",
-        detail: { before: expect.any(String), entries: 2, named: true },
+        detail: { before: expect.any(String), entries: 2, named: true, former: false },
       }),
     ]);
   });
