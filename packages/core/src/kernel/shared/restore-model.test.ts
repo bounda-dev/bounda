@@ -700,6 +700,9 @@ const createModelLedger = (
     dropEntries: (): void => {
       inner = storeAnew();
       prefix += 1;
+      // Nothing the new store holds landed before: a write taken only later lands there when it
+      // lands.
+      committedAt.clear();
     },
     mode: (): LedgerMode => mode,
     upSince: (): number => upSince,
@@ -3955,6 +3958,23 @@ const COUNTEREXAMPLES: readonly {
     ],
     lags: [0],
     counted: 1,
+  },
+  {
+    name: "applies a forgetting the ledger took only later into a store it moved to without its entries, once it lands there, not by when it landed in the store left",
+    kind: "sql",
+    actions: [
+      { kind: "together", first: by("start", 0), second: by("write", 0) },
+      { kind: "backUp", slot: 0 },
+      { kind: "ledger", mode: "dropping" },
+      by("forget", 0),
+      { kind: "ledger", mode: "up" },
+      { kind: "restoreInPlace", slot: 0, round: ["pass", "pass"] },
+      { kind: "moveBare" },
+      restore(0, ["pass", "pass"]),
+      { kind: "move" },
+    ],
+    lags: [],
+    counted: 2,
   },
 ];
 
