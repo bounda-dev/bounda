@@ -998,6 +998,43 @@ describe("createRestoreWatch, declaring a restore", () => {
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
   });
 
+  it("joins, for a restore the ledger tells, one another instance counted since this one read with fewer restores", async () => {
+    const { checkpointStore, watchOver } = await setUp();
+    await checkpointStore.set(RESTORES_FOUND, 2);
+    await checkpointStore.set(RESTORE_COVERED, 100);
+    const watch = watchOver();
+    await watch.start();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await checkpointStore.set(RESTORE_COVERED, 200);
+    expect(await watch.declare({ reconciled: true })).toEqual({ first: false, counted: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("raises at stop what the database holds, not what it read, once another instance counted since with fewer restores", async () => {
+    const state = { failing: true };
+    const { checkpointStore, watchOver } = await setUp({
+      ledger: (ledger) => ({
+        readMark: (name) => ledger.readMark(name),
+        raiseMark: async (name, mark) => {
+          if (state.failing) throw new Error("down");
+          await ledger.raiseMark(name, mark);
+        },
+      }),
+    });
+    await checkpointStore.set(RESTORE_GENERATION, 5);
+    await checkpointStore.set(RESTORES_FOUND, 2);
+    await checkpointStore.set(RESTORE_COVERED, 100);
+    const watch = watchOver();
+    await watch.start();
+    state.failing = false;
+    await checkpointStore.set(RESTORE_GENERATION, 3);
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await checkpointStore.set(RESTORE_COVERED, 200);
+    await watch.flush();
+    expect(await watchOver().start()).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
   it("joins, for a restore the ledger tells, the one another instance counted since this one read", async () => {
     const { checkpointStore, watchOver } = await setUp();
     const watch = watchOver();
@@ -2160,7 +2197,13 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(4);
   });
 
-  it("stops at the generation it moved to past a mark left behind, so the next start reads no value raised before a lower one", async () => {
+  it("stops at the generation it moved to past a mark left behind, so the next start reads no value raised before a lower one, after a move too", async () => {
+    for (const active of [false, true]) {
+      await stopsPastLeftBehind(active);
+    }
+  });
+
+  const stopsPastLeftBehind = async (active: boolean) => {
     const { checkpointStore, ledger, time, watchOver } = await setUpLagging();
     time.now = 10 * LAG;
     const covered = at(time.now - 2 * LAG).getTime();
@@ -2176,14 +2219,14 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
       raisedAt: new Date(covered - 1).toISOString(),
     });
     time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
+    expect(await watch.check(at(time.now), { active })).toBeNull();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
     time.now += 1;
     await watch.flush();
     time.now += LAG;
     expect(await watchOver().start()).toBeNull();
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  });
+  };
 
   it("tells the ledger a recount before it raises its count, and leaves the database where handling the last restore left it", async () => {
     for (const failing of [false, true]) {

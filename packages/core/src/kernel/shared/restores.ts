@@ -920,7 +920,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       reading === null &&
       at - movedAt >= GENERATION_INTERVAL_MS
     ) {
-      await move(current, at);
+      // The move past a mark left behind is this check's move: a copy taken before holds less.
+      if (left) {
+        movedAt = at;
+        pending = false;
+      } else await move(current, at);
     }
     return restored;
   };
@@ -1095,7 +1099,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // Gone back since this instance read it, and no look will count it before the stop: the
         // mark goes past what it read, so the next look finds the database behind it. A count past
         // what it read is of that restore, counted by another instance, as a check takes it.
-        if ((gone || stored.generation < seen.generation) && !countedSince(stored, seen)) {
+        const counted = countedSince(stored, seen);
+        if ((gone || stored.generation < seen.generation) && !counted) {
           await raise(Math.max(seen.generation, stored.generation) + 1);
           return;
         }
@@ -1105,9 +1110,12 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // would find nothing.
         if (mark !== null && stored.generation < mark) return;
         // Not moved before the ledger took what the start read: the next look compares it.
+        // Another instance counted since this one read: what it read is behind that count, and
+        // raised, would read as the database holding more than it does.
+        const from = counted ? stored : seen;
         if (reading === null && (pending || (head !== null && last !== head))) {
-          await move(seen, Number.NEGATIVE_INFINITY);
-        } else await raise(seen.generation);
+          await move(from, Number.NEGATIVE_INFINITY);
+        } else await raise(from.generation);
       } catch (error) {
         logger.error("the database could not be checked for a restore", { error });
       }
