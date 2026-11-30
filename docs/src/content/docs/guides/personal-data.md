@@ -1504,7 +1504,7 @@ the runtime makes on its own:
 | `reseal`, `actor` `null`: the keys a [reseal](#rotating-the-tenants-key) destroys, once nothing sealed under them is left | 0 | `{ personKeys, databaseKeys }`: the persons' keys it replaced, destroyed in its last transaction, and, in a record of its own, the database's previous key, once the last answer filed under it expired |
 | `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named, former }`: no entry older than `before` is left, `entries` is how many it removed, `named` whether the store is the one the configuration names, and `former` whether it names it among `formerForgetLedgers`, as the app's periodic reconciliation prunes each it reads; the runtime's prunes are recorded only when they removed an entry, one record a store |
 | `expireForgetLedger`: the entries of a ledger that erases them on its own, as [Workers KV](#keeping-the-ledger-short) does, each recorded as it is written, since no code runs when the store erases it, `actor` `null`, an intention and its committed copy each; and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` give an expiration, as whoever runs them | 0 | `{ entries, expiresFrom, expiresUntil, removed }`: how many it gave an expiration, when the first and the last of them go, and how many it removed at once, already past `keepFor`; `failed` when a write rejected once it may have landed, with what it was writing. The times are those `keepFor` sets: Workers KV takes whole seconds, and a minute at the soonest |
-| `clearForgetLedger`, `actor` `null`: the runtime's clear of a [forgotten tenant](#forgetting-a-tenant)'s entries and marks from a forget ledger's store once every recipient is told, one record a store, the ledger in force included | 0 | `{ namedBy, former }`: the tenant whose configuration names the store, the forgotten one for the ledger in force, and whether it names it among `formerForgetLedgers`; `ok` once the store holds nothing of the tenant, `failed`, with `detail` `null`, when the clear failed, tried again 30 seconds later |
+| `clearForgetLedger`, `actor` `null`: the runtime's clear of a [forgotten tenant](#forgetting-a-tenant)'s entries and marks from a forget ledger's store once every recipient is told, one record a store, the ledger in force included, and again each time a sweep of a Workers KV ledger removes what landed after | 0 | `{ namedBy, former }`: the tenant whose configuration names the store, the forgotten one for the ledger in force, and whether it names it among `formerForgetLedgers`; `ok` once the store holds nothing of the tenant, `failed`, with `detail` `null`, when the clear failed, tried again 30 seconds later |
 | `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
 | `purgeSubscriberFailures`, `actor` `null`: a pass of the [retention of subscriber failures](/reference/configuration/#subscriber-failures) that removed any | 0 | `{ failures }`, how many it removed |
 | `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, despiteForgetting, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `anew` (a live record, the copy holding the tenant's forgetting), `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
@@ -3166,7 +3166,9 @@ them in each that holds its entries or cannot list its tenants: each of
 `formerForgetLedgers`, and, in an app that knows the whole project, each store another tenant's
 configuration names, reached as `removeKeyCopies()` reaches tenant key stores, each behind the
 tenant's fence; each clear is recorded in the [access log](#erasures-restrictions-and-redactions) as
-`clearForgetLedger`; and a Durable Object empties its storage. A PostgreSQL database stays, every read model's rows deleted. The ledger's
+`clearForgetLedger`; and a Durable Object empties its storage. On Workers KV, what a put of an
+object reset with it under way lands after the clear is removed by the Worker's
+[sweep](/adapters/cloudflare/#the-forget-ledger), recorded the same way. A PostgreSQL database stays, every read model's rows deleted. The ledger's
 entries are kept until then because a copy of the database restored before every recipient was
 told appends `TenantForgotten` again, and only the ledger says to whom the copy's data went after
 it was taken; once everyone was told, no copy needs them: the tenant key store's record of the
@@ -3434,7 +3436,10 @@ The ledger hands its entries out in the order it took them, so an entry that lan
 time, as one whose call was given up for the ledger's timeout and committed only later, is read all
 the same: a SQL or Durable Object ledger numbers each write as it commits, behind every one before,
 and Workers KV stamps each with the time its object wrote it, which a read past the cursor reads a
-minute back from. No clock decides what a read reaches. Every write lands past the highest landing
+minute back from, and hands out nothing put after a write of the object's own still under way. That
+last holds while the object runs: a write still under way when the object is reset, as a restore of
+its storage resets it, may land after the next object read past it, and is never read (see
+[Limitations](/reference/limitations/)). No clock decides what a read reaches. Every write lands past the highest landing
 the database has read, whatever the clock of the instance that writes it says, so one written by an
 instance whose clock runs behind, or in a store the ledger just moved to, is read all the same. The
 database keeps a cursor for each store the ledger is kept in, told apart by a mark the store holds
@@ -3505,7 +3510,11 @@ reads](/guides/backups/#strict-reads).
 
 A strict app loses no forgetting to a restore: each is in the ledger before it commits. One that is
 not strict loses only a forgetting whose intention the ledger did not take, while it was down or
-slow, and that the subscriber had not copied yet when the database was lost. Keep the
+slow, and that the subscriber had not copied yet when the database was lost. On Workers KV such an
+intention may still land after the ledger's `timeout`, and is read while the object that wrote it
+runs; once that object is reset, by the restore itself as on a Durable Object, it is read only if
+it lands before the next object reads past where it was stamped, which Cloudflare does not bound
+(see [Limitations](/reference/limitations/)). Keep the
 `forget-ledger` subscriber's lag near zero, as for any other.
 
 ### Keeping the ledger short

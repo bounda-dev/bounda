@@ -532,4 +532,33 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     expect(asked).toBe(0);
     expect(await pruning.ledger.read({ limit: 10 })).toHaveLength(1);
   });
+
+  it("tells nothing of a restore from a page that failed, which the next reconciliation reads again", async () => {
+    // Written where the database had gone further than it stands: it tells a restore.
+    const ahead: ForgetLedgerEntry = {
+      ...entry("c-9", "e-1"),
+      committed: false,
+      reached: { generation: 7, position: 0 },
+    };
+    const inForce = await storeOf({ entries: [ahead, entry("boom", "e-2", 1)] });
+    const { reconciliation, storage } = await setUp({
+      inForce: inForce.ledger,
+      formers: opened([]),
+    });
+    const { eventStore } = storage;
+    const readOne = eventStore.readOne.bind(eventStore);
+    let failing = true;
+    eventStore.readOne = async (args) => {
+      if (failing && args.aggregateId === "boom") throw new Error("database down");
+      return readOne(args);
+    };
+    expect(await reconciliation.reconcile(NOW)).toMatchObject({
+      failed: { message: "database down" },
+    });
+    expect(reconciliation.undone()).toBe(0);
+    failing = false;
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(reconciliation.undone()).toBe(1);
+    expect(reconciliation.past()).toBe(7);
+  });
 });

@@ -17,6 +17,8 @@ import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
 import { cloudflareStorageOf } from "./definition.ts";
+import { sweepForgottenKvForgetLedger } from "./forgotten-sweep.ts";
+import { isKvNamespace, kvForgetLedgerBindingOf } from "./kv-ledger-layout.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace } from "./tenant-stub.ts";
@@ -215,7 +217,9 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * reaches the tenants whose objects sleep, and has every tenant a store of `formerTenantKeys`
  * holds a record of remove the copies of its key there, through its own object, the one writer of
  * its record, as `removeKeyCopies` does, moving first into the store in force the only record of
- * a tenant it holds none of. There is no authentication and no operator
+ * a tenant it holds none of, and sweeps each Workers KV forget ledger the configuration names of
+ * what landed after a forgotten tenant's clear, as `sweepForgottenKvForgetLedger` does. There is no
+ * authentication and no operator
  * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `app/audit.ts` does not export `onHostRejection`, when
  * `storage` is not `cloudflare()` or for a `consistency` it does not know.
  */
@@ -338,7 +342,54 @@ export const createWorker: CreateWorkerFunction = ({
           unread: unread.length,
         });
       };
-      for (const part of [rewrap, sweep]) await part().catch((error) => failures.push(error));
+      // What a put still under way when a forgotten tenant's object was reset landed after its
+      // clear, in every KV forget ledger the configuration names.
+      const forgotten = async (): Promise<void> => {
+        const personalData = config.runtime?.personalData;
+        const named = new Map<string, boolean>();
+        for (const [source, former] of [
+          [personalData?.forgetLedger?.store, false],
+          ...(personalData?.formerForgetLedgers ?? []).map((former) => [former, true] as const),
+        ] as const) {
+          const ledgerBinding = kvForgetLedgerBindingOf(source);
+          if (ledgerBinding !== null) named.set(ledgerBinding, named.get(ledgerBinding) ?? former);
+        }
+        const unswept: unknown[] = [];
+        for (const [ledgerBinding, former] of named) {
+          const namespace: unknown = Reflect.get(env, ledgerBinding);
+          if (!isKvNamespace(namespace)) {
+            log().error("bounda worker has no such KV binding", { binding: ledgerBinding });
+            continue;
+          }
+          try {
+            const { swept, done } = await sweepForgottenKvForgetLedger({
+              namespace,
+              registry,
+              env,
+              logger: log(),
+              former,
+            });
+            if (swept.length > 0 || !done) {
+              log().info("bounda worker swept the forgotten tenants' forget ledger keys", {
+                binding: ledgerBinding,
+                tenants: swept.length,
+                removed: swept.reduce((total, { removed }) => total + removed, 0),
+                done,
+              });
+            }
+          } catch (error) {
+            unswept.push(error);
+            log().error("bounda worker could not sweep a forget ledger's forgotten tenants", {
+              binding: ledgerBinding,
+              ...errorFields({ error, errorText }),
+            });
+          }
+        }
+        if (unswept.length > 0) throw unswept[0];
+      };
+      for (const part of [rewrap, sweep, forgotten]) {
+        await part().catch((error) => failures.push(error));
+      }
       if (failures.length > 0) throw failures[0];
     },
     fetch: async (request, env) => {

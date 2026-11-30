@@ -888,8 +888,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Of those, the intentions whose commit the ledger never saw, which may never have happened.
     let intended = 0;
     let youngest: number | null = null;
-    // Whether an entry was written where the database had gone further than it now stands, and the
-    // highest generation of those.
+    // Whether an entry of a page read through was written where the database had gone further than
+    // it now stands, and the highest generation of those.
     let wentBack = false;
     let reachedPast = 0;
     // Of each event committed again in this run, whether an entry told the restore that lost it:
@@ -949,10 +949,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
                 ...(after === undefined ? {} : { after: after as ForgetLedgerPosition }),
                 limit: pageSize,
               });
+        // Kept once the page is read through: a page that fails is read again, and tells it then.
+        let pageWentBack = false;
+        let pageReachedPast = 0;
         const ahead = await behind(page, covered, started);
         if (ahead !== null) {
-          wentBack = true;
-          reachedPast = Math.max(reachedPast, ahead);
+          pageWentBack = true;
+          pageReachedPast = ahead;
         }
         for (const entry of page) {
           const time = Date.parse(entry.forgottenAt);
@@ -968,8 +971,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           if (kind !== null && kind !== "disclosure") applied(entry);
           else if (toldLate(entry)) continue;
           else if (await lost(entry, covered)) {
-            wentBack = true;
-            reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);
+            pageWentBack = true;
+            pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
           }
         }
         const last = page.at(-1);
@@ -983,6 +986,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             if (row !== null) await advance(row, Math.min(leftAt ?? last.landed, cap()));
           }
         }
+        if (pageWentBack) {
+          wentBack = true;
+          reachedPast = Math.max(reachedPast, pageReachedPast);
+        }
         if (page.length < pageSize) return;
         after =
           last === undefined
@@ -993,7 +1000,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
     };
 
-    // What a store read tells of a restore is kept though a later one fails: the rows moved past it.
+    // What the pages read through tell of a restore is kept though a later one fails: the rows moved
+    // past them.
     try {
       if (named !== null) {
         const { landing } = named;
