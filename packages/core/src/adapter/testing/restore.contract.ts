@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, ProjectConfig, RuntimeRole } from "../../config/types.ts";
-import { type Clock, createFixedClock } from "../../contracts/clock.ts";
+import { type Clock, createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import {
   ForgetLedgerUnreconciledError,
   ReadModelRestoringError,
@@ -72,6 +72,11 @@ export interface RestoreTarget {
    * Where the forget ledger lives: anything a restore of the storage's database leaves alone.
    */
   readonly forgetLedger: ForgetLedgerSource;
+  /**
+   * Another store of the same kind as `forgetLedger`, apart from it and from the database: the one
+   * a ledger moved from, which the contract names among `formerForgetLedgers`.
+   */
+  readonly formerForgetLedger: ForgetLedgerSource;
   /**
    * Copies the storage's database, with an app open on it, as a backup tool does.
    */
@@ -531,6 +536,7 @@ interface StartOptions {
   readonly role?: RuntimeRole;
   readonly strict?: boolean;
   readonly registry?: Registry;
+  readonly formers?: readonly ForgetLedgerSource[];
 }
 
 type Queries = Readonly<Record<string, (payload: unknown) => Promise<unknown>>>;
@@ -780,7 +786,12 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       forgetLedger: ForgetLedgerSource | null,
       keyWrapper: KeyWrapperDefinition,
       clock: Clock,
-      { role = "all", strict = false, registry: chosen = registry }: StartOptions = {},
+      {
+        role = "all",
+        strict = false,
+        registry: chosen = registry,
+        formers = [],
+      }: StartOptions = {},
     ): Promise<Started> => {
       const app = await createApp({
         registry: chosen,
@@ -800,6 +811,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
                       strict,
                     },
                   }),
+              ...(formers.length === 0 ? {} : { formerForgetLedgers: formers }),
             },
             policies: { retry: { strategy: "none" } },
             overrides: { customer: { snapshot: { every: 1 } } },
@@ -1568,6 +1580,95 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       },
       RESTORE_CASE_TIMEOUT_MS,
     );
+
+    // A ledger moved without its entries leaves them in the store it left, which the configuration
+    // names among `formerForgetLedgers`: the reconciliation reads it as it reads the ledger in force.
+    for (const lagging of [false, true]) {
+      const lags = lagging ? ", whose reads lag," : "";
+      // The store the ledger moved from, as the app opens it.
+      const formerOf = (target: RestoreTarget, clock: Clock): ForgetLedgerSource =>
+        lagging ? laggingLedger(target.formerForgetLedger, clock) : target.formerForgetLedger;
+      // An app on the store it moves from writes ana and bob, the copy taken, and forgets ana there.
+      const forgottenBeforeTheMove = async (
+        target: RestoreTarget,
+        former: ForgetLedgerSource,
+        clock: FixedClock,
+      ) => {
+        const first = await start(target.storage, former, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(first, person);
+        clock.advance(LAG_MS + 1);
+        await first.app.runUntilIdle();
+        await target.backUp();
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        const kept = await forgettings(first.app, "ana");
+        expect(kept).toHaveLength(1);
+        return { first, kept };
+      };
+
+      it(
+        `applies at the start, to a copy taken before it, a forgetting kept only in a former ledger${lags} and counts the restore it tells`,
+        async () => {
+          const target = await create();
+          const clock = createFixedClock(START);
+          const former = formerOf(target, clock);
+          const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
+          await first.app.stop();
+
+          const storage = await target.restore();
+          clock.advance(1_000);
+          const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            formers: [former],
+          });
+          if (lagging) {
+            // Its reads show the forgetting only a delay after it was written.
+            expect(await forgettings(restored.app, "ana")).toEqual([]);
+            clock.advance(LAG_MS + 1);
+          }
+          await restored.app.runUntilIdle();
+          await expectForgottenIn(restored, "ana");
+          expect(await forgettings(restored.app, "ana")).toEqual(kept);
+          await expectReadable(restored, "bob");
+          expect((await restored.app.status()).restoresFound).toBe(1);
+          await restored.app.stop();
+
+          // The next start finds nothing more to apply, nor another restore.
+          clock.advance(1_000);
+          const next = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            formers: [former],
+          });
+          clock.advance(LAG_MS + 1);
+          await next.app.runUntilIdle();
+          expect(await forgettings(next.app, "ana")).toEqual(kept);
+          expect((await next.app.status()).restoresFound).toBe(1);
+        },
+        RESTORE_CASE_TIMEOUT_MS,
+      );
+
+      it.skipIf(!hot)(
+        `applies, at the worker's next pass, a forgetting kept only in a former ledger${lags} to a copy restored under the running app`,
+        async () => {
+          const target = await create();
+          const clock = createFixedClock(START);
+          const former = formerOf(target, clock);
+          const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
+          await first.app.stop();
+
+          clock.advance(LAG_MS + 1);
+          const moved = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            formers: [former],
+          });
+          await moved.app.runUntilIdle();
+          await target.restore(openedAs(moved.app.config.storage));
+          clock.advance(GENERATION_INTERVAL_MS);
+          await moved.app.runUntilIdle();
+          await expectForgottenIn(moved, "ana");
+          expect(await forgettings(moved.app, "ana")).toEqual(kept);
+          await expectReadable(moved, "bob");
+        },
+        RESTORE_CASE_TIMEOUT_MS,
+      );
+    }
 
     // The ledger the source opens for a tenant, as an app of that tenant does.
     const ledgerFor = async (source: ForgetLedgerSource, tenant: string): Promise<ForgetLedger> =>

@@ -9,6 +9,10 @@ import type {
   PendingRecipientDeclaration,
   TenantForgetting,
 } from "../adapter/storage/tenant-key-store.ts";
+import {
+  DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
+  DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
+} from "../config/defaults.ts";
 import { checkConfigNames } from "../config/names.ts";
 import { resolveConfig } from "../config/schema.ts";
 import type {
@@ -124,6 +128,7 @@ import {
   TENANT_CHECK_INTERVAL_MS,
   type TenantForgottenResult,
 } from "./personal-data/forgotten-tenant.ts";
+import { createFormerLedgers } from "./personal-data/former-ledgers.ts";
 import { HOLD_MS } from "./personal-data/hold.ts";
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
@@ -1111,6 +1116,46 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const forgottenCheckpoints = adapted.forgotten().checkpointStore;
     const watchedCheckpoints = (): CheckpointStore =>
       tenantForgotten() ? forgottenCheckpoints : adapted.checkpointStore;
+    // The stores the tenant's entries were kept in before, which its reconciliation reads after the
+    // ledger in force: opened when it first reads them, not before the start, so one that cannot be
+    // opened fails the reconciliation, held and tried again, as a ledger that cannot be read does.
+    // Of the ledger in force, which every former store's calls take too.
+    const ledgerTimeoutMs = ledgerConfig?.timeoutMs ?? DEFAULT_FORGET_LEDGER_TIMEOUT_MS;
+    const formerLedgers =
+      config.runtime.personalData.formerForgetLedgers.length === 0
+        ? null
+        : createFormerLedgers({
+            sources: config.runtime.personalData.formerForgetLedgers,
+            named:
+              forgetLedger === null
+                ? null
+                : physicalStoreOf(forgetLedger.store, forgetLedger.config.store),
+            open: (source) =>
+              openForgetLedger({
+                source,
+                storage: config.storage,
+                env,
+                tenant: tenantId,
+                // As every walk opens it: a keeper keeps what it is opened with.
+                keepForMs: keepForMs ?? undefined,
+              }),
+            former: (store) => {
+              watching?.onForgetLedger(store);
+              const ledger = boundForgetLedger({
+                ledger: store,
+                timeoutMs: ledgerTimeoutMs,
+                clock,
+              });
+              const { landing } = landingLedger({
+                ledger,
+                checkpoints: () => watchedCheckpoints(),
+                clock,
+                raises: () => !tenantForgotten(),
+              });
+              return { ledger, landing };
+            },
+          });
+    if (formerLedgers !== null) opened.unshift(() => formerLedgers.close());
     const restores = createRestoreWatch({
       checkpoints: {
         get: (name) => watchedCheckpoints().get(name),
@@ -1902,14 +1947,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       batchSize: config.runtime.dispatcher.batchSize,
       checkpoints: written.checkpointStore,
     });
+    // A configuration that names former stores alone reconciles them as one with a ledger in force
+    // does, with the defaults of one.
     const reconciling =
-      forgetLedger === null
+      forgetLedger === null && formerLedgers === null
         ? null
         : {
-            config: forgetLedger.config,
+            config: {
+              strict: forgetLedger?.config.strict ?? false,
+              timeoutMs: ledgerTimeoutMs,
+            },
             reconciliation: createForgetLedgerReconciliation({
-              ledger: forgetLedger.store,
-              landing: forgetLedger.landing,
+              ledger: forgetLedger?.store ?? null,
+              ...(forgetLedger === null ? {} : { landing: forgetLedger.landing }),
+              ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
               intentions,
               retentionDue,
               storage: written,
@@ -1920,7 +1971,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               categories: personalCategories,
               recipients,
               batchSize: config.runtime.dispatcher.batchSize,
-              reconcileEveryMs: forgetLedger.config.reconcileEveryMs,
+              reconcileEveryMs:
+                forgetLedger?.config.reconcileEveryMs ?? DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
               keepForMs,
               forgotten: wrapping.drop,
               redactions,
@@ -1928,8 +1980,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             }),
           };
     const reconciliation = reconciling?.reconciliation;
-    // From when the ledger's reads show every write made before this instance.
-    const ledgerShownAt = clock.now().getTime() + (forgetLedger?.store.visibilityDelayMs ?? 0);
+    // From when the reads of the ledger and of each former store show every write made before this
+    // instance.
+    const startedAt = clock.now().getTime();
+    const ledgerShownAt = async (): Promise<number> => {
+      const formers = (await formerLedgers?.opened())?.ledgers ?? [];
+      return (
+        startedAt +
+        Math.max(
+          forgetLedger?.store.visibilityDelayMs ?? 0,
+          ...formers.map(({ ledger }) => ledger.visibilityDelayMs ?? 0),
+        )
+      );
+    };
     const reseal =
       hierarchy === null
         ? undefined
@@ -2015,7 +2078,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // ledger whose reads lag once they show every write made before this instance started.
     const reconcileFirst = async (): Promise<void> => {
       if (reconciliation === undefined) return;
-      const left = ledgerShownAt - clock.now().getTime();
+      const left = (await ledgerShownAt()) - clock.now().getTime();
       if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
       await copies?.retry();
       const found = await restores.check(clock.now());
@@ -3389,7 +3452,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                 await storage.close();
               } finally {
                 await hierarchy?.close();
-                await forgetLedger?.store.close?.();
+                try {
+                  await forgetLedger?.store.close?.();
+                } finally {
+                  await formerLedgers?.close();
+                }
               }
             }
           } finally {

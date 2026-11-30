@@ -3445,7 +3445,8 @@ deploy rolls out, never move the cursor of the new one. On Workers KV the cursor
 minute after an instance starts, and behind each write of the instance's own until a minute after
 it, while KV may not list it yet, and a restore the instances find starts the store's cursor anew,
 from its first entry, as the copy's may stand past what was written after another copy was put
-back. After
+back. Each store the configuration names among [`formerForgetLedgers`](#moving-the-ledger) is read
+the same way, after the ledger in force, from the cursor the database keeps of it. After
 a normal start that read returns next to nothing. After a restore the cursor went back with the
 copy, and the read returns exactly the forgettings made since the copy was taken, the intentions
 whose commit never happened included; the read models that show those persons hear of it before
@@ -3595,14 +3596,15 @@ whose ledger gives no `forTenant`, and the others are pruned. `pruneTenantForget
 [CLI](/reference/cli/#bounda-forget-ledger-prune)).
 
 Every store reached is pruned for every tenant it holds, a store the tenant's configuration no
-longer names included, as one it named before its ledger moved. No app of the tenant reads that
-store, and the database's cursor tells how far it read another, so there an entry goes only once
-the database holds what it records, or nothing can apply it, whatever the cursor read: what the
-store would prove of the database, read again, stays. Move a ledger with its entries, so the app
-reads them in the new store. An entry older than `keepFor` the database has not applied, kept in
-the store left behind, that something would still apply, as the reconciliation decides it, and that
-the ledger the configuration names lacks, or holds from before what its reconciliation reads
-again, no app applies: the command says so on stderr and fails until it is applied again by hand,
+longer names included, as one it named before its ledger moved. There an entry goes only once the
+database holds what it records, or nothing can apply it, whatever the cursor read: what the store
+would prove of the database, read again, stays. Name the store left among
+[`formerForgetLedgers`](#moving-the-ledger), so the app reads it. An entry older than `keepFor` the
+database has not applied, kept in the store left behind, that something would still apply, as the
+reconciliation decides it, that the ledger the configuration names lacks, or holds from before
+what its reconciliation reads again, and that the store left holds from before where the
+reconciliation reads it, or at all when the configuration does not name it among
+`formerForgetLedgers`, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
 any more, a later change of the person's restrictions held, say, stays there while it tells a
 restore, written after the latest one the database counted, and the command says nothing of it.
@@ -3618,10 +3620,11 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 the tenant's entries, through another tenant's ledger where its own definition does not open the
 store for it, and prints, one line of JSON each with the tenant whose entry it is, those its
 database lacks, that something
-would still apply, and that no reconciliation reads: in a store its configuration no longer names,
-unless the ledger it names holds them, or the record of their application by hand, where its
-reconciliation reads; or in that ledger, from before there, unless such a record sits where it
-reads. A forgetting for inactivity is left to the retention, which decides it again on its
+would still apply, and that no reconciliation reads: in a store its configuration no longer names
+as its ledger, unless the ledger it names holds them, or the record of their application by hand,
+where its reconciliation reads, or the store is among its `formerForgetLedgers` and they sit where
+the reconciliation reads that store; or in that ledger, from before there, unless such a record
+sits where it reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, after the app reconciled
@@ -3659,25 +3662,44 @@ make.
 
 ### Moving the ledger
 
-A configuration may name another store as `forgetLedger.store`. Copy each tenant's entries there
-first, so the app reads them in the new store and its reconciliation applies them after a restore.
-The store left behind keeps what it held, the ids of the persons forgotten, restricted, redacted
-and disclosed to, and once no configuration names it nothing reaches it. Name it in
-`formerForgetLedgers`, beside the one in force:
+A configuration may name another store as `forgetLedger.store`. The store left behind keeps what
+it held, the ids of the persons forgotten, restricted, redacted and disclosed to, and once no
+configuration names it nothing reaches it. Name it in `formerForgetLedgers`, beside the one in
+force:
 
 ```ts
 forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger-v2.db" }), keepFor: "35d" },
 formerForgetLedgers: [sqlite({ path: "./ledger/forget-ledger.db" })],
 ```
 
+The app's [reconciliation](#what-the-runtime-does-with-it) reads each former ledger after the
+one in force, at the start, at its periodic pass and wherever it finds a restore, as it reads the
+ledger in force: by landing, from the row the database keeps of where it last read that store,
+which a copy restored brings back as it held it. A copy taken before the move, or before a
+forgetting the ledger kept only in the store it left, is forgotten again with nothing to run by
+hand, and a committed entry there that the database lacks tells a restore, counted once though
+the ledger in force holds a copy of it. A store whose reads lag, as Workers KV's, is read once more
+its delay after it is first read and after each restore found, which gives it a row anew first, as
+the ledger in force; a ledger without `readLanded` is read whole every time. The app opens each
+former ledger when its reconciliation first reads it, at the start, and keeps it open until it
+stops: one that cannot be opened or read fails the reconciliation once the others are read, which
+is held and tried again as for a ledger in force that cannot be read, and fails the start of a
+strict ledger, and so does freezing a tenant, which applies every entry the database lacks first.
+Each is opened with the `keepFor` of the ledger in force, as every walk opens it, so a keeper left
+behind keeps its entries that long, and until the tenant is forgotten without one. A
+configuration may name former ledgers and no ledger in force: the reconciliation reads them alone,
+with the defaults of `forgetLedger`, and a keeper left behind keeps its entries until the tenant is
+forgotten. Copying each tenant's entries to the new
+store before the move is not needed; an entry read in both is applied once.
+
 A former ledger that is the ledger in force, or an adapter pointed at the storage's own database,
-fails the configuration with `ConfigurationError`. The app never opens a former ledger when it
-starts, and no reconciliation reads it. Every command
-that walks the stores reaches it as a store the configuration no longer names, read whole, never
-from the row the database keeps of where it read that store: `bounda forget-ledger
-prune --all-tenants` prunes it past each tenant's `keepFor`, and fails while it holds an entry no
-app applies, which `bounda forget-ledger stranded` lists and `bounda forget-ledger apply` applies
-again (see [Keeping the ledger short](#keeping-the-ledger-short)). A former ledger that cannot be
+fails the configuration with `ConfigurationError`. Every command that walks the stores reaches it
+as a store the configuration no longer names as its ledger: `bounda forget-ledger prune
+--all-tenants` prunes it past each tenant's `keepFor`, an entry going only once the database holds
+what it records or nothing can apply it, whatever the row says, and fails while it holds an entry
+no app applies, one from before where the reconciliation reads that store, which `bounda
+forget-ledger stranded` lists and `bounda forget-ledger apply` applies again (see [Keeping the
+ledger short](#keeping-the-ledger-short)). A former ledger that cannot be
 opened is named on stderr and leaves the rest to go on, as does every other walk, `bounda
 tenant-key status` included. `listForgetLedgerTenants` says, of each store that holds a tenant's
 entries, which tenants name it among `formerForgetLedgers`, in `former`: a former ledger that no

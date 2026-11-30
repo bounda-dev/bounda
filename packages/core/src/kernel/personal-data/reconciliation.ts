@@ -536,7 +536,8 @@ export interface ForgetLedgerReconciliationStatus {
 
 export interface ForgetLedgerReconciliation {
   /**
-   * Reads the ledger past the database's cursor and commits again what `forgetAgain` finds due,
+   * Reads the ledger past the database's cursor, then each former store past its own, and commits
+   * again what `forgetAgain` finds due,
    * leaving entries younger than `FORGET_LEDGER_GRACE_MS` to a reconciliation due once they are
    * not; then moves the cursor. Resolves to how many persons it forgot, or to why it could not read
    * the ledger through; never rejects: a failure is logged and the worker tries again later.
@@ -586,11 +587,29 @@ export interface ForgetLedgerReconciliation {
   declared(count: number): void;
 }
 
-export interface CreateForgetLedgerReconciliationArgs {
+// A store the tenant's entries were kept in before, which its configuration names among
+// `formerForgetLedgers`: read as the ledger in force is, from the row the database keeps of where
+// it read that store.
+export interface FormerLedger {
   readonly ledger: ForgetLedger;
+  readonly landing: Landing;
+}
+
+export interface FormerLedgersOpened {
+  readonly ledgers: readonly FormerLedger[];
+  // Why a former store could not be opened: the reconciliation reads the others, then fails.
+  readonly failure: { readonly error: unknown } | null;
+}
+
+export interface CreateForgetLedgerReconciliationArgs {
+  // `null` for a configuration that names former stores alone, no ledger in force.
+  readonly ledger: ForgetLedger | null;
   // Where the database reads the ledger's store from, as `landingLedger` tells it for the ledger
   // the app appends to; one of the reconciliation's own when omitted.
   readonly landing?: Landing;
+  // The former stores, each opened once and the same every call after, read after the ledger in
+  // force; none when omitted.
+  readonly formers?: () => Promise<FormerLedgersOpened>;
   readonly intentions: ForgetIntentions;
   readonly retentionDue: RetentionDueFunction;
   readonly categories: PersonalCategories;
@@ -645,6 +664,7 @@ export interface CreateForgetLedgerReconciliationFunction {
 export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationFunction = ({
   ledger,
   landing: given,
+  formers,
   intentions,
   retentionDue,
   storage,
@@ -663,8 +683,15 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   recordAccess,
 }) => {
   const { checkpointStore } = storage;
-  const landing =
-    given ?? landingLedger({ ledger, checkpoints: () => checkpointStore, clock }).landing;
+  // The ledger in force, and where the database reads its store from.
+  const named =
+    ledger === null
+      ? null
+      : {
+          ledger,
+          landing:
+            given ?? landingLedger({ ledger, checkpoints: () => checkpointStore, clock }).landing,
+        };
   let done = false;
   // A restore was found since the last reconciliation that read the ledger through.
   let restoredSince = false;
@@ -677,8 +704,18 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   let periodicAt: number = clock.now().getTime() + reconcileEveryMs;
   // The last hold this instance set, for when the store cannot say.
   let local: Hold | null = null;
-  const lagging = (ledger.visibilityDelayMs ?? 0) > 0;
-  let settled = !lagging;
+  // The former stores this instance opened so far, each with how many restores found it was
+  // renewed after; a store opened after a restore found renews before its first read too.
+  const formerStores = new Map<FormerLedger, { renewedAt: number }>();
+  let restoresFound = 0;
+  // How long the reads of the slowest store opened so far may lag a write.
+  const delayMs = (): number =>
+    Math.max(
+      ledger?.visibilityDelayMs ?? 0,
+      ...[...formerStores.keys()].map((former) => former.ledger.visibilityDelayMs ?? 0),
+    );
+  const lagging = (): boolean => delayMs() > 0;
+  let settled = !lagging();
   // When this instance started, and where its first reconciliation found the database: an entry
   // written before then is compared with it too, as the instance's own writes since may take the
   // positions back that a copy lost, and a read of a ledger that lags shows the entry only after.
@@ -688,7 +725,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // Whether the store's row is the one a restore found last leaves the database: on a ledger
   // whose reads lag, a restore found gives the store a new one, before the next pass.
   let renewed = true;
-  const renew = async (): Promise<void> => {
+  const renew = async (landing: Landing): Promise<void> => {
     if (renewed) return;
     await landing.renew().then(
       () => {
@@ -696,6 +733,31 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       },
       (error: unknown) =>
         logger.error("forget ledger's store could not be read from the first again", { error }),
+    );
+  };
+  // Whether the former store's row is the one the last restore found leaves the database, as
+  // `renewed` for the ledger in force.
+  const renewedFormer = async (
+    former: FormerLedger,
+    kept: { renewedAt: number },
+  ): Promise<boolean> => {
+    if (kept.renewedAt === restoresFound) return true;
+    if ((former.ledger.visibilityDelayMs ?? 0) === 0) {
+      kept.renewedAt = restoresFound;
+      return true;
+    }
+    const at = restoresFound;
+    return former.landing.renew().then(
+      () => {
+        kept.renewedAt = at;
+        return true;
+      },
+      (error: unknown) => {
+        logger.error("former forget ledger's store could not be read from the first again", {
+          error,
+        });
+        return false;
+      },
     );
   };
 
@@ -784,38 +846,39 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }).catch(() => undefined);
   };
 
+  // A store the pass reads: the ledger in force, which alone moves the database's time cursor and
+  // highest landing, or a former one.
+  interface PassStore {
+    readonly ledger: ForgetLedger;
+    // The row of where the database read the store, `null` to read it from the first, by landing,
+    // and keep nothing of where: while a restore found has not given a store whose reads lag a new
+    // one yet, or while it refuses one. A former store without `readLanded` is read whole.
+    readonly row: string | null;
+    readonly cap: () => number;
+    readonly inForce: boolean;
+  }
+
   const pass = async (
     at: number,
     graced: boolean,
     tally: AppliedTally,
   ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
-    const { readLanded } = ledger;
-    if (readLanded !== undefined) await renew();
-    // None, so the pass reads the store from the first and keeps nothing of where, while a restore
-    // found has not given it a new one yet, or while it refuses one.
-    const row = readLanded === undefined || !renewed ? null : await landing.row();
-    const [cursor, landedCursor, covered] = await Promise.all([
+    if (named?.ledger.readLanded !== undefined) await renew(named.landing);
+    const row =
+      named?.ledger.readLanded === undefined || !renewed ? null : await named.landing.row();
+    const [cursor, covered] = await Promise.all([
       checkpointStore.get(FORGET_LEDGER_CURSOR),
-      row === null ? 0 : checkpointStore.get(row),
       checkpointStore.get(RESTORE_COVERED),
     ]);
     startStand ??= await standOf(storage);
     const started = startStand;
-    // Read by landing when the ledger gives it, so a write that lands late is read however old its
-    // time; else by time, from a while before the cursor.
-    let after: ForgetLedgerPosition | ForgetLedgerLanding | undefined =
-      readLanded !== undefined
-        ? landedReadFrom(landedCursor, ledger)
-        : cursor === 0
-          ? undefined
-          : { forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(), eventId: "" };
+    // Where the database read each row when the pass began: a former store that shares the row of
+    // one read before it, a copy of it, reads from there too, and leaves the row to that one.
+    const rowsRead = new Map<string, number>();
     let forgotten = 0;
     // Of those, the intentions whose commit the ledger never saw, which may never have happened.
     let intended = 0;
     let youngest: number | null = null;
-    // Where the first young entry left landed: the landed cursor stays there, so the next read
-    // takes it again.
-    let leftAt: number | null = null;
     // Whether an entry was written where the database had gone further than it now stands, and the
     // highest generation of those.
     let wentBack = false;
@@ -823,6 +886,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Of each event committed again in this run, whether an entry told the restore that lost it:
     // a later one written since the latest restore counted, a record of a hand application read
     // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
+    // One run reads every store, so an entry a copy of a store holds too is told once.
     const told = new Map<string, boolean>();
     const tells = (entry: ForgetLedgerEntry): boolean =>
       entry.committed !== false && since(entry, covered);
@@ -840,68 +904,134 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone += 1;
       return true;
     };
-    const ended = () => {
+
+    const read = async ({ ledger: store, row: own, cap, inForce }: PassStore): Promise<void> => {
+      const { readLanded } = store;
+      let from = 0;
+      let row: string | null = null;
+      if (own !== null) {
+        const before = rowsRead.get(own);
+        from = before ?? (await checkpointStore.get(own));
+        rowsRead.set(own, from);
+        row = before === undefined ? own : null;
+      }
+      // Read by landing when the ledger gives it, so a write that lands late is read however old
+      // its time; else, the ledger in force by time, from a while before the cursor.
+      let after: ForgetLedgerPosition | ForgetLedgerLanding | undefined =
+        readLanded !== undefined
+          ? landedReadFrom(from, store)
+          : !inForce || cursor === 0
+            ? undefined
+            : {
+                forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(),
+                eventId: "",
+              };
+      // Where the first young entry left landed: the row stays there, so the next read takes it
+      // again.
+      let leftAt: number | null = null;
+      for (;;) {
+        const page: readonly (ForgetLedgerEntry & { readonly landed?: number })[] =
+          readLanded !== undefined
+            ? await readLanded.call(store, {
+                ...(after === undefined ? {} : { after: after as ForgetLedgerLanding }),
+                limit: pageSize,
+              })
+            : await store.read({
+                ...(after === undefined ? {} : { after: after as ForgetLedgerPosition }),
+                limit: pageSize,
+              });
+        const ahead = await behind(page, covered, started);
+        if (ahead !== null) {
+          wentBack = true;
+          reachedPast = Math.max(reachedPast, ahead);
+        }
+        for (const entry of page) {
+          const time = Date.parse(entry.forgottenAt);
+          // A committed entry's event committed before the entry was written: only an intention
+          // may be of a forgetting still committing.
+          if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
+            youngest = Math.max(youngest ?? time, time);
+            leftAt ??= entry.landed ?? null;
+            continue;
+          }
+          const kind = await appliedAgain(entry);
+          if (kind !== null) tally.add(entry, kind);
+          if (kind !== null && kind !== "disclosure") applied(entry);
+          else if (toldLate(entry)) continue;
+          else if (await lost(entry, covered)) {
+            wentBack = true;
+            reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);
+          }
+        }
+        const last = page.at(-1);
+        if (last !== undefined) {
+          if (inForce) {
+            const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
+            if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
+          }
+          if (last.landed !== undefined) {
+            if (inForce) await advance(FORGET_LEDGER_LANDED, last.landed);
+            if (row !== null) await advance(row, Math.min(leftAt ?? last.landed, cap()));
+          }
+        }
+        if (page.length < pageSize) return;
+        after =
+          last === undefined
+            ? after
+            : last.landed !== undefined
+              ? { landed: last.landed, eventId: last.eventId }
+              : { forgottenAt: last.forgottenAt, eventId: last.eventId };
+      }
+    };
+
+    // What a store read tells of a restore is kept though a later one fails: the rows moved past it.
+    try {
+      if (named !== null) {
+        const { landing } = named;
+        await read({ ledger: named.ledger, row, cap: () => landing.cap(), inForce: true });
+      }
+      // A former store that fails is left for the others, and fails the pass once they are read.
+      let failure: { readonly error: unknown } | null = null;
+      if (formers !== undefined) {
+        const opened = await formers();
+        failure = opened.failure;
+        for (const former of opened.ledgers) {
+          let kept = formerStores.get(former);
+          if (kept === undefined) {
+            kept = { renewedAt: 0 };
+            formerStores.set(former, kept);
+            // Its reads may show a write made before this instance started only a delay after.
+            if ((former.ledger.visibilityDelayMs ?? 0) > 0) settled = false;
+          }
+          try {
+            const { readLanded } = former.ledger;
+            const formerRow =
+              readLanded === undefined || !(await renewedFormer(former, kept))
+                ? null
+                : await former.landing.row();
+            await read({
+              ledger: former.ledger,
+              row: formerRow,
+              cap: () => former.landing.cap(),
+              inForce: false,
+            });
+          } catch (error) {
+            failure ??= { error };
+          }
+        }
+      }
+      if (failure !== null) throw failure.error;
+    } finally {
       if (wentBack) {
         undone += 1;
         past = Math.max(past, reachedPast);
       }
-      return {
-        forgotten,
-        intended,
-        young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
-      };
-    };
-    for (;;) {
-      const page: readonly (ForgetLedgerEntry & { readonly landed?: number })[] =
-        readLanded !== undefined
-          ? await readLanded.call(ledger, {
-              ...(after === undefined ? {} : { after: after as ForgetLedgerLanding }),
-              limit: pageSize,
-            })
-          : await ledger.read({
-              ...(after === undefined ? {} : { after: after as ForgetLedgerPosition }),
-              limit: pageSize,
-            });
-      const ahead = await behind(page, covered, started);
-      if (ahead !== null) {
-        wentBack = true;
-        reachedPast = Math.max(reachedPast, ahead);
-      }
-      for (const entry of page) {
-        const time = Date.parse(entry.forgottenAt);
-        // A committed entry's event committed before the entry was written: only an intention may
-        // be of a forgetting still committing.
-        if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
-          youngest = Math.max(youngest ?? time, time);
-          leftAt ??= entry.landed ?? null;
-          continue;
-        }
-        const kind = await appliedAgain(entry);
-        if (kind !== null) tally.add(entry, kind);
-        if (kind !== null && kind !== "disclosure") applied(entry);
-        else if (toldLate(entry)) continue;
-        else if (await lost(entry, covered)) {
-          wentBack = true;
-          reachedPast = Math.max(reachedPast, entry.reached?.generation ?? 0);
-        }
-      }
-      const last = page.at(-1);
-      if (last !== undefined) {
-        const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
-        if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
-        if (last.landed !== undefined) {
-          await advance(FORGET_LEDGER_LANDED, last.landed);
-          if (row !== null) await advance(row, Math.min(leftAt ?? last.landed, landing.cap()));
-        }
-      }
-      if (page.length < pageSize) return ended();
-      after =
-        last === undefined
-          ? after
-          : last.landed !== undefined
-            ? { landed: last.landed, eventId: last.eventId }
-            : { forgottenAt: last.forgottenAt, eventId: last.eventId };
     }
+    return {
+      forgotten,
+      intended,
+      young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
+    };
   };
 
   // Read after the page, so on a database that never went back each entry was written where the
@@ -986,7 +1116,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
     done = true;
     restoredSince = false;
-    const delayed = settled ? null : at + (ledger.visibilityDelayMs ?? 0);
+    const delayed = settled ? null : at + delayMs();
     dueAt = delayed === null || young === null ? (delayed ?? young) : Math.min(delayed, young);
     settled = true;
     periodicAt = at + reconcileEveryMs;
@@ -1003,7 +1133,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // on goes on behind.
   const recordPrune = ledgerPruneRecorder(recordAccess);
   const prune = async (at: number): Promise<void> => {
-    if (keepForMs === null || ledger.prune === undefined) return;
+    if (keepForMs === null || ledger?.prune === undefined) return;
     const before = new Date(at - keepForMs).toISOString();
     let entries: number;
     try {
@@ -1094,8 +1224,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone = Math.max(0, undone - count);
       if (undone === 0) past = 0;
       // The restore those entries told may have lost others the read did not show yet.
-      if (!lagging) return;
-      const again = clock.now().getTime() + (ledger.visibilityDelayMs as number);
+      if (!lagging()) return;
+      const again = clock.now().getTime() + delayMs();
       dueAt = dueAt === null ? again : Math.min(dueAt, again);
     },
     restored: async (first) => {
@@ -1103,12 +1233,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       restoredSince = true;
       // On a ledger whose reads lag, the copy's row may stand past writes made after another copy
       // was put back, which landed only past what that one had read: the store gets a row anew.
-      if (lagging) renewed = false;
+      if ((ledger?.visibilityDelayMs ?? 0) > 0) renewed = false;
+      restoresFound += 1;
       undone = 0;
       past = 0;
       dueAt = clock.now().getTime();
       // What was written in the last delay may show only then: read once more after it.
-      settled = !lagging;
+      settled = !lagging();
       // A hold the copy brought back is not waited for: what it held was failing before the copy.
       local = null;
       if (!first) return;

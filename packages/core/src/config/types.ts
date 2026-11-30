@@ -202,7 +202,10 @@ export interface PersonalDataConfig {
   /**
    * The forget ledgers the tenant's entries were kept in before `forgetLedger.store`, as a move to
    * another store leaves them, holding its entries until they are pruned or the tenant is
-   * forgotten: nothing else names them. The app never opens one when it starts.
+   * forgotten: nothing else names them. The app's reconciliation reads each after the ledger in
+   * force, at the start, at its periodic pass and wherever it finds a restore, and applies what the
+   * database lacks; one that cannot be opened or read fails the reconciliation, held and tried
+   * again. Named without `forgetLedger`, they are reconciled alone.
    * `bounda forget-ledger prune --all-tenants` prunes each, `bounda forget-ledger stranded` reads
    * each for the entries no app applies, `forgetTenant` records again the disclosures each holds
    * and clears each once every recipient is told, and the record of processing lists them.

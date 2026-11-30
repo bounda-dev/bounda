@@ -373,14 +373,20 @@ forgetLedger: { store: durableObjectForgetLedger({ storage }), keepFor: "35d" },
 formerForgetLedgers: [kvForgetLedger({ binding: "FORGET_LEDGER" })],
 ```
 
-The object never opens a former ledger when it starts. When its tenant is forgotten, it records
+The object's reconciliation reads each after the ledger in force, at its start, at its periodic
+pass and wherever it finds a restore, from the cursor its storage keeps of that store, and applies
+what the storage lacks, a former KV ledger's entries once its reads show them, a minute after they
+were written: a restore of the object's storage taken before the move needs nothing by hand. It
+opens each when it first reads it. When its tenant is forgotten, it records
 again the disclosures each holds that its storage lost, and, once every recipient is told, clears
 the tenant's entries there behind its fence, each clear recorded as `clearForgetLedger`, before it
 empties its storage. Until then a former KV ledger's keys expire as they were written to,
 `bounda forget-ledger expire --binding FORGET_LEDGER` giving those written without an expiration
-the one `keepFor` sets, and a former keeper removes its entries past `keepFor` on its own alarm. No
-command applies by hand what a former ledger holds, since only the object opens its storage: move
-a ledger with its entries (see [Limitations](/reference/limitations/)).
+the one `keepFor` sets, and a former keeper removes its entries past the `keepFor` of the ledger in
+force, which every opening of it sets, on its own alarm. No
+command applies by hand what a former ledger holds, since only the object opens its storage: keep
+every store a ledger moved from among `formerForgetLedgers` while a restorable copy may need it
+(see [Limitations](/reference/limitations/)).
 
 ## One object per tenant
 

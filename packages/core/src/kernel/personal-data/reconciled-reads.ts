@@ -181,3 +181,25 @@ export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
   const cursor = checkpoints === null ? 0 : await checkpoints.get(FORGET_LEDGER_CURSOR);
   return readsByTime(ledger, readFromOf(cursor), pageSize);
 };
+
+export interface FormerReadsOfFunction {
+  (args: ReconciledReadsOfArgs): Promise<ReconciledReads>;
+}
+
+// What the reconciliation of a database reads of a store its configuration names among
+// `formerForgetLedgers`: by landing, past the row it keeps of where it read that store; the whole
+// store without `readLanded`.
+export const formerReadsOf: FormerReadsOfFunction = async (args) =>
+  args.ledger.readLanded === undefined
+    ? { reads: async () => true, before: undefined }
+    : reconciledReadsOf(args);
+
+export interface EitherReadsFunction {
+  (named: ReconciledReads, former: ReconciledReads): ReconciledReads;
+}
+
+// What it reads of an entry in either: the ledger it names, or the former store that holds it.
+export const eitherReads: EitherReadsFunction = (named, former) => ({
+  reads: async (entry) => (await named.reads(entry)) || former.reads(entry),
+  before: named.before,
+});

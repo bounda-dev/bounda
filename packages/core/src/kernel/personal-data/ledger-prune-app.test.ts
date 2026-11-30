@@ -1177,6 +1177,99 @@ describe("the entries of a tenant no app applies", () => {
     expect(await entriesOf(left)).toEqual(["bob", "ana"]);
   });
 
+  it("lists nothing of a former ledger past the row the database keeps of it, which the app's reconciliation reads, nor calls it stranded, and the next start applies it", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    const app = await start(configOf(storage, before, "30d"));
+    await register(app, "ana", "bob");
+    await app.forget("ana");
+    await app.runUntilIdle();
+    await app.stop();
+    const left = await before.createForgetLedger({ tenant: DEFAULT_TENANT });
+    // bob's forgetting, lost by a copy restored once the ledger moved, landed past the row.
+    const lost = entry("bob", "lost-bob", new Date(START.getTime() - DAY / 2));
+    await left.append([lost]);
+    const checkpoints = (await storage.createStorage()).checkpointStore;
+    const [, lastLanded] = (await left.readLanded?.({ limit: 10 })) ?? [];
+    expect(await checkpoints.get(await landedRowFor(left))).toBeLessThan(lastLanded?.landed ?? 0);
+    const config: Config = {
+      storage,
+      runtime: {
+        personalData: {
+          forgetLedger: { store: now, keepFor: "30d" },
+          formerForgetLedgers: [before],
+        },
+      },
+    };
+    expect(
+      (await listStrandedForgetLedgerEntries({ config, registry, now: LATER })).entries,
+    ).toEqual([]);
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: before,
+        now: LATER,
+      }),
+    ).toMatchObject({ named: false, unapplied: true, stranded: false });
+    // Named nowhere among the former ones, it is stranded.
+    const unnamed: Config = {
+      storage,
+      runtime: { personalData: { forgetLedger: { store: now, keepFor: "30d" } } },
+    };
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config: unnamed,
+        store: before,
+        now: LATER,
+      }),
+    ).toMatchObject({ named: false, unapplied: true, stranded: true });
+    const next = await start(config);
+    expect(
+      (await next.events.read({ limit: 100 }))
+        .filter(({ type }) => type === "PersonalDataForgotten")
+        .map(({ id }) => id),
+    ).toContain("lost-bob");
+  });
+
+  it("tells a store its configuration names among its former ones by the storeId it opens, though the walk gave it as another definition", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    // Each resolution of a project's configuration defines its stores anew.
+    const formerOf = () =>
+      defineForgetLedger(({ tenant }) => before.createForgetLedger({ tenant }));
+    const app = await start(configOf(storage, before, "30d"));
+    await register(app, "ana", "bob");
+    await app.forget("ana");
+    await app.runUntilIdle();
+    await app.stop();
+    const left = await before.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await left.append([entry("bob", "lost-bob", new Date(START.getTime() - DAY / 2))]);
+    const config: Config = {
+      storage,
+      runtime: {
+        personalData: {
+          forgetLedger: { store: now, keepFor: "30d" },
+          formerForgetLedgers: [formerOf()],
+        },
+      },
+    };
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config,
+        store: formerOf(),
+        now: LATER,
+      }),
+    ).toMatchObject({ named: false, unapplied: true, stranded: false });
+  });
+
   it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
     const storage = memory();
     const before = memory();
@@ -1231,6 +1324,36 @@ describe("the entries of a tenant no app applies", () => {
       entries: [lost],
       unreached: [{ tenant: "broken", error: broken }],
     });
+  });
+
+  it("lists the entries of a store another tenant's configuration names among its former ones, which the tenant's own does not, and none of one its own names for a database without tables, which reads it from the first", async () => {
+    const left = memory();
+    const lost = entry("bob", "lost-bob", START);
+    await (await left.createForgetLedger({ tenant: "acme" })).append([lost]);
+    const withFormer = (config: Config): Config => ({
+      ...config,
+      runtime: {
+        ...config.runtime,
+        personalData: { ...config.runtime?.personalData, formerForgetLedgers: [left] },
+      },
+    });
+    const storage = createNodeSqliteAdapter(":memory:").adapter;
+    const others: ProjectConfig = ({ tenant }) =>
+      tenant === "holder" ? withFormer(configOf(memory(), memory())) : configOf(storage, memory());
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: others,
+          registry,
+          tenant: "acme",
+          tenants: ["holder"],
+        })
+      ).entries,
+    ).toEqual([lost]);
+    const own: ProjectConfig = () => withFormer(configOf(storage, memory()));
+    expect(
+      (await listStrandedForgetLedgerEntries({ config: own, registry, tenant: "acme" })).entries,
+    ).toEqual([]);
   });
 
   it("reaches a store through the tenants the stores list, one that cannot list them read all the same, each opened with the tenant's keepFor", async () => {

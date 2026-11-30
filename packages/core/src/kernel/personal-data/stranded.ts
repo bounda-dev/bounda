@@ -19,7 +19,12 @@ import {
   strandedEntries,
   withTenantStorage,
 } from "./ledger-prune.ts";
-import { reconciledReadsOf } from "./reconciled-reads.ts";
+import {
+  eitherReads,
+  formerReadsOf,
+  type ReconciledReads,
+  reconciledReadsOf,
+} from "./reconciled-reads.ts";
 import { reachTenants, type UnreachedTenant } from "./tenant-reach.ts";
 
 export interface ListStrandedForgetLedgerEntriesArgs {
@@ -74,6 +79,8 @@ interface ReachedStore {
   readonly source: ForgetLedgerSource;
   readonly store: unknown;
   readonly through: string;
+  // Whether the tenant's own configuration names it among `formerForgetLedgers`.
+  readonly former: boolean;
 }
 
 /**
@@ -82,7 +89,8 @@ interface ReachedStore {
  * what it records, something would still apply it, as the app's reconciliation decides with the
  * registry, and no reconciliation reads it: it is in a store the configuration no longer names, as
  * one it named before its ledger moved, and the ledger it names lacks it, or holds it only from
- * before where the database's reconciliation reads; or it is in that ledger, before there. A
+ * before where the database's reconciliation reads; or it is in that ledger, before there; or in a
+ * store it names among `formerForgetLedgers`, before where the reconciliation reads that one. A
  * forgetting for inactivity is left to the retention, which decides it again on its own. Every
  * store reached as `listForgetLedgerTenants` reaches them is read for the tenant's entries, through
  * the ledger of the tenant whose configuration opened it when that opens another store for this
@@ -119,8 +127,8 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
     first: tenant,
     firstConfig: tenantConfig,
     tenants,
-    listLedger: async (ledger, source, store, through) => {
-      reached.push({ source, store, through });
+    listLedger: async (ledger, source, store, through, former) => {
+      reached.push({ source, store, through, former: former && through === tenant });
       // A store that cannot list its tenants is read for this tenant's entries all the same.
       return (await ledger.tenants?.()) ?? [];
     },
@@ -148,7 +156,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
           ledger: named,
           checkpoints: database?.checkpointStore ?? null,
         });
-        const listed = (ledger: ForgetLedger, followed: boolean) =>
+        const listed = (ledger: ForgetLedger, followed: boolean, read: ReconciledReads = reads) =>
           strandedEntries({
             storage: database,
             rules: () => {
@@ -158,12 +166,12 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             now,
             ledger,
             named: followed ? null : named,
-            reads,
+            reads: read,
             limit: Number.POSITIVE_INFINITY,
           });
         const found = [...(await listed(named, true))];
         const seen = new Set(found.map(({ eventId }) => eventId));
-        for (const { source, store, through } of reached) {
+        for (const { source, store, through, former } of reached) {
           if (store === own) continue;
           let opened: LedgerThrough;
           try {
@@ -181,7 +189,18 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             continue;
           }
           try {
-            for (const entry of await listed(opened.ledger, false)) {
+            // A former store the app opens for the tenant itself is read by its reconciliation.
+            const read =
+              former && !opened.given
+                ? eitherReads(
+                    reads,
+                    await formerReadsOf({
+                      ledger: opened.ledger,
+                      checkpoints: database?.checkpointStore ?? null,
+                    }),
+                  )
+                : reads;
+            for (const entry of await listed(opened.ledger, false, read)) {
               if (seen.has(entry.eventId)) continue;
               seen.add(entry.eventId);
               found.push(entry);

@@ -40,6 +40,7 @@ describe.skipIf(testDatabase === null)("restoring a PostgreSQL schema", () => {
       return {
         storage,
         forgetLedger: postgresql({ url, schema: `ledger_${schemas}`, maxConnections: 2 }),
+        formerForgetLedger: postgresql({ url, schema: `former_${schemas}`, maxConnections: 2 }),
         // pg_dump takes a consistent snapshot while the app writes.
         backUp: () => tool(["pg_dump", "--schema", schema, "--format", "custom", "--file", file]),
         // In place, in one transaction: the app's connections see the schema before the restore or

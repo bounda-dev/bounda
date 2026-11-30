@@ -52,6 +52,7 @@ describe("restoring a node:sqlite database", () => {
       return {
         storage: adapter,
         forgetLedger: createNodeSqliteAdapter(fresh("ledger")).adapter,
+        formerForgetLedger: createNodeSqliteAdapter(fresh("former")).adapter,
         // An online copy, as a backup tool takes it while the app runs.
         backUp: async () => {
           db.exec(`VACUUM INTO '${copy}'`);
