@@ -173,9 +173,8 @@ export interface CreateDispatcherArgs {
    * store was restored under the app.
    */
   readonly beforePass?: () => Promise<unknown>;
-  // Runs at the end of every pass that delivered, told whether a subscriber moved and of which kind
-  // alone the pass delivered, when it delivered one kind.
-  readonly afterPass?: (advanced: boolean, only: SubscriberKind | undefined) => Promise<unknown>;
+  // Runs at the end of every pass that delivered to the projections.
+  readonly afterPass?: () => Promise<unknown>;
   // Whether the passes wait, read after `beforePass`: a pass that finds it so delivers nothing.
   readonly paused?: () => boolean;
   // Told of a delivery the tenant's fence refused, which counts as no failure.
@@ -410,7 +409,7 @@ export const createDispatcher: CreateDispatcherFunction = ({
       await record(subscriber.name, delivery);
       advanced = moving.has(delivery.outcome) || advanced;
     }
-    await afterPass?.(advanced, only);
+    if (only === undefined || only === "projection") await afterPass?.();
     return advanced;
   };
 

@@ -6,15 +6,21 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter, EphemeralKeys } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
+import type { Table } from "../../adapter/storage/table.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnreconciledError, RestoreUnreconciledError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
-import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
+import type {
+  PersonalDataForgottenEvent,
+  PersonalDataForgottenPayload,
+} from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "../personal-data/access.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
@@ -139,12 +145,13 @@ const start = async (args: {
   readonly env?: Record<string, string>;
   readonly logger?: Logger;
   readonly now?: Date;
+  readonly registry?: Registry;
 }): Promise<{ app: BoundaApp<Registry>; clock: ReturnType<typeof createFixedClock> }> => {
   started += 1;
   const clock = createFixedClock(args.now ?? START);
   const { keyWrapper, tenantKeys } = keysFor(args.adapter);
   const app = await createApp<Registry>({
-    registry,
+    registry: args.registry ?? registry,
     config: {
       storage: args.adapter,
       runtime: {
@@ -319,6 +326,111 @@ describe("a database restored while the app runs", () => {
     expect(restarts(firstLogger).map(({ fields }) => fields)).toEqual([{ first: true }]);
     expect(restarts(otherLogger).map(({ fields }) => fields)).toEqual([{ first: false }]);
     expect((await second.app.status()).restoresFound).toBe(1);
+  });
+});
+
+describe("a restore the passes find under the running app", () => {
+  const state = { directoryDown: false, ledgerDown: false };
+  // The customers' emails, removed when one is forgotten, which a test makes fail.
+  const withDirectory = {
+    ...registry,
+    readModels: {
+      directory: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            customerId: f.string().primaryKey().person(),
+            email: f.string().personal(),
+          }),
+        },
+        projections: {
+          customer: {
+            customerRegistered: {
+              project: ({
+                event,
+                table,
+              }: {
+                event: StoredEvent<"CustomerRegistered", { email: string | null }>;
+                table: Table<{ customerId: string; email: string | null }>;
+              }) => table.upsert({ customerId: event.aggregateId, email: event.payload.email }),
+            },
+          },
+          bounda: {
+            personalDataForgotten: {
+              project: async ({
+                event,
+                table,
+              }: {
+                event: PersonalDataForgottenEvent;
+                table: Table<{ customerId: string; email: string | null }>;
+              }) => {
+                if (state.directoryDown) throw new Error("the directory is down");
+                await table.delete({ customerId: event.payload.personId });
+              },
+            },
+          },
+        },
+        queries: {},
+      },
+    },
+  } as unknown as Registry;
+
+  // c-1 registered and copied, then forgotten, and the copy put back under the running app.
+  const restoredUnder = async () => {
+    state.directoryDown = false;
+    state.ledgerDown = false;
+    const store = createNodeSqliteAdapter(
+      join(mkdtempSync(join(tmpdir(), "bounda-passes-")), "store.db"),
+    );
+    const ledgerAdapter = memory();
+    const flaky = defineForgetLedger(async () => {
+      const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      const down = () => Promise.reject(new Error("ledger is down"));
+      return {
+        ...inner,
+        read: (args) => (state.ledgerDown ? down() : inner.read(args)),
+        readLanded: (args) =>
+          state.ledgerDown ? down() : (inner.readLanded?.(args) ?? Promise.resolve([])),
+      };
+    });
+    const runtime: RuntimeConfig = { personalData: { forgetLedger: { store: flaky } } };
+    const { app, clock } = await start({
+      adapter: store.adapter,
+      runtime,
+      registry: withDirectory,
+    });
+    await register(app, "c-1");
+    await app.runUntilIdle();
+    const copy = copyOf(store.db);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    restore(store.db, copy);
+    return { app, clock };
+  };
+
+  it("serves the read after the pass that reconciled it and delivered what that committed", async () => {
+    const { app } = await restoredUnder();
+    await app.runUntilIdle();
+    expect((await app.exportPersonalData("nobody")).events).toEqual([]);
+  });
+
+  it("is not settled by a pass while the ledger cannot be read, whose reads are refused", async () => {
+    const { app } = await restoredUnder();
+    state.ledgerDown = true;
+    await app.runUntilIdle();
+    await expect(app.exportPersonalData("nobody")).rejects.toMatchObject({
+      code: "RESTORE_UNRECONCILED",
+      cause: { message: "ledger is down" },
+    });
+  });
+
+  it("is not settled by a pass while a read model has not delivered what reconciling it committed", async () => {
+    const { app } = await restoredUnder();
+    state.directoryDown = true;
+    await app.runUntilIdle({ maxPasses: 3 });
+    // The directory still holds c-1's row the copy brought back: nothing read is handed out.
+    await expect(app.exportPersonalData("nobody")).rejects.toMatchObject({
+      code: "RESTORE_UNRECONCILED",
+    });
   });
 });
 

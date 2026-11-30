@@ -239,6 +239,33 @@ describe("createDispatcher", () => {
     expect(policies.seen).toEqual([[1, 2]]);
   });
 
+  it("tells after every pass that delivered to the projections, and after no pass of another kind", async () => {
+    const { eventStore, checkpointStore } = await storage();
+    await appendMany(eventStore, 3);
+    let after = 0;
+    const dispatcher = createDispatcher({
+      tracer,
+      clock: createFixedClock(),
+      eventStore,
+      checkpointStore,
+      subscribers: [recorder("projection:orders"), recorder("policies", "policy")],
+      batchSize: 2,
+      pollIntervalMs: 1_000,
+      logger: silentLogger,
+      errorText: "omit",
+      afterPass: async () => {
+        after += 1;
+      },
+    });
+    await dispatcher.catchUp("policy");
+    expect(after).toBe(0);
+    // Two passes that move the projection, and the one that finds it caught up.
+    await dispatcher.catchUp("projection");
+    expect(after).toBe(3);
+    await dispatcher.processOnce();
+    expect(after).toBe(4);
+  });
+
   it("holds the checkpoint when a subscriber throws or declines, and redelivers", async () => {
     const { eventStore, checkpointStore } = await storage();
     await appendMany(eventStore, 2);

@@ -2150,8 +2150,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A restore this instance found, until the forget ledger is reconciled with it: an app with a
     // ledger hands out nothing it reads meanwhile.
     let unreconciled: { readonly cause?: unknown } | null = null;
-    // Where the stream stood when the dispatcher's pass under way began.
-    let headOfPass = 0;
     let settling: Promise<unknown> | null = null;
     // What a read hands out is vouched for: a read model of a database not back where it stood is
     // refused, and an app with a ledger checks after every read, the newest event seen included,
@@ -2258,7 +2256,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // Nothing is delivered on a restored database before whom it brought back is forgotten again:
       // the pass then delivers that forgetting to the read models.
       beforePass: async () => {
-        headOfPass = await written.eventStore.lastPosition();
         await tenantCheck();
         await freezeKeeper.keep();
         await fences.check();
@@ -2272,14 +2269,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         // A read model's database restored apart from the stream is projected back before it serves.
         await readModelDatabases.check();
       },
-      // A restore settles once the ledger is reconciled with it, and read through, and the read
-      // models delivered what that committed: a pass that moved none.
-      afterPass: async (advanced, only) => {
-        if (unreconciled === null || reconciliation === undefined || advanced) return;
-        if (only !== undefined && only !== "projection") return;
-        if (!reconciliation.reconciled() || reconciliation.nextDueAt() !== null) return;
-        // Nothing committed since the pass began, which delivered nothing.
-        if ((await written.eventStore.lastPosition()) === headOfPass) unreconciled = null;
+      // A restore settles once the ledger is reconciled with it, and read through, and every read
+      // model delivered what that committed.
+      afterPass: async () => {
+        if (unreconciled === null || reconciliation === undefined) return;
+        // Due again until it read the ledger through after the restore, a ledger whose reads lag
+        // once more after their delay.
+        if (reconciliation.nextDueAt() !== null) return;
+        const head = await written.eventStore.lastPosition();
+        for (const { name, kind } of subscribers) {
+          // One backing off, or behind what was committed since the pass began, has not.
+          if (kind === "projection" && (await dispatcher.positionOf(name)) < head) return;
+        }
+        unreconciled = null;
       },
       paused: fences.frozen,
       refused: fences.refused,
