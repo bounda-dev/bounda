@@ -232,6 +232,48 @@ describe("discloseAgain", () => {
     ]);
   });
 
+  it("records a disclosure again beside the one the store holds when an adequacy decision changed only the regime or the partial decision since, as a disclosure of its own", async () => {
+    const at = "2026-02-01T00:00:00.000Z";
+    const adequacy: RecipientTransfer = {
+      safeguard: "adequacy",
+      article: "45",
+      regime: "US",
+      partialAdequacy: PARTIAL_ADEQUACY.US,
+    };
+    const lost = { ...disclosure, transfer: adequacy };
+    const changes = [
+      ["c-partial", { ...adequacy, partialAdequacy: null }],
+      ["c-regime", { ...adequacy, regime: "EEA" }],
+    ] as const;
+    for (const [person, before] of changes) {
+      // Held from before the entry, as a later decision makes it: the entry is a disclosure of its own.
+      await storage.transact((transaction) =>
+        transaction.recipients.disclose(
+          [{ person, ...disclosure, transfer: before }],
+          "2026-01-01T00:00:00.000Z",
+        ),
+      );
+      const again = () =>
+        discloseAgain({
+          storage,
+          concurrencyRetries: 0,
+          portOf: same,
+          entry: { ...entry(person, at), disclosure: lost },
+        });
+      expect(await again()).toBe(true);
+      expect(await again()).toBe(false);
+      expect(
+        (await storage.recipients.disclosures(person)).map(({ transfer, firstAt }) => [
+          transfer,
+          firstAt,
+        ]),
+      ).toEqual([
+        [before, "2026-01-01T00:00:00.000Z"],
+        [adequacy, at],
+      ]);
+    }
+  });
+
   it("records a recipient in the European Economic Area with no safeguard", async () => {
     const at = "2026-02-01T00:00:00.000Z";
     const inEea = {

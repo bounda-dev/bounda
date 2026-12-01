@@ -224,6 +224,41 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-1")).toEqual(kept.slice(4));
     });
 
+    it("keeps a disclosure made after a later adequacy decision apart from the one before it, whichever field of the transfer the decision changed alone, each from its own first time", async () => {
+      // Same recipient, country, safeguard and category: only the decision the transfer rests on
+      // differs, as a release that adopts one for a country makes the lists read it.
+      const changes: readonly (readonly [string, RecipientTransfer])[] = [
+        ["c-partial", { ...ADEQUACY, partialAdequacy: null }],
+        ["c-regime", { ...ADEQUACY, regime: "EEA" }],
+      ];
+      for (const [person, before] of changes) {
+        expect(
+          await storage.recipients.disclose([disclosure({ person, transfer: before })], at(1)),
+        ).toEqual([disclosure({ person, transfer: before })]);
+        expect(
+          await storage.recipients.disclose([disclosure({ person, transfer: ADEQUACY })], at(2)),
+        ).toEqual([disclosure({ person, transfer: ADEQUACY })]);
+        // A third time under the later transfer is that disclosure again, the earlier one untouched.
+        expect(
+          await storage.recipients.disclose([disclosure({ person, transfer: ADEQUACY })], at(3)),
+        ).toEqual([]);
+        const kept = [
+          { ...disclosure({ person, transfer: before }), firstAt: at(1), lastAt: at(1) },
+          { ...disclosure({ person, transfer: ADEQUACY }), firstAt: at(2), lastAt: at(3) },
+        ];
+        expect(await storage.recipients.disclosures(person)).toEqual(kept);
+        expect((await storage.recipients.disclosuresOfMany([person])).get(person)).toEqual(kept);
+      }
+      // One person each, whatever the number of transfers they were disclosed under.
+      expect(await storage.recipients.summary()).toEqual([{ port: "customer.mailer", persons: 2 }]);
+      expect(
+        await storage.recipients.personsOf({ port: "customer.mailer", after: null, limit: 10 }),
+      ).toEqual(["c-partial", "c-regime"]);
+      await storage.recipients.forget("c-partial", ["contact"]);
+      expect(await storage.recipients.disclosures("c-partial")).toEqual([]);
+      expect(await storage.recipients.disclosures("c-regime")).toHaveLength(2);
+    });
+
     it("orders a person's disclosures to a recipient of a category from the first, then by kind, country and transfer", async () => {
       const bcr: RecipientTransfer = {
         ...SCC,
