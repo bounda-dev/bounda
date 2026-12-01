@@ -584,12 +584,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       ledger.readMark(RESTORE_COUNT_MARK),
       ledger.readMark(RESTORE_RECOUNTED_MARK),
     ]);
-    const counts = [...counted].sort((a, b) => timeOf(a) - timeOf(b));
     const since = Math.max(...recounted.map(timeOf), Number.NEGATIVE_INFINITY);
     recountedThrough = Math.max(recountedThrough, since);
-    const again = countedAgain(counts, since);
+    const again = countedAgain(counted, since);
     // A copy taken before the last recount holds the count it corrected, which it moves to again.
-    const target = again === 0 ? highestOf(recounted) : highestOf(counts) + again;
+    const target = again === 0 ? highestOf(recounted) : highestOf(counted) + again;
     await recountTo(target);
     if (again === 0) return;
     // Told a recount first: a count raised without it would read as a restore a copy lacks.
@@ -651,8 +650,15 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // being above it. The generation goes past it, counting nothing, unless the database holds fewer
   // restores than the ledger counted.
   const leftBehind = async (stored: Seen, mark: number): Promise<boolean> => {
-    const above = shown.filter(({ value }) => value > stored.generation);
-    if (above.length === 0 || above.some((point) => timeOf(point) > stored.covered)) return false;
+    // Of the mark, its highest value at its earliest time alone is compared.
+    const [highest] = shown;
+    if (
+      highest === undefined ||
+      highest.value <= stored.generation ||
+      timeOf(highest) > stored.covered
+    ) {
+      return false;
+    }
     if (countLost(stored, await countedSinceCovered(stored))) return false;
     await advance(RESTORE_GENERATION, mark + 1);
     await raise(mark + 1);

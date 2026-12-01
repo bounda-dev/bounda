@@ -660,6 +660,21 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(asked).toEqual([]);
   });
 
+  it("reads a store that refuses a mark from the first every time, and keeps nothing of where", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2"], {
+      landing: { row: async () => null },
+    });
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    await append([entry("c-2", "e-2", at(2))]);
+    reads.length = 0;
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    expect(await storage.checkpointStore.get(null as unknown as string)).toBe(0);
+    expect(await storage.checkpointStore.get("null")).toBe(0);
+  });
+
   it("keeps the store's row after a restore found, and reads past it", async () => {
     const { ledger, reads, append } = await landingLedger();
     const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing: landingAt(5) });

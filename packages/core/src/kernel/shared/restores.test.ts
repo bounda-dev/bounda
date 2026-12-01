@@ -23,8 +23,6 @@ import {
 
 const at = (ms: number) => new Date(Date.parse("2026-01-01T00:00:00.000Z") + ms);
 
-// A wait no test lets pass.
-
 const highestOf = async (ledger: Pick<ForgetLedger, "readMark">, name: string): Promise<number> =>
   (await ledger.readMark(name))[0]?.value ?? 0;
 
@@ -233,6 +231,8 @@ describe("createRestoreWatch", () => {
       const found =
         where === "start" ? await finding.start() : await finding.check(at(1), { active: true });
       expect(found).toEqual({ first: true });
+      // Covered as found, before it is settled: what the reconciliation reads next was written before.
+      expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
       await finding.settled();
       expect(await checkpointStore.get(RESTORES_FOUND)).toBe(6);
       expect(await highestOf(ledger, RESTORE_COUNT_MARK)).toBe(6);
@@ -510,6 +510,61 @@ describe("createRestoreWatch", () => {
     expect(entries.map(({ message }) => message)).toEqual([
       "the database could not be checked for a restore",
     ]);
+  });
+
+  it("prunes the generation's mark at most once a minute as it moves, and logs a prune that fails without failing the move", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const { logger, entries } = createRecordingLogger("omit");
+    const pruned: number[] = [];
+    let refusing = false;
+    let now = 0;
+    const stream = { head: 0 };
+    const watch = createRestoreWatch({
+      checkpoints: checkpointStore,
+      events: { lastPosition: async () => stream.head, readAll: async () => [] },
+      marks: {
+        readMark: (name) => ledger.readMark(name),
+        raiseMark: (name, mark) => ledger.raiseMark(name, mark),
+        pruneMarks: async (name, before) => {
+          if (refusing) throw new Error("the ledger is down");
+          pruned.push(Date.parse(before) - at(0).getTime());
+          expect(name).toBe(RESTORE_MARK);
+          await ledger.pruneMarks?.(name, before);
+        },
+      },
+      clock: { now: () => at(now) },
+      logger,
+    });
+    await watch.start();
+    expect(pruned).toEqual([0]);
+    for (const step of [GENERATION_INTERVAL_MS, 55_000, 60_000]) {
+      now = step;
+      stream.head += 1;
+      await watch.check(at(now));
+    }
+    // Pruned at the start, then once a minute had passed since, not before.
+    expect(pruned).toEqual([0, 60_000]);
+    expect((await ledger.readMark(RESTORE_MARK)).map(({ value }) => value)).toEqual([3, 2]);
+    refusing = true;
+    now = 120_000;
+    stream.head += 1;
+    await watch.check(at(now));
+    expect(await highestOf(ledger, RESTORE_MARK)).toBe(4);
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the forget ledger's marks could not be pruned",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
+    ]);
+  });
+
+  it("covers at start a restore counted in place it found without a ledger, before it is settled", async () => {
+    const { checkpointStore, watchOver } = await setUp({ marks: false });
+    await restoredInPlace(checkpointStore, 1);
+    expect(await watchOver().start()).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
   });
 });
 
@@ -1733,6 +1788,22 @@ describe("createRestoreWatch, on a ledger that keeps every count", () => {
       store.raiseMark(RESTORE_COUNT_MARK, { value, raisedAt: at(ms).toISOString() });
     return { checkpointStore, store, entries, state, stream, watchOver, count };
   };
+
+  it("moves a copy taken before a recount another instance made to the count that recount moved to, not past it", async () => {
+    const { checkpointStore, store, state, watchOver, count } = await setUpKeeping();
+    // Two counts took one number; another instance recounted them to 2; a count of 5 came after,
+    // by the time the copy's latest restore was counted, which tells nothing of it.
+    await count(1, 0);
+    await count(1, 1_000);
+    await store.raiseMark(RESTORE_RECOUNTED_MARK, { value: 2, raisedAt: at(2_000).toISOString() });
+    await count(2, 2_000);
+    await count(5, 3_000);
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await checkpointStore.set(RESTORE_COVERED, at(4_000).getTime());
+    state.now = 5_000;
+    expect(await watchOver().check(at(state.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+  });
 
   it("counts one restore more where two counts took one number, once, and reads the recounts only while a count since meets one before it", async () => {
     const { checkpointStore, state, watchOver, count } = await setUpKeeping();

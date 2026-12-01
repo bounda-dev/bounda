@@ -278,15 +278,23 @@ describe("a forget ledger that declares how late its reads show a write", () => 
   it("is refused when another tenant's ledger gives it by forTenant, closing all it opened", async () => {
     // A store told by text names the configuration's scope; one told by an object does not.
     const objectStore = {};
-    for (const alphaStore of ["alpha-store", objectStore] as const) {
+    for (const [alphaStore, closes] of [
+      ["alpha-store", true],
+      [objectStore, true],
+      // One that cannot be closed is refused all the same.
+      ["alpha-store", false],
+    ] as const) {
       const closed: string[] = [];
       const source = defineForgetLedger(({ tenant }) => ({
         ...createMemoryForgetLedgers().ledgerOf(tenant),
         storeId: tenant === "alpha" ? alphaStore : "default",
-        forTenant: async (other: string) => ({
-          ...lagging(closed, `given ${other}`),
-          storeId: alphaStore,
-        }),
+        forTenant: async (other: string) => {
+          const { close: _, ...unclosable } = lagging(closed, `given ${other}`);
+          return {
+            ...(closes ? lagging(closed, `given ${other}`) : unclosable),
+            storeId: alphaStore,
+          };
+        },
         close: async () => {
           closed.push(tenant);
         },
@@ -300,7 +308,7 @@ describe("a forget ledger that declares how late its reads show a write", () => 
           through: "alpha",
         }),
       ).rejects.toBeInstanceOf(ConfigurationError);
-      expect(closed).toEqual(["beta", "given beta", "alpha"]);
+      expect(closed).toEqual(closes ? ["beta", "given beta", "alpha"] : ["beta", "alpha"]);
     }
   });
 });

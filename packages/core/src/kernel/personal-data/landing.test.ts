@@ -150,8 +150,12 @@ describe("a ledger whose writes land past what the database read", () => {
     expect((await landed.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
       "e-1",
     ]);
+    await landed.raiseMark("m", { value: 1, raisedAt: AT.toISOString() });
     await landed.raiseMark("m", { value: 2, raisedAt: AT.toISOString() });
-    expect(await landed.readMark("m")).toEqual([{ value: 2, raisedAt: AT.toISOString() }]);
+    expect(await landed.readMark("m")).toEqual([
+      { value: 2, raisedAt: AT.toISOString() },
+      { value: 1, raisedAt: AT.toISOString() },
+    ]);
     await landed.pruneMarks?.("m", "2027-01-01T00:00:00.000Z");
     expect(await landed.readMark("m")).toEqual([{ value: 2, raisedAt: AT.toISOString() }]);
     await landed.prune?.({ before: "2027-01-01T00:00:00.000Z" });
