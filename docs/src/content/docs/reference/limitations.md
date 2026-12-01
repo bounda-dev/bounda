@@ -37,11 +37,6 @@ get today. Each item says why, so nobody discovers it the hard way:
   call was given up for the ledger's timeout, is never read. Bounda's ledgers hand their entries
   out in the order they took them. See
   [the forget ledger](/guides/personal-data/#the-forget-ledger).
-- **A ledger of your own whose reads lag longer than it declares.** The runtime reads a ledger that
-  declares `visibilityDelayMs` again that long after each write it could have missed: an entry it
-  shows later than that is read only if the database has not read past it by then. Bounda's
-  ledgers show every write at once. This is why there is no ledger in Workers KV, which states no
-  bound (see [Cloudflare](/adapters/cloudflare/#the-forget-ledger)).
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
   left, which the app's reconciliation reads only while the configuration names it among
   `formerForgetLedgers`, from the cursor the database keeps of it: an entry there from before that

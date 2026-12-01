@@ -746,7 +746,25 @@ describe("defineConfig", () => {
       "ProcessingRestricted" | "ProcessingRestrictionLiftAnnounced" | "ProcessingRestrictionLifted"
     >();
     expectTypeOf<PruneForgetLedgerArgs>().toEqualTypeOf<{ readonly before: string }>();
-    expectTypeOf<ForgetLedger["visibilityDelayMs"]>().toEqualTypeOf<number | undefined>();
+    // Removed: a forget ledger shows every write to the next read, and one that says otherwise is
+    // refused.
+    expectTypeOf<ForgetLedger["visibilityDelayMs"]>().toEqualTypeOf<undefined>();
+    const strong = {
+      append: async () => undefined,
+      read: async () => [],
+      readMark: async () => [],
+      raiseMark: async () => undefined,
+      clear: async () => true,
+      fence: {
+        read: async () => ({ state: "open" as const }),
+        set: async (fence: TenantFence) => fence,
+      },
+    };
+    defineForgetLedger(() => strong);
+    // @ts-expect-error a forget ledger declares no delay before its reads show a write
+    defineForgetLedger(() => ({ ...strong, visibilityDelayMs: 60_000 }));
+    // @ts-expect-error nor does one whose definition resolves it
+    defineForgetLedger(async () => ({ ...strong, visibilityDelayMs: 60_000 }));
     expectTypeOf<ForgetLedger["prune"]>().toEqualTypeOf<
       ((args: PruneForgetLedgerArgs) => Promise<number>) | undefined
     >();

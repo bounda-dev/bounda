@@ -17,9 +17,8 @@ export interface ForgottenLedger {
   retain(now: Date): Promise<void>;
   /**
    * Raises the ledger's fence and clears the ledger, and resolves `null` once it did, or to when to
-   * try again: at the next pass after a clear that removed part only, after a hold after a failure,
-   * or once every entry written before the forgetting shows in a ledger whose reads lag its writes.
-   * Never rejects.
+   * try again: at the next pass after a clear that removed part only, or after a hold after a
+   * failure. Never rejects.
    */
   clear(forgetting: TenantForgetting, now: Date): Promise<Date | null>;
   /**
@@ -29,10 +28,7 @@ export interface ForgottenLedger {
 }
 
 export interface CreateForgottenLedgerArgs {
-  readonly ledger: Pick<
-    ForgetLedger,
-    "clear" | "prune" | "visibilityDelayMs" | "read" | "readMark" | "fence"
-  >;
+  readonly ledger: Pick<ForgetLedger, "clear" | "prune" | "read" | "readMark" | "fence">;
   /**
    * `null` keeps every entry until the ledger is cleared.
    */
@@ -84,9 +80,6 @@ export const createForgottenLedger: CreateForgottenLedgerFunction = ({
       await recordPrune({ outcome: "ok", error: undefined, before, entries });
     },
     clear: async (forgetting, now) => {
-      // Nothing is appended for the tenant after its forgetting: once that is shown, all is.
-      const shownAt = Date.parse(forgetting.at) + (ledger.visibilityDelayMs ?? 0);
-      if (now.getTime() < shownAt) return new Date(shownAt);
       try {
         // Raised by the forgetting already, unless the ledger did not answer then: no instance
         // that has not heard of the forgetting appends after the clear.

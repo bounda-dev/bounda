@@ -152,7 +152,7 @@ before anything is served. A read under way when the ledger gets reconciled is s
 once, since it read before; the read after succeeds, and a refused read is in the [access
 log](/guides/personal-data/#who-opened-what) as `failed`. A restore a pass of the worker or the
 watch of a `web` instance finds is settled by them: once the ledger is reconciled with it and read
-through, a ledger whose reads lag read once more after its delay, and a pass of the read models
+through, and a pass of the read models
 delivers nothing more, reads are served again without one being refused. `bounda restored`, and
 `app.restored()`, settle the restore, reconciled and projected, before they resolve. Each read
 costs the reads of the check,
@@ -162,7 +162,7 @@ page that holds anything for the person, before it hands out any of it.
 ## What is guaranteed
 
 Bounda's restore tests run this on SQLite (node:sqlite and libSQL, in the clear and encrypted),
-PostgreSQL and the Durable Object, its ledger in Workers KV and in a keeper, with the app stopped
+PostgreSQL and the Durable Object, its ledger in a keeper, with the app stopped
 and, where the engine allows it, running:
 persons write their data, a backup is taken, some are forgotten, the master key rotates, more is
 written, and the copy is restored; a backup is taken, the tenant is forgotten, and the copy is
@@ -183,8 +183,7 @@ moment than the other.
   before committing it, is committed at the restored start too.
 - **A forgetting kept only in the store the ledger moved from**, named among
   `formerForgetLedgers`, is committed again at the restored start, and at the next pass of an app
-  the copy was restored under, also when that store's reads lag, as Workers KV's, and the restore
-  it tells is counted once.
+  the copy was restored under, and the restore it tells is counted once.
 - **A ledger that cannot be read** fails the restored start before it serves anything; the next
   start, once it can, applies the whole restore.
 - **Whoever was [restricted](/guides/personal-data/#restricting-processing) after the copy is
@@ -230,8 +229,7 @@ moment than the other.
   forgetting committed a moment before the copy came back tells it at once; `bounda status` counts
   every restore found, past one on a copy a later restore took back; and `bounda restored` run again
   where handling the last restore left the database counts nothing, unless `--again` says the copy
-  was taken right then, or the ledger tells a restore counted since, which on Workers KV it waits
-  a minute after the start to read. Restore counting is also tested against
+  was taken right then, or the ledger tells a restore counted since. Restore counting is also tested against
   [a model](/guides/personal-data/#restores) of every interleaving of copies, restores, crashes,
   two instances and a ledger that fails.
 - **In an app that declares no personal data,** which has no ledger, `bounda restored` counts the

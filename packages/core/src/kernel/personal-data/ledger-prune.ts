@@ -99,10 +99,7 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry,
 };
 
 export interface PruneAsAppliedArgs {
-  readonly ledger: Pick<
-    ForgetLedger,
-    "read" | "fence" | "readLanded" | "readMark" | "visibilityDelayMs"
-  > &
+  readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readLanded" | "readMark"> &
     Required<Pick<ForgetLedger, "prune">>;
   // Whether the tenant is known forgotten outside the ledger, as its tenant key store knows it.
   readonly forgotten: () => Promise<boolean>;
@@ -407,7 +404,7 @@ const oldestUnapplied = async (
   };
   const { readLanded } = ledger;
   if (followed && readLanded !== undefined) {
-    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
+    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore));
     let before: string | null = null;
     for await (const page of landedSince({ readLanded: readLanded.bind(ledger) }, from, pageSize)) {
       const stand = standAfter();
@@ -790,14 +787,13 @@ const pruneOpened = async ({
     };
     // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
     // entry landed late would read as applied.
-    const { readLanded, visibilityDelayMs } = ledger;
+    const { readLanded } = ledger;
     const pruning = {
       read: ledger.read.bind(ledger),
       readMark: ledger.readMark.bind(ledger),
       fence: ledger.fence,
       prune: prune.bind(ledger),
       ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(ledger) }),
-      ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
     };
     // Told before anything goes, so a ledger the configuration names that cannot be read prunes
     // nothing.

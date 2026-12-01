@@ -191,8 +191,7 @@ export interface LandedForgetLedgerEntry extends ForgetLedgerEntry {
    * Where the ledger took the write that left the entry as it reads now, the last `append` that
    * added it or turned it committed: past every value given to a write the ledger took before
    * and past the `landedAfter` it was appended with, and at least the time it was written in
-   * milliseconds times `LANDED_PER_MS`. On a ledger whose reads lag, it is that time, or past
-   * those, and a read shows the write within `visibilityDelayMs` of when it was written.
+   * milliseconds times `LANDED_PER_MS`.
    */
   readonly landed: number;
 }
@@ -249,6 +248,12 @@ export interface PruneForgetLedgerArgs {
  * forgetting to it before the forgetting commits, and again from the stream once it has, and
  * reads it when the app starts and every `reconcileEvery` while it runs. One ledger holds one
  * store: a ledger built for a tenant sees only that tenant's entries.
+ *
+ * A ledger must be strongly consistent: every write it accepted, entry, mark or fence, shows to
+ * the next read that starts after the write resolved, whichever instance, process or handle reads.
+ * The reconciliation reads past a cursor and never looks back below it, so an entry a read shows
+ * late would never be applied again after a restore. A store whose reads may lag its writes, as an
+ * eventually consistent key-value store, cannot keep one.
  */
 export interface ForgetLedger {
   /**
@@ -267,17 +272,19 @@ export interface ForgetLedger {
    * Up to `limit` entries past `after`, in the order the ledger took them, each with `landed`:
    * what the runtime reads the ledger by, so a write that lands late, however old its
    * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
-   * after a read that handed out that landing, but on a ledger whose reads lag, which shows
-   * each within `visibilityDelayMs` of when it was written. A ledger without it is read by
-   * `forgottenAt`, and a write that lands more than fifteen minutes after a
-   * reconciliation read past its time is never read.
+   * after a read that handed out that landing. A ledger without it is read by `forgottenAt`, and a
+   * write that lands more than fifteen minutes after a reconciliation read past its time is never
+   * read.
    */
   readLanded?(args: ReadLandedForgetLedgerArgs): Promise<readonly LandedForgetLedgerEntry[]>;
   /**
-   * How long an entry may take after `append` to show in `read`, for a store whose reads are
-   * eventually consistent: the app reads the ledger once more that long after it starts.
+   * Removed: a ledger whose reads lag its writes is no forget ledger, since an entry shown later
+   * than any bound it declares is never read again. A ledger that sets it fails the start with
+   * `ConfigurationError`.
+   *
+   * @deprecated A forget ledger must show every write to the next read.
    */
-  readonly visibilityDelayMs?: number;
+  readonly visibilityDelayMs?: never;
   /**
    * Removes the entries older than `before`, and resolves to how many it removed, which the access
    * log records: what the runtime calls with every periodic reconciliation when `keepFor` is set,
@@ -316,9 +323,7 @@ export interface ForgetLedger {
    * time first, and none for a mark never raised. What the runtime keeps of the database outside
    * it: a copy restored while the app was stopped holds less than the ledger says the database
    * reached. A ledger keeps every value with each time it was raised, until `pruneMarks` lets them
-   * go: what tells two restores counted with one number apart, and, on a ledger whose reads lag, a
-   * value raised before the runtime started, which a read may show late, from one raised since. A
-   * ledger of your own without `pruneMarks` may keep the highest value alone, with the time it was
+   * go: what tells two restores counted with one number apart. A ledger of your own without `pruneMarks` may keep the highest value alone, with the time it was
    * first raised, and then counts one restore fewer after two instances count with one number.
    */
   readMark(name: string): Promise<readonly ForgetLedgerMark[]>;

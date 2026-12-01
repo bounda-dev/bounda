@@ -235,8 +235,7 @@ const earliest = (a: Date | null, b: Date): Date => (a === null || b < a ? b : a
 // Raises the fence of a forgotten tenant in every store left, then clears the tenant's entries and
 // marks there, each clear recorded, as the ledger the configuration names is cleared. Resolves
 // `null` once every store was, or to when to try again: at the next pass after a clear that removed
-// part only, once every entry written before the forgetting shows in a store whose reads lag its
-// writes, or after a hold after a failure. Never rejects.
+// part only, or after a hold after a failure. Never rejects.
 export const clearLedgersLeft: ClearLedgersLeftFunction = async ({
   left,
   tenant,
@@ -271,12 +270,6 @@ export const clearLedgersLeft: ClearLedgersLeftFunction = async ({
       const opened = await open();
       try {
         const { ledger } = opened;
-        // Nothing is appended for the tenant after its forgetting: once that is shown, all is.
-        const shownAt = new Date(Date.parse(forgetting.at) + (ledger.visibilityDelayMs ?? 0));
-        if (now < shownAt) {
-          again = earliest(again, shownAt);
-          continue;
-        }
         await ledger.fence.set({ state: "forgotten", tenant, since: forgetting.at });
         // Past now, so the rest waits for the next pass: this one spent its operations on a batch.
         if (!(await ledger.clear())) {

@@ -1131,8 +1131,7 @@ the retention. The count goes to standard error, so standard output is the list 
 the order given, as the reconciliation applies it: a forgetting, a change of restrictions, a
 redaction or a disclosure, under its own id and time, decided by the same checks in the
 transaction that applies it. The app first reconciles the ledger the configuration names, as it
-does at its start, so what the reconciliation applies, and the restore that tells, is its own: on a
-ledger whose reads lag, once they show what was written before it started. Each
+does at its start, so what the reconciliation applies, and the restore that tells, is its own. Each
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a change of restrictions applies only while no later one is held. It

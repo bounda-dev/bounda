@@ -14,10 +14,7 @@ import {
   landedReadFrom,
 } from "./reconciliation.ts";
 
-export type ReadLedger = Pick<
-  ForgetLedger,
-  "read" | "readLanded" | "readMark" | "visibilityDelayMs"
->;
+export type ReadLedger = Pick<ForgetLedger, "read" | "readLanded" | "readMark">;
 
 // What the reconciliation of a database reads of the ledger its configuration names, from where
 // its cursors say.
@@ -161,7 +158,7 @@ export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
   if (readLanded !== undefined) {
     const cursor = await landedCursorOf(ledger, checkpoints);
     const landed = { readLanded: readLanded.bind(ledger) };
-    const from = landedReadFrom(cursor, ledger);
+    const from = landedReadFrom(cursor);
     return {
       reads: async ({ eventId }) => {
         for await (const page of landedSince(landed, from, pageSize)) {

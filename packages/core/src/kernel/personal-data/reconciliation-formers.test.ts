@@ -28,7 +28,6 @@ import {
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
-const DELAY_MS = 60_000;
 
 const entry = (personId: string, eventId: string, minute = 0): ForgetLedgerEntry => ({
   personId,
@@ -53,11 +52,9 @@ const keyed = async (storage: Storage, persons: readonly string[]): Promise<void
 // A memory ledger, a store of its own, its reads recorded: by landing, or by time alone.
 const storeOf = async ({
   entries = [],
-  visibilityDelayMs,
   landed = true,
 }: {
   readonly entries?: readonly ForgetLedgerEntry[];
-  readonly visibilityDelayMs?: number;
   readonly landed?: boolean;
 } = {}) => {
   const inner = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
@@ -66,7 +63,6 @@ const storeOf = async ({
   const { readLanded, ...rest } = inner;
   const ledger: ForgetLedger = {
     ...rest,
-    ...(visibilityDelayMs === undefined ? {} : { visibilityDelayMs }),
     read: async (args) => {
       reads.push(args);
       return inner.read(args);
@@ -149,23 +145,16 @@ const opened =
     failure: failure === null ? null : { error: failure },
   });
 
-// A landing that names the row the test says, and counts its renewals.
+// A landing that names the row the test says.
 const landingAt = (store: number) => {
-  let value = store;
-  const renewals: number[] = [];
   const rows: string[] = [];
   const landing: Landing = {
     row: async () => {
-      rows.push(landedRowOf(value));
-      return landedRowOf(value);
+      rows.push(landedRowOf(store));
+      return landedRowOf(store);
     },
-    renew: async () => {
-      value += 1;
-      renewals.push(value);
-    },
-    cap: () => Number.POSITIVE_INFINITY,
   };
-  return { landing, renewals, rows };
+  return { landing, rows };
 };
 
 const forgotten = async (storage: Storage, person: string): Promise<boolean> =>
@@ -315,76 +304,6 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     });
     expect(await reconciliation.reconcile(NOW)).toMatchObject({ failed: expect.any(Error) });
     expect(reconciliation.undone()).toBe(1);
-  });
-
-  it("reads a former store whose reads lag once more its delay after first reading it, and after a restore found renews its row first", async () => {
-    const former = await storeOf({ visibilityDelayMs: DELAY_MS });
-    const { landing, renewals } = landingAt(1);
-    const quick = await storeOf({ entries: [entry("c-1", "e-1")] });
-    const quickLanding = landingAt(5);
-    const { reconciliation, clock, storage } = await setUp({
-      persons: ["c-1", "c-2"],
-      inForce: (await storeOf()).ledger,
-      formers: opened([
-        { ledger: former.ledger, landing },
-        { ledger: quick.ledger, landing: quickLanding.landing },
-      ]),
-    });
-    expect(reconciliation.nextDueAt()).toBeNull();
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-    expect(reconciliation.nextDueAt()).toStrictEqual(new Date(NOW.getTime() + DELAY_MS));
-    const quickRead = await storage.checkpointStore.get(landedRowOf(5));
-    expect(quickRead).toBeGreaterThan(0);
-    expect(renewals).toEqual([]);
-    clock.advance(DELAY_MS);
-    expect(await reconciliation.reconcile(clock.now())).toBe(0);
-    expect(reconciliation.nextDueAt()).toBeNull();
-
-    await reconciliation.restored(true);
-    await former.append([entry("c-2", "e-2")]);
-    expect(await reconciliation.reconcile(clock.now())).toBe(1);
-    expect(renewals).toEqual([2]);
-    // Read from the row its new value names, which it moves.
-    expect(await storage.checkpointStore.get(landedRowOf(2))).toBeGreaterThan(0);
-    // One whose reads show every write keeps its row, and reads from it.
-    expect(quickLanding.renewals).toEqual([]);
-    expect(quick.reads.at(-1)).toMatchObject({ after: { landed: quickRead } });
-    // Due once more its delay later, for what the restore lost that its reads did not show yet.
-    expect(reconciliation.nextDueAt()).toStrictEqual(new Date(clock.now().getTime() + DELAY_MS));
-    expect(await reconciliation.reconcile(clock.now())).toBe(0);
-    expect(renewals).toEqual([2]);
-    reconciliation.declared(0);
-  });
-
-  it("reads a former store whose row cannot be renewed from the first, keeping nothing of where", async () => {
-    const former = await storeOf({ entries: [entry("c-1", "e-1")], visibilityDelayMs: DELAY_MS });
-    const landing: Landing = {
-      row: async () => landedRowOf(3),
-      renew: async () => {
-        throw new Error("refused");
-      },
-      cap: () => Number.POSITIVE_INFINITY,
-    };
-    const errors: string[] = [];
-    const logger: Logger = {
-      ...silentLogger,
-      error: (message, fields) => {
-        if (fields?.error instanceof Error) errors.push(`${message}: ${fields.error.message}`);
-      },
-    };
-    const { reconciliation, storage } = await setUp({
-      inForce: null,
-      formers: opened([{ ledger: former.ledger, landing }]),
-      persons: ["c-1"],
-      logger,
-    });
-    await reconciliation.restored(true);
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-    expect(former.reads).toStrictEqual([{ limit: 2 }]);
-    expect(await storage.checkpointStore.get(landedRowOf(3))).toBe(0);
-    expect(errors).toEqual([
-      "former forget ledger's store could not be read from the first again: refused",
-    ]);
   });
 
   it("reconciles former stores alone when the configuration names no ledger in force, and prunes nothing", async () => {

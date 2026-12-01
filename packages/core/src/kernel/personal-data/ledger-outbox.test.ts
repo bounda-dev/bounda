@@ -360,12 +360,11 @@ describe("the forget ledger bound by its timeout", () => {
     reason: "requested" as const,
   };
 
-  it("passes every call through, its delay and close included, and lets each timer go", async () => {
+  it("passes every call through, close included, and lets each timer go", async () => {
     const clock = createFixedClock(new Date("2026-01-01T00:00:00.000Z"));
     const calls: string[] = [];
     const ledger = boundForgetLedger({
       ledger: {
-        visibilityDelayMs: 60_000,
         readMark: async (name) => {
           calls.push(`readMark ${name}`);
           return [{ value: 7, raisedAt: "2026-01-01T00:00:00.000Z" }];
@@ -428,7 +427,6 @@ describe("the forget ledger bound by its timeout", () => {
       "clear",
       "close",
     ]);
-    expect(ledger.visibilityDelayMs).toBe(60_000);
     expect(ledger.late()).toBe(false);
     expect(clock.pending()).toBe(0);
     const bare = boundForgetLedger({
@@ -443,7 +441,6 @@ describe("the forget ledger bound by its timeout", () => {
       timeoutMs: 500,
       clock,
     });
-    expect(bare).not.toHaveProperty("visibilityDelayMs");
     expect(bare).not.toHaveProperty("prune");
     expect(bare).not.toHaveProperty("pruneMarks");
     expect(bare).not.toHaveProperty("close");

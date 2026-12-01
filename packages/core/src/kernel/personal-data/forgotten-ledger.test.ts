@@ -98,30 +98,6 @@ describe("the forget ledger of a forgotten tenant", () => {
     ]);
   });
 
-  it("waits until every entry written before the forgetting shows in a ledger whose reads lag", async () => {
-    let cleared = 0;
-    const ledger = createForgottenLedger({
-      ledger: {
-        ...unread,
-        visibilityDelayMs: MINUTE,
-        clear: async () => {
-          cleared += 1;
-          return true;
-        },
-      },
-      keepForMs: null,
-      reconcileEveryMs: MINUTE,
-      tenant: "acme",
-      recordPrune: async () => undefined,
-      logger: createRecordingLogger().logger,
-      recordClear: async () => undefined,
-    });
-    expect(await ledger.clear(FORGETTING, later(MINUTE - 1))).toEqual(later(MINUTE));
-    expect(cleared).toBe(0);
-    expect(await ledger.clear(FORGETTING, later(MINUTE))).toBeNull();
-    expect(cleared).toBe(1);
-  });
-
   it("asks to be run again at the next pass after a clear that removed part only, and says nothing yet", async () => {
     const recording = createRecordingLogger();
     const ledger = createForgottenLedger({

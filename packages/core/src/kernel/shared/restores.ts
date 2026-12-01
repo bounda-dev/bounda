@@ -64,15 +64,14 @@ export const RESTORE_MARK = "restore:generation";
 export const RESTORE_COUNT_MARK = "restore:count";
 
 /**
- * The forget ledger's mark raised, on a ledger whose reads lag, to the count of restores a recount
- * moved to, at the time it did: what it counted of the values counted more than once before then.
+ * The forget ledger's mark raised to the count of restores a recount moved to, at the time it did:
+ * what it counted of the values counted more than once before then.
  */
 export const RESTORE_RECOUNTED_MARK = "restore:recounted";
 
 /**
- * The time of the latest restore counted: a mark raised before it, on a forget ledger whose reads
- * lag, and an entry of the ledger written before it, which a read may show only after it, are what
- * that restore, or one before, left behind, and tell no other.
+ * The time of the latest restore counted: a mark raised before it, and an entry of the ledger
+ * written before it, are what that restore, or one before, left behind, and tell no other.
  */
 export const RESTORE_COVERED = "runtime:restore-covered";
 
@@ -117,8 +116,7 @@ export interface RestoreWatch {
    * after another instance counted a restore this one had not read is of that one. An operator's
    * made while the database stands exactly where handling the last restore left it counts
    * nothing, unless `again`: a declaration made again and a copy taken at that moment are the same
-   * database. On a ledger whose reads lag, such a one made before the reads show every mark raised
-   * before the start waits until they do, and resolves the restore they tell, as `found`.
+   * database.
    */
   declare(options?: DeclareRestoreOptions): Promise<Declared>;
   /**
@@ -151,11 +149,6 @@ export interface Declared extends Restored {
    * was counted.
    */
   readonly counted: boolean;
-  /**
-   * The restore a look found as the declaration waited for it, which every caller that shares the
-   * look handles as that one.
-   */
-  readonly found?: Restored;
 }
 
 export interface WatchedEvent {
@@ -196,11 +189,8 @@ export interface CreateRestoreWatchArgs {
    * The forget ledger, outside the database; `null` without one, and a copy restored while the
    * app was stopped is then found only when declared.
    */
-  readonly marks: Pick<
-    ForgetLedger,
-    "readMark" | "raiseMark" | "pruneMarks" | "visibilityDelayMs"
-  > | null;
-  readonly clock: Pick<Clock, "now" | "after">;
+  readonly marks: Pick<ForgetLedger, "readMark" | "raiseMark" | "pruneMarks"> | null;
+  readonly clock: Pick<Clock, "now">;
   readonly logger: Logger;
 }
 
@@ -221,8 +211,8 @@ const timeOf = ({ raisedAt }: ForgetLedgerMark): number => Date.parse(raisedAt);
 const highestOf = (points: readonly ForgetLedgerMark[]): number =>
   points.reduce((highest, { value }) => Math.max(highest, value), 0);
 
-// The highest value at the earliest time it was raised: all a ledger whose reads show every write
-// compares of the generation, which a value raised again later must not read as raised since.
+// The highest value at the earliest time it was raised: all that is compared of the generation,
+// which a value raised again later must not read as raised since.
 const firstOfHighest = (points: readonly ForgetLedgerMark[]): readonly ForgetLedgerMark[] => {
   const highest = highestOf(points);
   const at = Math.min(
@@ -232,25 +222,8 @@ const firstOfHighest = (points: readonly ForgetLedgerMark[]): readonly ForgetLed
   return points.length === 0 ? [] : [{ value: highest, raisedAt: iso(at) }];
 };
 
-// How often the generation's mark is pruned at most on a ledger whose reads show every write:
-// each move raises a value.
+// How often the generation's mark is pruned at most: each move raises a value.
 const MARK_PRUNED_EVERY_MS = 60_000;
-
-// A value raised before a lower one: the database held it, then less.
-const dropped = (points: readonly ForgetLedgerMark[]): boolean => {
-  let highest = 0;
-  let before = 0;
-  let at = Number.NEGATIVE_INFINITY;
-  for (const point of [...points].sort((a, b) => timeOf(a) - timeOf(b))) {
-    if (timeOf(point) > at) {
-      before = highest;
-      at = timeOf(point);
-    }
-    if (point.value < before) return true;
-    highest = Math.max(highest, point.value);
-  }
-  return false;
-};
 
 // Of the counts raised after `since`, oldest first, those that do not go past every one raised
 // before: one that does went past less than was counted, a restore more.
@@ -314,34 +287,17 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   let countMark = 0;
   let uncounted = 0;
   let uncountedAt = 0;
-  // The counts this instance raised before its judgment, which its reads may not show then.
-  let ownCounts: ForgetLedgerMark[] = [];
   // Whether a mark that could not be read was said, until it can be again.
   let unreadableSaid = false;
-  // On a ledger whose reads lag, a mark raised before this instance started may show only that
-  // long after it. The start raises the generation it read, at its time: once the reads show every
-  // mark raised before, a value raised before a lower one tells a restore however far the
-  // generation moved since, and until then only the marks raised since are compared.
-  const delayMs = marks?.visibilityDelayMs ?? 0;
-  const lagging = delayMs > 0;
-  let startedAt: number | null = null;
-  let judged = !lagging;
-  // The generation the start read, until the ledger takes it: the generation stays where it is
-  // meanwhile, so a look compares the database as the start found it.
-  let reading: Seen | null = null;
   // When the highest value the ledger did not take was raised, as it is raised again.
   let unraisedAt = 0;
   // The marks the last read showed, and the counts of restores.
   let shown: readonly ForgetLedgerMark[] = [];
   let shownCounts: readonly ForgetLedgerMark[] = [];
-  // Before when the start compared every mark raised with the database, which its reading, once
-  // the ledger takes it, holds at least: what is pruned then.
-  let comparedBefore: number | null = null;
-  // When each mark was last pruned: at most once a delay, so a raise costs one write.
-  const prunedAt = new Map<string, number>();
-  // On a ledger whose reads show every write, the latest recount this instance read or made: a
-  // count raised by then is compared no more, so a check reads the recounts only once a count
-  // since meets one before it.
+  // When the generation's mark was last pruned, so a raise costs one write.
+  let prunedAt = Number.NEGATIVE_INFINITY;
+  // The latest recount this instance read or made: a count raised by then is compared no more, so
+  // a check reads the recounts only once a count since meets one before it.
   let recountedThrough = Number.NEGATIVE_INFINITY;
 
   const eventAt = async (position: number): Promise<WatchedEvent | null> => {
@@ -364,40 +320,21 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   const raiseAt = (name: string, value: number, at: number): Promise<void> =>
     (marks as NonNullable<typeof marks>).raiseMark(name, { value, raisedAt: iso(at) });
 
-  // Lets go of what no later look compares; a ledger that keeps the highest value alone has
-  // nothing to let go.
-  const pruneBefore = async (names: readonly string[], at: number): Promise<void> => {
+  // Lets go of the generation's values raised before `at` but the highest, of which the highest
+  // alone is compared, at most once every `MARK_PRUNED_EVERY_MS`. Every count is kept, one a
+  // restore, which tells two restores counted with one number apart. A ledger that keeps the
+  // highest value alone has nothing to let go.
+  const pruneGeneration = async (at: number): Promise<void> => {
     const prune = (marks as NonNullable<typeof marks>).pruneMarks;
     if (prune === undefined) return;
+    if (clock.now().getTime() - prunedAt < MARK_PRUNED_EVERY_MS) return;
     try {
-      for (const name of names) {
-        await prune.call(marks, name, iso(at));
-        prunedAt.set(name, clock.now().getTime());
-      }
+      await prune.call(marks, RESTORE_MARK, iso(at));
+      prunedAt = clock.now().getTime();
     } catch (error) {
       logger.error("the forget ledger's marks could not be pruned", { error });
     }
   };
-
-  // Once judged, at most once a delay: what a read lists stays within the values raised in the
-  // last few delays, however often they are raised. A ledger whose reads show every write keeps
-  // every count, one a restore, which tells two restores counted with one number apart, and lets
-  // the generation's values go, of which it compares the highest alone.
-  const pruneDue = async (name: string, at: number): Promise<void> => {
-    if (!judged || (!lagging && name !== RESTORE_MARK)) return;
-    const every = lagging ? delayMs : MARK_PRUNED_EVERY_MS;
-    if (clock.now().getTime() - (prunedAt.get(name) ?? Number.NEGATIVE_INFINITY) < every) return;
-    await pruneBefore([name], lagging ? at - delayMs : at);
-  };
-
-  // Until the marks raised before this instance started are judged, a ledger whose reads lag
-  // compares only the ones raised since with the database.
-  const compared = (points: readonly ForgetLedgerMark[]): readonly ForgetLedgerMark[] =>
-    judged ? points : since(points, startedAt as number);
-  const comparable = (points: readonly ForgetLedgerMark[]): number => highestOf(compared(points));
-  // What is compared of the generation's mark.
-  const kept = (points: readonly ForgetLedgerMark[]): readonly ForgetLedgerMark[] =>
-    lagging ? points : firstOfHighest(points);
 
   const read = async (): Promise<Seen> => {
     const [generation, restores, covered] = await Promise.all([
@@ -417,9 +354,6 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // it keeps the time it was counted at: two times for one value are two restores.
   const raiseCount = async (value: number, at = clock.now().getTime()): Promise<void> => {
     if (marks === null) return;
-    if (!judged && !ownCounts.some((own) => own.value === value && timeOf(own) === at)) {
-      ownCounts.push({ value, raisedAt: iso(at) });
-    }
     try {
       await raiseAt(RESTORE_COUNT_MARK, value, at);
       if (value >= uncounted) uncounted = 0;
@@ -427,9 +361,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       if (value > uncounted) uncountedAt = at;
       uncounted = Math.max(uncounted, value);
       logger.error("the forget ledger's count of restores could not be raised", { error });
-      return;
     }
-    await pruneDue(RESTORE_COUNT_MARK, at);
   };
 
   // A restore this instance counted, or took, tells every mark raised and every entry written
@@ -450,11 +382,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     const first = await checkpoints.compareAndSet(RESTORES_FOUND, stored.restores, counted);
     const restores = first ? counted : await checkpoints.get(RESTORES_FOUND);
     // Raised at the time the count is covered by: once more at another time, it would read as
-    // another restore. On a ledger whose reads show every write, an instance that joins the count
-    // raises it again at that time, once the first covered it, so a first whose raise failed
-    // before it stopped leaves it there all the same.
+    // another restore. An instance that joins the count raises it again at that time, once the
+    // first covered it, so a first whose raise failed before it stopped leaves it there all the
+    // same.
     if (first) await raiseCount(restores, await cover());
-    else if (!lagging) {
+    else {
       // Read before the count again: still that count, the time is the one it was covered by.
       const covered = await checkpoints.get(RESTORE_COVERED);
       if (covered > stored.covered && (await checkpoints.get(RESTORES_FOUND)) === restores) {
@@ -527,7 +459,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   const current = async (stored: Seen): Promise<boolean> =>
     marks === null ||
     stored.generation >=
-      highestOf(since(compared(kept(await marks.readMark(RESTORE_MARK))), stored.covered));
+      highestOf(since(firstOfHighest(await marks.readMark(RESTORE_MARK)), stored.covered));
 
   // The database exactly where handling the last restore left it: a copy of it taken later holds
   // more, and one taken before holds less or stands behind the mark.
@@ -560,7 +492,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     ]);
     countMark = Math.max(countMark, highestOf(counted));
     unmarked = false;
-    // Past every mark, judged or not: moving further than needed counts nothing.
+    // Past every mark: moving further than needed counts nothing.
     const generation = Math.max(floor, highestOf(points)) + 1;
     try {
       await raiseAt(RESTORE_MARK, generation, clock.now().getTime());
@@ -602,33 +534,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       logger.error("the forget ledger's mark could not be raised", { error });
       return;
     }
-    // Once judged, a value raised supersedes every lower one raised before it; of those older than
-    // a read may lag, the highest stays, which a start reads at once.
-    await pruneDue(RESTORE_MARK, at);
-  };
-
-  const raiseReading = async (): Promise<void> => {
-    try {
-      await raiseAt(RESTORE_MARK, (reading as Seen).generation, startedAt as number);
-      reading = null;
-    } catch (error) {
-      logger.error("the forget ledger's mark could not be raised", { error });
-      return;
-    }
-    // Every value raised a delay before the start showed to it, and told no restore, or one it
-    // counted: none is above the reading, which a value raised after it lower than one of them is
-    // below too. However short-lived each instance, the marks stay within the last delays.
-    if (comparedBefore !== null) await pruneBefore([RESTORE_MARK], comparedBefore);
-    comparedBefore = null;
-  };
-
-  // Of the marks raised since the latest restore counted, what tells a restore nobody counted: a
-  // value above the generation the database holds, or one raised before a lower one. Resolves the
-  // highest, which the count moves the generation past.
-  const unexplained = async (stored: Seen): Promise<number | null> => {
-    const raised = since(shown, stored.covered);
-    if (highestOf(raised) > stored.generation || dropped(raised)) return highestOf(raised);
-    return countLost(stored, await countedSinceCovered(stored)) ? highestOf(raised) : null;
+    // A value raised supersedes every lower one raised before it.
+    await pruneGeneration(at);
   };
 
   // The highest count of restores the ledger shows raised since the latest restore the database
@@ -653,46 +560,10 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // taking it, moves the count past the ledger's once.
   const countLost = (stored: Seen, counted: number): boolean => stored.restores < counted;
 
-  // Counts what the marks tell, past every restore this instance knows of, and raises the
-  // generation the count moved to.
-  const countTold = async (stored: Seen, evidence: number): Promise<Restored> => {
-    const past = Math.max(stored.restores, (seen as Seen).restores, declaring);
-    const restored = await count(stored, past, evidence);
-    await raise((seen as Seen).generation);
-    return restored;
-  };
-
-  // Counted as found at start, from what the reads show already.
-  const atOnce = async (stored: Seen): Promise<Restored | null> => {
-    const evidence = await unexplained(stored);
-    return evidence === null ? null : countTold(stored, evidence);
-  };
-
-  // Once the reads show every mark raised before this instance started, they are compared with the
-  // database, the start's reading among them; then the generation goes past every one, counting
-  // nothing more.
-  const judge = async (stored: Seen): Promise<Restored | null> => {
-    const evidence = await unexplained(stored);
-    if (evidence !== null) return countTold(stored, evidence);
-    const highest = highestOf(shown);
-    if (stored.generation < highest) {
-      await advance(RESTORE_GENERATION, highest + 1);
-      await raise(highest + 1);
-    }
-    judged = true;
-    await recount();
-    ownCounts = [];
-    await pruneBefore(
-      [RESTORE_MARK, RESTORE_COUNT_MARK, RESTORE_RECOUNTED_MARK],
-      startedAt as number,
-    );
-    return null;
-  };
-
-  // A restore counted while the reads did not show one counted a moment before took the same
+  // A restore counted while the ledger could not say one counted a moment before took the same
   // value: each value counted again since the last recount is a restore more, which the database's
-  // count goes past. Every count raised before it shows by now, or is this instance's own.
-  // A recount counts no restore: the database stands where handling the last one left it.
+  // count goes past. A recount counts no restore: the database stands where handling the last one
+  // left it.
   const recountTo = async (target: number): Promise<void> => {
     const before = await checkpoints.get(RESTORES_FOUND);
     if (target <= before) return;
@@ -713,13 +584,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       ledger.readMark(RESTORE_COUNT_MARK),
       ledger.readMark(RESTORE_RECOUNTED_MARK),
     ]);
-    const counts = [
-      ...counted,
-      ...ownCounts.filter(
-        (own) =>
-          !counted.some(({ value, raisedAt }) => value === own.value && raisedAt === own.raisedAt),
-      ),
-    ].sort((a, b) => timeOf(a) - timeOf(b));
+    const counts = [...counted].sort((a, b) => timeOf(a) - timeOf(b));
     const since = Math.max(...recounted.map(timeOf), Number.NEGATIVE_INFINITY);
     recountedThrough = Math.max(recountedThrough, since);
     const again = countedAgain(counts, since);
@@ -752,9 +617,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       countMark = Math.max(countMark, highestOf(counted));
       unmarked = false;
       unreadableSaid = false;
-      shown = kept(points);
+      shown = firstOfHighest(points);
       shownCounts = counted;
-      return comparable(points);
+      return highestOf(points);
     } catch (error) {
       if (!unreadableSaid) logger.error("the forget ledger's mark could not be read", { error });
       unreadableSaid = true;
@@ -770,13 +635,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     past: number,
     mark: number,
   ): Promise<Restored | null> => {
-    // Elsewhere than on a ledger whose reads lag, where `unexplained` compares them, the counts
-    // raised since the latest restore the database counted: one raised before is what that
-    // restore, or a count that took a number already counted, left behind.
-    if (
-      stored.generation >= mark &&
-      (lagging || !countLost(stored, await countedSinceCovered(stored)))
-    ) {
+    // The counts raised since the latest restore the database counted: one raised before is what
+    // that restore, or a count that took a number already counted, left behind.
+    if (stored.generation >= mark && !countLost(stored, await countedSinceCovered(stored))) {
       return null;
     }
     const restored = await count(stored, Math.max(stored.restores, past), mark);
@@ -790,9 +651,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // being above it. The generation goes past it, counting nothing, unless the database holds fewer
   // restores than the ledger counted.
   const leftBehind = async (stored: Seen, mark: number): Promise<boolean> => {
-    const above = compared(shown).filter(({ value }) => value > stored.generation);
+    const above = shown.filter(({ value }) => value > stored.generation);
     if (above.length === 0 || above.some((point) => timeOf(point) > stored.covered)) return false;
-    if (!lagging && countLost(stored, await countedSinceCovered(stored))) return false;
+    if (countLost(stored, await countedSinceCovered(stored))) return false;
     await advance(RESTORE_GENERATION, mark + 1);
     await raise(mark + 1);
     return true;
@@ -816,36 +677,13 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     const joined = joinedActive;
     joinedActive = false;
     const mark = await markNow();
-    const [initial, last, gone] = await Promise.all([read(), events.lastPosition(), witnessGone()]);
-    let stored = initial;
+    const [stored, last, gone] = await Promise.all([read(), events.lastPosition(), witnessGone()]);
     pending ||= active || joined || (head !== null && last !== head);
     head = last;
     // What the database reached stays what it reached: raised late, the mark still tells a copy
     // from before.
     if (unraised > 0) await raise(unraised, unraisedAt);
-    if (reading !== null) await raiseReading();
     if (uncounted > 0) await raiseCount(uncounted, uncountedAt);
-    // Every mark raised before this instance started shows by now.
-    if (!judged && mark !== null && at >= (startedAt as number) + delayMs) {
-      const found = await judge(stored);
-      if (found !== null) {
-        witness = null;
-        await watchHead(last);
-        return found;
-      }
-      // As the judgment left it, moved past every mark raised before and counting what it learnt.
-      stored = await read();
-    } else if (judged && lagging && mark !== null) {
-      // A value raised before a lower one since: the database went back and the look that read it
-      // counted nothing.
-      const evidence = await unexplained(stored);
-      if (evidence !== null) {
-        const restored = await countTold(stored, evidence);
-        witness = null;
-        await watchHead(last);
-        return restored;
-      }
-    }
     // Behind the mark, whatever this instance read: a copy from before what an instance, a stop or
     // a count told the ledger of, though another restore was counted since this instance read.
     // What this instance read is compared below with the database as it stood before.
@@ -857,18 +695,6 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         await watchHead(last);
         return behind;
       }
-    }
-    // On a ledger whose reads lag, fewer restores than it read, counted at the time it read: the
-    // same count, before a recount corrected it, which a copy taken before that brings back.
-    if (
-      lagging &&
-      seen !== null &&
-      stored.covered > 0 &&
-      stored.covered === seen.covered &&
-      stored.restores < seen.restores
-    ) {
-      await recountTo(seen.restores);
-      stored = { ...stored, restores: await checkpoints.get(RESTORES_FOUND) };
     }
     let restored: Restored | null = null;
     let current = stored;
@@ -892,14 +718,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       }
       pending = true;
     }
-    // Two counts with one number, or one below an earlier count, on a ledger whose reads show every
-    // write: an instance counted while the ledger could not say the latest count, a restore more.
-    if (
-      !lagging &&
-      restored === null &&
-      mark !== null &&
-      countedAgain(shownCounts, recountedThrough) > 0
-    ) {
+    // Two counts with one number, or one below an earlier count: an instance counted while the
+    // ledger could not say the latest count, a restore more.
+    if (restored === null && mark !== null && countedAgain(shownCounts, recountedThrough) > 0) {
       await recount();
       current = await read();
     }
@@ -913,13 +734,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     // A restore another instance counted is reconciled first, from where the database stands: an
     // entry written past it after that count tells another, which a move now would hide.
     const othersCount = restored !== null && !restored.first;
-    if (
-      pending &&
-      !othersCount &&
-      !unmarked &&
-      reading === null &&
-      at - movedAt >= GENERATION_INTERVAL_MS
-    ) {
+    if (pending && !othersCount && !unmarked && at - movedAt >= GENERATION_INTERVAL_MS) {
       // The move past a mark left behind is this check's move: a copy taken before holds less.
       if (left) {
         movedAt = at;
@@ -949,26 +764,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     return checking;
   };
 
-  // On a ledger whose reads lag, a mark raised before this instance started may tell a copy of the
-  // very moment the last restore was handled from a declaration made again, and show only a delay
-  // after the start: waits until it does, and looks. Resolves the restore the marks tell, or `null`
-  // once every mark is judged; rejects when the look could not judge them, counting nothing.
-  const judgedLate = async (): Promise<Restored | null> => {
-    const left = (startedAt ?? Number.NEGATIVE_INFINITY) + delayMs - clock.now().getTime();
-    if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
-    const told = await shared(clock.now(), false);
-    if (told === null && !judged) {
-      // The ledger's own error, when it is what the look could not read.
-      await (marks as NonNullable<typeof marks>).readMark(RESTORE_MARK);
-      throw new Error("the database could not be compared with the forget ledger's marks");
-    }
-    return told;
-  };
-
   return {
     start: async () => {
       try {
-        startedAt = clock.now().getTime();
         const mark = await markNow();
         const stored = await read();
         head = await events.lastPosition();
@@ -992,23 +790,14 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
 
         // A mark that cannot be read is compared on a later check.
         const restored =
-          (mark === null
+          (mark === null || (await leftBehind(stored, mark))
             ? null
-            : lagging
-              ? await atOnce(stored)
-              : (await leftBehind(stored, mark))
-                ? null
-                : await compareWithMark(stored, declaring, mark)) ??
+            : await compareWithMark(stored, declaring, mark)) ??
           (foundAtStart > 0 ? { first: true } : null);
         // Counted in place before this start: what the reconciliation reads next was written before.
         if (foundAtStart > 0) await cover();
-        // A mark only goes up: past a restore it is already higher. On a ledger whose reads lag,
-        // what the start read is raised at its time, whatever the start counted.
-        if (lagging) {
-          reading = stored;
-          if (mark !== null) comparedBefore = startedAt - delayMs;
-          await raiseReading();
-        } else if (mark !== null) await raise(stored.generation);
+        // A mark only goes up: past a restore it is already higher.
+        if (mark !== null) await raise(stored.generation);
         return restored;
       } catch (error) {
         logged("the database could not be compared with the forget ledger's mark")(error);
@@ -1036,7 +825,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // What handling the restore committed, as the forgettings it applied again, is past the
         // copy: one taken before it holds less.
         const last = await events.lastPosition();
-        if (seen !== null && !unmarked && reading === null && last !== head) {
+        if (seen !== null && !unmarked && last !== head) {
           await move(seen, movedAt);
         }
         head = last;
@@ -1067,10 +856,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
             return { first: false, counted: true };
           }
         } else if (!again && (await standsWhereHandled(stored))) {
-          if (judged) return { first: true, counted: false };
-          const found = await judgedLate();
-          if (found !== null) return { first: found.first, counted: true, found };
-          continue;
+          return { first: true, counted: false };
         }
         const generation = await raiseFirst(stored, past);
         // Past a declaration a copy brought back, and every restore the ledger counted, too.
@@ -1109,11 +895,10 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // Behind a mark this instance never compared: moved, it could pass it, and the next look
         // would find nothing.
         if (mark !== null && stored.generation < mark) return;
-        // Not moved before the ledger took what the start read: the next look compares it.
         // Another instance counted since this one read: what it read is behind that count, and
         // raised, would read as the database holding more than it does.
         const from = counted ? stored : seen;
-        if (reading === null && (pending || (head !== null && last !== head))) {
+        if (pending || (head !== null && last !== head)) {
           await move(from, Number.NEGATIVE_INFINITY);
         } else await raise(from.generation);
       } catch (error) {

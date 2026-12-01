@@ -645,8 +645,7 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * reconciliation applies it, decided by the same checks in the transaction that applies it: a
    * forgetting, a change of restrictions, a redaction, or a disclosure, each under its own id and
    * time. What `bounda forget-ledger apply` runs, for entries no app of the tenant reads, as those
-   * `bounda forget-ledger stranded` lists. It reconciles the forget ledger first, as a start does,
-   * on a ledger whose reads lag once they show what was written before this instance started.
+   * `bounda forget-ledger stranded` lists. It reconciles the forget ledger first, as a start does.
    * Each found due is applied only once
    * `runtime.personalData.forgetLedger` holds the record of its application, made now and naming
    * it, whose `appliedAgain` the reconciliation of a copy of the database taken before then reads
@@ -1205,9 +1204,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                       if (!tenantForgotten()) await ledgerStore.pruneMarks?.(name, before);
                     },
                   }),
-              ...(ledgerStore.visibilityDelayMs === undefined
-                ? {}
-                : { visibilityDelayMs: ledgerStore.visibilityDelayMs }),
             },
       clock,
       logger,
@@ -2019,19 +2015,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             }),
           };
     const reconciliation = reconciling?.reconciliation;
-    // From when the reads of the ledger and of each former store show every write made before this
-    // instance.
-    const startedAt = clock.now().getTime();
-    const ledgerShownAt = async (): Promise<number> => {
-      const formers = (await formerLedgers?.opened())?.ledgers ?? [];
-      return (
-        startedAt +
-        Math.max(
-          forgetLedger?.store.visibilityDelayMs ?? 0,
-          ...formers.map(({ ledger }) => ledger.visibilityDelayMs ?? 0),
-        )
-      );
-    };
     const reseal =
       hierarchy === null
         ? undefined
@@ -2113,12 +2096,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await restores.settled();
     };
     // What the reconciliation applies of the ledger, and the restore that tells, comes before what
-    // is applied by hand, which would leave it nothing to apply: a look as a pass makes, on a
-    // ledger whose reads lag once they show every write made before this instance started.
+    // is applied by hand, which would leave it nothing to apply: a look as a pass makes.
     const reconcileFirst = async (): Promise<void> => {
       if (reconciliation === undefined) return;
-      const left = (await ledgerShownAt()) - clock.now().getTime();
-      if (left > 0) await new Promise<void>((resolve) => clock.after(left, resolve));
       await copies?.retry();
       const found = await restores.check(clock.now());
       if (found !== null) await restartFound(found);
@@ -2273,8 +2253,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // model delivered what that committed.
       afterPass: async () => {
         if (unreconciled === null || reconciliation === undefined) return;
-        // Due again until it read the ledger through after the restore, a ledger whose reads lag
-        // once more after their delay.
+        // Due again until it read the ledger through after the restore, an entry it left for being
+        // young included.
         if (reconciliation.nextDueAt() !== null) return;
         const head = await written.eventStore.lastPosition();
         for (const { name, kind } of subscribers) {
@@ -2566,6 +2546,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           });
         }
         await restores.settled();
+        // A store the configuration cannot open as it stands, which no retry opens.
+        if (forgotten.failed instanceof ConfigurationError) throw forgotten.failed;
         throw new ForgetLedgerUnreconciledError(forgotten.failed);
       }
       if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
@@ -3478,7 +3460,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         const declared = await restores.declare({ again });
         // Counted nothing: the restore it would declare was handled already.
         if (declared.counted) {
-          await restartFound(declared.found ?? declared);
+          await restartFound(declared);
           // Settled before it resolves, as no read is under way that the restore could have fed.
           if (forgetLedger !== null) await settleRestore();
         }

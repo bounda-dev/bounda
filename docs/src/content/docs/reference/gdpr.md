@@ -369,8 +369,8 @@ one a record of a hand application tells on a copy taken before it included; eac
 stale copy of a tenant's key `removeStaleTenantKeys` or the tenant's own `removeKeyCopies` removes,
 saying whether it moved the tenant's only record first;
 and what goes without a person being asked about: each prune of the forget ledger past `keepFor`,
-`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry Workers KV runs on
-its own, recorded as each entry is written with when it goes, each pass of the retention
+`bounda forget-ledger prune`'s, the app's and the Cloudflare keeper's, the expiry a ledger of your
+own runs on its own, recorded as each entry is written with when it goes, each pass of the retention
 of dead letters and of subscriber failures that removed any, the older versions of a tenant's key
 `retireTenantKeys` destroys, the keys a reseal destroys, and each forget ledger's store a forgotten
 tenant's entries are cleared from. A tenant's forgetting is recorded once
@@ -688,7 +688,7 @@ then. The record of processing describes the transfers the app makes now, 30(1)(
 declarations; the disclosures recorded hold the ones it made. A
 disclosure recorded before Bounda kept its transfer takes the one its country and safeguard name as
 Bounda reads them: in a database, the store's and the ledger's, once, as it is migrated, and kept
-from then on; in Workers KV, which holds no versions, as it is read.
+from then on; in a ledger of your own, as `ledgerDisclosureOf` reads it back.
 
 Every database and store declares where it keeps its data, a country in lower case or an area such
 as the EU (`DataLocation`): `location: "eu"` on
@@ -728,7 +728,7 @@ events, read models and keys, in the EU, and the keeper objects that hold each t
 forget ledger with them, unless `durableObjectTenantKeys` or `durableObjectForgetLedger` names
 another `jurisdiction` with a `safeguard`. Every way Bounda reaches an object follows it, an object
 or a keeper created elsewhere refuses to start, so no tenant has part of its data outside where it
-is declared. A tenant key store or forget ledger in Workers KV, whose pairs Cloudflare does not hold
+is declared. A tenant key store in Workers KV, whose pairs Cloudflare does not hold
 to a jurisdiction, declares none, and is refused under one, unless it declares `"global"` with a
 safeguard other than `adequacy`. See [Data location](/adapters/cloudflare/#data-location).
 

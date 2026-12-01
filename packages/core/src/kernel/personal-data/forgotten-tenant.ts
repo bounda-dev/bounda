@@ -149,7 +149,7 @@ const discloseLostAgain = async ({
   };
   const { readLanded } = ledger;
   if (readLanded !== undefined) {
-    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
+    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore));
     const pages = landedSince({ readLanded: readLanded.bind(ledger) }, from);
     for (;;) {
       let next: IteratorResult<readonly ForgetLedgerEntry[]>;
