@@ -116,33 +116,6 @@ describe("bounda binary end to end", () => {
     });
   }, 60_000);
 
-  it("loads a Cloudflare project to expire its KV ledger, whose registry receives the access log, before it reaches wrangler", async () => {
-    const failure = await run(
-      process.execPath,
-      [
-        join(repoRoot, "packages/cli/src/cli.ts"),
-        "forget-ledger",
-        "expire",
-        "--binding",
-        "MISSING",
-        "--keep-for",
-        "35d",
-        "--local",
-        "--config",
-        "bounda.kv.config.ts",
-        "--error-text",
-      ],
-      {
-        cwd: join(repoRoot, "packages/cli/src/fixtures/cloudflare-project"),
-        env: { ...process.env, NODE_NO_WARNINGS: "1" },
-      },
-    ).catch((error: unknown) => error as { code: number; stderr: string });
-    // The project loaded, its modules importing the Workers runtime: what fails is wrangler's.
-    expect(failure).toMatchObject({ code: 2 });
-    expect((failure as { stderr: string }).stderr).not.toContain("cloudflare:workers");
-    expect((failure as { stderr: string }).stderr).not.toContain("registry");
-  }, 120_000);
-
   it("lists no stranded entry of a Cloudflare project, whose storage only its object opens", async () => {
     await expect(
       run(

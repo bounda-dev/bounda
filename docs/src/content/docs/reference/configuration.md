@@ -359,9 +359,9 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     `bounda_forget_ledger` table there on first use, with `bounda_forget_ledger_marks` for the mark
     that tells a [restore](/guides/personal-data/#restores) made while the app was stopped,
     `bounda_forget_ledger_fence` for each tenant's [fence](/guides/personal-data/#freezing-a-tenant)
-    and `bounda_forget_ledger_landing` for where it took each tenant's last write; `durableObjectForgetLedger({
-    storage })` or, for an app that names no jurisdiction, `kvForgetLedger({ binding })` from
-    `@bounda-dev/cloudflare` on Cloudflare; or a ledger of your own through `defineForgetLedger`,
+    and `bounda_forget_ledger_landing` for where it took each tenant's last write;
+    `durableObjectForgetLedger({ storage })` from `@bounda-dev/cloudflare` on Cloudflare; or a
+    ledger of your own through `defineForgetLedger`,
     whose `location` option declares where it keeps its entries, as the record of processing states
     it and a `storage` that declares a [location](#data-location) requires.
     The runtime also copies every `PersonalDataForgotten` to it again from the stream in the
@@ -376,8 +376,8 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     reconciles on every start.
   - **`keepFor`**, none by default. How long an entry is kept after the forgetting; set it longer
     than the oldest backup you can restore. The instance that runs a periodic round prunes the
-    older entries after it, so a SQL ledger is pruned only while an app of the tenant runs; KV expires each key on its own, and `bounda forget-ledger expire` gives
-    the keys written before `keepFor` was set theirs. Without it entries are kept until their
+    older entries after it, so a SQL ledger is pruned only while an app of the tenant runs; the
+    keeper prunes its own on its alarm. Without it entries are kept until their
     tenant is [forgotten](/guides/personal-data/#forgetting-a-tenant) and every recipient of its
     data told, which clears a tenant's entries whatever `keepFor` says.
   - **`timeout`**, `10s` by default (`DEFAULT_FORGET_LEDGER_TIMEOUT_MS` in
@@ -404,7 +404,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   record of processing lists each. One that is the ledger in force, the same definition or an
   adapter of the same kind and options, or an adapter pointed at the storage's own database, fails
   the configuration with `ConfigurationError`; two definitions of one store that tell it apart only
-  by `storeId`, as two `kvForgetLedger({ binding })` with one binding do, are read once when a walk
+  by `storeId`, as two `durableObjectForgetLedger({ storage })` with one binding do, are read once when a walk
   opens them. See [moving the ledger](/guides/personal-data/#moving-the-ledger).
 
 ### Dead letters

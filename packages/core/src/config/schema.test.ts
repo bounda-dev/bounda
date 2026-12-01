@@ -365,7 +365,7 @@ describe("resolveConfig", () => {
           runtime: { personalData: { formerForgetLedgers: [forgetLedger, former] } },
         }),
       ).toContain(
-        'runtime.personalData.formerForgetLedgers.1: Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
+        'runtime.personalData.formerForgetLedgers.1: Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as durableObjectForgetLedger({ storage })',
       );
     }
     expect(
@@ -412,7 +412,7 @@ describe("resolveConfig", () => {
       expect(
         message({ storage: sqlite, runtime: { personalData: { forgetLedger: { store } } } }),
       ).toContain(
-        'runtime.personalData.forgetLedger.store: Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
+        'runtime.personalData.forgetLedger.store: Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as durableObjectForgetLedger({ storage })',
       );
     }
     expect(

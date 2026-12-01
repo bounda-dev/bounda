@@ -631,13 +631,13 @@ const faultyLedger = (source: ForgetLedgerSource) => {
   return { definition, state, opened };
 };
 
-// How long a read of `laggingLedger` may lag a write, as Workers KV's.
+// How long a read of `laggingLedger` may lag a write, its `visibilityDelayMs`.
 const LAG_MS = 60_000;
 
 /**
- * A ledger whose writes a read shows only `LAG_MS` after they landed, as Workers KV's: every value
- * of a mark kept with each time it was raised, and an entry shown as its intention until its
- * committed copy shows, the entries kept by the store's own ledger.
+ * A ledger whose writes a read shows only `LAG_MS` after they landed, as its `visibilityDelayMs`
+ * says: every value of a mark kept with each time it was raised, and an entry shown as its
+ * intention until its committed copy shows, the entries kept by the store's own ledger.
  */
 const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
   const marks = new Map<string, { readonly mark: ForgetLedgerMark; readonly landed: number }[]>();
@@ -693,7 +693,7 @@ const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
           })
           .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
           .slice(0, limit),
-      // As Workers KV lands a write: at the time it was written, or past where it was told, a read
+      // A write lands at the time it was written, or past where it was told, a read
       // showing it that long after it was written.
       readLanded: async ({ after, limit }) =>
         (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))

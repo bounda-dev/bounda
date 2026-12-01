@@ -120,7 +120,7 @@ const tenantKeySource = z.custom<TenantKeySource>(isTenantKeySource, {
 
 const forgetLedgerSource = z.custom<ForgetLedgerSource>(isForgetLedgerSource, {
   message:
-    'Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as kvForgetLedger({ binding })',
+    'Expected an adapter such as sqlite({ path: "./ledger/forget-ledger.db" }) or a forget ledger such as durableObjectForgetLedger({ storage })',
 });
 
 const forgetLedger = z

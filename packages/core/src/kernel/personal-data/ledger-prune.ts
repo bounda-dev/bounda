@@ -611,9 +611,7 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
   const { prune } = ledger;
   if (prune === undefined) {
     await close();
-    throw refused(
-      "The forget ledger expires its entries on its own, as Workers KV and a Durable Object's do: there is nothing to prune; for KV keys written before keepFor was set, run bounda forget-ledger expire",
-    );
+    throw refused("The forget ledger expires its entries on its own: there is nothing to prune");
   }
   return { ledger, close, given, prune, keepForMs, resolved, source, named: ledgerConfig.store };
 };

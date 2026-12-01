@@ -108,7 +108,7 @@ describe("disclosureHeld", () => {
     expect(disclosureHeld(held(adequacy), of(null))).toBe(false);
   });
 
-  it("holds one under the same safeguard first recorded when the entry was written, which a ledger in Workers KV derived the rest of", () => {
+  it("holds one under the same safeguard first recorded when the entry was written, which the ledger derived the rest of", () => {
     for (const transfer of [
       { ...adequacy, article: "45(1)" },
       { ...adequacy, regime: "EEA" },

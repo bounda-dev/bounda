@@ -23,7 +23,7 @@ export interface WitnessObjectsFunction {
  * what `hosts` log; each object's persons are kept apart, as each object is a tenant of its own.
  * Inside the object, with `runInDurableObject`, `expectForgotten`, `expectRedacted` and
  * `expectTenantForgotten` then take the object and search its SQLite, the forget ledger its app
- * opened, KV included, its logs, the hosts' and its spans. Call it at the top of the test file,
+ * opened, its logs, the hosts' and its spans. Call it at the top of the test file,
  * before any object of the class opens: one opened before has no witness, and the expectations
  * refuse it as they refuse any object without one. Returns the class's witness, the same however
  * often it is called, the hosts given each time added.

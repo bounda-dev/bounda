@@ -91,8 +91,8 @@ export const FORGET_LEDGER_LAST_RUN = "forget-ledger:last-run";
 // learns of that restore again.
 export const FORGET_LEDGER_RESTORED = "forget-ledger:restored";
 
-// How many entries a reconciliation reads at once: a store that lists from its newest entry, as
-// KV does, lists again for every page.
+// How many entries a reconciliation reads at once: a store that lists from its newest entry lists
+// again for every page.
 export const FORGET_LEDGER_PAGE = 1_000;
 
 /**

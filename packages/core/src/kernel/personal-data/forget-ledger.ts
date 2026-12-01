@@ -30,7 +30,7 @@ export interface CreateForgetLedgerFromEnvArgs {
 
 /**
  * A forget ledger built from the host's environment when the app starts, by `defineForgetLedger`
- * or a host package, such as `kvForgetLedger` from `@bounda-dev/cloudflare`.
+ * or a host package, such as `durableObjectForgetLedger` from `@bounda-dev/cloudflare`.
  */
 export interface ForgetLedgerDefinition {
   readonly kind: "bounda-forget-ledger";

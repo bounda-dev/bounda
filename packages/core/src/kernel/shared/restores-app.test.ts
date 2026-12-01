@@ -844,7 +844,7 @@ describe("a database restored while the app was stopped", () => {
     const paths = files();
     const store = createNodeSqliteAdapter(paths.storage);
     const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
-    // A store whose reads may lag its writes, as Workers KV's: the mark always reads as never raised.
+    // A store whose reads may lag its writes: the mark always reads as never raised.
     const stale = defineForgetLedger(async () => {
       const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
       return {
@@ -877,7 +877,7 @@ describe("a database restored while the app was stopped", () => {
     const paths = files();
     const store = createNodeSqliteAdapter(paths.storage);
     const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
-    // As Workers KV: every value raised kept with its time, a read showing those raised `LAG` ago.
+    // A ledger whose reads lag: every value raised kept with its time, a read showing those raised `LAG` ago.
     const raised = new Map<string, ForgetLedgerMark[]>();
     const pruned: string[] = [];
     let now = (): number => START.getTime();

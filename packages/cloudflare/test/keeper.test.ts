@@ -22,7 +22,6 @@ import { describe, expect, it, vi } from "vitest";
 import { configForObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
 import { cloudflare, cloudflareStorageOf } from "../src/definition.ts";
-import { kvForgetLedger } from "../src/forget-ledger.ts";
 import { createBoundaKeeper, keeperJurisdictions } from "../src/keeper.ts";
 import {
   DEFAULT_KEEPER_BINDING,
@@ -538,10 +537,6 @@ describe("the stores outside a Worker", () => {
           () => kvTenantKeys({ binding: "TENANT_KEYS" }).create({ env }),
           `runtime.personalData.tenantKeys names the KV binding TENANT_KEYS, which only a Worker holds, and this runs outside one: ${ROTATE_IN_WORKER}`,
         ],
-        [
-          () => kvForgetLedger({ binding: "FORGET_LEDGER" }).create({ env, tenant: "acme" }),
-          `runtime.personalData.forgetLedger.store names the KV binding FORGET_LEDGER, which only a Worker holds, and this runs outside one: ${LEDGER_IN_OBJECT}; bounda forget-ledger expire reaches the namespace through wrangler`,
-        ],
       ] as const;
       for (const [open, message] of opening) {
         await expect((async () => open())()).rejects.toThrow(new ConfigurationError(message));
@@ -710,20 +705,6 @@ describe("cloudflare() with a jurisdiction", () => {
         runtime: {
           personalData: {
             keyWrapper,
-            tenantKeys: durableObjectTenantKeys({ storage: eu }),
-            forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
-          },
-        },
-      }),
-    ).toBe(
-      'runtime.personalData.forgetLedger.store declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so use durableObjectForgetLedger({ storage }), which keeps it in jurisdiction "eu", or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that',
-    );
-    expect(
-      refusal({
-        storage: eu,
-        runtime: {
-          personalData: {
-            keyWrapper,
             tenantKeys: durableObjectTenantKeys({
               storage: cloudflare({ jurisdiction: "fedramp" }),
             }),
@@ -741,15 +722,15 @@ describe("cloudflare() with a jurisdiction", () => {
       jurisdiction: "us",
       safeguard: "standard-contractual-clauses",
     });
-    const kvLedger = kvForgetLedger({
-      binding: "FORGET_LEDGER",
-      location: "global",
+    const usLedger = durableObjectForgetLedger({
+      storage: eu,
+      jurisdiction: "us",
       safeguard: "standard-contractual-clauses",
     });
     const config: Config = {
       storage: eu,
       runtime: {
-        personalData: { keyWrapper, tenantKeys: usKeys, forgetLedger: { store: kvLedger } },
+        personalData: { keyWrapper, tenantKeys: usKeys, forgetLedger: { store: usLedger } },
       },
     };
     expect(refusal(config)).toBe("resolved");
@@ -768,11 +749,11 @@ describe("cloudflare() with a jurisdiction", () => {
       withheld: [],
     });
     expect(records.find(({ name }) => name === "forget-ledger")).toMatchObject({
-      location: "global",
+      location: "us",
       transfer: {
         safeguard: "standard-contractual-clauses",
         article: "46(2)(c)",
-        regime: "anywhere",
+        regime: "US",
         partialAdequacy: null,
       },
     });
@@ -996,9 +977,6 @@ describe("cloudflare() with a jurisdiction", () => {
       { location: "eu", safeguard: "certification" },
       { location: "us", safeguard: "certification" },
     ]) {
-      expect(() => kvForgetLedger({ binding: "FORGET_LEDGER", ...declared } as never)).toThrow(
-        'runtime.personalData.forgetLedger.store is kept in Workers KV, which keeps and caches what it holds anywhere in the world, in no jurisdiction: declare location: "global" together with the safeguard that allows that, both or neither',
-      );
       expect(() => kvTenantKeys({ binding: "TENANT_KEYS", ...declared } as never)).toThrow(
         'runtime.personalData.tenantKeys is kept in Workers KV, which keeps and caches what it holds anywhere in the world, in no jurisdiction: declare location: "global" together with the safeguard that allows that, both or neither',
       );
@@ -1139,7 +1117,6 @@ describe("cloudflare() with a jurisdiction", () => {
           personalData: {
             keyWrapper,
             tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
-            forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
           },
         },
       }),

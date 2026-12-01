@@ -27,7 +27,6 @@ import {
   durableObjectForgetLedger,
   durableObjectTenantKeys,
   type KvPlacementOptions,
-  kvForgetLedger,
   kvTenantKeys,
   type RpcOutcome,
 } from "../src/index.ts";
@@ -210,10 +209,9 @@ describe("the keeper", () => {
         safeguard: "standard-contractual-clauses",
       }),
     ).toEqualTypeOf<TenantKeyStoreDefinition>();
-    expectTypeOf(kvForgetLedger({ binding: "LEDGER" })).toEqualTypeOf<ForgetLedgerDefinition>();
     const kvWithoutSafeguard = () =>
       // @ts-expect-error Workers KV holds to no jurisdiction: a location takes its safeguard
-      kvForgetLedger({ binding: "LEDGER", location: "global" });
+      kvTenantKeys({ binding: "KEYS", location: "global" });
     void kvWithoutSafeguard;
     const kvInJurisdiction = () =>
       // @ts-expect-error Workers KV keeps what it holds anywhere: its only location is "global"

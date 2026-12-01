@@ -25,7 +25,7 @@ export interface IsForgettingFunction {
 export const isForgetting: IsForgettingFunction = (event) =>
   event.aggregateType === BOUNDA_AGGREGATE && event.type === PERSONAL_DATA_FORGOTTEN_EVENT;
 
-// As `bounda forgotten` and the KV ledger read a list: whole, or not at all.
+// As `bounda forgotten` reads a list: whole, or not at all.
 const isTextList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 

@@ -37,20 +37,11 @@ get today. Each item says why, so nobody discovers it the hard way:
   call was given up for the ledger's timeout, is never read. Bounda's ledgers hand their entries
   out in the order they took them. See
   [the forget ledger](/guides/personal-data/#the-forget-ledger).
-- **A Workers KV write still under way when its object is reset.** The KV ledger reads no entry
-  put after a write of its object's own still under way, which the object holds in memory. A reset,
-  by a restore of the object's storage, an eviction or a deploy, leaves the next object holding
-  none of them, and a put whose object is gone may land at any time after: Cloudflare documents no
-  bound on when a put lands ([how KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/),
-  [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)), and a reset does
-  not take back one already sent. A write that lands below where the next object has read, less
-  the minute KV may take to list a key, is never read. No forgetting is lost by it: KV took every
-  intention before its commit, and what is under way is a copy of one, or an intention whose call
-  failed, which changed nothing. A key KV lists more than that minute after it was put, which
-  Cloudflare allows, is read
-  only if the database has not read past it, less the minute, by the time KV lists it. Use
-  `durableObjectForgetLedger` where none of this is acceptable: its keeper numbers each write as it
-  commits, which every read sees at once, and refuses one behind its fence.
+- **A ledger of your own whose reads lag longer than it declares.** The runtime reads a ledger that
+  declares `visibilityDelayMs` again that long after each write it could have missed: an entry it
+  shows later than that is read only if the database has not read past it by then. Bounda's
+  ledgers show every write at once. This is why there is no ledger in Workers KV, which states no
+  bound (see [Cloudflare](/adapters/cloudflare/#the-forget-ledger)).
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
   left, which the app's reconciliation reads only while the configuration names it among
   `formerForgetLedgers`, from the cursor the database keeps of it: an entry there from before that
@@ -147,7 +138,7 @@ is what is not sealed:
   [recipient](/guides/personal-data/#recipients) has each disclosure recorded, as `disclosure`;
   one that declares none is, to Bounda, a port that sends no personal data out.
 - **A change whose process dies before its record.** A [forgetting, a restriction, a redaction,
-  a prune, a purge, keys destroyed, or an entry a ledger such as Workers KV will erase on its
+  a prune, a purge, keys destroyed, or an entry a ledger of your own will erase on its
   own](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it commits,
   so one whose process dies in between has none. A person's
   forgetting, restriction and redaction leave their event in the store, naming whoever acted, and

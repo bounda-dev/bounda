@@ -49,9 +49,10 @@ export interface DisclosureHeldFunction {
 }
 
 // Whether the store holds the entry's disclosure: under its identity and transfer, or under its
-// identity and safeguard as first recorded when the entry was written, by the same call. A ledger in
-// Workers KV derives the transfer of an entry written before it kept one as the lists read now,
-// which may not be the one the store kept; any other transfer is a disclosure of its own.
+// identity and safeguard as first recorded when the entry was written, by the same call. A ledger
+// derives the transfer of an entry written before it kept one as the lists read now, as
+// `ledgerDisclosureOf` reads it, which may not be the one the store kept; any other transfer is a
+// disclosure of its own.
 export const disclosureHeld: DisclosureHeldFunction = (held, { forgottenAt, disclosure }) =>
   held.some(
     (each) =>

@@ -60,7 +60,7 @@ export const withForgetLedgerInForce: WithForgetLedgerInForceFunction = ({
         : "; runtime.personalData.formerForgetLedgers only names where entries were kept before";
     throw runtimeText(
       new ConfigurationError(
-        `${declared}, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), kvForgetLedger({ binding }) on Cloudflare, or one from defineForgetLedger${formers}`,
+        `${declared}, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), durableObjectForgetLedger({ storage }) on Cloudflare, or one from defineForgetLedger${formers}`,
       ),
     );
   }
