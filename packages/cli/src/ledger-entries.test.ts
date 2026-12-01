@@ -108,21 +108,6 @@ describe("parseLedgerEntries", () => {
     ]);
   });
 
-  it("reads a disclosure written before disclosures kept their transfer, deriving it from its country and safeguard", () => {
-    const { transfer: _, ...identity } = disclosure;
-    expect(
-      parsed(
-        lines(
-          { ...base, disclosure: { ...identity, country: "US", safeguard: scc.safeguard } },
-          { ...base, eventId: "e-2", disclosure: { ...identity, safeguard: null } },
-        ),
-      ),
-    ).toStrictEqual([
-      { ...base, disclosure: { ...identity, country: "US", transfer: scc } },
-      { ...base, eventId: "e-2", disclosure: { ...identity, transfer: null } },
-    ]);
-  });
-
   it("leaves out what is not an entry's", () => {
     expect(
       parsed(
@@ -234,9 +219,12 @@ describe("parseLedgerEntries", () => {
       { ...base, redaction: { events: [{ ...redaction.events[0], id: "" }] } },
       { ...base, redaction: { events: [redaction.events[0], { ...redaction.events[0], id: "" }] } },
       { ...base, disclosure: { ...disclosure, port: "" } },
-      { ...base, disclosure: { ...disclosure, transfer: undefined } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, article: 46 } } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, partialAdequacy: undefined } } },
+      // One written before disclosures kept their transfer, which nothing derives any more.
+      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: scc.safeguard } },
+      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: null } },
+      { ...base, disclosure: { ...disclosure, transfer: undefined } },
       { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: 1 } },
       { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: "scc" } },
     ]) {

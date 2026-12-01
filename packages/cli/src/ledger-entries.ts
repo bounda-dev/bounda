@@ -105,14 +105,13 @@ const isRedaction = (value: unknown): value is LedgerRedaction => {
   );
 };
 
-// As the ledger keeps it, its transfer as kept, or as one written before disclosures kept their
-// transfer, with the safeguard alone, whose transfer it derives; `null` for anything else.
+// As the ledger keeps it, its transfer as kept; `null` for anything else, an entry without its
+// transfer included.
 const disclosureOf = (value: unknown): LedgerDisclosure | null => {
   const named = ["port", "recipient", "kind", "country", "category"].every((name) =>
     isName(fieldOf(value, name)),
   );
-  const transferred = ["transfer", "safeguard"].some((name) => fieldOf(value, name) !== undefined);
-  return named && transferred ? ledgerDisclosureOf(value) : null;
+  return named ? ledgerDisclosureOf(value) : null;
 };
 
 const isReached = (value: unknown): boolean =>

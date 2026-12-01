@@ -80,50 +80,35 @@ describe("disclosureHeld", () => {
     regime: "US",
     partialAdequacy: PARTIAL_ADEQUACY.US,
   };
-  const at = "2026-02-01T00:00:00.000Z";
   const held = (transfer: RecipientTransfer | null, firstAt = "2026-01-01T00:00:00.000Z") => [
     { person: "c-1", ...disclosure, transfer, firstAt, lastAt: "2026-03-01T00:00:00.000Z" },
   ];
-  const of = (transfer: RecipientTransfer | null) => ({
-    forgottenAt: at,
-    disclosure: { ...disclosure, transfer },
+  const of = (transfer: RecipientTransfer | null): LedgerDisclosure => ({
+    ...disclosure,
+    transfer,
   });
 
   it("holds a disclosure kept under the same identity and transfer, whenever it was recorded", () => {
     expect(disclosureHeld(held(adequacy), of(adequacy))).toBe(true);
     expect(disclosureHeld(held(adequacy), of({ ...adequacy }))).toBe(true);
+    expect(disclosureHeld(held(adequacy, "2026-09-01T00:00:00.000Z"), of(adequacy))).toBe(true);
     expect(disclosureHeld(held(null), of(null))).toBe(true);
   });
 
-  it("holds none under another transfer recorded at another time: a later transfer is a disclosure of its own", () => {
-    for (const transfer of [
-      { ...adequacy, article: "45(1)" },
-      { ...adequacy, regime: "EEA" },
-      { ...adequacy, partialAdequacy: null },
-      { ...adequacy, safeguard: "standard-contractual-clauses" },
-      null,
-    ] as const) {
-      expect(disclosureHeld(held(transfer), of(adequacy))).toBe(false);
+  it("holds none under another transfer, whenever it was recorded: a later transfer is a disclosure of its own", () => {
+    for (const firstAt of ["2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"]) {
+      for (const transfer of [
+        { ...adequacy, article: "45(1)" },
+        { ...adequacy, regime: "EEA" },
+        { ...adequacy, partialAdequacy: null },
+        { ...adequacy, partialAdequacy: { ...PARTIAL_ADEQUACY.US, condition: "changed" } },
+        { ...adequacy, safeguard: "standard-contractual-clauses" },
+        null,
+      ] as const) {
+        expect(disclosureHeld(held(transfer, firstAt), of(adequacy)), `${firstAt}`).toBe(false);
+      }
+      expect(disclosureHeld(held(adequacy, firstAt), of(null))).toBe(false);
     }
-    expect(disclosureHeld(held(adequacy), of(null))).toBe(false);
-  });
-
-  it("holds one under the same safeguard first recorded when the entry was written, which the ledger derived the rest of", () => {
-    for (const transfer of [
-      { ...adequacy, article: "45(1)" },
-      { ...adequacy, regime: "EEA" },
-      { ...adequacy, partialAdequacy: null },
-    ] as const) {
-      expect(disclosureHeld(held(transfer, at), of(adequacy))).toBe(true);
-    }
-    expect(
-      disclosureHeld(
-        held({ ...adequacy, safeguard: "standard-contractual-clauses" }, at),
-        of(adequacy),
-      ),
-    ).toBe(false);
-    expect(disclosureHeld(held(null, at), of(adequacy))).toBe(false);
-    expect(disclosureHeld(held(adequacy, at), of(null))).toBe(false);
   });
 
   it("holds none of another port, recipient, kind, country or category", () => {
@@ -136,7 +121,7 @@ describe("disclosureHeld", () => {
     ]) {
       expect(
         disclosureHeld(
-          held(adequacy, at).map((kept) => ({ ...kept, ...other })),
+          held(adequacy).map((kept) => ({ ...kept, ...other })),
           of(adequacy),
         ),
         JSON.stringify(other),
@@ -195,44 +180,7 @@ describe("discloseAgain", () => {
     ).toBe(false);
   });
 
-  it("records a disclosure the store holds under another transfer beside it, and leaves one it holds under the safeguard it recorded when the entry was written", async () => {
-    const at = "2026-02-01T00:00:00.000Z";
-    const later = { ...SCC, regime: "EEA" } as const;
-    await storage.transact((transaction) =>
-      transaction.recipients.disclose(
-        [{ person: "c-1", ...disclosure, transfer: later }],
-        "2026-01-01T00:00:00.000Z",
-      ),
-    );
-    expect(
-      await discloseAgain({
-        storage,
-        concurrencyRetries: 0,
-        portOf: same,
-        entry: entry("c-1", at),
-      }),
-    ).toBe(true);
-    expect((await storage.recipients.disclosures("c-1")).map(({ transfer }) => transfer)).toEqual([
-      later,
-      SCC,
-    ]);
-    await storage.transact((transaction) =>
-      transaction.recipients.disclose([{ person: "c-2", ...disclosure, transfer: later }], at),
-    );
-    expect(
-      await discloseAgain({
-        storage,
-        concurrencyRetries: 0,
-        portOf: same,
-        entry: entry("c-2", at),
-      }),
-    ).toBe(false);
-    expect(await storage.recipients.disclosures("c-2")).toEqual([
-      expect.objectContaining({ transfer: later }),
-    ]);
-  });
-
-  it("records a disclosure again beside the one the store holds when an adequacy decision changed only the regime or the partial decision since, as a disclosure of its own", async () => {
+  it("records a disclosure again beside the one the store holds under another transfer, the first time of which is before the entry's or the very same millisecond", async () => {
     const at = "2026-02-01T00:00:00.000Z";
     const adequacy: RecipientTransfer = {
       safeguard: "adequacy",
@@ -241,36 +189,42 @@ describe("discloseAgain", () => {
       partialAdequacy: PARTIAL_ADEQUACY.US,
     };
     const lost = { ...disclosure, transfer: adequacy };
+    // What an adequacy decision changed alone since, and what else tells transfers apart.
     const changes = [
-      ["c-partial", { ...adequacy, partialAdequacy: null }],
-      ["c-regime", { ...adequacy, regime: "EEA" }],
+      ["partial", { ...adequacy, partialAdequacy: null }],
+      ["regime", { ...adequacy, regime: "EEA" }],
+      ["article", { ...adequacy, article: "45(1)" }],
+      ["safeguard", SCC],
     ] as const;
-    for (const [person, before] of changes) {
-      // Held from before the entry, as a later decision makes it: the entry is a disclosure of its own.
-      await storage.transact((transaction) =>
-        transaction.recipients.disclose(
-          [{ person, ...disclosure, transfer: before }],
-          "2026-01-01T00:00:00.000Z",
-        ),
-      );
-      const again = () =>
-        discloseAgain({
-          storage,
-          concurrencyRetries: 0,
-          portOf: same,
-          entry: { ...entry(person, at), disclosure: lost },
-        });
-      expect(await again()).toBe(true);
-      expect(await again()).toBe(false);
-      expect(
-        (await storage.recipients.disclosures(person)).map(({ transfer, firstAt }) => [
-          transfer,
-          firstAt,
-        ]),
-      ).toEqual([
-        [before, "2026-01-01T00:00:00.000Z"],
-        [adequacy, at],
-      ]);
+    for (const [name, before] of changes) {
+      for (const firstAt of ["2026-01-01T00:00:00.000Z", at]) {
+        const person = `c-${name}-${firstAt === at ? "same" : "earlier"}`;
+        await storage.transact((transaction) =>
+          transaction.recipients.disclose([{ person, ...disclosure, transfer: before }], firstAt),
+        );
+        const again = () =>
+          discloseAgain({
+            storage,
+            concurrencyRetries: 0,
+            portOf: same,
+            entry: { ...entry(person, at), disclosure: lost },
+          });
+        expect(await again(), person).toBe(true);
+        expect(await again(), person).toBe(false);
+        expect(
+          (await storage.recipients.disclosures(person)).map(({ transfer, firstAt: first }) => [
+            transfer,
+            first,
+          ]),
+          person,
+        ).toEqual(
+          expect.arrayContaining([
+            [before, firstAt],
+            [adequacy, at],
+          ]),
+        );
+        expect(await storage.recipients.disclosures(person), person).toHaveLength(2);
+      }
     }
   });
 

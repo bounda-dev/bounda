@@ -1,4 +1,3 @@
-import { recipientTransferOf } from "../../kernel/recipients/transfer.ts";
 import {
   PERSONAL_DATA_FORGOTTEN_REASONS,
   type PersonalDataForgottenReason,
@@ -10,13 +9,7 @@ import {
   type ProcessingRestrictionLiftedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import {
-  COUNTRY_CODES,
-  type CountryCode,
-  type RecipientTransfer,
-  TRANSFER_SAFEGUARDS,
-  type TransferSafeguard,
-} from "../../modules/recipient.ts";
+import type { RecipientTransfer } from "../../modules/recipient.ts";
 import { storedTransferOf } from "./recipient-transfer.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
@@ -428,17 +421,13 @@ export interface LedgerDisclosureOfFunction {
   (stored: unknown): LedgerDisclosure | null;
 }
 
-const isSafeguard = (value: unknown): value is TransferSafeguard =>
-  TRANSFER_SAFEGUARDS.includes(value as TransferSafeguard);
-
 const isText = (value: unknown): value is string => typeof value === "string";
 
 /**
  * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its transfer and any
- * partial adequacy decision as they were kept, or one written before disclosures kept their transfer, with the `safeguard` alone,
- * whose transfer it derives from its country and safeguard as they read now. `null` for anything
- * else, which a ledger must not read as an entry without a disclosure: that would be a forgetting
- * of the person as a whole.
+ * partial adequacy decision as they were kept. `null` for anything else, an entry without its
+ * `transfer` included, which a ledger must not read as an entry without a disclosure: that would be
+ * a forgetting of the person as a whole.
  */
 export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;
@@ -452,17 +441,6 @@ export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   if (!(isText(port) && isText(recipient) && isText(kind) && isText(country) && isText(category))) {
     return null;
   }
-  const identity = { port, recipient, kind, country };
-  if (Object.hasOwn(stored, "transfer")) {
-    const transfer = storedTransferOf(Reflect.get(stored, "transfer"));
-    return transfer === undefined ? null : { ...identity, transfer, category };
-  }
-  const safeguard: unknown = Reflect.get(stored, "safeguard") ?? null;
-  if (safeguard === null) return { ...identity, transfer: null, category };
-  if (!isSafeguard(safeguard) || !COUNTRY_CODES.includes(country as CountryCode)) return null;
-  return {
-    ...identity,
-    transfer: recipientTransferOf(country as CountryCode, safeguard),
-    category,
-  };
+  const transfer = storedTransferOf(Reflect.get(stored, "transfer"));
+  return transfer === undefined ? null : { port, recipient, kind, country, transfer, category };
 };

@@ -70,47 +70,11 @@ describe("ledgerDisclosureOf", () => {
     ).toEqual({ ...identity, country: "FR", transfer: null, category: "c" });
   });
 
-  it("derives the transfer of a disclosure written before it was kept from its country and safeguard", () => {
-    expect(
-      ledgerDisclosureOf({
-        ...identity,
-        safeguard: "standard-contractual-clauses",
-        category: "contact",
-      }),
-    ).toEqual({ ...identity, transfer, category: "contact" });
-    expect(ledgerDisclosureOf({ ...identity, safeguard: "adequacy", category: "contact" })).toEqual(
-      {
-        ...identity,
-        transfer: {
-          safeguard: "adequacy",
-          article: "45",
-          regime: "US",
-          partialAdequacy: PARTIAL_ADEQUACY.US,
-        },
-        category: "contact",
-      },
-    );
-    expect(
-      ledgerDisclosureOf({
-        ...identity,
-        country: "CH",
-        safeguard: "adequacy",
-        category: "contact",
-      }),
-    ).toEqual({
-      ...identity,
-      country: "CH",
-      transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
-      category: "contact",
-    });
-    for (const safeguard of [null, undefined]) {
-      expect(ledgerDisclosureOf({ ...identity, country: "FR", safeguard, category: "c" })).toEqual({
-        ...identity,
-        country: "FR",
-        transfer: null,
-        category: "c",
-      });
+  it("reads nothing of a disclosure written before it kept its transfer, whatever its safeguard says: no transfer is derived from the country as the lists read it now", () => {
+    for (const safeguard of ["standard-contractual-clauses", "adequacy", null, undefined]) {
+      expect(ledgerDisclosureOf({ ...identity, safeguard, category: "contact" })).toBeNull();
     }
+    expect(ledgerDisclosureOf({ ...identity, category: "contact" })).toBeNull();
   });
 
   it("reads nothing else", () => {
@@ -138,9 +102,5 @@ describe("ledgerDisclosureOf", () => {
     ]) {
       expect(ledgerDisclosureOf({ ...whole, transfer: kept })).toBeNull();
     }
-    expect(ledgerDisclosureOf({ ...identity, safeguard: "trust", category: "c" })).toBeNull();
-    expect(
-      ledgerDisclosureOf({ ...identity, country: "us", safeguard: "adequacy", category: "c" }),
-    ).toBeNull();
   });
 });

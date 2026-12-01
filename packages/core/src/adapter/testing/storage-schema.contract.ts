@@ -1245,7 +1245,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
-    it("keeps from the thirteenth version the transfer each disclosure rested on, one recorded before taking it from its country and safeguard once", async () => {
+    it("leaves every disclosure as it was kept across the thirteenth version, and refuses one written before disclosures kept their transfer, which nothing derives any more", async () => {
       const target = await create();
       const table = quoteIdentifier(
         storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
@@ -1276,7 +1276,6 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         transfer: { ...scc, regime: "EEA" },
         category: "a",
       };
-      const unreadable = JSON.stringify({ ...identity, country: "US", category: 1 });
       const insert = (rows: readonly (readonly [string, string, string | null])[]) =>
         target.execute(
           `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at", "disclosure") VALUES ${rows
@@ -1286,28 +1285,15 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             )
             .join(", ")}`,
         );
+      const text = JSON.stringify(kept);
       await insert([
-        ["t-1", "e-1", legacy],
-        [
-          "t-1",
-          "e-2",
-          JSON.stringify({ ...identity, country: "FR", safeguard: null, category: "b" }),
-        ],
-        ["t-1", "e-3", JSON.stringify(kept)],
-        ["t-1", "e-4", null],
-        ["t-3", "e-1", unreadable],
+        ["t-1", "e-1", JSON.stringify({ ...kept, transfer: null, country: "FR" })],
+        ["t-1", "e-2", text],
+        ["t-1", "e-3", null],
+        ["t-2", "e-1", legacy],
+        ["t-3", "e-1", JSON.stringify({ ...identity, country: "US", category: 1 })],
         ["t-3", "e-2", "not json"],
       ]);
-      // More than one page of them, past the first tenant's.
-      for (const half of [0, 1]) {
-        await insert(
-          Array.from({ length: 300 }, (_, index) => [
-            "t-2",
-            `e-${String(half * 300 + index).padStart(3, "0")}`,
-            legacy,
-          ]),
-        );
-      }
       await target.execute(
         `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 13`,
       );
@@ -1321,50 +1307,31 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           reason: "requested",
         });
         expect(await ledger.read({ limit: 10 })).toEqual([
-          {
-            ...entry("e-1"),
-            disclosure: { ...identity, country: "US", transfer: scc, category: "contact" },
-          },
-          {
-            ...entry("e-2"),
-            disclosure: { ...identity, country: "FR", transfer: null, category: "b" },
-          },
-          { ...entry("e-3"), disclosure: kept },
-          entry("e-4"),
+          { ...entry("e-1"), disclosure: { ...kept, country: "FR", transfer: null } },
+          { ...entry("e-2"), disclosure: kept },
+          entry("e-3"),
         ]);
+        // What the migration found it leaves as it was, whatever it held.
         const rows = await target.execute(
           `SELECT "tenant", "disclosure" FROM ${table} WHERE "tenant" <> 't-1' ORDER BY "tenant", "event_id"`,
         );
-        expect(rows).toHaveLength(602);
-        // What it cannot read, as it was.
-        expect(rows.slice(-2).map(({ disclosure }) => disclosure)).toEqual([
-          unreadable,
+        expect(rows.map(({ disclosure }) => disclosure)).toEqual([
+          legacy,
+          JSON.stringify({ ...identity, country: "US", category: 1 }),
           "not json",
         ]);
-        for (const { disclosure } of rows.slice(0, -2)) {
-          expect(JSON.parse(String(disclosure))).toEqual({
-            ...identity,
-            country: "US",
-            transfer: scc,
-            category: "contact",
-          });
-        }
-        // Written by a version before, as one still running beside it may.
-        await insert([["t-1", "e-5", legacy]]);
-        expect((await ledger.read({ limit: 10 })).at(-1)).toEqual({
-          ...entry("e-5"),
-          disclosure: { ...identity, country: "US", transfer: scc, category: "contact" },
-        });
       } finally {
         await ledger.close?.();
       }
-      const other = await target.adapter.createForgetLedger({ tenant: "t-3" });
-      try {
-        await expect(other.read({ limit: 10 })).rejects.toThrow(
-          "The forget ledger's entry e-1 holds a disclosure it cannot read",
-        );
-      } finally {
-        await other.close?.();
+      for (const tenant of ["t-2", "t-3"]) {
+        const other = await target.adapter.createForgetLedger({ tenant });
+        try {
+          await expect(other.read({ limit: 10 })).rejects.toThrow(
+            "The forget ledger's entry e-1 holds a disclosure it cannot read",
+          );
+        } finally {
+          await other.close?.();
+        }
       }
     });
 
