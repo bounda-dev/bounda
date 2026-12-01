@@ -61,18 +61,11 @@ const highest = async (ledger: ForgetLedger, name: string): Promise<number> =>
   (await ledger.readMark(name))[0]?.value ?? 0;
 const LATER = new Date(Date.UTC(2026, 10, 7, 14)).toISOString();
 
-const landedOf = (ledger: ForgetLedger): NonNullable<ForgetLedger["readLanded"]> => {
-  const { readLanded } = ledger;
-  if (readLanded === undefined) throw new Error("the ledger is read by time alone");
-  return readLanded.bind(ledger);
-};
-
 const landedAll = async (ledger: ForgetLedger, limit = 2): Promise<LandedForgetLedgerEntry[]> => {
   const all: LandedForgetLedgerEntry[] = [];
   for (;;) {
     const last = all.at(-1);
-    const page =
-      (await ledger.readLanded?.({ limit, ...(last === undefined ? {} : { after: last }) })) ?? [];
+    const page = await ledger.readLanded({ limit, ...(last === undefined ? {} : { after: last }) });
     all.push(...page);
     if (page.length < limit) return all;
   }
@@ -100,6 +93,43 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
     beforeEach(async () => {
       ledgerFor = await create();
       ledger = await ledgerFor("tenant-a");
+    });
+
+    it("shows every write it accepted to the next read, from a handle opened after it, and declares no delay", async () => {
+      expect(ledger).not.toHaveProperty("visibilityDelayMs");
+      const intended: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
+      await ledger.append([intended]);
+      expect(await (await ledgerFor("tenant-a")).read({ limit: 10 })).toEqual([intended]);
+      const { committed: _, ...committed } = intended;
+      await ledger.append([committed, entry("c-2", "e-2", 2)]);
+      const fresh = await ledgerFor("tenant-a");
+      expect(await fresh.read({ limit: 10 })).toEqual([committed, entry("c-2", "e-2", 2)]);
+      expect(
+        (await fresh.readLanded({ limit: 10 })).map(({ eventId, committed: kept }) => [
+          eventId,
+          kept,
+        ]),
+      ).toEqual([
+        ["e-1", undefined],
+        ["e-2", undefined],
+      ]);
+      await ledger.raiseMark("restore:generation", mark(4, 1));
+      expect(await (await ledgerFor("tenant-a")).readMark("restore:generation")).toEqual([
+        mark(4, 1),
+      ]);
+      if (ledger.prune !== undefined) {
+        await ledger.prune({ before: entry("c-2", "e-2", 2).forgottenAt });
+        expect(await (await ledgerFor("tenant-a")).read({ limit: 10 })).toEqual([
+          entry("c-2", "e-2", 2),
+        ]);
+      }
+      await ledger.fence.set(FROZEN);
+      expect(await (await ledgerFor("tenant-a")).fence.read()).toEqual(FROZEN);
+      await ledger.fence.set({ state: "open" });
+      while (!(await ledger.clear()));
+      const cleared = await ledgerFor("tenant-a");
+      expect(await cleared.read({ limit: 10 })).toEqual([]);
+      expect(await cleared.readMark("restore:generation")).toEqual([]);
     });
 
     it("keeps the categories each forgetting asked for, none for a person forgotten as a whole", async () => {
@@ -515,27 +545,18 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await other.readMark("never")).toEqual([]);
     });
 
-    it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
-      const readLanded = landedOf(ledger);
+    it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async () => {
+      const readLanded = ledger.readLanded.bind(ledger);
       expect(await readLanded({ limit: 10 })).toEqual([]);
       const before = Date.now() * LANDED_PER_MS;
       const appended = [3, 1, 2].map((minute) => entry(`c-${minute}`, `e-${minute}`, minute));
       for (const each of appended) await ledger.append([each]);
       const all = await landedAll(ledger);
-      // A ledger whose reads lag lands by time alone, two writes in one millisecond by event id.
-      const lags = ledger.visibilityDelayMs !== undefined;
-      const byEvent = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): number =>
-        a.eventId < b.eventId ? -1 : 1;
-      const read = all.map(({ landed: _, ...rest }) => rest);
-      expect(lags ? read.sort(byEvent) : read).toEqual(
-        lags ? [...appended].sort(byEvent) : appended,
-      );
+      expect(all.map(({ landed: _, ...rest }) => rest)).toEqual(appended);
       for (const [index, { landed }] of all.entries()) {
         expect(landed).toBeGreaterThanOrEqual(before);
         if (index > 0) expect(landed).toBeGreaterThanOrEqual(all[index - 1]?.landed ?? 0);
       }
-      if (lags) return;
       // Past a landing, its own entry left out.
       const [first] = all;
       expect(
@@ -544,13 +565,10 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         ),
       ).toEqual(["e-1", "e-2"]);
       // Another tenant's are its own.
-      expect(await (await ledgerFor("tenant-b")).readLanded?.({ limit: 10 })).toEqual([]);
+      expect(await (await ledgerFor("tenant-b")).readLanded({ limit: 10 })).toEqual([]);
     });
 
-    it("lands again an intention turned committed, past every entry taken before, and leaves one appended again unchanged where it landed", async (context) => {
-      if (ledger.readLanded === undefined || ledger.visibilityDelayMs !== undefined) {
-        context.skip("the ledger's reads lag, or it is read by time alone");
-      }
+    it("lands again an intention turned committed, past every entry taken before, and leaves one appended again unchanged where it landed", async () => {
       const intended: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
       await ledger.append([intended]);
       await ledger.append([entry("c-2", "e-2", 2)]);
@@ -566,16 +584,13 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(after[1]?.committed).toBeUndefined();
     });
 
-    it("lands a write taken after a read past every landing that read handed out, however old its time, and past entries pruned or cleared", async (context) => {
-      if (ledger.readLanded === undefined || ledger.visibilityDelayMs !== undefined) {
-        context.skip("the ledger's reads lag, or it is read by time alone");
-      }
+    it("lands a write taken after a read past every landing that read handed out, however old its time, and past entries pruned or cleared", async () => {
       await ledger.append([entry("c-5", "e-5", 50), entry("c-6", "e-6", 55)]);
       const read = await landedAll(ledger);
       const latest = Math.max(...read.map(({ landed }) => landed));
       // Older than everything read, as a write given up for its timeout lands late.
       await ledger.append([entry("c-1", "e-1", 1)]);
-      const late = await ledger.readLanded?.({
+      const late = await ledger.readLanded({
         after: { landed: latest, eventId: "\uffff" },
         limit: 10,
       });
@@ -585,14 +600,13 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await ledger.append([entry("c-2", "e-2", 2)]);
       while (!(await ledger.clear()));
       await ledger.append([entry("c-3", "e-3", 3)]);
-      const [after] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+      const [after] = await ledger.readLanded({ limit: 10 });
       expect(after?.landed).toBeGreaterThan(
         Math.max(latest, ...(late ?? []).map(({ landed }) => landed)),
       );
     });
 
-    it("lands every write past the landing it is appended after, though the writer's clock runs behind it, as one in a store the ledger moved to does", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+    it("lands every write past the landing it is appended after, though the writer's clock runs behind it, as one in a store the ledger moved to does", async () => {
       // A database that read up to an hour ahead of this writer's clock, in the store before.
       const ahead = (Date.now() + 3_600_000) * LANDED_PER_MS;
       await ledger.append([entry("c-1", "e-1", 1), entry("c-2", "e-2", 2)], {
@@ -611,7 +625,6 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await ledger.append([entry("c-4", "e-4", 4)], { landedAfter: 1 });
       const [late] = (await landedAll(ledger)).filter(({ eventId }) => eventId === "e-4");
       expect(late?.landed).toBeGreaterThanOrEqual(before);
-      if (ledger.visibilityDelayMs !== undefined) return;
       // Past every write taken before, whatever it is appended after.
       expect(late?.landed).toBeGreaterThan(ahead + 5);
       expect(landed.map(({ eventId }) => eventId)).toEqual(["e-1", "e-2", "e-3"]);

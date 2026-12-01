@@ -65,8 +65,11 @@ app stops.
 An adapter pointed at another database also serves as a [tenant key
 store](/guides/personal-data/#the-tenant-key-store), `tenantKeys: postgresql({ url:
 process.env.TENANT_KEYS_URL })`, one table for every tenant, written under compare-and-set, or as
-a [forget ledger](/guides/personal-data/#the-forget-ledger). One pointed at the storage's own
-database and schema is refused. Another schema of the same database is not enough for the tenant's
+a [forget ledger](/guides/personal-data/#the-forget-ledger). As a forget ledger, its `url` must
+reach the primary for reads as for writes, never a standby or a proxy that sends reads to one: a
+ledger shows every write it took to the next read, and a replica behind the primary would hide an
+entry the reconciliation then reads past. One pointed at the storage's own database and schema is
+refused. Another schema of the same database is not enough for the tenant's
 key: a dump or a point-in-time restore of the database carries every schema.
 
 ## In tests

@@ -15,6 +15,7 @@ export default defineConfig({
         store: defineForgetLedger(() => ({
           append: down,
           read: down,
+          readLanded: down,
           readMark: down,
           raiseMark: down,
           clear: down,

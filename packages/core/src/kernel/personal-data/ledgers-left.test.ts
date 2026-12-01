@@ -378,7 +378,7 @@ describe("clearing the stores left of a forgotten tenant", () => {
     const failure = new Error("store down");
     const { records, recordClear } = recorder();
     const recording = createRecordingLogger();
-    let lagged = 0;
+    let cleared = 0;
     const run = (now: Date) =>
       clearLedgersLeft({
         left: async () => ({
@@ -389,13 +389,15 @@ describe("clearing the stores left of a forgotten tenant", () => {
               },
             }),
             storeLeft({ clear: async () => false }),
-            storeLeft({
-              visibilityDelayMs: 60_000,
-              clear: async () => {
-                lagged += 1;
-                return true;
+            storeLeft(
+              {
+                clear: async () => {
+                  cleared += 1;
+                  return true;
+                },
               },
-            }),
+              { namedBy: "initech" },
+            ),
           ],
           unreached: [],
         }),
@@ -406,8 +408,11 @@ describe("clearing the stores left of a forgotten tenant", () => {
         logger: recording.logger,
       });
     expect(await run(later(5))).toEqual(later(6));
-    expect(lagged).toBe(0);
-    expect(records).toEqual([record("globex", false, "failed", failure)]);
+    expect(cleared).toBe(1);
+    expect(records).toEqual([
+      record("globex", false, "failed", failure),
+      record("initech", false, "ok"),
+    ]);
     expect(recording.entries).toEqual([
       {
         level: "error",
@@ -415,8 +420,6 @@ describe("clearing the stores left of a forgotten tenant", () => {
         fields: expect.objectContaining({ tenant: "acme", namedBy: "globex", former: false }),
       },
     ]);
-    expect(await run(later(60_000))).toEqual(later(60_001));
-    expect(lagged).toBe(1);
   });
 
   it("holds when the stores cannot be reached, or a tenant's could not be listed, clearing the rest", async () => {

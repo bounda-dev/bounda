@@ -39,6 +39,7 @@ describe("the forget ledger's outbox", () => {
           appended.push(entries);
         },
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -176,6 +177,7 @@ describe("the forget ledger's outbox", () => {
           appended.push(entries);
         },
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -255,6 +257,7 @@ describe("a forget ledger's source", () => {
     const definition = defineForgetLedger(() => ({
       append: async () => {},
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -280,6 +283,7 @@ describe("a forget ledger's source", () => {
       return {
         append: async () => {},
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -360,12 +364,11 @@ describe("the forget ledger bound by its timeout", () => {
     reason: "requested" as const,
   };
 
-  it("passes every call through, its delay and close included, and lets each timer go", async () => {
+  it("passes every call through, close included, and lets each timer go", async () => {
     const clock = createFixedClock(new Date("2026-01-01T00:00:00.000Z"));
     const calls: string[] = [];
     const ledger = boundForgetLedger({
       ledger: {
-        visibilityDelayMs: 60_000,
         readMark: async (name) => {
           calls.push(`readMark ${name}`);
           return [{ value: 7, raisedAt: "2026-01-01T00:00:00.000Z" }];
@@ -397,6 +400,10 @@ describe("the forget ledger bound by its timeout", () => {
           calls.push(`read ${limit}`);
           return [entry];
         },
+        readLanded: async ({ limit }) => {
+          calls.push(`readLanded ${limit}`);
+          return [{ ...entry, landed: 1 }];
+        },
         prune: async ({ before }) => {
           calls.push(`prune ${before}`);
           return 0;
@@ -410,6 +417,7 @@ describe("the forget ledger bound by its timeout", () => {
     });
     await ledger.append([entry]);
     expect(await ledger.read({ limit: 3 })).toEqual([entry]);
+    expect(await ledger.readLanded({ limit: 2 })).toEqual([{ ...entry, landed: 1 }]);
     await ledger.prune?.({ before: "t" });
     expect(await ledger.readMark("m")).toEqual([
       { value: 7, raisedAt: "2026-01-01T00:00:00.000Z" },
@@ -421,6 +429,7 @@ describe("the forget ledger bound by its timeout", () => {
     expect(calls).toEqual([
       "append 1",
       "read 3",
+      "readLanded 2",
       "prune t",
       "readMark m",
       "raiseMark m 8",
@@ -428,13 +437,13 @@ describe("the forget ledger bound by its timeout", () => {
       "clear",
       "close",
     ]);
-    expect(ledger.visibilityDelayMs).toBe(60_000);
     expect(ledger.late()).toBe(false);
     expect(clock.pending()).toBe(0);
     const bare = boundForgetLedger({
       ledger: {
         append: async () => {},
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -443,7 +452,6 @@ describe("the forget ledger bound by its timeout", () => {
       timeoutMs: 500,
       clock,
     });
-    expect(bare).not.toHaveProperty("visibilityDelayMs");
     expect(bare).not.toHaveProperty("prune");
     expect(bare).not.toHaveProperty("pruneMarks");
     expect(bare).not.toHaveProperty("close");
@@ -465,6 +473,7 @@ describe("the forget ledger bound by its timeout", () => {
             answer = resolve;
           }),
         read: () => Promise.reject(new Error("down")),
+        readLanded: never,
         prune: () => new Promise<number>(() => undefined),
       },
       timeoutMs: 500,

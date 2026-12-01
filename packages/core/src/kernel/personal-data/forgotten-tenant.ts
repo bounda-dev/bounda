@@ -1,9 +1,5 @@
 import type { ReadModelStorage, Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type {
-  ForgetLedger,
-  ForgetLedgerEntry,
-  ForgetLedgerPosition,
-} from "../../adapter/storage/forget-ledger.ts";
+import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { RecipientPort } from "../../adapter/storage/recipient-store.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
 import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
@@ -28,12 +24,7 @@ import { appliedEntryOf } from "./applied-record.ts";
 import { landedCursorOf } from "./landing.ts";
 import { discloseLeftAgain, type LedgersLeft } from "./ledgers-left.ts";
 import { landedSince, type ReadLedger } from "./reconciled-reads.ts";
-import {
-  FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_PAGE,
-  FORGET_LEDGER_REREAD_MS,
-  landedReadFrom,
-} from "./reconciliation.ts";
+import { landedReadFrom } from "./reconciliation.ts";
 import type { RemovedStaleTenantKeys } from "./tenant-key-stores.ts";
 import { transactRetrying } from "./transact.ts";
 
@@ -147,39 +138,17 @@ const discloseLostAgain = async ({
       }
     }
   };
-  const { readLanded } = ledger;
-  if (readLanded !== undefined) {
-    const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore), ledger);
-    const pages = landedSince({ readLanded: readLanded.bind(ledger) }, from);
-    for (;;) {
-      let next: IteratorResult<readonly ForgetLedgerEntry[]>;
-      try {
-        next = await pages.next();
-      } catch (failed) {
-        return { failed };
-      }
-      if (next.done === true) return null;
-      await disclose(next.value);
-    }
-  }
-  const cursor = await storage.checkpointStore.get(FORGET_LEDGER_CURSOR);
-  let after: ForgetLedgerPosition | undefined =
-    cursor === 0
-      ? undefined
-      : { forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(), eventId: "" };
+  const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore));
+  const pages = landedSince({ readLanded: ledger.readLanded.bind(ledger) }, from);
   for (;;) {
-    let page: readonly ForgetLedgerEntry[];
+    let next: IteratorResult<readonly ForgetLedgerEntry[]>;
     try {
-      page = await ledger.read({
-        ...(after === undefined ? {} : { after }),
-        limit: FORGET_LEDGER_PAGE,
-      });
+      next = await pages.next();
     } catch (failed) {
       return { failed };
     }
-    await disclose(page);
-    if (page.length < FORGET_LEDGER_PAGE) return null;
-    after = page.at(-1);
+    if (next.done === true) return null;
+    await disclose(next.value);
   }
 };
 
@@ -207,7 +176,7 @@ export interface SettleTenantForgettingArgs {
    * The forget ledger, `null` without one: the disclosures it holds that the database lost are
    * recorded again before the recipients to tell are read.
    */
-  readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readMark"> | null;
+  readonly ledger: Pick<ForgetLedger, "read" | "readLanded" | "fence" | "readMark"> | null;
   /**
    * The forget ledgers' stores besides `ledger` that may hold the tenant's entries, as a move of the
    * ledger leaves them, `null` for none: the disclosures each holds that the database lost are

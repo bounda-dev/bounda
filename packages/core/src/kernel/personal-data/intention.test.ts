@@ -36,6 +36,7 @@ const recordingLedger = (append: (entries: readonly ForgetLedgerEntry[]) => Prom
     ledger: {
       append,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -237,6 +238,7 @@ describe("the intentions of forgetting", () => {
         appends += 1;
       },
       read: async () => [],
+      readLanded: async () => [],
       late: () => late,
     };
     const { storage, intentions } = await setUp({ ledger });

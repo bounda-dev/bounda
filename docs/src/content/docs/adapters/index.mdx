@@ -75,7 +75,10 @@ export default defineConfig({
 | In-memory | `@bounda-dev/core/memory` | Nothing; for tests and for trying Bounda without a database |
 
 Every adapter passes the same contract test suites, so an app behaves the same way on each of
-them; [which one to deploy](#which-one-to-deploy) compares them.
+them; [which one to deploy](#which-one-to-deploy) compares them. The [forget
+ledger](/guides/personal-data/#the-forget-ledger) each keeps in a database of its own, and the
+Cloudflare keeper's, shows every write it took to the next read, as every forget ledger must: none
+lags its writes.
 
 ## What an adapter creates
 

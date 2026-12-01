@@ -27,32 +27,18 @@ const entry = (eventId: string): ForgetLedgerEntry => ({
   reason: "requested",
 });
 
-// A ledger that records what each append was given, and settles each one when told.
-const recording = (delayMs?: number) => {
+// A ledger that records what each append was given.
+const recording = () => {
   const inner = createMemoryForgetLedgers().ledgerOf("acme");
   const given: (AppendForgetLedgerOptions | undefined)[] = [];
-  const pending: (() => void)[] = [];
-  let holding = false;
   const ledger: ForgetLedger = {
     ...inner,
-    ...(delayMs === undefined ? {} : { visibilityDelayMs: delayMs }),
     append: async (entries, options) => {
       given.push(options);
-      if (holding) await new Promise<void>((resolve) => pending.push(resolve));
       await inner.append(entries, options);
     },
   };
-  return {
-    ledger,
-    given,
-    hold: () => {
-      holding = true;
-    },
-    release: () => {
-      holding = false;
-      for (const resume of pending.splice(0)) resume();
-    },
-  };
+  return { ledger, given };
 };
 
 const checkpointsAt = (rows: Record<string, number>) => () => ({
@@ -103,32 +89,6 @@ describe("where the database reads a ledger's store from", () => {
     expect(await landing.row()).toBe(landedRowOf(value + 1));
   });
 
-  it("renews the store past every value it knows of, its own unshown one too", async () => {
-    const inner = createMemoryForgetLedgers().ledgerOf("acme");
-    let shows = true;
-    const ledger: ForgetLedger = {
-      ...inner,
-      readMark: async (name) => (shows ? inner.readMark(name) : []),
-    };
-    const { landing } = landingLedger({
-      ledger,
-      checkpoints: checkpointsAt({}),
-      clock: createFixedClock(AT),
-    });
-    await inner.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 2 ** 41, raisedAt: AT.toISOString() });
-    await landing.renew();
-    const [renewed] = await inner.readMark(FORGET_LEDGER_STORE_MARK);
-    expect(renewed?.value).toBeGreaterThan(2 ** 41);
-    expect(renewed?.value).toBeLessThanOrEqual(2 ** 41 + 2 ** 32);
-    // What it raised, though the reads do not show it yet.
-    shows = false;
-    expect(await landing.row()).toBe(landedRowOf(renewed?.value ?? 0));
-    await landing.renew();
-    shows = true;
-    const [again] = await inner.readMark(FORGET_LEDGER_STORE_MARK);
-    expect(again?.value).toBeGreaterThan(renewed?.value ?? 0);
-  });
-
   it("reads the store from the first and keeps nothing of where while it refuses a mark", async () => {
     const inner = createMemoryForgetLedgers().ledgerOf("acme");
     let refusing = true;
@@ -145,7 +105,6 @@ describe("where the database reads a ledger's store from", () => {
       clock: createFixedClock(AT),
     });
     expect(await landing.row()).toBeNull();
-    await expect(landing.renew()).rejects.toThrow("frozen");
     refusing = false;
     expect(await landing.row()).toMatch(/^forget-ledger:landed@\d+$/);
   });
@@ -175,7 +134,6 @@ describe("a ledger whose writes land past what the database read", () => {
     const ledger: ForgetLedger = {
       ...inner,
       storeId: "store",
-      visibilityDelayMs: 5,
       close: async () => {
         closed.push("closed");
       },
@@ -186,15 +144,18 @@ describe("a ledger whose writes land past what the database read", () => {
       clock: createFixedClock(AT),
     }).ledger;
     expect(landed.storeId).toBe("store");
-    expect(landed.visibilityDelayMs).toBe(5);
     expect(landed.fence).toBe(inner.fence);
     await landed.append([entry("e-1")]);
     expect((await landed.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual(["e-1"]);
     expect((await landed.readLanded?.({ limit: 10 }))?.map(({ eventId }) => eventId)).toEqual([
       "e-1",
     ]);
+    await landed.raiseMark("m", { value: 1, raisedAt: AT.toISOString() });
     await landed.raiseMark("m", { value: 2, raisedAt: AT.toISOString() });
-    expect(await landed.readMark("m")).toEqual([{ value: 2, raisedAt: AT.toISOString() }]);
+    expect(await landed.readMark("m")).toEqual([
+      { value: 2, raisedAt: AT.toISOString() },
+      { value: 1, raisedAt: AT.toISOString() },
+    ]);
     await landed.pruneMarks?.("m", "2027-01-01T00:00:00.000Z");
     expect(await landed.readMark("m")).toEqual([{ value: 2, raisedAt: AT.toISOString() }]);
     await landed.prune?.({ before: "2027-01-01T00:00:00.000Z" });
@@ -204,87 +165,15 @@ describe("a ledger whose writes land past what the database read", () => {
     expect(await landed.read({ limit: 10 })).toEqual([]);
     await landed.close?.();
     expect(closed).toEqual(["closed"]);
-    const { readLanded: _, prune: __, pruneMarks: ___, ...bare } = inner;
+    const { prune: _, pruneMarks: __, ...bare } = inner;
     const plain = landingLedger({
       ledger: bare,
       checkpoints: checkpointsAt({}),
       clock: createFixedClock(AT),
     }).ledger;
-    for (const member of [
-      "readLanded",
-      "prune",
-      "pruneMarks",
-      "close",
-      "storeId",
-      "visibilityDelayMs",
-    ]) {
+    for (const member of ["prune", "pruneMarks", "close", "storeId"]) {
       expect(Object.keys(plain)).not.toContain(member);
     }
-  });
-
-  it("leaves the cursor free on a ledger whose reads show every write at once", async () => {
-    const { ledger, hold, release } = recording();
-    const clock = createFixedClock(AT);
-    const landed = landingLedger({ ledger, checkpoints: checkpointsAt({}), clock });
-    expect(landed.landing.cap()).toBe(Number.POSITIVE_INFINITY);
-    hold();
-    const appending = landed.ledger.append([entry("e-1")]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(landed.landing.cap()).toBe(Number.POSITIVE_INFINITY);
-    release();
-    await appending;
-  });
-
-  it("holds the cursor on a ledger whose reads lag for its delay after the start, and behind each write of its own until its delay after it settled", async () => {
-    const { ledger, hold, release } = recording(60_000);
-    const clock = createFixedClock(AT);
-    const rows: Record<string, number> = { [FORGET_LEDGER_LANDED]: 700 };
-    const landed = landingLedger({ ledger, checkpoints: checkpointsAt(rows), clock });
-    expect(landed.landing.cap()).toBe(Number.NEGATIVE_INFINITY);
-    clock.advance(59_999);
-    expect(landed.landing.cap()).toBe(Number.NEGATIVE_INFINITY);
-    clock.advance(1);
-    expect(landed.landing.cap()).toBe(Number.POSITIVE_INFINITY);
-    hold();
-    const first = landed.ledger.append([entry("e-1")]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(landed.landing.cap()).toBe(700);
-    rows[FORGET_LEDGER_LANDED] = 900;
-    const second = landed.ledger.append([entry("e-2")]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(landed.landing.cap()).toBe(700);
-    release();
-    await Promise.all([first, second]);
-    clock.advance(59_999);
-    expect(landed.landing.cap()).toBe(700);
-    clock.advance(1);
-    expect(landed.landing.cap()).toBe(Number.POSITIVE_INFINITY);
-  });
-
-  it("holds the cursor while it reads where an append lands past, and behind an append that failed, which may land still", async () => {
-    const inner = createMemoryForgetLedgers().ledgerOf("acme");
-    const ledger: ForgetLedger = {
-      ...inner,
-      visibilityDelayMs: 60_000,
-      append: async () => {
-        throw new Error("down");
-      },
-    };
-    const clock = createFixedClock(AT);
-    let resume: (value: number) => void = () => undefined;
-    const landed = landingLedger({
-      ledger,
-      checkpoints: () => ({ get: () => new Promise<number>((resolve) => (resume = resolve)) }),
-      clock,
-    });
-    clock.advance(60_000);
-    expect(landed.landing.cap()).toBe(Number.POSITIVE_INFINITY);
-    const appending = landed.ledger.append([entry("e-1")]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(landed.landing.cap()).toBe(Number.NEGATIVE_INFINITY);
-    resume(300);
-    await expect(appending).rejects.toThrow("down");
-    expect(landed.landing.cap()).toBe(300);
   });
 });
 
@@ -320,7 +209,6 @@ describe("the store of a configuration", () => {
     const ledger: ForgetLedger = {
       ...inner,
       storeId: "store",
-      visibilityDelayMs: 5,
       forTenant: async (tenant) => ledgers.ledgerOf(tenant),
       close: async () => {
         closed.push("closed");
@@ -328,7 +216,6 @@ describe("the store of a configuration", () => {
     };
     const scoped = scopedForgetLedger(ledger, "a");
     expect(scoped.storeId).toBe("store");
-    expect(scoped.visibilityDelayMs).toBe(5);
     expect(scoped.fence).toBe(inner.fence);
     await scoped.append([entry("e-1")], { landedAfter: 10 ** 18 });
     expect((await scoped.readLanded?.({ limit: 10 }))?.[0]?.landed).toBe(10 ** 18 + 1);
@@ -344,18 +231,9 @@ describe("the store of a configuration", () => {
     expect(await scoped.clear()).toBe(true);
     await scoped.close?.();
     expect(closed).toEqual(["closed"]);
-    const { readLanded: _, prune: __, pruneMarks: ___, tenants: ____, ...bare } = inner;
+    const { prune: _, pruneMarks: __, tenants: ___, ...bare } = inner;
     const plain = scopedForgetLedger(bare, "a");
-    for (const member of [
-      "readLanded",
-      "prune",
-      "pruneMarks",
-      "tenants",
-      "forTenant",
-      "close",
-      "storeId",
-      "visibilityDelayMs",
-    ]) {
+    for (const member of ["prune", "pruneMarks", "tenants", "forTenant", "close", "storeId"]) {
       expect(Object.keys(plain)).not.toContain(member);
     }
   });
@@ -416,26 +294,10 @@ describe("the value a store's mark is raised to", () => {
       expect(await landing.row()).toBe(landedRowOf(value));
     }
   });
-
-  it("steps a renewed store's past the highest by one to two to the thirty-second", async () => {
-    const inner = createMemoryForgetLedgers().ledgerOf("acme");
-    const { landing } = landingLedger({
-      ledger: inner,
-      checkpoints: checkpointsAt({}),
-      clock: createFixedClock(AT),
-    });
-    await inner.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 1_000, raisedAt: AT.toISOString() });
-    drawing(255, 0);
-    await landing.renew();
-    expect(await landing.row()).toBe(landedRowOf(1_001));
-    drawing(7, 2 ** 32 - 1);
-    await landing.renew();
-    expect(await landing.row()).toBe(landedRowOf(1_001 + 2 ** 32));
-  });
 });
 
 describe("the store of a forgotten tenant", () => {
-  it("raises no mark once the tenant is known forgotten, read from the first, and renews nothing", async () => {
+  it("raises no mark once the tenant is known forgotten, read from the first", async () => {
     const inner = createMemoryForgetLedgers().ledgerOf("acme");
     let forgotten = true;
     const { landing } = landingLedger({
@@ -445,13 +307,21 @@ describe("the store of a forgotten tenant", () => {
       raises: () => !forgotten,
     });
     expect(await landing.row()).toBeNull();
-    await landing.renew();
     expect(await inner.readMark(FORGET_LEDGER_STORE_MARK)).toEqual([]);
     // A mark the store holds already is read all the same.
     await inner.raiseMark(FORGET_LEDGER_STORE_MARK, { value: 4, raisedAt: AT.toISOString() });
     expect(await landing.row()).toBe(landedRowOf(4));
+    // Known no longer forgotten, a store without a mark gets one.
+    const fresh = createMemoryForgetLedgers().ledgerOf("acme");
+    const reopened = landingLedger({
+      ledger: fresh,
+      checkpoints: checkpointsAt({}),
+      clock: createFixedClock(AT),
+      raises: () => !forgotten,
+    }).landing;
+    expect(await reopened.row()).toBeNull();
     forgotten = false;
-    await landing.renew();
-    expect(await inner.readMark(FORGET_LEDGER_STORE_MARK)).toHaveLength(2);
+    expect(await reopened.row()).toMatch(/^forget-ledger:landed@\d+$/);
+    expect(await fresh.readMark(FORGET_LEDGER_STORE_MARK)).toHaveLength(1);
   });
 });

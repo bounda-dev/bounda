@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type {
   ForgetLedgerEntry,
-  ReadForgetLedgerArgs,
+  LandedForgetLedgerEntry,
+  ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -18,11 +19,7 @@ import {
   type SettleTenantForgettingArgs,
   settleTenantForgetting,
 } from "./forgotten-tenant.ts";
-import {
-  FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_PAGE,
-  FORGET_LEDGER_REREAD_MS,
-} from "./reconciliation.ts";
+import { FORGET_LEDGER_PAGE } from "./reconciliation.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 const FORGETTING = { at: AT, eventId: "tenant-forgotten" };
@@ -57,16 +54,19 @@ const disclosed: ForgetLedgerEntry = {
 };
 
 // A database bound to its tenant, the cursor of its reconciliation at `cursor`.
-const opened = async (cursor: number) => {
+const opened = async () => {
   const storage = await memory().createStorage();
   await storage.tenancy.bind({ tenant: "acme", store: "s-1", boundAt: AT });
-  if (cursor > 0) await storage.checkpointStore.compareAndSet(FORGET_LEDGER_CURSOR, 0, cursor);
   return storage;
 };
 
+// The entries as a ledger hands them out by landing, one apart each.
+const landedOf = (entries: readonly ForgetLedgerEntry[], from = 0): LandedForgetLedgerEntry[] =>
+  entries.map((entry, index) => ({ ...entry, landed: from + index + 1 }));
+
 const settle = async (
   storage: Awaited<ReturnType<typeof opened>>,
-  read: (args: ReadForgetLedgerArgs) => Promise<readonly ForgetLedgerEntry[]>,
+  readLanded: (args: ReadLandedForgetLedgerArgs) => Promise<readonly LandedForgetLedgerEntry[]>,
 ) => {
   await settleTenantForgetting({
     storage: storage.forgotten(),
@@ -74,7 +74,8 @@ const settle = async (
     tenant: "acme",
     forgetting: FORGETTING,
     ledger: {
-      read,
+      read: async () => [],
+      readLanded,
       readMark: async () => [],
       fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
     },
@@ -93,24 +94,20 @@ const settle = async (
 };
 
 describe("settling a tenant's forgetting with a forget ledger", () => {
-  it("records again the disclosures the ledger holds past the database's cursor, page after page", async () => {
-    const cursor = Date.parse("2026-02-01T12:00:00.000Z");
-    const storage = await opened(cursor);
-    const first = Array.from({ length: FORGET_LEDGER_PAGE }, (_, index) => forgetting(index));
-    const reads: ReadForgetLedgerArgs[] = [];
+  it("records again the disclosures the ledger holds past the database's cursor, page after page, by landing", async () => {
+    const storage = await opened();
+    const first = landedOf(
+      Array.from({ length: FORGET_LEDGER_PAGE }, (_, index) => forgetting(index)),
+    );
+    const reads: ReadLandedForgetLedgerArgs[] = [];
     const recipients = await settle(storage, async (args) => {
       reads.push(args);
-      return reads.length === 1 ? first : [disclosed];
+      return reads.length === 1 ? first : landedOf([disclosed], FORGET_LEDGER_PAGE);
     });
+    const last = first.at(-1);
     expect(reads).toEqual([
-      {
-        after: {
-          forgottenAt: new Date(cursor - FORGET_LEDGER_REREAD_MS).toISOString(),
-          eventId: "",
-        },
-        limit: FORGET_LEDGER_PAGE,
-      },
-      { after: first.at(-1), limit: FORGET_LEDGER_PAGE },
+      { limit: FORGET_LEDGER_PAGE },
+      { after: { landed: last?.landed, eventId: last?.eventId }, limit: FORGET_LEDGER_PAGE },
     ]);
     // Told as received, not presumed: the ledger said who received what.
     expect(recipients).toEqual([
@@ -122,8 +119,8 @@ describe("settling a tenant's forgetting with a forget ledger", () => {
   });
 
   it("reads the ledger from its first entry for a database that applied none", async () => {
-    const storage = await opened(0);
-    const reads: ReadForgetLedgerArgs[] = [];
+    const storage = await opened();
+    const reads: ReadLandedForgetLedgerArgs[] = [];
     await settle(storage, async (args) => {
       reads.push(args);
       return [];
@@ -132,7 +129,7 @@ describe("settling a tenant's forgetting with a forget ledger", () => {
   });
 
   it("rejects, presuming nothing, when the database fails to record a lost disclosure again", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     const failing = {
       ...storage,
       forgotten: () => ({
@@ -140,14 +137,14 @@ describe("settling a tenant's forgetting with a forget ledger", () => {
         transact: () => Promise.reject(new Error("the database went away")),
       }),
     } as typeof storage;
-    await expect(settle(failing, async () => [disclosed])).rejects.toThrow(
+    await expect(settle(failing, async () => landedOf([disclosed]))).rejects.toThrow(
       "the database went away",
     );
     expect(await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).toEqual([]);
   });
 
   it("reads nothing of the ledger for a database that holds the forgetting already", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     let reads = 0;
     const read = async () => {
       reads += 1;
@@ -195,7 +192,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
   });
 
   it("records again the disclosures a store left behind holds, read whole, so their recipients are told", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     const recipients = await settleLeft(storage, async () => ({
       stores: [storeHolding([forgetting(1), disclosed])],
       unreached: [],
@@ -206,7 +203,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
   });
 
   it("presumes every declared recipient holds the tenant's data when a store left behind cannot be read, and says so", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     const { logger, entries } = createRecordingLogger();
     const recipients = await settleLeft(
       storage,
@@ -228,7 +225,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
   });
 
   it("reads no store left behind for a database that holds the forgetting already", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     let reached = 0;
     const left = async () => {
       reached += 1;
@@ -242,7 +239,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
 
 describe("settling a tenant's forgetting behind its fences", () => {
   it("raises the ledger's fence, then the database's, before it reads anything, and every read model's", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     const steps: string[] = [];
     const fenceOf = (name: string) => ({
       read: async () => ({ state: "open" }) as const,
@@ -288,7 +285,8 @@ describe("settling a tenant's forgetting behind its fences", () => {
       tenant: "acme",
       forgetting: FORGETTING,
       ledger: {
-        read: async () => {
+        read: async () => [],
+        readLanded: async () => {
           steps.push("ledger read");
           return [];
         },
@@ -322,7 +320,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
   });
 
   it("logs a ledger that does not take its fence, and settles the rest", async () => {
-    const storage = await opened(0);
+    const storage = await opened();
     const { logger, entries } = createRecordingLogger();
     await settleTenantForgetting({
       storage: storage.forgotten(),
@@ -331,6 +329,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       forgetting: FORGETTING,
       ledger: {
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         fence: {
           read: async () => ({ state: "open" }),

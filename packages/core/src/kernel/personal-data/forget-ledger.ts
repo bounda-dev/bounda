@@ -8,6 +8,7 @@ import type { AdequacyScope, StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { scopedForgetLedger, storeScopeOf } from "./landing.ts";
+import { strongForgetLedger } from "./strong-ledger.ts";
 import type { StoreDefinitionOptions, TenantKeySource } from "./tenant-key-source.ts";
 
 export interface CreateForgetLedgerFromEnvArgs {
@@ -158,7 +159,8 @@ export const physicalStoreOf: PhysicalStoreOfFunction = (opened, source) =>
   opened.storeId ?? storeOf(source);
 
 /**
- * Refuses a ledger adapter that points at the storage's own database.
+ * Refuses a ledger adapter that points at the storage's own database, and a ledger that declares
+ * `visibilityDelayMs` or lacks `readLanded`.
  */
 export const openForgetLedger: OpenForgetLedgerFunction = async ({
   source,
@@ -175,6 +177,12 @@ export const openForgetLedger: OpenForgetLedgerFunction = async ({
   const ledger = await (source.kind === "bounda-forget-ledger"
     ? source.create({ env, tenant, keepForMs })
     : source.createForgetLedger({ tenant, keepForMs }));
+  try {
+    strongForgetLedger(ledger);
+  } catch (error) {
+    await ledger.close?.().catch(() => undefined);
+    throw error;
+  }
   return scopedForgetLedger(ledger, storeScopeOf(source, ledger));
 };
 
@@ -272,6 +280,7 @@ export const openForgetLedgerThrough: OpenForgetLedgerThroughFunction = async ({
     }
     const ledger = await reaching.forTenant(args.tenant);
     open.unshift(ledger);
+    strongForgetLedger(ledger);
     if (physicalStoreOf(ledger, args.source) !== store) {
       throw unreachable(
         "A forget ledger's forTenant() gave a ledger that does not tell the same store by its storeId",
@@ -337,13 +346,8 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
       read: () => bound("fence.read", () => ledger.fence.read()),
       set: (fence) => bound("fence.set", () => ledger.fence.set(fence)),
     },
-    ...(ledger.visibilityDelayMs === undefined
-      ? {}
-      : { visibilityDelayMs: ledger.visibilityDelayMs }),
     ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
-    ...(readLanded === undefined
-      ? {}
-      : { readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)) }),
+    readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)),
     ...(prune === undefined
       ? {}
       : { prune: (args) => bound("prune", () => prune.call(ledger, args)) }),

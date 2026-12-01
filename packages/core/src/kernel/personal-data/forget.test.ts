@@ -552,6 +552,7 @@ describe("forgetPersonalData", () => {
               fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
               append: async () => undefined,
               read: async () => [],
+              readLanded: async () => [],
             },
             timeoutMs: 1_000,
             clock,
@@ -679,6 +680,7 @@ describe("forgetIntended", () => {
             recorded.push(...entries);
           },
           read: async () => [],
+          readLanded: async () => [],
         },
         timeoutMs: 1_000,
         clock,

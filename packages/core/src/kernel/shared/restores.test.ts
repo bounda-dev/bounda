@@ -13,7 +13,6 @@ import {
   RESTORE_COUNT_MARK,
   RESTORE_COVERED,
   RESTORE_DECLARING,
-  RESTORE_DECLARING_AT,
   RESTORE_GENERATION,
   RESTORE_HANDLED,
   RESTORE_MARK,
@@ -23,9 +22,6 @@ import {
 } from "./restores.ts";
 
 const at = (ms: number) => new Date(Date.parse("2026-01-01T00:00:00.000Z") + ms);
-
-// A wait no test lets pass.
-const never = () => () => undefined;
 
 const highestOf = async (ledger: Pick<ForgetLedger, "readMark">, name: string): Promise<number> =>
   (await ledger.readMark(name))[0]?.value ?? 0;
@@ -49,7 +45,7 @@ const setUp = async (
       checkpoints: options.wrap?.(checkpointStore) ?? checkpointStore,
       events: { lastPosition: async () => stream.head, readAll: async () => [] },
       marks: options.marks === false ? null : (options.ledger?.(ledger) ?? ledger),
-      clock: { now: () => at(0), after: never },
+      clock: { now: () => at(0) },
       logger,
     });
   return { checkpointStore, ledger, entries, stream, watchOver };
@@ -235,6 +231,8 @@ describe("createRestoreWatch", () => {
       const found =
         where === "start" ? await finding.start() : await finding.check(at(1), { active: true });
       expect(found).toEqual({ first: true });
+      // Covered as found, before it is settled: what the reconciliation reads next was written before.
+      expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
       await finding.settled();
       expect(await checkpointStore.get(RESTORES_FOUND)).toBe(6);
       expect(await highestOf(ledger, RESTORE_COUNT_MARK)).toBe(6);
@@ -500,7 +498,7 @@ describe("createRestoreWatch", () => {
         readAll: async () => [],
       },
       marks: ledger,
-      clock: { now: () => at(0), after: never },
+      clock: { now: () => at(0) },
       logger,
     });
     await watch.start();
@@ -512,6 +510,61 @@ describe("createRestoreWatch", () => {
     expect(entries.map(({ message }) => message)).toEqual([
       "the database could not be checked for a restore",
     ]);
+  });
+
+  it("prunes the generation's mark at most once a minute as it moves, and logs a prune that fails without failing the move", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const { logger, entries } = createRecordingLogger("omit");
+    const pruned: number[] = [];
+    let refusing = false;
+    let now = 0;
+    const stream = { head: 0 };
+    const watch = createRestoreWatch({
+      checkpoints: checkpointStore,
+      events: { lastPosition: async () => stream.head, readAll: async () => [] },
+      marks: {
+        readMark: (name) => ledger.readMark(name),
+        raiseMark: (name, mark) => ledger.raiseMark(name, mark),
+        pruneMarks: async (name, before) => {
+          if (refusing) throw new Error("the ledger is down");
+          pruned.push(Date.parse(before) - at(0).getTime());
+          expect(name).toBe(RESTORE_MARK);
+          await ledger.pruneMarks?.(name, before);
+        },
+      },
+      clock: { now: () => at(now) },
+      logger,
+    });
+    await watch.start();
+    expect(pruned).toEqual([0]);
+    for (const step of [GENERATION_INTERVAL_MS, 55_000, 60_000]) {
+      now = step;
+      stream.head += 1;
+      await watch.check(at(now));
+    }
+    // Pruned at the start, then once a minute had passed since, not before.
+    expect(pruned).toEqual([0, 60_000]);
+    expect((await ledger.readMark(RESTORE_MARK)).map(({ value }) => value)).toEqual([3, 2]);
+    refusing = true;
+    now = 120_000;
+    stream.head += 1;
+    await watch.check(at(now));
+    expect(await highestOf(ledger, RESTORE_MARK)).toBe(4);
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the forget ledger's marks could not be pruned",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
+    ]);
+  });
+
+  it("covers at start a restore counted in place it found without a ledger, before it is settled", async () => {
+    const { checkpointStore, watchOver } = await setUp({ marks: false });
+    await restoredInPlace(checkpointStore, 1);
+    expect(await watchOver().start()).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
   });
 });
 
@@ -552,7 +605,7 @@ const watchingEvents = async () => {
     checkpoints: checkpointStore,
     events: stream.events,
     marks: null,
-    clock: { now: () => at(0), after: never },
+    clock: { now: () => at(0) },
     logger,
   });
   return { checkpointStore, stream, watch };
@@ -919,7 +972,7 @@ describe("createRestoreWatch, declaring a restore", () => {
         },
         events: { lastPosition: async () => stream.head, readAll: async () => [] },
         marks: ledger,
-        clock: { now: () => at(0), after: never },
+        clock: { now: () => at(0) },
         logger,
       });
       return { watch, atGate, release };
@@ -961,7 +1014,7 @@ describe("createRestoreWatch, declaring a restore", () => {
         checkpoints: checkpointStore,
         events: stream.events,
         marks: null,
-        clock: { now: () => at(0), after: never },
+        clock: { now: () => at(0) },
         logger: createRecordingLogger("omit").logger,
       });
     stream.append("e-1");
@@ -1055,7 +1108,7 @@ describe("createRestoreWatch, declaring a restore", () => {
         checkpoints: checkpointStore,
         events: stream.events,
         marks: null,
-        clock: { now: () => at(0), after: never },
+        clock: { now: () => at(0) },
         logger: createRecordingLogger("omit").logger,
       });
     stream.append("e-1");
@@ -1408,7 +1461,7 @@ describe("createRestoreWatch, with the count of restores in the ledger", () => {
         checkpoints: checkpointStore,
         events: { lastPosition: async () => stream.head, readAll: async () => [] },
         marks: ledger,
-        clock: { now: () => at(ms), after: never },
+        clock: { now: () => at(ms) },
         logger: silentLogger,
       });
     const one = watchAt(1);
@@ -1704,1030 +1757,7 @@ describe("createRestoreWatch, at start and at stop", () => {
   });
 });
 
-describe("createRestoreWatch, on a ledger whose reads lag", () => {
-  const LAG = 60_000;
-  const byValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
-    b.value - a.value || Date.parse(a.raisedAt) - Date.parse(b.raisedAt);
-
-  // A ledger whose reads lag: every value raised kept with its time, a read showing those that landed `LAG`
-  // ago, and the younger only once `shown`.
-  const setUpLagging = async () => {
-    const { checkpointStore } = await memory().createStorage();
-    const { logger, entries } = createRecordingLogger("omit");
-    const raised = new Map<string, { mark: ForgetLedgerMark; landed: number }[]>();
-    const time = { now: 0, shown: false };
-    const ledger: Pick<
-      ForgetLedger,
-      "readMark" | "raiseMark" | "pruneMarks" | "visibilityDelayMs"
-    > = {
-      visibilityDelayMs: LAG,
-      readMark: async (name) =>
-        (raised.get(name) ?? [])
-          .filter(({ landed }) => time.shown || landed <= time.now - LAG)
-          .map(({ mark }) => mark)
-          .sort(byValue),
-      raiseMark: async (name, mark) => {
-        const kept = raised.get(name) ?? [];
-        raised.set(name, kept);
-        if (
-          kept.some(
-            (held) => held.mark.value === mark.value && held.mark.raisedAt === mark.raisedAt,
-          )
-        )
-          return;
-        kept.push({ mark, landed: time.now });
-      },
-      pruneMarks: async (name, before) => {
-        const kept = raised.get(name) ?? [];
-        const [highest] = kept
-          .map(({ mark }) => mark)
-          .filter(({ raisedAt }) => raisedAt < before)
-          .sort(byValue);
-        raised.set(
-          name,
-          kept.filter(({ mark }) => mark === highest || mark.raisedAt >= before),
-        );
-      },
-    };
-    const stream = { head: 0 };
-    const watchOver = () =>
-      createRestoreWatch({
-        checkpoints: checkpointStore,
-        events: { lastPosition: async () => stream.head, readAll: async () => [] },
-        marks: ledger,
-        clock: {
-          now: () => at(time.now),
-          // A wait passes at once, the time going on.
-          after: (milliseconds: number, callback: () => void) => {
-            time.now += milliseconds;
-            queueMicrotask(callback);
-            return () => undefined;
-          },
-        },
-        logger,
-      });
-    // Raised by an instance before, `ago` milliseconds before now.
-    const raisedBefore = (name: string, value: number, ago: number) => {
-      const kept = raised.get(name) ?? [];
-      raised.set(name, kept);
-      kept.push({
-        mark: { value, raisedAt: at(time.now - ago).toISOString() },
-        landed: time.now - ago,
-      });
-    };
-    const valuesOf = (name: string) => (raised.get(name) ?? []).map(({ mark }) => mark.value);
-    const marksOf = (name: string) => (raised.get(name) ?? []).map(({ mark }) => mark);
-    // A watch over the same ledger, some of its calls replaced, and the same database, some of its.
-    const watchWith = (
-      replaced: Partial<typeof ledger>,
-      checkpoints: CheckpointStore = checkpointStore,
-    ) =>
-      createRestoreWatch({
-        checkpoints,
-        events: { lastPosition: async () => stream.head, readAll: async () => [] },
-        marks: { ...ledger, ...replaced },
-        clock: {
-          now: () => at(time.now),
-          // A wait passes at once, the time going on.
-          after: (milliseconds: number, callback: () => void) => {
-            time.now += milliseconds;
-            queueMicrotask(callback);
-            return () => undefined;
-          },
-        },
-        logger,
-      });
-    // Each error said, with the error it names.
-    const errors = () =>
-      entries
-        .filter(({ level }) => level === "error")
-        .map(({ message, fields }) => `${message}: ${String(fields?.errorName)}`);
-    return {
-      checkpointStore,
-      ledger,
-      logger,
-      entries,
-      errors,
-      stream,
-      time,
-      watchOver,
-      watchWith,
-      raisedBefore,
-      valuesOf,
-      marksOf,
-    };
-  };
-
-  it("counts at start a copy behind a mark its reads show already", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    expect(await watchOver().start()).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(time.now).getTime());
-  });
-
-  it("counts a copy behind a mark its reads show only later, once they show every mark raised before it started, though the generation moved past it", async () => {
-    const { checkpointStore, stream, time, watchOver, raisedBefore, valuesOf } =
-      await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 1, 1);
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    expect(valuesOf(RESTORE_MARK)).toEqual([1, 0]);
-    for (let round = 1; round < 12; round += 1) {
-      stream.head += 1;
-      time.now += GENERATION_INTERVAL_MS;
-      expect(await watch.check(at(time.now), { active: true })).toBeNull();
-    }
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBeGreaterThan(1);
-    time.now += GENERATION_INTERVAL_MS;
-    expect(await watch.check(at(time.now), { active: true })).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    time.now += GENERATION_INTERVAL_MS;
-    expect(await watch.check(at(time.now), { active: true })).toBeNull();
-    time.now += LAG;
-    expect(await watch.check(at(time.now), { active: true })).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  });
-
-  it("moves nothing until the ledger took the generation the start read, at the time it started", async () => {
-    const { checkpointStore, ledger, stream, time, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 1, 1);
-    let refusing = true;
-    const raised: ForgetLedgerMark[] = [];
-    const recording = createRecordingLogger("omit");
-    const logged = recording.entries;
-    const watch = createRestoreWatch({
-      checkpoints: checkpointStore,
-      events: { lastPosition: async () => stream.head, readAll: async () => [] },
-      marks: {
-        ...ledger,
-        raiseMark: async (name, mark) => {
-          if (refusing) throw new Error("down");
-          if (name === RESTORE_MARK) raised.push(mark);
-          await ledger.raiseMark(name, mark);
-        },
-      },
-      clock: {
-        now: () => at(time.now),
-        // A wait passes at once, the time going on.
-        after: (milliseconds: number, callback: () => void) => {
-          time.now += milliseconds;
-          queueMicrotask(callback);
-          return () => undefined;
-        },
-      },
-      logger: recording.logger,
-    });
-    const startedAt = at(time.now).toISOString();
-    expect(await watch.start()).toBeNull();
-    stream.head += 1;
-    time.now += GENERATION_INTERVAL_MS;
-    await watch.check(at(time.now), { active: true });
-    await watch.flush();
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(0);
-    refusing = false;
-    time.now += GENERATION_INTERVAL_MS;
-    await watch.check(at(time.now), { active: true });
-    expect(raised[0]).toEqual({ value: 0, raisedAt: startedAt });
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
-    // At start, at the check and at the stop; then no more.
-    expect(
-      logged
-        .filter(({ level }) => level === "error")
-        .map(({ message, fields }) => `${message}: ${String(fields?.errorName)}`),
-    ).toEqual(
-      Array.from({ length: 3 }, () => "the forget ledger's mark could not be raised: Error"),
-    );
-  });
-
-  it("counts, once judged, a value raised before a lower one, though the database stands past both", async () => {
-    const { checkpointStore, ledger, time, watchOver } = await setUpLagging();
-    time.now = 10 * LAG;
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    // Another look raised what it read below what was raised before, and counted nothing.
-    await ledger.raiseMark(RESTORE_MARK, { value: 3, raisedAt: at(time.now).toISOString() });
-    await ledger.raiseMark(RESTORE_MARK, { value: 2, raisedAt: at(time.now + 1).toISOString() });
-    await checkpointStore.set(RESTORE_GENERATION, 5);
-    time.now += LAG + 1;
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    expect(await watch.check(at(time.now + 1))).toBeNull();
-  });
-
-  it("judges only once its reads can be read, and only from the delay on", async () => {
-    const { checkpointStore, ledger, time, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 1, 1);
-    let down = false;
-    const watch = createRestoreWatch({
-      checkpoints: checkpointStore,
-      events: { lastPosition: async () => 0, readAll: async () => [] },
-      marks: {
-        ...ledger,
-        readMark: (name) => (down ? Promise.reject(new Error("down")) : ledger.readMark(name)),
-      },
-      clock: {
-        now: () => at(time.now),
-        // A wait passes at once, the time going on.
-        after: (milliseconds: number, callback: () => void) => {
-          time.now += milliseconds;
-          queueMicrotask(callback);
-          return () => undefined;
-        },
-      },
-      logger: createRecordingLogger("omit").logger,
-    });
-    expect(await watch.start()).toBeNull();
-    time.now += LAG - 1;
-    expect(await watch.check(at(time.now))).toBeNull();
-    down = true;
-    time.now += 1;
-    expect(await watch.check(at(time.now))).toBeNull();
-    down = false;
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-  });
-
-  it("counts once a copy found at start when a higher mark raised before shows later, and moves past it", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 1, 2 * LAG);
-    raisedBefore(RESTORE_MARK, 5, 1);
-    const watch = watchOver();
-    expect(await watch.start()).toEqual({ first: true });
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(2);
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(6);
-    expect(Math.max(...valuesOf(RESTORE_MARK))).toBe(6);
-    expect(await watch.check(at(time.now + 1))).toBeNull();
-    // The next start counts nothing either, whatever its reads show.
-    expect(await watchOver().start()).toBeNull();
-  });
-
-  it("counts nothing for a mark raised before a restore counted since its start, which tells it", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 3, 1);
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    time.now += 1;
-    expect(await watch.declare()).toEqual({ first: true, counted: true });
-    await watch.settled();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBeGreaterThan(3);
-  });
-
-  it("waits, for a declaration where handling the last restore left the database, until the reads show every mark raised before the start, and counts the restore they tell", async () => {
-    for (const [hidden, answer, restores] of [
-      [true, { first: true, counted: true }, 2],
-      [false, { first: true, counted: false }, 1],
-    ] as const) {
-      const { checkpointStore, stream, time, watchOver, raisedBefore } = await setUpLagging();
-      time.now = 10 * LAG;
-      const first = watchOver();
-      await first.start();
-      await first.declare();
-      stream.head = 1;
-      await first.settled();
-      // A restore counted since, of which the next start's reads show nothing yet.
-      time.now += 1;
-      if (hidden) raisedBefore(RESTORE_MARK, 9, 0);
-      const next = watchOver();
-      expect(await next.start()).toBeNull();
-      const declaredAt = time.now;
-      const declared = await next.declare();
-      expect(declared).toMatchObject(answer);
-      expect(declared.found === undefined).toBe(!hidden);
-      expect(time.now).toBe(declaredAt + LAG);
-      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(restores);
-      await next.settled();
-      // Every mark judged, a declaration made again answers at once.
-      expect(await next.declare()).toEqual({ first: true, counted: false });
-      expect(time.now).toBe(declaredAt + LAG);
-    }
-  });
-
-  it("rejects a declaration that waited when the ledger's marks cannot be read then, counting nothing", async () => {
-    const { checkpointStore, stream, time, watchOver, watchWith } = await setUpLagging();
-    time.now = 10 * LAG;
-    const first = watchOver();
-    await first.start();
-    await first.declare();
-    stream.head = 1;
-    await first.settled();
-    const state = { down: false };
-    const next = watchWith({
-      readMark: async () => {
-        if (state.down) throw new Error("down");
-        return [];
-      },
-    });
-    await next.start();
-    state.down = true;
-    await expect(next.declare()).rejects.toThrow("down");
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  });
-
-  it("rejects a declaration that waited when its look could not judge the marks, though the mark reads, and asks no more", async () => {
-    const { checkpointStore, ledger, stream, time, watchOver, watchWith } = await setUpLagging();
-    time.now = 10 * LAG;
-    const first = watchOver();
-    await first.start();
-    await first.declare();
-    stream.head = 1;
-    await first.settled();
-    const state = { down: false };
-    let reads = 0;
-    const next = watchWith({
-      readMark: async (name) => {
-        reads += 1;
-        if (state.down && name === RESTORE_COUNT_MARK) throw new Error("down");
-        return ledger.readMark(name);
-      },
-    });
-    await next.start();
-    state.down = true;
-    reads = 0;
-    await expect(next.declare()).rejects.toThrow(
-      "the database could not be compared with the forget ledger's marks",
-    );
-    expect(reads).toBeLessThan(10);
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  });
-
-  it("counts, once judged, a database holding fewer restores than a count raised since the latest restore it counted, but no recount's", async () => {
-    for (const [recount, found, restores] of [
-      // Past every count the ledger holds.
-      [false, { first: true }, 8],
-      [true, null, 1],
-    ] as const) {
-      const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-      time.now = 10 * LAG;
-      await checkpointStore.set(RESTORES_FOUND, 1);
-      await checkpointStore.set(RESTORE_COVERED, at(time.now - 3 * LAG).getTime());
-      raisedBefore(RESTORE_COUNT_MARK, 3, 2 * LAG);
-      if (recount) raisedBefore(RESTORE_RECOUNTED_MARK, 3, 2 * LAG);
-      // Older than the database's latest count: told already.
-      raisedBefore(RESTORE_COUNT_MARK, 7, 4 * LAG);
-      expect(await watchOver().start()).toEqual(found);
-      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(restores);
-    }
-  });
-
-  it("takes a count made in place below a count the ledger raised since as the restore it is", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 3, 2 * LAG);
-    await restoredInPlace(checkpointStore, 2);
-    const watch = watchOver();
-    expect(await watch.start()).toEqual({ first: true });
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(4);
-  });
-
-  it("moves the count again to what the last recount moved it to, on a copy taken before it, counting no restore", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 3 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 1, 2 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 2, LAG);
-    raisedBefore(RESTORE_RECOUNTED_MARK, 2, LAG);
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    await checkpointStore.set(RESTORE_COVERED, at(time.now - 2 * LAG).getTime());
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-  });
-
-  it("moves the count back to the last recount's, not to a count raised since by a line the database left", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 4 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 1, 3 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 2, 2 * LAG);
-    raisedBefore(RESTORE_RECOUNTED_MARK, 2, 2 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 5, 1.5 * LAG);
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    await checkpointStore.set(RESTORE_COVERED, at(time.now - LAG).getTime());
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-  });
-
-  it("tells a recount from a count of the same value or time, both a restore its copy lacks", async () => {
-    for (const [value, ago] of [
-      [3, 1.5 * LAG],
-      [5, 2 * LAG],
-    ] as const) {
-      const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-      time.now = 10 * LAG;
-      await checkpointStore.set(RESTORES_FOUND, 1);
-      await checkpointStore.set(RESTORE_COVERED, at(time.now - 3 * LAG).getTime());
-      raisedBefore(RESTORE_COUNT_MARK, 3, 2 * LAG);
-      raisedBefore(RESTORE_RECOUNTED_MARK, 3, 2 * LAG);
-      raisedBefore(RESTORE_COUNT_MARK, value, ago);
-      expect(await watchOver().start()).toEqual({ first: true });
-    }
-  });
-
-  it("counts, before the judgment, a copy below a mark raised since the latest restore counted, beside one raised before it", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    await checkpointStore.set(RESTORE_GENERATION, 2);
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    time.now += 5;
-    time.shown = true;
-    await checkpointStore.set(RESTORE_COVERED, at(time.now - 3).getTime());
-    raisedBefore(RESTORE_MARK, 5, 4);
-    raisedBefore(RESTORE_MARK, 6, 1);
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-  });
-
-  it("moves a copy taken before a recount to the count it read, counting nothing, counts one counted earlier, and joins one counted later", async () => {
-    for (const [covered, found, restores] of [
-      [100, null, 2],
-      [50, { first: true }, 3],
-      [200, { first: false }, 1],
-    ] as const) {
-      const { checkpointStore, time, watchOver } = await setUpLagging();
-      time.now = 10 * LAG;
-      await checkpointStore.set(RESTORES_FOUND, 2);
-      await checkpointStore.set(RESTORE_COVERED, 100);
-      const watch = watchOver();
-      await watch.start();
-      await checkpointStore.set(RESTORES_FOUND, 1);
-      await checkpointStore.set(RESTORE_COVERED, covered);
-      expect(await watch.check(at(time.now))).toEqual(found);
-      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(restores);
-    }
-  });
-
-  it("counts a copy taken before a recount at a generation the instance read further along, though the generation goes past a mark left behind first", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 4, 3 * LAG);
-    await checkpointStore.set(RESTORE_COVERED, at(time.now - 2 * LAG).getTime());
-    await checkpointStore.set(RESTORES_FOUND, 3);
-    await checkpointStore.set(RESTORE_GENERATION, 3);
-    const watch = watchOver();
-    await watch.start();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(5);
-    await checkpointStore.set(RESTORE_GENERATION, 3);
-    await checkpointStore.set(RESTORES_FOUND, 2);
-    time.now += 1;
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(4);
-  });
-
-  it("stops at the generation it moved to past a mark left behind, so the next start reads no value raised before a lower one, after a move too", async () => {
-    for (const [active, between] of [
-      [false, false],
-      [true, false],
-      [true, true],
-    ] as const) {
-      await stopsPastLeftBehind(active, between);
-    }
-  });
-
-  const stopsPastLeftBehind = async (active: boolean, between: boolean) => {
-    const { checkpointStore, ledger, time, watchOver } = await setUpLagging();
-    time.now = 10 * LAG;
-    const covered = at(time.now - 2 * LAG).getTime();
-    await checkpointStore.set(RESTORE_COVERED, covered);
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    await checkpointStore.set(RESTORE_GENERATION, 2);
-    const watch = watchOver();
-    await watch.start();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    await ledger.raiseMark(RESTORE_MARK, {
-      value: 3,
-      raisedAt: new Date(covered - 1).toISOString(),
-    });
-    time.now += LAG;
-    expect(await watch.check(at(time.now), { active })).toBeNull();
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
-    if (between) {
-      // That move was the check's own: the next one moves nothing for what came before it.
-      time.now += GENERATION_INTERVAL_MS;
-      expect(await watch.check(at(time.now))).toBeNull();
-      expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
-    }
-    time.now += 1;
-    await watch.flush();
-    time.now += LAG;
-    expect(await watchOver().start()).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  };
-
-  it("tells the ledger a recount before it raises its count, and leaves the database where handling the last restore left it", async () => {
-    for (const failing of [false, true]) {
-      const {
-        checkpointStore,
-        ledger,
-        stream,
-        time,
-        watchOver,
-        watchWith,
-        raisedBefore,
-        valuesOf,
-      } = await setUpLagging();
-      time.now = 10 * LAG;
-      raisedBefore(RESTORE_COUNT_MARK, 1, 1);
-      const first = watchOver();
-      await first.start();
-      time.now += LAG / 2;
-      await first.declare();
-      stream.head = 1;
-      await first.settled();
-      const handled = await checkpointStore.get(RESTORE_HANDLED);
-      const next = watchWith({
-        raiseMark: async (name, mark) => {
-          if (failing && name === RESTORE_RECOUNTED_MARK) throw new Error("down");
-          await ledger.raiseMark(name, mark);
-        },
-      });
-      await next.start();
-      time.now += LAG;
-      expect(await next.check(at(time.now))).toBeNull();
-      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-      expect(await checkpointStore.get(RESTORE_HANDLED)).not.toBe(handled);
-      expect(await next.declare()).toEqual({ first: true, counted: false });
-      expect(valuesOf(RESTORE_RECOUNTED_MARK)).toEqual(failing ? [] : [2]);
-      expect(valuesOf(RESTORE_COUNT_MARK)).toEqual(failing ? [1, 1] : [1, 1, 2]);
-    }
-  });
-
-  it("counts past a count of the same value raised a moment before, which its reads did not show", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 1);
-    const watch = watchOver();
-    expect(await watch.start()).toBeNull();
-    // Declared late enough that the judgment's reads do not show it yet.
-    time.now += LAG / 2;
-    expect(await watch.declare()).toEqual({ first: true, counted: true });
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    time.now += LAG / 2;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-    expect(valuesOf(RESTORE_COUNT_MARK)).toEqual([1, 1, 2]);
-    expect(valuesOf(RESTORE_RECOUNTED_MARK)).toEqual([2]);
-    // Judged again, as the next start does, it counts those twice no more.
-    const next = watchOver();
-    expect(await next.start()).toBeNull();
-    time.now += LAG;
-    expect(await next.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-    // The next restore counts past both.
-    await checkpointStore.set(RESTORE_GENERATION, 0);
-    time.now += 1;
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
-  });
-
-  it("counts at start past the count the database holds, when its reads show no count", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORES_FOUND, 2);
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    expect(await watchOver().start()).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
-  });
-
-  it("takes a mark raised at the time of the latest restore counted as raised since it, and one before as told already", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORE_COVERED, at(time.now - 2 * LAG).getTime());
-    raisedBefore(RESTORE_MARK, 9, 2 * LAG + 1);
-    expect(await watchOver().start()).toBeNull();
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    expect(await watchOver().start()).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
-  });
-
-  it("keeps the time of a restore counted on a ledger that reads what was written too", async () => {
-    const { checkpointStore, ledger, watchOver } = await setUp();
-    const watch = watchOver();
-    await watch.start();
-    await raiseTo(ledger, RESTORE_MARK, 4);
-    expect(await watch.check(at(0))).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
-  });
-
-  it("judges a ledger that lets nothing go, and says when one cannot", async () => {
-    const { checkpointStore, ledger, logger, time, watchWith, errors } = await setUpLagging();
-    time.now = 10 * LAG;
-    const { pruneMarks: _, ...keepingAll } = ledger;
-    const keeping = createRestoreWatch({
-      checkpoints: checkpointStore,
-      events: { lastPosition: async () => 0, readAll: async () => [] },
-      marks: keepingAll,
-      clock: {
-        now: () => at(time.now),
-        // A wait passes at once, the time going on.
-        after: (milliseconds: number, callback: () => void) => {
-          time.now += milliseconds;
-          queueMicrotask(callback);
-          return () => undefined;
-        },
-      },
-      logger,
-    });
-    await keeping.start();
-    time.now += LAG;
-    expect(await keeping.check(at(time.now))).toBeNull();
-    expect(errors()).toEqual([]);
-    const failing = watchWith({ pruneMarks: () => Promise.reject(new Error("down")) });
-    await failing.start();
-    expect(errors()).toEqual(["the forget ledger's marks could not be pruned: Error"]);
-    time.now += LAG;
-    expect(await failing.check(at(time.now))).toBeNull();
-    expect(errors()).toEqual([
-      "the forget ledger's marks could not be pruned: Error",
-      "the forget ledger's marks could not be pruned: Error",
-    ]);
-  });
-
-  it("raises again, at the time first asked, a generation and a count the ledger did not take", async () => {
-    const { checkpointStore, ledger, time, watchWith, marksOf, errors } = await setUpLagging();
-    time.now = 10 * LAG;
-    let refusing = false;
-    const watch = watchWith({
-      raiseMark: async (name, mark) => {
-        if (refusing) throw new Error("down");
-        await ledger.raiseMark(name, mark);
-      },
-    });
-    await watch.start();
-    time.now += LAG;
-    await watch.check(at(time.now));
-    refusing = true;
-    await checkpointStore.set(RESTORE_GENERATION, 0);
-    await checkpointStore.set(RESTORES_FOUND, 0);
-    await ledger.raiseMark(RESTORE_MARK, { value: 5, raisedAt: at(time.now).toISOString() });
-    time.now += LAG + 1;
-    const countedAt = at(time.now).toISOString();
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-    expect(errors()).toContain("the forget ledger's count of restores could not be raised: Error");
-    refusing = false;
-    time.now += 1;
-    await watch.check(at(time.now));
-    expect(marksOf(RESTORE_COUNT_MARK)).toContainEqual({ value: 1, raisedAt: countedAt });
-    expect(marksOf(RESTORE_MARK)).toContainEqual({ value: 6, raisedAt: countedAt });
-  });
-
-  it("raises no count another instance counted first", async () => {
-    const { checkpointStore, time, watchWith, raisedBefore, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    const racing: CheckpointStore = {
-      ...checkpointStore,
-      compareAndSet: async (name, expected, position) => {
-        if (name === RESTORES_FOUND) {
-          await checkpointStore.set(RESTORES_FOUND, 7);
-          return false;
-        }
-        return checkpointStore.compareAndSet(name, expected, position);
-      },
-    };
-    expect(await watchWith({}, racing).start()).toEqual({ first: false });
-    expect(valuesOf(RESTORE_COUNT_MARK)).toEqual([]);
-  });
-
-  it("finds at the judgment a restore another instance counted, which the marks do not tell", async () => {
-    const { checkpointStore, time, watchOver } = await setUpLagging();
-    time.now = 10 * LAG;
-    const watch = watchOver();
-    await watch.start();
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toEqual({ first: false });
-  });
-
-  it("lets go, once judged, of the counts raised more than a read may lag before the one it raises", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 3 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 2, 2 * LAG);
-    const watch = watchOver();
-    await checkpointStore.set(RESTORES_FOUND, 2);
-    await watch.start();
-    time.now += LAG;
-    await watch.check(at(time.now));
-    for (const counted of [3, 4]) {
-      time.now += 2 * LAG;
-      await checkpointStore.set(RESTORE_GENERATION, 0);
-      // A copy that holds one restore fewer than counted.
-      await checkpointStore.set(RESTORES_FOUND, counted - 2);
-      expect(await watch.check(at(time.now))).toEqual({ first: true });
-    }
-    expect(valuesOf(RESTORE_COUNT_MARK)).toEqual([3, 4]);
-  });
-
-  it("counts again nothing it raised itself and its reads show, nor a count the last recount told", async () => {
-    const { checkpointStore, ledger, time, watchOver, watchWith, raisedBefore } =
-      await setUpLagging();
-    time.now = 10 * LAG;
-    const watch = watchOver();
-    await watch.start();
-    expect(await watch.declare()).toEqual({ first: true, counted: true });
-    await watch.settled();
-    // Its own count shows by the judgment.
-    time.now += 2 * LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    // Listed latest first within a value, the counts of one value before and after a recount,
-    // raised after its own.
-    raisedBefore(RESTORE_COUNT_MARK, 5, 1.75 * LAG);
-    raisedBefore(RESTORE_RECOUNTED_MARK, 5, 1.5 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 5, 1.25 * LAG);
-    await checkpointStore.set(RESTORES_FOUND, 5);
-    const reversed = watchWith({
-      readMark: async (name) => [...(await ledger.readMark(name))].reverse(),
-    });
-    await reversed.start();
-    time.now += LAG;
-    expect(await reversed.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(6);
-  });
-
-  it("counts past every count of its own its reads did not show at the judgment", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 2, 1);
-    const watch = watchOver();
-    await watch.start();
-    time.now += LAG / 4;
-    expect(await watch.declare()).toEqual({ first: true, counted: true });
-    await watch.settled();
-    time.now += LAG / 4;
-    expect(await watch.declare({ again: true })).toEqual({ first: true, counted: true });
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-    time.now += LAG / 2;
-    expect(await watch.check(at(time.now))).toBeNull();
-    // Two counted before, which its own took the numbers of: four.
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(4);
-  });
-
-  it("lets go of no count before the judgment, which counts each value counted twice", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 3 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 1, 2 * LAG);
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    const watch = watchOver();
-    await watch.start();
-    time.now += 1;
-    await checkpointStore.set(RESTORES_FOUND, 0);
-    expect(await watch.check(at(time.now))).toEqual({ first: true });
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
-  });
-
-  it("raises a declaration's count at the time it was counted when the next start finishes it", async () => {
-    const { checkpointStore, time, watchOver, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    const declaring = watchOver();
-    await declaring.start();
-    time.now += 1;
-    expect(await declaring.declare()).toEqual({ first: true, counted: true });
-    // Gone before it settled: the next start finishes the declaration.
-    time.now += 1;
-    const next = watchOver();
-    expect(await next.start()).toEqual({ first: true });
-    await next.settled();
-    expect(await checkpointStore.get(RESTORE_DECLARING_AT)).toBe(0);
-    time.now += LAG;
-    expect(await next.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    expect(valuesOf(RESTORE_COUNT_MARK)).toEqual([1]);
-  });
-
-  it("raises at the time it finishes a declaration left pending with no time of its own", async () => {
-    const { checkpointStore, time, watchOver, marksOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORE_DECLARING, 1);
-    expect(await watchOver().start()).toEqual({ first: true });
-    expect(marksOf(RESTORE_COUNT_MARK)).toEqual([
-      { value: 1, raisedAt: at(time.now).toISOString() },
-    ]);
-  });
-
-  it("takes a value counted again at the very time of the last recount as that recount's", async () => {
-    const { checkpointStore, time, watchOver, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 8, 2 * LAG + 1);
-    raisedBefore(RESTORE_RECOUNTED_MARK, 8, 2 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 8, 2 * LAG);
-    await checkpointStore.set(RESTORES_FOUND, 8);
-    const watch = watchOver();
-    await watch.start();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(8);
-  });
-
-  it("raises again, as counted, a count the ledger took only later, and counts it once", async () => {
-    const { checkpointStore, ledger, time, watchWith, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    let refusing = true;
-    const watch = watchWith({
-      raiseMark: async (name, mark) => {
-        if (refusing && name === RESTORE_COUNT_MARK) throw new Error("down");
-        await ledger.raiseMark(name, mark);
-      },
-    });
-    expect(await watch.start()).toEqual({ first: true });
-    await watch.settled();
-    refusing = false;
-    time.now += LAG / 2;
-    await watch.check(at(time.now));
-    time.now += LAG / 2;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-  });
-
-  it("moves nothing as it settles a restore before the ledger took the generation the start read", async () => {
-    const { checkpointStore, ledger, stream, time, watchWith, raisedBefore } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 3, 2 * LAG);
-    const watch = watchWith({
-      raiseMark: async (name, mark) => {
-        if (name === RESTORE_MARK && mark.value === 0) throw new Error("down");
-        await ledger.raiseMark(name, mark);
-      },
-    });
-    expect(await watch.start()).toEqual({ first: true });
-    stream.head += 1;
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(4);
-  });
-
-  it("raises again, at the time first asked, a generation raised once more meanwhile", async () => {
-    const { checkpointStore, ledger, stream, time, watchWith, marksOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    let refusing = false;
-    const watch = watchWith({
-      raiseMark: async (name, mark) => {
-        if (refusing) throw new Error("down");
-        await ledger.raiseMark(name, mark);
-      },
-    });
-    await watch.start();
-    time.now += LAG;
-    await watch.check(at(time.now));
-    refusing = true;
-    stream.head += 1;
-    time.now += GENERATION_INTERVAL_MS;
-    const movedAt = at(time.now).toISOString();
-    await watch.check(at(time.now), { active: true });
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
-    time.now += 1;
-    // The stop raises it once more, and the ledger refuses it again.
-    await watch.flush();
-    refusing = false;
-    time.now += 1;
-    await watch.check(at(time.now));
-    expect(marksOf(RESTORE_MARK)).toContainEqual({ value: 1, raisedAt: movedAt });
-  });
-
-  it("says when the ledger did not take a recount", async () => {
-    const { checkpointStore, ledger, time, watchWith, raisedBefore, errors } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_COUNT_MARK, 1, 3 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 1, 2 * LAG);
-    await checkpointStore.set(RESTORES_FOUND, 1);
-    const watch = watchWith({
-      raiseMark: async (name, mark) => {
-        if (name === RESTORE_RECOUNTED_MARK) throw new Error("down");
-        await ledger.raiseMark(name, mark);
-      },
-    });
-    await watch.start();
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
-    expect(errors()).toEqual([
-      "the forget ledger's recount of restores could not be raised: Error",
-    ]);
-  });
-
-  it("tells, from the start that finds a restore counted in place, every mark raised and entry written before as that restore's", async () => {
-    const { checkpointStore, time, watchOver } = await setUpLagging();
-    time.now = 10 * LAG;
-    await restoredInPlace(checkpointStore, 1);
-    const watch = watchOver();
-    expect(await watch.start()).toEqual({ first: true });
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(time.now).getTime());
-    time.now += 1;
-    await watch.settled();
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(time.now).getTime());
-  });
-
-  it("lets go at start of the values raised a delay before only once the ledger took its reading, and of none it could not compare", async () => {
-    const { checkpointStore, ledger, time, watchWith, raisedBefore, valuesOf } =
-      await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORE_GENERATION, 1);
-    raisedBefore(RESTORE_MARK, 0, 3 * LAG);
-    raisedBefore(RESTORE_MARK, 1, 2 * LAG);
-    let refusing = true;
-    const refused = watchWith({
-      raiseMark: async (name, mark) => {
-        if (refusing) throw new Error("down");
-        return ledger.raiseMark(name, mark);
-      },
-    });
-    expect(await refused.start()).toBeNull();
-    expect(valuesOf(RESTORE_MARK)).toEqual([0, 1]);
-    refusing = false;
-    time.now += GENERATION_INTERVAL_MS;
-    expect(await refused.check(at(time.now))).toBeNull();
-    // Taken at last, the reading holds at least every value raised a delay before the start.
-    expect(valuesOf(RESTORE_MARK)).toEqual([1, 1]);
-  });
-
-  it("lets go of nothing at start when it could not read the marks, though the ledger took its reading after", async () => {
-    const { checkpointStore, ledger, time, watchWith, raisedBefore, valuesOf } =
-      await setUpLagging();
-    time.now = 10 * LAG;
-    await checkpointStore.set(RESTORE_GENERATION, 1);
-    raisedBefore(RESTORE_MARK, 0, 3 * LAG);
-    raisedBefore(RESTORE_MARK, 1, 2 * LAG);
-    let unreadable = true;
-    const pruned: string[] = [];
-    const blind = watchWith({
-      readMark: async (name) => {
-        if (unreadable) throw new Error("down");
-        return ledger.readMark(name);
-      },
-      pruneMarks: async (name, before) => {
-        pruned.push(name);
-        return ledger.pruneMarks?.(name, before);
-      },
-    });
-    expect(await blind.start()).toBeNull();
-    unreadable = false;
-    time.now += GENERATION_INTERVAL_MS;
-    await blind.check(at(time.now));
-    expect(valuesOf(RESTORE_MARK)).toEqual([0, 1, 1]);
-    expect(pruned).toEqual([]);
-  });
-
-  it("lets go at start of the values raised a delay before, once judged of those raised before it started, and then once a delay of those older, but the highest", async () => {
-    const { stream, time, watchOver, raisedBefore, valuesOf } = await setUpLagging();
-    time.now = 10 * LAG;
-    raisedBefore(RESTORE_MARK, 2, 3 * LAG);
-    raisedBefore(RESTORE_MARK, 1, 2 * LAG);
-    raisedBefore(RESTORE_COUNT_MARK, 1, 2 * LAG);
-    raisedBefore(RESTORE_MARK, 0, LAG / 2);
-    const watch = watchOver();
-    expect(await watch.start()).toEqual({ first: true });
-    // Of the values raised a delay before it started, which its reads showed, the highest stays.
-    expect(valuesOf(RESTORE_MARK)).toEqual([2, 0, 3, 0]);
-    time.now += LAG;
-    expect(await watch.check(at(time.now))).toBeNull();
-    // Of the values raised before it started, the highest stays.
-    expect(valuesOf(RESTORE_MARK)).toEqual([2, 3, 0]);
-    expect(valuesOf(RESTORE_COUNT_MARK)).toEqual([1, 2]);
-    stream.head += 1;
-    time.now += GENERATION_INTERVAL_MS;
-    await watch.check(at(time.now), { active: true });
-    // Within a delay of the last prune, a raise lets nothing go: it costs one write.
-    expect(valuesOf(RESTORE_MARK)).toEqual([2, 3, 0, 4]);
-    stream.head += 1;
-    // A delay after the judgment's prune, to the millisecond.
-    time.now += LAG - GENERATION_INTERVAL_MS;
-    await watch.check(at(time.now), { active: true });
-    // Of those older than a read may lag, the highest stays.
-    expect(valuesOf(RESTORE_MARK)).toEqual([3, 4, 5]);
-  });
-});
-
-describe("createRestoreWatch, on a ledger that keeps every count and shows every write", () => {
+describe("createRestoreWatch, on a ledger that keeps every count", () => {
   // The memory ledger, its reads of each mark counted and failing while `down`, beside a clock
   // the test moves.
   const setUpKeeping = async () => {
@@ -2751,13 +1781,29 @@ describe("createRestoreWatch, on a ledger that keeps every count and shows every
         checkpoints: checkpointStore,
         events: { lastPosition: async () => stream.head, readAll: async () => [] },
         marks: ledger,
-        clock: { now: () => at(state.now), after: never },
+        clock: { now: () => at(state.now) },
         logger,
       });
     const count = (value: number, ms: number) =>
       store.raiseMark(RESTORE_COUNT_MARK, { value, raisedAt: at(ms).toISOString() });
     return { checkpointStore, store, entries, state, stream, watchOver, count };
   };
+
+  it("moves a copy taken before a recount another instance made to the count that recount moved to, not past it", async () => {
+    const { checkpointStore, store, state, watchOver, count } = await setUpKeeping();
+    // Two counts took one number; another instance recounted them to 2; a count of 5 came after,
+    // by the time the copy's latest restore was counted, which tells nothing of it.
+    await count(1, 0);
+    await count(1, 1_000);
+    await store.raiseMark(RESTORE_RECOUNTED_MARK, { value: 2, raisedAt: at(2_000).toISOString() });
+    await count(2, 2_000);
+    await count(5, 3_000);
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await checkpointStore.set(RESTORE_COVERED, at(4_000).getTime());
+    state.now = 5_000;
+    expect(await watchOver().check(at(state.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+  });
 
   it("counts one restore more where two counts took one number, once, and reads the recounts only while a count since meets one before it", async () => {
     const { checkpointStore, state, watchOver, count } = await setUpKeeping();
@@ -2870,7 +1916,7 @@ describe("createRestoreWatch, two instances counting one restore at once", () =>
         checkpoints: checkpointStore,
         events: { lastPosition: async () => 0, readAll: async () => [] },
         marks,
-        clock: { now: () => at(ms), after: never },
+        clock: { now: () => at(ms) },
         logger: silentLogger,
       });
     const first = watchOn(failing, 0);
@@ -2923,7 +1969,7 @@ describe("createRestoreWatch, joining a count another instance made a moment bef
       checkpoints,
       events: { lastPosition: async () => 0, readAll: async () => [] },
       marks: store,
-      clock: { now: () => at(100), after: never },
+      clock: { now: () => at(100) },
       logger: silentLogger,
     });
     await watch.start();

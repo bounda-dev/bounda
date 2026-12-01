@@ -20,7 +20,7 @@ export interface FencedStores {
   readonly tenant: string;
   readonly storage: Pick<Storage, "fence">;
   readonly readModels: readonly { readonly storage: Pick<ReadModelStorage, "fence"> }[];
-  readonly ledger: Pick<ForgetLedger, "fence" | "visibilityDelayMs"> | null;
+  readonly ledger: Pick<ForgetLedger, "fence"> | null;
   readonly tenantKeys: Pick<TenantKeys, "freeze" | "unfreeze"> | null;
 }
 
@@ -38,11 +38,6 @@ export interface FreezeStoresFunction {
 const refuseForgotten = (fence: TenantFence): void => {
   if (fence.state === "forgotten") throw new TenantForgottenError(fence.tenant, fence.since);
 };
-
-const waitFor = (clock: Clock, milliseconds: number): Promise<void> =>
-  new Promise((resume) => {
-    clock.after(milliseconds, resume);
-  });
 
 // Every fence with the time the first raise took. The ledger goes first, so no intention lands
 // that the database would then refuse; what it recorded is committed while the database still
@@ -65,9 +60,6 @@ export const freezeStores: FreezeStoresFunction = async ({
       : { state: "frozen", tenant, since: clock.now().toISOString() };
   if (ledger !== null) {
     refuseForgotten(await ledger.fence.set(fence));
-    // An entry appended before the fence shows in a read once this delay passed.
-    const delayMs = ledger.visibilityDelayMs ?? 0;
-    if (delayMs > 0) await waitFor(clock, delayMs);
   }
   await drain();
   refuseForgotten(await storage.fence.set(fence));

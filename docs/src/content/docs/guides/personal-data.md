@@ -2934,9 +2934,7 @@ status.
 `freezeTenant` raises the fences in this order, and resolves once every one is raised, to
 `{ tenant, frozenAt }`:
 
-1. The forget ledger's, so no intention lands that the database would then refuse. A ledger of
-   your own whose reads lag its writes is waited for, its `visibilityDelayMs`, so it shows every
-   entry written before.
+1. The forget ledger's, so no intention lands that the database would then refuse.
 2. What the ledger holds and the database does not, an intention whose commit had not happened yet,
    is committed now, as a [reconciliation](#what-the-runtime-does-with-it) does, young entries
    included: a `forget`, `restrict` or `redact` whose intention landed before the freeze and whose
@@ -3177,9 +3175,7 @@ told appends `TenantForgotten` again, and only the ledger says to whom the copy'
 it was taken; once everyone was told, no copy needs them: the tenant key store's record of the
 forgetting is what refuses every copy, and a person in one opens nothing without the tenant's key.
 Until then the instance that tells the recipients prunes the ledger past [`keepFor`](#keeping-the-ledger-short)
-as a running tenant's reconciliation does, and `bounda forget-ledger prune` while none runs, and a
-ledger of your own whose reads lag its writes is cleared only once its `visibilityDelayMs` has
-passed since the forgetting, so every entry written before it is listed. The ledger's fence is raised again before the clear, should the ledger not have answered
+as a running tenant's reconciliation does, and `bounda forget-ledger prune` while none runs. The ledger's fence is raised again before the clear, should the ledger not have answered
 at the forgetting, and outlives the clear, so no entry lands after it. The app logs each step:
 
 ```
@@ -3342,7 +3338,16 @@ export default defineConfig({
 The Worker exports the keeper's class, `createBoundaKeeper({ registry, config })`, bound as `KEEPER` (see
 [Cloudflare](/adapters/cloudflare/#tenant-keys)). There is no ledger in Workers KV, which shows a
 key it has taken after no stated bound (see [Cloudflare](/adapters/cloudflare/#the-forget-ledger)).
-Anything else is a ledger of your own through `defineForgetLedger`, which receives the host's
+Anything else is a ledger of your own through `defineForgetLedger`. Its store must be strongly
+consistent: every write the ledger accepted, an entry, a mark, a fence, a prune or a clear, shows to
+the next read that starts after the write resolved, whatever instance, process or connection reads.
+The reconciliation reads past a cursor and never looks below it again, so an entry a read shows
+late, however briefly, is never applied again after a restore, and a person a restore brought
+back stays readable. A store whose reads may lag its writes, as an eventually consistent key-value
+store or a replica read before it caught up (point a database's ledger at its primary), cannot
+keep one, whatever delay it would declare: a
+ledger that still sets `visibilityDelayMs` fails the start with `ConfigurationError`, and the
+type refuses it. A ledger of your own receives the host's
 environment, the tenant (`default` for an app that names none) and `keepForMs` when the app
 starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
 reason and the fingerprints included, which the reconciliation decides by, and `committed: false`
@@ -3352,18 +3357,17 @@ database stood when it was written, which it may drop once the entry is committe
 disclosure's `transfer` as it was appended, never derived again, which `ledgerDisclosureOf` from
 `@bounda-dev/core/adapter` reads back, with the transfer of one stored before disclosures kept it
 derived from its country and safeguard, and `null` for one it cannot read, which must never be read
-as an entry without a disclosure, a forgetting of the person as a whole: a ledger in a database fails
-the read, and one whose value may not show yet leaves the entry out; its `read` returns
+as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
+rather than leave it out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
-`@bounda-dev/core/adapter` sorts them so; its optional `readLanded` returns them in the order it
+`@bounda-dev/core/adapter` sorts them so; its `readLanded`, required, returns them in the order it
 took them, each with `landed`, past every value it gave a write before, past the `landedAfter`
 its `append` was given, the highest landing the database has read, and no lower than the time
 the write landed in milliseconds times `LANDED_PER_MS`, an entry turned committed landing again and
-one appended again unchanged staying where it landed, and `byLanding` sorts them so (a ledger whose
-reads lag lands each write at the time it was written, or past `landedAfter`, and a read shows it
-within its `visibilityDelayMs`); a ledger without it is read by time from a while before the cursor, and an
-entry that lands more than fifteen minutes after the reconciliation read past its time is never
-read; its optional `prune` removes the entries older than a
+one appended again unchanged staying where it landed, and `byLanding` sorts them so: the
+reconciliation reads the ledger by landing alone, never by time, so a write that lands late is read
+however old its time, and a ledger without `readLanded` fails the start with `ConfigurationError`,
+and the type refuses it; its optional `prune` removes the entries older than a
 time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
@@ -3392,7 +3396,8 @@ with its error, which `fenceError` makes, and write nothing, and `set` resolves 
 under way ended, `nextFence` saying what it leaves (`forgotten` is final). A ledger several
 instances write checks the fence in the same atomic step as the write, a transaction or a compare;
 one only the tenant's own writer writes may check it in that writer.
-`forgetLedgerContract` from `@bounda-dev/core/adapter/testing` is the test it has to pass.
+`forgetLedgerContract` from `@bounda-dev/core/adapter/testing` is the test it has to pass, a write
+read back at once from a ledger opened anew among its cases.
 
 ### What the runtime does with it
 
@@ -3458,11 +3463,7 @@ database keeps a cursor for each store the ledger is kept in, told apart by a ma
 (`forget-ledger:store`), kept under a name of the configuration that names the store, so a store it
 never read, as one the ledger moved to, or a copy the configuration names otherwise, is read from
 its first entry, and instances still on a configuration that names the store it left, while a
-deploy rolls out, never move the cursor of the new one. On a ledger of your own whose reads lag,
-the cursor stays where it was for its `visibilityDelayMs` after an instance starts, and behind each
-write of the instance's own until that long after it, and a restore the instances find starts the
-store's cursor anew, from its first entry, as the copy's may stand past what was written after
-another copy was put back. Each store the configuration names among [`formerForgetLedgers`](#moving-the-ledger) is read
+deploy rolls out, never move the cursor of the new one. Each store the configuration names among [`formerForgetLedgers`](#moving-the-ledger) is read
 the same way, after the ledger in force, from the cursor the database keeps of it. After
 a normal start that read returns next to nothing. After a restore the cursor went back with the
 copy, and the read returns exactly the forgettings made since the copy was taken, the intentions
@@ -3610,8 +3611,8 @@ database holds what it records, or nothing can apply it, whatever the cursor rea
 would prove of the database, read again, stays. Name the store left among
 [`formerForgetLedgers`](#moving-the-ledger), so the app reads it. An entry older than `keepFor` the
 database has not applied, kept in the store left behind, that something would still apply, as the
-reconciliation decides it, that the ledger the configuration names lacks, or holds from before
-what its reconciliation reads again, and that the store left holds from before where the
+reconciliation decides it, that the ledger the configuration names lacks, or holds only where its
+reconciliation has read past, and that the store left holds from before where the
 reconciliation reads it, or at all when the configuration does not name it among
 `formerForgetLedgers`, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
@@ -3671,9 +3672,7 @@ ledger in force: by landing, from the row the database keeps of where it last re
 which a copy restored brings back as it held it. A copy taken before the move, or before a
 forgetting the ledger kept only in the store it left, is forgotten again with nothing to run by
 hand, and a committed entry there that the database lacks tells a restore, counted once though
-the ledger in force holds a copy of it. A store of your own whose reads lag is read once more
-its delay after it is first read and after each restore found, which gives it a row anew first, as
-the ledger in force; a ledger without `readLanded` is read whole every time. The app opens each
+the ledger in force holds a copy of it. The app opens each
 former ledger when its reconciliation first reads it, at the start, and keeps it open until it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
 is held and tried again as for a ledger in force that cannot be read, and fails the start, and so
@@ -3782,7 +3781,7 @@ and `bounda status` counts the restores found. How it is found depends on when t
 | The copy was restored | Found by | What is guaranteed |
 | --- | --- | --- |
 | under the running app | every instance, on its next pass, before it delivers an event or claims a scheduled command, or within five seconds in the `web` role; with a forget ledger, also after every query and export | Any copy taken before the last write the instances saw, before the newest event an instance read or committed, or, with a forget ledger, before the last mark the ledger holds, which an instance that stops after the copy came back raises past what it saw. A copy taken after all of them differs from the database in nothing but waits, which the jobs read again anyway. |
-| while the app was stopped, with a forget ledger | the first instance to start, before it serves anything; on a ledger whose reads lag, when its reads show the marks already, and otherwise once they do, its delay later | Any copy taken before the last mark the ledger holds, which follows every move of the counter and a stop after any write, before a commit the ledger holds and the copy does not, however young, or before the newest event an intention in the ledger saw. A copy goes unseen only when nothing reached the ledger after it was taken, no move of the counter, no commit and no intention written past it: that takes a crash within five seconds of the writes the copy lacks, or a ledger down from them until the app stopped. What the ledger holds of them as intentions is applied again all the same, and `bounda restored` counts the restore. |
+| while the app was stopped, with a forget ledger | the first instance to start, before it serves anything | Any copy taken before the last mark the ledger holds, which follows every move of the counter and a stop after any write, before a commit the ledger holds and the copy does not, however young, or before the newest event an intention in the ledger saw. A copy goes unseen only when nothing reached the ledger after it was taken, no move of the counter, no commit and no intention written past it: that takes a crash within five seconds of the writes the copy lacks, or a ledger down from them until the app stopped. What the ledger holds of them as intentions is applied again all the same, and `bounda restored` counts the restore. |
 | while the app was stopped, without a ledger, in an app that declares no personal data | `bounda restored`, which you run after restoring, or the first instance to start after `bounda restore`, which counts the restore in the copy it puts back | What you declare, or what `bounda restore` counted: the database alone cannot tell a copy from itself. |
 
 Under the running app, every instance moves a counter in `bounda_checkpoints` one forward after
@@ -3826,39 +3825,13 @@ again on the next look, so a ledger down for a while tells a copy taken before a
 back. A mark raised before the latest restore counted, which that count could not read, or which
 landed only after it, is what that restore left behind: the generation goes past it, counting
 nothing, and what the instance read before the copy came back is still compared with the database
-as the copy left it. A forgetting never depends on the mark: what
-a restore that goes unseen leaves is waits, which end on their own within an hour.
+as the copy left it. An intention written before the instance started is also compared with
+where its first reconciliation found the database, so events the instance appended while no
+reconciliation could read the ledger do not hide the ones the copy lost. A forgetting never
+depends on the mark: what a restore that goes unseen leaves is waits, which end on their own within
+an hour.
 
-On a ledger of your own whose reads may show a write late, by up to its `visibilityDelayMs`, every
-value raised keeps the time it was raised at, and the database keeps
-when the last restore was counted. A start compares the database with what its reads show of the
-marks raised since then, and counts the restore at once when they tell it; once its reads show
-every mark raised before it started, that delay later, it compares them all, and counts then a restore
-they tell that nothing counted, waking for it as for the ledger's entries. Each start raises the
-generation it read, at the time it started, before the generation moves on: a mark raised before
-it and above it tells the restore however far the generation moved since, to this instance or, if
-it is gone, to whichever looks next. A mark raised before the latest restore counted is what that
-restore left behind and tells no other, so a higher one that shows after a count adds nothing; and
-a restore counted while the reads did not show one counted a moment before, which took the same
-number or a lower one, is counted past it then, in `bounda status` too, leaving the database where handling the
-last restore left it; and a count of restores raised since then past the one the database holds,
-other than such a recount, tells a copy from before that count though its generation took the same
-number. The ledger's entries show late as well: a committed forgetting the reads of a
-start, or of a restore found while the app runs, do not show yet is applied by the reconciliation
-the delay later, as that restore's when written by the time it was counted, and as another when
-written after, however the database stands, so neither a later forgetting of the same person nor
-the generation's moves since hide it; an intention written before the instance started is also
-compared with where its first reconciliation found the database, so events the instance appended
-before its reads showed the intention do not hide the ones the copy lost. A declaration made before the reads show every mark raised
-before the start, that would count nothing, waits until they do: a restore counted after the copy
-was taken tells a copy of the moment the last restore was handled from a declaration made again,
-and is counted then. A start lets go of the values raised more than the delay before
-it but the highest, once it compared them and the ledger took the generation it read, and an
-instance that compared every mark does the same once every delay: a mark holds the values of the
-last few delays however long the app runs and however often it restarts, which is all a read
-lists. This takes one instance at a time, as a
-Durable Object is, whose clocks agree to within the time a restart takes. A ledger that reads what was written, in
-a SQL database or `durableObjectForgetLedger`, tells it all at start. An app without a ledger, one
+An app without a ledger, one
 that declares no personal data, has nothing outside the database that says it went back: run, after
 restoring:
 
@@ -3867,9 +3840,7 @@ bounda restored
 ```
 
 `app.restored()` is the same in code. It counts the restore, so running instances learn of it
-too, clears the waits, and reconciles the ledger at once when there is one. On a ledger whose reads
-lag, made within its delay of the start where it would count nothing, it resolves only once the reads show
-every mark raised before the start, as above. It counts each restore
+too, clears the waits, and reconciles the ledger at once when there is one. It counts each restore
 once: it raises the ledger's mark before it counts, so a ledger that refuses fails it with nothing
 counted; one that failed after it counted is finished, not counted again, by running it again or by
 the next start. Run again while the database stands exactly where handling the last restore left
@@ -3894,8 +3865,7 @@ another instance counted a restore since it last read, cannot tell that count fr
 copy, and takes it as such. Each restore is handled once even when an instance counts one while the
 ledger cannot be read and has not read a count made a moment before, and its count then takes that
 count's number: every ledger keeps every count with its time, so `bounda status` counts past both
-once the ledger shows them, at once on a SQL or Durable Object ledger and once the reads show both
-on a ledger whose reads lag. The model also restores copies through the adapter, as `bounda restore` does in
+once the ledger can be read again. The model also restores copies through the adapter, as `bounda restore` does in
 place on SQLite, whose count the first instance that finds it takes; two such restores with no look
 between are handled once, and each is counted.
 

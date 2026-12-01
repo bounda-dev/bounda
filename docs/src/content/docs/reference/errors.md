@@ -106,8 +106,11 @@ dead letter with `errorType: "retriable_exhausted"`.
   data, a field marked `personal()` or `person()`, a read model that projects
   `PersonalDataForgotten` or a category in `app/personal-data.ts`, without
   [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
-  but `memory()`, or with `formerForgetLedgers` alone; and by a configuration that still sets
-  `forgetLedger.strict`, which is gone: the ledger is always strict.
+  but `memory()`, or with `formerForgetLedgers` alone; by a configuration that still sets
+  `forgetLedger.strict`, which is gone: the ledger is always strict; and by a forget ledger, in
+  force or among `formerForgetLedgers`, that still declares `visibilityDelayMs`, which is gone too:
+  every forget ledger shows each write it took to the next read; and by one without `readLanded`,
+  which every forget ledger now gives, so none is read by time.
 - **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`; a call's answer). Thrown by
   `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data to a
   [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's
@@ -125,7 +128,9 @@ dead letter with `errorType: "retriable_exhausted"`.
   by `createApp`, and so by `boot` and the CLI, when the
   [forget ledger](/guides/personal-data/#the-forget-ledger) could not be read through: the app does
   not start, since a person a restored backup brought back could be read. `cause` is the ledger's
-  error. Starting again tries again.
+  error. Starting again tries again. A ledger, in force or among `formerForgetLedgers`, the
+  configuration cannot open or reach as it stands fails the start with `INVALID_CONFIGURATION`
+  instead, which no retry changes.
 - **`RESTORE_UNRECONCILED`** (`RestoreUnreconciledError`; a read's answer). Thrown, in an app with a
   forget ledger, by a query, an export or a read of the dead letters or the subscribers' failures
   that found the database

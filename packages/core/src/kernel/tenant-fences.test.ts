@@ -71,35 +71,6 @@ describe("freezing a tenant's stores", () => {
     ]);
   });
 
-  it("waits for what a ledger whose reads lag its writes took, before it commits it", async () => {
-    const calls: string[] = [];
-    const clock = createFixedClock(new Date(AT));
-    const stores = storesOf(calls);
-    const freezing = freezeStores({
-      ...stores,
-      ledger: { ...stores.ledger, visibilityDelayMs: 60_000 },
-      clock,
-      drain: async () => {
-        calls.push("drain");
-      },
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(calls).toEqual(["ledger frozen"]);
-    clock.advance(59_999);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(calls).toEqual(["ledger frozen"]);
-    clock.advance(1);
-    await freezing;
-    expect(calls).toEqual([
-      "ledger frozen",
-      "drain",
-      "storage frozen",
-      `keys frozen ${AT}`,
-      "orders frozen",
-      "totals frozen",
-    ]);
-  });
-
   it("finishes a freeze cut short with the time it first took", async () => {
     const calls: string[] = [];
     const later = createFixedClock(new Date("2026-04-01T00:00:00.000Z"));

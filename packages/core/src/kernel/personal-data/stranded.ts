@@ -19,12 +19,7 @@ import {
   strandedEntries,
   withTenantStorage,
 } from "./ledger-prune.ts";
-import {
-  eitherReads,
-  formerReadsOf,
-  type ReconciledReads,
-  reconciledReadsOf,
-} from "./reconciled-reads.ts";
+import { eitherReads, type ReconciledReads, reconciledReadsOf } from "./reconciled-reads.ts";
 import { reachTenants, type UnreachedTenant } from "./tenant-reach.ts";
 
 export interface ListStrandedForgetLedgerEntriesArgs {
@@ -75,7 +70,7 @@ export interface ListStrandedForgetLedgerEntriesFunction {
   (args: ListStrandedForgetLedgerEntriesArgs): Promise<StrandedForgetLedgerEntries>;
 }
 
-const NOTHING_READ: ReconciledReads = { reads: async () => false, before: undefined };
+const NOTHING_READ: ReconciledReads = { reads: async () => false };
 
 interface ReachedStore {
   readonly source: ForgetLedgerSource;
@@ -161,7 +156,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
                 ledger: named,
                 checkpoints: database?.checkpointStore ?? null,
               });
-        const listed = (ledger: ForgetLedger, followed: boolean, read: ReconciledReads = reads) =>
+        const listed = (ledger: ForgetLedger, read: ReconciledReads = reads) =>
           strandedEntries({
             storage: database,
             rules: () => {
@@ -170,11 +165,10 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
             },
             now,
             ledger,
-            named: followed,
             reads: read,
             limit: Number.POSITIVE_INFINITY,
           });
-        const found = named === null ? [] : [...(await listed(named, true))];
+        const found = named === null ? [] : [...(await listed(named))];
         const seen = new Set(found.map(({ eventId }) => eventId));
         for (const { source, store, through, former } of reached) {
           if (store === own) continue;
@@ -199,13 +193,13 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
               former && !opened.given
                 ? eitherReads(
                     reads,
-                    await formerReadsOf({
+                    await reconciledReadsOf({
                       ledger: opened.ledger,
                       checkpoints: database?.checkpointStore ?? null,
                     }),
                   )
                 : reads;
-            for (const entry of await listed(opened.ledger, false, read)) {
+            for (const entry of await listed(opened.ledger, read)) {
               if (seen.has(entry.eventId)) continue;
               seen.add(entry.eventId);
               found.push(entry);

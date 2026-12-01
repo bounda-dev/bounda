@@ -6,7 +6,12 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
-import { boundForgetLedger, defineForgetLedger, openForgetLedgerThrough } from "./forget-ledger.ts";
+import {
+  boundForgetLedger,
+  defineForgetLedger,
+  openForgetLedger,
+  openForgetLedgerThrough,
+} from "./forget-ledger.ts";
 
 describe("a forget ledger bounded in time", () => {
   it("names the fence's read or set, or the read by landing, that did not answer in time", async () => {
@@ -39,6 +44,7 @@ describe("a forget ledger bounded in time", () => {
     const ledger = {
       append: async () => undefined,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -52,8 +58,6 @@ describe("a forget ledger bounded in time", () => {
       boundForgetLedger({ ledger: { ...ledger, storeId: store }, timeoutMs: 1_000, clock }).storeId,
     ).toBe(store);
     expect("storeId" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
-    // Read by time, as the ledger it bounds is.
-    expect("readLanded" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
   });
 });
 
@@ -75,6 +79,7 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
       storeId: store,
       append: async () => undefined,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -241,5 +246,99 @@ describe("a forget ledger that opens another tenant's by forTenant", () => {
       });
       return async (tenant) => open(tenant);
     },
+  });
+});
+
+describe("a forget ledger that declares how late its reads show a write", () => {
+  // Declared at runtime, as a ledger of your own written before Bounda refused it in its types.
+  const lagging = (closed: string[], name: string): ForgetLedger => ({
+    ...createMemoryForgetLedgers().ledgerOf("acme"),
+    ...({ visibilityDelayMs: 60_000 } as object),
+    close: async () => {
+      closed.push(name);
+    },
+  });
+
+  it("is refused when opened, with a configuration error that names the change, and closed", async () => {
+    const closed: string[] = [];
+    const sources = [
+      defineForgetLedger(() => lagging(closed, "defined")),
+      { ...memory(), createForgetLedger: async () => lagging(closed, "adapter") },
+    ];
+    for (const source of sources) {
+      const opening = openForgetLedger({ source, storage: memory(), env: {}, tenant: "acme" });
+      await expect(opening).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(opening).rejects.toThrow(
+        /declares visibilityDelayMs, which Bounda no longer takes: a forget ledger must show every write it accepted to the next read/,
+      );
+    }
+    expect(closed).toEqual(["defined", "adapter"]);
+  });
+
+  it("is refused without readLanded, with a configuration error that names the change, and closed", async () => {
+    const closed: string[] = [];
+    const byTime = (name: string): ForgetLedger => {
+      const { readLanded: _, ...ledger } = createMemoryForgetLedgers().ledgerOf("acme");
+      return {
+        ...(ledger as ForgetLedger),
+        close: async () => {
+          closed.push(name);
+        },
+      };
+    };
+    const sources = [
+      defineForgetLedger(() => byTime("defined")),
+      { ...memory(), createForgetLedger: async () => byTime("adapter") },
+    ];
+    for (const source of sources) {
+      const opening = openForgetLedger({ source, storage: memory(), env: {}, tenant: "acme" });
+      await expect(opening).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(opening).rejects.toThrow(
+        /has no readLanded, which every forget ledger now gives: read by time, an entry that lands after a reconciliation read past its time is never applied again after a restore/,
+      );
+    }
+    expect(closed).toEqual(["defined", "adapter"]);
+  });
+
+  it("is refused when another tenant's ledger gives it by forTenant, closing all it opened", async () => {
+    // A store told by text names the configuration's scope; one told by an object does not.
+    const objectStore = {};
+    for (const [alphaStore, closes, given] of [
+      ["alpha-store", true, "lagging"],
+      [objectStore, true, "lagging"],
+      // One that cannot be closed is refused all the same.
+      ["alpha-store", false, "lagging"],
+      // Nor one without readLanded, scoped or not.
+      ["alpha-store", true, "byTime"],
+      [objectStore, true, "byTime"],
+    ] as const) {
+      const closed: string[] = [];
+      const source = defineForgetLedger(({ tenant }) => ({
+        ...createMemoryForgetLedgers().ledgerOf(tenant),
+        storeId: tenant === "alpha" ? alphaStore : "default",
+        forTenant: async (other: string) => {
+          const refused = lagging(closed, `given ${other}`);
+          const { close: _, ...unclosable } = refused;
+          const { readLanded: __, visibilityDelayMs: ___, ...byTime } = refused;
+          return {
+            ...((given === "byTime" ? byTime : closes ? refused : unclosable) as ForgetLedger),
+            storeId: alphaStore,
+          };
+        },
+        close: async () => {
+          closed.push(tenant);
+        },
+      }));
+      await expect(
+        openForgetLedgerThrough({
+          source,
+          storage: memory(),
+          env: {},
+          tenant: "beta",
+          through: "alpha",
+        }),
+      ).rejects.toBeInstanceOf(ConfigurationError);
+      expect(closed).toEqual(closes ? ["beta", "given beta", "alpha"] : ["beta", "alpha"]);
+    }
   });
 });

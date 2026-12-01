@@ -72,6 +72,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerMark,
   ForgetLedgerPosition,
+  LandedForgetLedgerEntry,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerReached,
@@ -80,6 +81,7 @@ import type {
   Placement,
   PruneForgetLedgerArgs,
   ReadForgetLedgerArgs,
+  ReadLandedForgetLedgerArgs,
   RuntimeTextFunction,
   TenantFence,
 } from "@bounda-dev/core/adapter";
@@ -642,6 +644,10 @@ describe("defineConfig", () => {
           expectTypeOf(args).toEqualTypeOf<ReadForgetLedgerArgs>();
           return [];
         },
+        readLanded: async (args) => {
+          expectTypeOf(args).toEqualTypeOf<ReadLandedForgetLedgerArgs>();
+          return [];
+        },
         prune: async (args) => {
           expectTypeOf(args).toEqualTypeOf<PruneForgetLedgerArgs>();
           return 0;
@@ -746,7 +752,32 @@ describe("defineConfig", () => {
       "ProcessingRestricted" | "ProcessingRestrictionLiftAnnounced" | "ProcessingRestrictionLifted"
     >();
     expectTypeOf<PruneForgetLedgerArgs>().toEqualTypeOf<{ readonly before: string }>();
-    expectTypeOf<ForgetLedger["visibilityDelayMs"]>().toEqualTypeOf<number | undefined>();
+    // Removed: a forget ledger shows every write to the next read, and one that says otherwise is
+    // refused.
+    expectTypeOf<ForgetLedger["visibilityDelayMs"]>().toEqualTypeOf<undefined>();
+    const strong = {
+      append: async () => undefined,
+      read: async () => [],
+      readLanded: async () => [],
+      readMark: async () => [],
+      raiseMark: async () => undefined,
+      clear: async () => true,
+      fence: {
+        read: async () => ({ state: "open" as const }),
+        set: async (fence: TenantFence) => fence,
+      },
+    };
+    defineForgetLedger(() => strong);
+    // @ts-expect-error a forget ledger declares no delay before its reads show a write
+    defineForgetLedger(() => ({ ...strong, visibilityDelayMs: 60_000 }));
+    // @ts-expect-error nor does one whose definition resolves it
+    defineForgetLedger(async () => ({ ...strong, visibilityDelayMs: 60_000 }));
+    const { readLanded: _, ...byTime } = strong;
+    // @ts-expect-error every forget ledger hands its entries out by landing
+    defineForgetLedger(() => byTime);
+    expectTypeOf<ForgetLedger["readLanded"]>().toEqualTypeOf<
+      (args: ReadLandedForgetLedgerArgs) => Promise<readonly LandedForgetLedgerEntry[]>
+    >();
     expectTypeOf<ForgetLedger["prune"]>().toEqualTypeOf<
       ((args: PruneForgetLedgerArgs) => Promise<number>) | undefined
     >();

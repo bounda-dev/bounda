@@ -1078,7 +1078,7 @@ initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its config
 ```
 
 An entry kept in a store the configuration no longer names that something would still apply, that
-the ledger it names lacks, or holds from before what its reconciliation reads again, and that the
+the ledger it names lacks, or holds only where its reconciliation has read past, and that the
 store holds from before where the reconciliation reads it, or at all when the configuration does
 not name it among `formerForgetLedgers`, no app ever applies: the command names the tenant on standard error and fails, until the entry is applied
 again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
@@ -1131,8 +1131,7 @@ the retention. The count goes to standard error, so standard output is the list 
 the order given, as the reconciliation applies it: a forgetting, a change of restrictions, a
 redaction or a disclosure, under its own id and time, decided by the same checks in the
 transaction that applies it. The app first reconciles the ledger the configuration names, as it
-does at its start, so what the reconciliation applies, and the restore that tells, is its own: on a
-ledger whose reads lag, once they show what was written before it started. Each
+does at its start, so what the reconciliation applies, and the restore that tells, is its own. Each
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a change of restrictions applies only while no later one is held. It

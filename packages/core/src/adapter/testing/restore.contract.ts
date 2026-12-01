@@ -49,14 +49,9 @@ import { expectRedacted } from "../../testing/expect-redacted.ts";
 import { type Adapter, isAdapter } from "../adapter.ts";
 import type { AdapterDefinition } from "../adapter-definition.ts";
 import {
-  byForgetLedgerOrder,
-  byLanding,
   type ForgetLedger,
   type ForgetLedgerEntry,
-  type ForgetLedgerMark,
   LANDED_PER_MS,
-  type LandedForgetLedgerEntry,
-  type ReadLandedForgetLedgerArgs,
 } from "../storage/forget-ledger.ts";
 import type { InspectedStore } from "../storage/inspection.ts";
 import type { Table } from "../storage/table.ts";
@@ -605,18 +600,11 @@ const faultyLedger = (source: ForgetLedgerSource) => {
         if (state.entriesFailing) throw new Error("the ledger's entries are down");
         return inner.read(readArgs);
       },
-      ...(inner.readLanded === undefined
-        ? {}
-        : {
-            readLanded: async (readArgs: ReadLandedForgetLedgerArgs) => {
-              down();
-              if (state.entriesFailing) throw new Error("the ledger's entries are down");
-              return (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(
-                inner,
-                readArgs,
-              );
-            },
-          }),
+      readLanded: async (readArgs) => {
+        down();
+        if (state.entriesFailing) throw new Error("the ledger's entries are down");
+        return inner.readLanded(readArgs);
+      },
       readMark: async (name) => {
         down();
         return inner.readMark(name);
@@ -629,107 +617,6 @@ const faultyLedger = (source: ForgetLedgerSource) => {
     };
   });
   return { definition, state, opened };
-};
-
-// How long a read of `laggingLedger` may lag a write, its `visibilityDelayMs`.
-const LAG_MS = 60_000;
-
-/**
- * A ledger whose writes a read shows only `LAG_MS` after they landed, as its `visibilityDelayMs`
- * says: every value of a mark kept with each time it was raised, and an entry shown as its
- * intention until its committed copy shows, the entries kept by the store's own ledger.
- */
-const laggingLedger = (source: ForgetLedgerSource, clock: Clock) => {
-  const marks = new Map<string, { readonly mark: ForgetLedgerMark; readonly landed: number }[]>();
-  // When each entry's intention, and its committed copy, first landed; one not here, written
-  // outside the app, shows at once.
-  const landed = new Map<string, number>();
-  // Where each landed, in milliseconds: when it was written, or past where it was told.
-  const landings = new Map<string, number>();
-  const landingOf = (eventId: string, committed: boolean): string =>
-    `${eventId}\u0000${committed ? "committed" : "intended"}`;
-  const shows = (key: string): boolean =>
-    (landed.get(key) ?? Number.NEGATIVE_INFINITY) <= clock.now().getTime() - LAG_MS;
-  const byValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
-    b.value - a.value || Date.parse(a.raisedAt) - Date.parse(b.raisedAt);
-  return defineForgetLedger(async (args) => {
-    const inner: ForgetLedger =
-      source.kind === "bounda-forget-ledger"
-        ? await source.create(args)
-        : await source.createForgetLedger({ tenant: args.tenant, keepForMs: args.keepForMs });
-    const raised = (name: string) => {
-      const key = `${args.tenant}\u0000${name}`;
-      const kept = marks.get(key) ?? [];
-      marks.set(key, kept);
-      return kept;
-    };
-    // What a read shows of an entry the store holds: its committed copy, else its intention, or
-    // nothing yet.
-    const shownAs = (entry: ForgetLedgerEntry): ForgetLedgerEntry | null => {
-      if (entry.committed !== false && shows(landingOf(entry.eventId, true))) return entry;
-      const intended = landingOf(entry.eventId, false);
-      if (!landed.has(intended) && entry.committed !== false) return null;
-      return shows(intended) ? { ...entry, committed: false } : null;
-    };
-    return {
-      ...inner,
-      visibilityDelayMs: LAG_MS,
-      append: async (entries, options) => {
-        await inner.append(entries, options);
-        const now = clock.now().getTime();
-        const at = Math.max(now, Math.floor((options?.landedAfter ?? 0) / LANDED_PER_MS) + 1);
-        for (const { eventId, committed } of entries) {
-          const key = landingOf(eventId, committed !== false);
-          if (landed.has(key)) continue;
-          landed.set(key, now);
-          landings.set(key, at);
-        }
-      },
-      read: async ({ after, limit }) =>
-        (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))
-          .flatMap((entry) => {
-            const shown = shownAs(entry);
-            return shown === null ? [] : [shown];
-          })
-          .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
-          .slice(0, limit),
-      // A write lands at the time it was written, or past where it was told, a read
-      // showing it that long after it was written.
-      readLanded: async ({ after, limit }) =>
-        (await inner.read({ limit: Number.MAX_SAFE_INTEGER }))
-          .flatMap((entry): LandedForgetLedgerEntry[] => {
-            const shown = shownAs(entry);
-            if (shown === null) return [];
-            const at =
-              landings.get(landingOf(entry.eventId, shown.committed !== false)) ??
-              Date.parse(entry.forgottenAt);
-            return [{ ...shown, landed: at * LANDED_PER_MS }];
-          })
-          .filter((entry) => after === undefined || byLanding(entry, after) > 0)
-          .sort(byLanding)
-          .slice(0, limit),
-      readMark: async (name) =>
-        raised(name)
-          .filter(({ landed }) => landed <= clock.now().getTime() - LAG_MS)
-          .map(({ mark }) => mark)
-          .sort(byValue),
-      raiseMark: async (name, mark) => {
-        const kept = raised(name);
-        const same = ({ mark: held }: { readonly mark: ForgetLedgerMark }) =>
-          held.value === mark.value && held.raisedAt === mark.raisedAt;
-        if (!kept.some(same)) kept.push({ mark, landed: clock.now().getTime() });
-      },
-      pruneMarks: async (name, before) => {
-        const kept = raised(name);
-        const [highest] = kept
-          .map(({ mark }) => mark)
-          .filter(({ raisedAt }) => raisedAt < before)
-          .sort(byValue);
-        const left = kept.filter(({ mark }) => mark === highest || mark.raisedAt >= before);
-        kept.splice(0, kept.length, ...left);
-      },
-    };
-  });
 };
 
 /**
@@ -1083,7 +970,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         // A start reads the ledger past bob's forgetting.
         clock.advance(60_000);
         const second = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS + 1);
         await second.app.runUntilIdle();
         await second.app.stop();
         // Ana's, given up for the ledger's timeout an hour before, lands only now.
@@ -1099,7 +985,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         ]);
         clock.advance(60_000);
         const next = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS + 1);
         await next.app.runUntilIdle();
         expect(await forgettings(next.app, "ana")).toEqual(["ana-late"]);
         await expectForgottenIn(next, "ana");
@@ -1128,14 +1013,11 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         });
         clock.advance(60_000);
         const next = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS + 1);
         await next.app.runUntilIdle();
         expect((await next.app.status()).restoresFound).toBe(2);
         // Counted once: a later start counts nothing more.
         await next.app.stop();
-        clock.advance(LAG_MS + 1);
         const again = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS + 1);
         await again.app.runUntilIdle();
         expect((await again.app.status()).restoresFound).toBe(2);
       },
@@ -1605,7 +1487,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         );
         expect(bob).toBeDefined();
         expect(
-          (await ledger.readLanded?.({ limit: 10 }))?.every(
+          (await ledger.readLanded({ limit: 10 })).every(
             ({ landed }) => landed > (Date.now() + 3_600_000 - 600_000) * LANDED_PER_MS,
           ),
         ).toBe(true);
@@ -1623,108 +1505,82 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
 
     // A ledger moved without its entries leaves them in the store it left, which the configuration
     // names among `formerForgetLedgers`: the reconciliation reads it as it reads the ledger in force.
-    for (const lagging of [false, true]) {
-      const lags = lagging ? ", whose reads lag," : "";
-      // The store the ledger moved from, as the app opens it.
-      const formerOf = (target: RestoreTarget, clock: Clock): ForgetLedgerSource =>
-        lagging ? laggingLedger(target.formerForgetLedger, clock) : target.formerForgetLedger;
-      // An app on the store it moves from writes ana and bob, the copy taken, and forgets ana there.
-      const forgottenBeforeTheMove = async (
-        target: RestoreTarget,
-        former: ForgetLedgerSource,
-        clock: FixedClock,
-      ) => {
-        const first = await start(target.storage, former, BEFORE_ROTATION, clock);
-        for (const person of ["ana", "bob"]) await write(first, person);
-        clock.advance(LAG_MS + 1);
-        await first.app.runUntilIdle();
-        await target.backUp();
-        await first.app.forget("ana");
-        await first.app.runUntilIdle();
-        const kept = await forgettings(first.app, "ana");
-        expect(kept).toHaveLength(1);
-        return { first, kept };
-      };
+    // An app on the store it moves from writes ana and bob, the copy taken, and forgets ana there.
+    const forgottenBeforeTheMove = async (
+      target: RestoreTarget,
+      former: ForgetLedgerSource,
+      clock: FixedClock,
+    ) => {
+      const first = await start(target.storage, former, BEFORE_ROTATION, clock);
+      for (const person of ["ana", "bob"]) await write(first, person);
+      await first.app.runUntilIdle();
+      await target.backUp();
+      await first.app.forget("ana");
+      await first.app.runUntilIdle();
+      const kept = await forgettings(first.app, "ana");
+      expect(kept).toHaveLength(1);
+      return { first, kept };
+    };
 
-      it(
-        `applies at the start, to a copy taken before it, a forgetting kept only in a former ledger${lags} and counts the restore it tells`,
-        async () => {
-          const target = await create();
-          const clock = createFixedClock(START);
-          const former = formerOf(target, clock);
-          const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
-          await first.app.stop();
+    it(
+      "applies at the start, to a copy taken before it, a forgetting kept only in a former ledger and counts the restore it tells",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const former = target.formerForgetLedger;
+        const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
+        await first.app.stop();
 
-          const storage = await target.restore();
-          clock.advance(1_000);
-          const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
-            formers: [former],
-          });
-          if (lagging) {
-            // Its reads show the forgetting only a delay after it was written.
-            expect(await forgettings(restored.app, "ana")).toEqual([]);
-            clock.advance(LAG_MS + 1);
-          }
-          await restored.app.runUntilIdle();
-          if (lagging) {
-            // The read that shows the restore it tells is read once more after the delay, for
-            // what that restore may have lost besides.
-            clock.advance(LAG_MS + 1);
-            await restored.app.runUntilIdle();
-          }
-          // Settled by the pass that read it, whichever look found the restore it tells.
-          expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
-          await expectForgottenIn(restored, "ana");
-          expect(await forgettings(restored.app, "ana")).toEqual(kept);
-          await expectReadable(restored, "bob");
-          expect((await restored.app.status()).restoresFound).toBe(1);
-          await restored.app.stop();
+        const storage = await target.restore();
+        clock.advance(1_000);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          formers: [former],
+        });
+        await restored.app.runUntilIdle();
+        // Settled by the pass that read it, whichever look found the restore it tells.
+        expect((await restored.app.exportPersonalData("nobody")).events).toEqual([]);
+        await expectForgottenIn(restored, "ana");
+        expect(await forgettings(restored.app, "ana")).toEqual(kept);
+        await expectReadable(restored, "bob");
+        expect((await restored.app.status()).restoresFound).toBe(1);
+        await restored.app.stop();
 
-          // The next start finds nothing more to apply, nor another restore.
-          clock.advance(1_000);
-          const next = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
-            formers: [former],
-          });
-          clock.advance(LAG_MS + 1);
-          await next.app.runUntilIdle();
-          expect(await forgettings(next.app, "ana")).toEqual(kept);
-          expect((await next.app.status()).restoresFound).toBe(1);
-        },
-        RESTORE_CASE_TIMEOUT_MS,
-      );
+        // The next start finds nothing more to apply, nor another restore.
+        clock.advance(1_000);
+        const next = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          formers: [former],
+        });
+        await next.app.runUntilIdle();
+        expect(await forgettings(next.app, "ana")).toEqual(kept);
+        expect((await next.app.status()).restoresFound).toBe(1);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
 
-      it.skipIf(!hot)(
-        `applies, at the worker's next pass, a forgetting kept only in a former ledger${lags} to a copy restored under the running app`,
-        async () => {
-          const target = await create();
-          const clock = createFixedClock(START);
-          const former = formerOf(target, clock);
-          const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
-          await first.app.stop();
+    it.skipIf(!hot)(
+      "applies, at the worker's next pass, a forgetting kept only in a former ledger to a copy restored under the running app",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const former = target.formerForgetLedger;
+        const { first, kept } = await forgottenBeforeTheMove(target, former, clock);
+        await first.app.stop();
 
-          clock.advance(LAG_MS + 1);
-          const moved = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
-            formers: [former],
-          });
-          await moved.app.runUntilIdle();
-          await target.restore(openedAs(moved.app.config.storage));
-          clock.advance(GENERATION_INTERVAL_MS);
-          await moved.app.runUntilIdle();
-          if (lagging) {
-            // Not settled before the reads that lag are read once more, what they may show then
-            // included.
-            clock.advance(LAG_MS + 1);
-            await moved.app.runUntilIdle();
-          }
-          // Settled by the pass that delivered it, after which a read is served.
-          expect((await moved.app.exportPersonalData("nobody")).events).toEqual([]);
-          await expectForgottenIn(moved, "ana");
-          expect(await forgettings(moved.app, "ana")).toEqual(kept);
-          await expectReadable(moved, "bob");
-        },
-        RESTORE_CASE_TIMEOUT_MS,
-      );
-    }
+        const moved = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          formers: [former],
+        });
+        await moved.app.runUntilIdle();
+        await target.restore(openedAs(moved.app.config.storage));
+        clock.advance(GENERATION_INTERVAL_MS);
+        await moved.app.runUntilIdle();
+        // Settled by the pass that delivered it, after which a read is served.
+        expect((await moved.app.exportPersonalData("nobody")).events).toEqual([]);
+        await expectForgottenIn(moved, "ana");
+        expect(await forgettings(moved.app, "ana")).toEqual(kept);
+        await expectReadable(moved, "bob");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
 
     it(
       "prunes in its periodic pass a former ledger past keepFor, once the database applied what it held, its copy restored first",
@@ -1752,7 +1608,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           formers: [former],
           keepFor: "2d",
         });
-        clock.advance(LAG_MS + 1);
         await moved.app.runUntilIdle();
         await expectForgottenIn(moved, "ana");
         // Past keepFor and a round of the periodic reconciliation, what it held goes: the database
@@ -2513,13 +2368,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         const target = await create();
         const clock = createFixedClock(START);
         const { definition, state } = faultyLedger(target.forgetLedger);
-        // On a ledger whose reads lag, a declaration that counts nothing answers once they show
-        // every mark raised before the start: the clock passes their delay as it waits.
-        const declared = (started: Started, options?: { readonly again?: boolean }) => {
-          const answer = started.app.restored(options);
-          clock.advance(LAG_MS);
-          return answer;
-        };
+        const declared = (started: Started, options?: { readonly again?: boolean }) =>
+          started.app.restored(options);
         const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
         await write(first, "ana");
         await first.app.stop();
@@ -2726,179 +2576,6 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
 
         const restored = await start(await target.restore(), definition, BEFORE_ROTATION, clock);
         expect((await restored.app.status()).restoresFound).toBe(1);
-      },
-      RESTORE_CASE_TIMEOUT_MS,
-    );
-
-    it(
-      "counts, on a ledger whose reads lag, a copy restored right after the mark passed it, once the reads show the mark, and once only",
-      async () => {
-        const target = await create();
-        const clock = createFixedClock(START);
-        const ledger = laggingLedger(target.forgetLedger, clock);
-        const first = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        // Its reads show every mark raised before it started: the generation moves from here.
-        clock.advance(LAG_MS);
-        await first.app.runUntilIdle();
-        await target.backUp();
-        await write(first, "ana");
-        clock.advance(GENERATION_INTERVAL_MS);
-        await first.app.runUntilIdle();
-        await first.app.stop();
-
-        const storage = await target.restore();
-        clock.advance(1);
-        const restored = await start(storage, ledger, BEFORE_ROTATION, clock);
-        // Found at start only by an adapter that counts it where it puts the copy back.
-        expect((await restored.app.status()).restoresFound).toBeLessThanOrEqual(1);
-        // It writes and looks while its reads cannot show the mark, and passes nothing it lacks.
-        await write(restored, "bob");
-        clock.advance(GENERATION_INTERVAL_MS);
-        await restored.app.runUntilIdle();
-        clock.advance(LAG_MS);
-        await restored.app.runUntilIdle();
-        expect((await restored.app.status()).restoresFound).toBe(1);
-        clock.advance(LAG_MS);
-        await restored.app.runUntilIdle();
-        await restored.app.stop();
-        const next = await start(storage, ledger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(1);
-      },
-      RESTORE_CASE_TIMEOUT_MS,
-    );
-
-    it(
-      "counts once, on a ledger whose reads lag, a copy found at start behind a mark its reads show, when a higher one raised before shows later",
-      async () => {
-        const target = await create();
-        const clock = createFixedClock(START);
-        const ledger = laggingLedger(target.forgetLedger, clock);
-        const first = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS);
-        await first.app.runUntilIdle();
-        await target.backUp();
-        await write(first, "ana");
-        clock.advance(GENERATION_INTERVAL_MS);
-        await first.app.runUntilIdle();
-        // That mark shows by the restore; the ones raised after it do not.
-        clock.advance(LAG_MS);
-        for (const person of ["bob", "cy"]) {
-          await write(first, person);
-          clock.advance(GENERATION_INTERVAL_MS);
-          await first.app.runUntilIdle();
-        }
-        await first.app.stop();
-
-        const storage = await target.restore();
-        clock.advance(1);
-        const restored = await start(storage, ledger, BEFORE_ROTATION, clock);
-        expect((await restored.app.status()).restoresFound).toBe(1);
-        clock.advance(LAG_MS);
-        await restored.app.runUntilIdle();
-        expect((await restored.app.status()).restoresFound).toBe(1);
-        await restored.app.stop();
-        const next = await start(storage, ledger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(1);
-      },
-      RESTORE_CASE_TIMEOUT_MS,
-    );
-
-    it(
-      "counts, on a ledger whose reads lag, a restore declared past one declared a moment before that its reads do not show",
-      async () => {
-        const target = await create();
-        const clock = createFixedClock(START);
-        const ledger = laggingLedger(target.forgetLedger, clock);
-        const first = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        await target.backUp();
-        await first.app.restored();
-        await first.app.stop();
-
-        const storage = await target.restore();
-        clock.advance(1);
-        const restored = await start(storage, ledger, BEFORE_ROTATION, clock);
-        // An adapter that counts the restore where it puts the copy back counts past the database;
-        // a declaration then counts nothing more, once the reads show every mark.
-        const declared = restored.app.restored();
-        clock.advance(LAG_MS);
-        await declared;
-        await restored.app.runUntilIdle();
-        expect((await restored.app.status()).restoresFound).toBe(2);
-        await restored.app.stop();
-        const next = await start(storage, ledger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(2);
-      },
-      RESTORE_CASE_TIMEOUT_MS,
-    );
-
-    it(
-      "counts, on a ledger whose reads lag, a restore declared before the reads show the count made since a copy of where handling the last one left the database",
-      async () => {
-        const target = await create();
-        const clock = createFixedClock(START);
-        const ledger = laggingLedger(target.forgetLedger, clock);
-        const first = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        expect(await first.app.restored()).toEqual({ counted: true });
-        // Where handling that declaration left the database.
-        await target.backUp();
-        await first.app.stop();
-        const between = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        expect(await between.app.restored({ again: true })).toEqual({ counted: true });
-        await between.app.stop();
-
-        const storage = await target.restore();
-        clock.advance(1);
-        const restored = await start(storage, ledger, BEFORE_ROTATION, clock);
-        // Its reads show neither count yet: the declaration waits until they do.
-        const declared = restored.app.restored();
-        clock.advance(LAG_MS);
-        // An adapter that counts the restore where it puts the copy back counted it at start.
-        expect([{ counted: true }, { counted: false }]).toContainEqual(await declared);
-        expect((await restored.app.status()).restoresFound).toBe(3);
-        expect(await restored.app.restored()).toEqual({ counted: false });
-        await restored.app.stop();
-        const next = await start(storage, ledger, BEFORE_ROTATION, clock);
-        clock.advance(LAG_MS);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(3);
-      },
-      RESTORE_CASE_TIMEOUT_MS,
-    );
-
-    it(
-      "counts, on a ledger whose reads lag, a restore that lost a forgetting its reads did not show yet, though the person was forgotten again before they did",
-      async () => {
-        const target = await create();
-        const clock = createFixedClock(START);
-        const ledger = laggingLedger(target.forgetLedger, clock);
-        const first = await start(target.storage, ledger, BEFORE_ROTATION, clock);
-        await write(first, "ana");
-        clock.advance(LAG_MS);
-        await first.app.runUntilIdle();
-        await target.backUp();
-        // Committed, and lost with the copy; the instance is gone before it looks again.
-        await first.app.forget("ana");
-
-        const storage = await target.restore();
-        clock.advance(1);
-        const restored = await start(storage, ledger, BEFORE_ROTATION, clock);
-        // Forgotten again before the reads show the first forgetting, which then reads as applied
-        // to nobody.
-        await restored.app.forget("ana");
-        await restored.app.stop();
-        clock.advance(LAG_MS);
-        const next = await start(storage, ledger, BEFORE_ROTATION, clock);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(1);
-        clock.advance(LAG_MS);
-        await next.app.runUntilIdle();
-        expect((await next.app.status()).restoresFound).toBe(1);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

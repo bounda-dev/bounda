@@ -269,6 +269,10 @@ const setUp = async (batchSize?: number, adapter: Adapter = memory()) => {
       for (const entry of appended) entries.set(entry.eventId, entry);
     },
     read: async ({ limit }) => [...entries.values()].slice(0, limit),
+    readLanded: async ({ limit }) =>
+      [...entries.values()]
+        .map((entry, index) => ({ ...entry, landed: index + 1 }))
+        .slice(0, limit),
     readMark: async () => [],
     raiseMark: async () => undefined,
     clear: async () => true,

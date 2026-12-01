@@ -361,7 +361,9 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     `bounda_forget_ledger_fence` for each tenant's [fence](/guides/personal-data/#freezing-a-tenant)
     and `bounda_forget_ledger_landing` for where it took each tenant's last write;
     `durableObjectForgetLedger({ storage })` from `@bounda-dev/cloudflare` on Cloudflare; or a
-    ledger of your own through `defineForgetLedger`,
+    ledger of your own through `defineForgetLedger`, in a store that shows every write it took to
+    the next read, with `readLanded` (one that still sets `visibilityDelayMs`, or lacks
+    `readLanded`, fails the start, see [bringing your own](/guides/personal-data/#the-forget-ledger)),
     whose `location` option declares where it keeps its entries, as the record of processing states
     it and a `storage` that declares a [location](#data-location) requires.
     The runtime also copies every `PersonalDataForgotten` to it again from the stream in the
@@ -390,7 +392,10 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   app's reconciliation reads each after the ledger in force, at the start, at its periodic pass
   and wherever it finds a restore, from the cursor the database keeps of that store, and applies
   what the database lacks, as it does for the ledger in force; it opens each when it first reads
-  it, and one that cannot be opened fails the reconciliation, held and tried again, and the start.
+  it, and one that cannot be opened fails the reconciliation, held and tried again, and the start;
+  one the configuration cannot open or reach as it stands, such as one that sets
+  `visibilityDelayMs` or lacks `readLanded`, fails the start with `ConfigurationError`, as such a
+  ledger in force does.
   After its periodic reconciliation the app prunes each that prunes past `forgetLedger.keepFor`.
   An app that declares no personal data may name them without `forgetLedger`: the reconciliation
   reads them alone, and keeps them until the tenant is forgotten; one that declares personal data

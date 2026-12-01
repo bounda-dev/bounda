@@ -41,6 +41,7 @@ const setUp = (refuse: (entries: readonly ForgetLedgerEntry[]) => boolean = () =
         appended.push(...entries);
       },
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
