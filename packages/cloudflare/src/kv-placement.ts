@@ -68,7 +68,7 @@ export const kvPlacementOf: KvPlacementOfFunction = (options, path) => {
 };
 
 export interface KvStoreIdFunction {
-  (kind: "tenant-keys" | "forget-ledger", binding: string, prefix: string): string;
+  (kind: "tenant-keys", binding: string, prefix: string): string;
 }
 
 // One namespace under one binding and prefix is one store, whichever definition opens it. Two

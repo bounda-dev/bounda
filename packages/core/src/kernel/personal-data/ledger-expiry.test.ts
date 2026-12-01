@@ -1,13 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
-import type { OnPersonalDataAccessArgs } from "../../modules/audit.ts";
-import type { Registry } from "../../modules/registry.ts";
-import { createRecordingLogger } from "../test-support.ts";
 import type { RecordAccessArgs } from "./access.ts";
-import { expiringLedger, expiryOf, forgetLedgerExpiryLogOf } from "./ledger-expiry.ts";
+import { expiringLedger, expiryOf } from "./ledger-expiry.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 const DAY = 86_400_000;
@@ -21,19 +17,13 @@ const entry = (eventId: string, daysAgo: number): ForgetLedgerEntry => ({
 });
 
 describe("expiryOf", () => {
-  it("counts the expirations, the first and the last of them, and the removals", () => {
-    expect(expiryOf({ expirations: [3_000, 1_000, 2_000], removed: 4 })).toEqual({
+  it("counts the expirations, and the first and the last of them", () => {
+    expect(expiryOf([3_000, 1_000, 2_000])).toEqual({
       entries: 3,
       expiresFrom: new Date(1_000).toISOString(),
       expiresUntil: new Date(3_000).toISOString(),
-      removed: 4,
     });
-    expect(expiryOf({ expirations: [], removed: 1 })).toEqual({
-      entries: 0,
-      expiresFrom: null,
-      expiresUntil: null,
-      removed: 1,
-    });
+    expect(expiryOf([])).toEqual({ entries: 0, expiresFrom: null, expiresUntil: null });
   });
 });
 
@@ -69,7 +59,6 @@ describe("a ledger that erases its entries on its own", () => {
           entries: 2,
           expiresFrom: new Date(NOW.getTime() + DAY).toISOString(),
           expiresUntil: new Date(NOW.getTime() + 2 * DAY).toISOString(),
-          removed: 0,
         },
         actor: undefined,
         persons: [],
@@ -132,80 +121,5 @@ describe("a ledger that erases its entries on its own", () => {
     });
     await ledger.append([entry("e-1", 0)]);
     expect(await inner.read({ limit: 10 })).toHaveLength(1);
-  });
-});
-
-describe("forgetLedgerExpiryLogOf", () => {
-  it("logs a record its hook fails to take at error, naming the hook's error without its text unless told", async () => {
-    const registry = {
-      audit: {
-        onPersonalDataAccess: () => {
-          throw new Error("sink at secret.example");
-        },
-        onHostRejection: () => undefined,
-      },
-    } as unknown as Registry;
-    const detail = { entries: 1, expiresFrom: null, expiresUntil: null, removed: 0 };
-    const unrecorded = async (errorText?: "include") => {
-      const { logger, entries } = createRecordingLogger("include");
-      const record = forgetLedgerExpiryLogOf({
-        registry,
-        logger,
-        ...(errorText === undefined ? {} : { errorText }),
-      });
-      await expect(record({ env: {}, tenant: "acme", outcome: "ok", detail })).rejects.toThrow(
-        "sink at secret.example",
-      );
-      return entries.filter(({ level }) => level === "error").map(({ fields }) => fields);
-    };
-    expect(await unrecorded()).toEqual([
-      expect.not.objectContaining({ errorMessage: expect.anything() }),
-    ]);
-    expect(await unrecorded("include")).toEqual([
-      expect.objectContaining({ errorMessage: "sink at secret.example" }),
-    ]);
-  });
-
-  it("records a call as whoever made it, and refuses a registry without the hook", async () => {
-    const received: OnPersonalDataAccessArgs[] = [];
-    const record = forgetLedgerExpiryLogOf({
-      registry: {
-        audit: {
-          onPersonalDataAccess: (args: OnPersonalDataAccessArgs) => {
-            received.push(args);
-          },
-          onHostRejection: () => undefined,
-        },
-      } as unknown as Registry,
-      logger: silentLogger,
-      clock: createFixedClock(NOW),
-    });
-    const detail = { entries: 1, expiresFrom: null, expiresUntil: null, removed: 2 };
-    await record({ env: { E: "1" }, tenant: "acme", actor: "ops-1", outcome: "ok", detail });
-    expect(received).toEqual([
-      {
-        env: { E: "1" },
-        tenant: "acme",
-        logger: expect.anything(),
-        access: {
-          operation: "expireForgetLedger",
-          actor: "ops-1",
-          persons: [],
-          personCount: 0,
-          at: NOW.toISOString(),
-          outcome: "ok",
-          errorName: null,
-          errorCode: null,
-          restricted: null,
-          detail,
-        },
-      },
-    ]);
-    expect(() =>
-      forgetLedgerExpiryLogOf({
-        registry: { audit: {} } as unknown as Registry,
-        logger: silentLogger,
-      }),
-    ).toThrow("app/audit.ts does not export onPersonalDataAccess");
   });
 });

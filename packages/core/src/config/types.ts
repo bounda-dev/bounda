@@ -236,7 +236,7 @@ export interface ForgetLedgerConfig {
   /**
    * The ledger: an adapter pointed at another database, such as
    * `sqlite({ path: "./ledger/forget-ledger.db" })`, whose ledger table it creates there,
-   * `kvForgetLedger({ binding })` from `@bounda-dev/cloudflare`, or a ledger of your own through
+   * `durableObjectForgetLedger({ storage })` from `@bounda-dev/cloudflare`, or a ledger of your own through
    * `defineForgetLedger`. Under a storage that declares a `location`, it must declare the same.
    */
   readonly store: ForgetLedgerSource;

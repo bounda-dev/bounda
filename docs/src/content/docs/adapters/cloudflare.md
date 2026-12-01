@@ -251,8 +251,8 @@ history ages out.
 
 Cloudflare restores a Durable Object's storage to a point in time, which brings back the keys of
 everyone forgotten after it. So an app that declares personal data, a field marked `personal()` or
-`person()` or a category in `app/personal-data.ts`, names a forget ledger, the keeper's or a KV
-namespace's: its object does not start without one, with a `ConfigurationError`.
+`person()` or a category in `app/personal-data.ts`, names a forget ledger in its keeper: its object
+does not start without one, with a `ConfigurationError`.
 `durableObjectForgetLedger({ storage })` keeps the record of every
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
 that starts forgets again whoever its restored storage brought back; restoring the storage restarts
@@ -270,53 +270,11 @@ own storage; the keeper keeps the tenant's key record, which records the forgett
 same transaction as every append and raised mark, so a freeze or a forgetting refuses them from
 any object at once. See [backups](/guides/personal-data/#backups).
 
-`kvForgetLedger({ binding })` keeps it in a KV namespace instead, for an app whose `cloudflare()`
-names no jurisdiction. An object whose `env` lacks the binding fails to start with a
-`ConfigurationError`. Each object keeps its entries under its tenant, its name or, for one reached
-through an id without a name, the id, and reads the ledger once more a minute after it starts,
-or after it finds a restore, since KV may take that long to list a key. With `keepFor` each key expires in KV by itself; `bounda forget-ledger expire` gives
-the keys written before `keepFor` was set theirs. An entry lives in its key's metadata, which KV
-caps at 1024 bytes; the categories and keys of a forgetting with too many to fit there, some
-thirty, go to the key's value, which a read fetches for the entries it hands out alone, and
-`bounda forget-ledger expire` writes back as it was, leaving alone a key gone meanwhile. An
-intention has a key of its own, which its committed copy removes once it landed, so no write looks
-at what another wrote: KV may not show it yet where an object runs, and an intention written there
-after its committed copy still reads committed. An intention whose put was given up for the
-ledger's timeout and landed after its committed copy is removed by the next read that lists both,
-behind the fence, as any write. A read hands out no entry put after a write of the object's own
-still under way, as one given up for the timeout, so the database never reads past it; the object
-holds that in memory, and a write still under way when the object is reset, by a restore of its
-storage, an eviction or a deploy, may land at any time after, where nothing holds the next object's
-reads: one landing below where that object has read is never read. Without a restore the
-`forget-ledger` subscriber copies a forgetting to the ledger again; after one, nothing is lost,
-since KV took each intention before its commit (see [Limitations](/reference/limitations/)). Each raise of a mark writes a key of its own, its value and the
-time it was raised at, so a mark never goes down whatever the raise read, and the runtime tells a
-value raised before the object started, which a listing may show a minute late, from one raised
-since: a restore of the object's storage is counted at its start when the listing shows the marks
-that tell it, and otherwise a minute later, never twice, and `app.restored()` called within that
-minute, where it would count nothing, waits for it (see
-[restores](/guides/personal-data/#restores)). Each start removes the values raised more than a
-minute before it but the highest of them, once it compared them, and an object that compared every
-mark does so once a minute: a listing of a mark reads the values of the last few minutes, a key
-for each move of the generation and each start, however long the object runs and however often it
-restarts. A
-forgotten tenant's object deletes its keys once its recipients are told and a minute has passed
-since the forgetting, waking for it, so every key written before is listed; KV deletes one key a
-call, so each wake deletes a batch within the operations one invocation may make, and a larger
-ledger is cleared over several wakes, each going on from what the last one left. The clear leaves
-a key saying so, from which the `scheduled` of `createWorker` sweeps the ledger on every run of
-its cron trigger, as `sweepForgottenKvForgetLedger` does from a Worker of your own: a put still
-under way when an object of the tenant was reset may land after the clear, and the sweep removes
-whatever lands there, looking again an hour after the clear, twice as long after each sweep that
-found nothing, up to a day, and at the next run after one that found something; each tenant it
-leaves with nothing again is recorded as `clearForgetLedger`. Give the Worker of an app on a KV
-ledger a cron trigger for it, as often as you can afford, such as hourly. KV cannot check
-one key in the same step as it writes another, so its
-[fence](/guides/personal-data/#freezing-a-tenant), a key of its own a clear leaves, is kept by the
-tenant's object, the one writer of its ledger: it refuses an append or a raised mark under the fence
-it set or the one KV holds, and waits for the ones under way before a fence it sets is in force.
-`freezeTenant` waits the minute KV may take to list a key before it commits what the ledger holds,
-so a freeze takes that long on KV.
+There is no forget ledger in Workers KV. KV shows a key it has taken "up to 60 seconds or more"
+after it was written, with no bound stated
+([how KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)), so a reconciliation
+reading it could never tell that it had read every forgetting a restore lost: one listed later than
+it reads would never be applied again. The keeper's reads see every write at once.
 
 ## Rotating the master key
 
@@ -382,18 +340,18 @@ by its binding and prefix, and a keeper by its binding and jurisdiction, so a fo
 the store in force is never swept. While the store in
 force cannot be read, no former store is.
 
-A [forget ledger moved](/guides/personal-data/#moving-the-ledger) to another binding, or from KV
-to keepers, leaves its entries in the ledger it left. Name it among `formerForgetLedgers`:
+A [forget ledger moved](/guides/personal-data/#moving-the-ledger) to keepers of another binding or
+jurisdiction leaves its entries in the keepers it left. Name them among `formerForgetLedgers`:
 
 ```ts
 forgetLedger: { store: durableObjectForgetLedger({ storage }), keepFor: "35d" },
-formerForgetLedgers: [kvForgetLedger({ binding: "FORGET_LEDGER" })],
+formerForgetLedgers: [durableObjectForgetLedger({ storage, binding: "OLD_KEEPER" })],
 ```
 
 The object's reconciliation reads each after the ledger in force, at its start, at its periodic
 pass and wherever it finds a restore, from the cursor its storage keeps of that store, and applies
-what the storage lacks, a former KV ledger's entries once its reads show them, a minute after they
-were written: a restore of the object's storage taken before the move needs nothing by hand. It
+what the storage lacks: a restore of the object's storage taken before the move needs nothing by
+hand. It
 opens each when it first reads it, and prunes a former keeper past the `keepFor` of the ledger in
 force after its periodic reconciliation, keeping each entry its storage lacks that something still
 applies. A store that held a tenant's
@@ -402,10 +360,8 @@ configuration names it among `formerForgetLedgers`: name every store a tenant's 
 in there. When its tenant is forgotten, it records
 again the disclosures each holds that its storage lost, and, once every recipient is told, clears
 the tenant's entries there behind its fence, each clear recorded as `clearForgetLedger`, before it
-empties its storage. Until then a former KV ledger's keys expire as they were written to,
-`bounda forget-ledger expire --binding FORGET_LEDGER` giving those written without an expiration
-the one `keepFor` sets, and a former keeper removes its entries past the `keepFor` of the ledger in
-force, which every opening of it sets, on its own alarm. No
+empties its storage. Until then a former keeper removes its entries past the `keepFor` of the
+ledger in force, which every opening of it sets, on its own alarm. No
 command applies by hand what a former ledger holds, since only the object opens its storage: keep
 every store a ledger moved from among `formerForgetLedgers` while a restorable copy may need it
 (see [Limitations](/reference/limitations/)).
@@ -463,7 +419,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
   [compatibility table](https://developers.cloudflare.com/data-localization/compatibility/) says
   jurisdictional restrictions for KV pairs are not supported today, and even a namespace created in
   a [jurisdiction](https://developers.cloudflare.com/kv/reference/data-location/) is cached
-  outside it, so `kvTenantKeys` and `kvForgetLedger` declare no location and are refused. A store
+  outside it, so `kvTenantKeys` declares no location and is refused. A store
   of your own declares its place through `defineTenantKeyStore(create, { location: "eu" })` or
   `defineForgetLedger(create, { location })`, which you then answer for.
 - [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) says where
@@ -509,8 +465,8 @@ export default defineConfig({
   under `storage`'s with a safeguard, which is no transfer: keepers in `"fedramp"` under objects in
   `"us"` take none, since both are in the United States. Choose before the first keeper exists, as
   for the objects: a tenant whose key is reached in a new jurisdiction finds none.
-- Workers KV holds to no jurisdiction, so `kvTenantKeys` and `kvForgetLedger` take a `location`
-  only together with a `safeguard`, and that location is `"global"`, anywhere in the world:
+- Workers KV holds to no jurisdiction, so `kvTenantKeys` takes a `location` only together with a
+  `safeguard`, and that location is `"global"`, anywhere in the world:
   `kvTenantKeys({ binding, location: "global", safeguard: "standard-contractual-clauses" })`. Any
   other location is refused, and so are `adequacy`, which no decision gives for anywhere, and an
   `adequacyScope`.
@@ -641,8 +597,8 @@ then on a witness, which records what each object's app seals, keeps, logs and t
 object logs itself, each object's persons apart, and what the `hosts` in front log: the Worker
 `createWorker` returns, or what `createBounda` from `@bounda-dev/react-router/cloudflare` returns.
 Inside the object, with `runInDurableObject`, `expectForgotten`, `expectRedacted` and
-`expectTenantForgotten` take the object and search its SQLite, the forget ledger its app keeps, in
-KV or elsewhere, its logs, the hosts' and its spans, with nothing passed by hand:
+`expectTenantForgotten` take the object and search its SQLite, the forget ledger its app keeps, its
+logs, the hosts' and its spans, with nothing passed by hand:
 
 ```ts
 import { env, runInDurableObject } from "cloudflare:test";

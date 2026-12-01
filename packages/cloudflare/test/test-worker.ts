@@ -3,7 +3,6 @@ import { createSequentialIdGenerator } from "@bounda-dev/core";
 import { masterKey } from "@bounda-dev/core/config";
 import { memory } from "@bounda-dev/core/memory";
 import { cloudflare } from "../src/definition.ts";
-import { kvForgetLedger } from "../src/forget-ledger.ts";
 import { createBoundaKeeper, createBoundaObject, createWorker } from "../src/index.ts";
 import { durableObjectForgetLedger, durableObjectTenantKeys } from "../src/keeper-stores.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
@@ -78,46 +77,8 @@ export const WrappedStore = createBoundaObject({
 });
 
 /**
- * The same app without policies or processes, recording every forgetting in the Worker's
- * `FORGET_LEDGER` KV namespace.
- */
-export const LedgerStore = createBoundaObject({
-  registry: quietRegistry,
-  config: {
-    storage: cloudflare(),
-    runtime: {
-      personalData: {
-        ...keys,
-        forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
-      },
-    },
-  },
-  clock,
-});
-
-/**
- * The same app recording every forgetting in `FORGET_LEDGER`, each entry kept for `keepFor`, whose
- * logs the tests read.
- */
-export const ExpiringLedgerStore = createBoundaObject({
-  registry: quietRegistry,
-  config: {
-    storage: cloudflare(),
-    runtime: {
-      personalData: {
-        ...keys,
-        // Longer than the tests' clock lags the wall clock, which KV expires keys by.
-        forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }), keepFor: "400d" },
-      },
-    },
-  },
-  clock,
-  logger: recordingLogger,
-});
-
-/**
- * The same app without policies or processes, recording every forgetting in `FORGET_LEDGER` and
- * rebuilding one event per slice, whose objects the witness tests watch.
+ * The same app without policies or processes, recording every forgetting in its tenant's keeper of
+ * `KEEPER` and rebuilding one event per slice, whose objects the witness tests watch.
  */
 export const WitnessedStore = createBoundaObject({
   registry: quietRegistry,
@@ -126,7 +87,7 @@ export const WitnessedStore = createBoundaObject({
     runtime: {
       personalData: {
         ...keys,
-        forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
+        forgetLedger: { store: durableObjectForgetLedger({ storage: cloudflare() }) },
       },
     },
   },
@@ -364,21 +325,27 @@ export const FormerLedgerKeeper = createBoundaKeeper({
   registry: quietRegistry,
 });
 
+export const LedgerKeeper = createBoundaKeeper({
+  config: { storage: ledgerMoved },
+  registry: quietRegistry,
+});
+
 /**
- * An app whose tenants' forget ledger entries were kept, before, in the `FORMER_LEDGER` KV
- * namespace and in the keepers of `FORMER_LEDGER_KEEPER`, and now in `FORGET_LEDGER`.
+ * An app whose tenants' forget ledger entries were kept, before, in the keepers of
+ * `FORMER_LEDGER_KEEPER`, and now in those of `LEDGER_KEEPER`.
  */
 export const ledgerMovedConfig = {
   storage: ledgerMoved,
   runtime: {
     personalData: {
       ...keys,
-      forgetLedger: { store: kvForgetLedger({ binding: "FORGET_LEDGER" }) },
+      forgetLedger: {
+        store: durableObjectForgetLedger({ storage: ledgerMoved, binding: "LEDGER_KEEPER" }),
+      },
       formerForgetLedgers: [
-        kvForgetLedger({ binding: "FORMER_LEDGER" }),
         durableObjectForgetLedger({ storage: ledgerMoved, binding: "FORMER_LEDGER_KEEPER" }),
         // The ledger in force again: never a former one.
-        kvForgetLedger({ binding: "FORGET_LEDGER" }),
+        durableObjectForgetLedger({ storage: ledgerMoved, binding: "LEDGER_KEEPER" }),
       ],
     },
   },

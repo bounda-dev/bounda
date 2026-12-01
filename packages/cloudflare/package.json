@@ -19,10 +19,6 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./forget-ledger": {
-      "types": "./dist/forget-ledger.d.ts",
-      "default": "./dist/forget-ledger.js"
-    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"

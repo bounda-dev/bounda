@@ -76,8 +76,8 @@ export const RESTORE_RECOUNTED_MARK = "restore:recounted";
  */
 export const RESTORE_COVERED = "runtime:restore-covered";
 
-// Also how often the forget ledger's mark follows it at most: Workers KV takes one write a second
-// to a key.
+// Also how often the forget ledger's mark follows it at most, so a mark costs the ledger a write per
+// interval at most.
 export const GENERATION_INTERVAL_MS = 5_000;
 
 export interface Restored {

@@ -7,7 +7,6 @@ import {
   type DeadLetterKind,
   type DeadLetterStatus,
   errorFields,
-  forgetLedgerExpiryLogOf,
   inspectTenantKeys,
   isUnreadable,
   type ListDeadLettersArgs,
@@ -22,7 +21,6 @@ import {
   personalDataInventory,
   pruneTenantForgetLedger,
   RESTRICTION_GROUNDS,
-  type RecordForgetLedgerExpiry,
   type Registry,
   type RestrictionGround,
   type RestrictionNotice,
@@ -49,12 +47,6 @@ import { boot, createConsoleLogger, loadProject } from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
 import { formatTenantExportCounts, writeToFile, writeToOutput } from "./export-output.ts";
-import {
-  expireKvLedger,
-  type KvLedgerModule,
-  type Wrangler,
-  wranglerIn,
-} from "./forget-ledger-expire.ts";
 import { parseForgetList, parseSince, readForgotten, type Since } from "./forgotten.ts";
 import { generateProject } from "./generate/generate.ts";
 import { ConventionError } from "./generate/problems.ts";
@@ -97,8 +89,6 @@ export interface RunCliArgs {
   readonly stdout: Output;
   readonly stderr: Output;
   readonly signal?: AbortSignal;
-  // How `forget-ledger expire` runs wrangler in a project's root; the project's own by default.
-  readonly wrangler?: (root: string) => Wrangler;
 }
 
 export interface RunCliFunction {
@@ -632,97 +622,6 @@ const runUnrestrict = (
     );
     return EXIT_OK;
   });
-
-interface ExpireOptions {
-  readonly root?: string;
-  readonly config: string;
-  readonly registry: string;
-  readonly actor?: string;
-  readonly errorText: boolean;
-  readonly binding: string;
-  readonly keepFor: number;
-  readonly local: boolean;
-  readonly env?: string;
-  readonly wranglerConfig?: string;
-  readonly persistTo?: string;
-}
-
-const parseKeepFor = (value: string): number => {
-  try {
-    const keepForMs = parseDuration(value.trim());
-    if (keepForMs > 0) return keepForMs;
-  } catch {}
-  throw new InvalidArgumentError("expected a duration longer than 0, such as 35d");
-};
-
-const runExpire = async (
-  options: ExpireOptions,
-  cwd: string,
-  stdout: Output,
-  stderr: Output,
-  wrangler: (root: string) => Wrangler,
-): Promise<number> => {
-  let ledger: KvLedgerModule;
-  try {
-    ledger = await import("@bounda-dev/cloudflare/forget-ledger");
-  } catch {
-    line(
-      stderr,
-      "error: @bounda-dev/cloudflare is not installed, and the KV forget ledger comes from it",
-    );
-    return EXIT_FAILURE;
-  }
-  const errorText = resolveErrorText({
-    forced: options.errorText ? "include" : undefined,
-    env: process.env,
-  });
-  // What each tenant's entries are given goes to the project's access log.
-  let record: RecordForgetLedgerExpiry;
-  try {
-    standInWorkersRuntime();
-    const { registry } = await loadProject({
-      root: rootOf(options, cwd),
-      configPath: options.config,
-      registryPath: options.registry,
-      logger: logTo(stderr),
-    });
-    record = forgetLedgerExpiryLogOf({ registry, logger: logTo(stderr), errorText });
-  } catch (error) {
-    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
-    return EXIT_FAILURE;
-  }
-  try {
-    const { expired, removed } = await expireKvLedger({
-      record: ({ tenant, ...detail }, outcome, error) =>
-        record({
-          env: process.env,
-          tenant,
-          actor: options.actor,
-          outcome,
-          error,
-          detail,
-        }),
-      wrangler: wrangler(rootOf(options, cwd)),
-      ledger,
-      binding: options.binding,
-      keepForMs: options.keepFor,
-      target: {
-        local: options.local,
-        env: options.env,
-        config: options.wranglerConfig,
-        persistTo: options.persistTo,
-      },
-      now: Date.now(),
-    });
-    line(
-      stdout,
-      `gave ${expired} entr${expired === 1 ? "y" : "ies"} the expiration keepFor sets; removed ${removed} already past it`,
-    );
-    return EXIT_OK;
-  } catch (error) {
-    return failed(stderr, error, errorText);
-  }
-};
 
 interface StatusOptions extends ActingOptions {
   readonly json: boolean;
@@ -1637,14 +1536,7 @@ const actingOptions = <T extends Command>(command: T): T =>
     parseActor,
   );
 
-export const runCli: RunCliFunction = async ({
-  argv,
-  cwd,
-  stdout,
-  stderr,
-  signal,
-  wrangler = wranglerIn,
-}) => {
+export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal }) => {
   let exitCode = EXIT_OK;
   const program = new Command("bounda")
     .description("Bounda: event sourcing and CQRS for TypeScript")
@@ -1885,37 +1777,6 @@ export const runCli: RunCliFunction = async ({
   const forgetLedger = program
     .command("forget-ledger")
     .description("look after a forget ledger outside the app");
-  forgetLedger
-    .command("expire")
-    .description(
-      "give every entry of a Workers KV forget ledger the expiration keepFor sets, those written before it was set included",
-    )
-    .requiredOption("--binding <name>", "the KV namespace's binding in wrangler.jsonc")
-    .requiredOption(
-      "--keep-for <duration>",
-      "runtime.personalData.forgetLedger.keepFor, such as 35d",
-      parseKeepFor,
-    )
-    .option("--local", "the local state of wrangler dev instead of the deployed namespace", false)
-    .option("--env <name>", "the wrangler environment")
-    .option("--wrangler-config <path>", "the wrangler configuration file")
-    .option("--persist-to <dir>", "with --local, where wrangler dev keeps its state")
-    .option("--root <dir>", "the project's root directory, where wrangler is installed")
-    .option("--config <file>", "configuration module under the root", "bounda.config.ts")
-    .option(
-      "--registry <file>",
-      "generated registry module under the root, whose app/audit.ts receives the access log",
-      ".bounda/registry.ts",
-    )
-    .option(
-      "--actor <id>",
-      "the id of who runs the command, named in the access log record of each tenant's entries",
-      parseActor,
-    )
-    .option("--error-text", "print the message of the error the command fails on", false)
-    .action(async (options: ExpireOptions) => {
-      exitCode = await runExpire(options, cwd, stdout, stderr, wrangler);
-    });
   actingOptions(
     forgetLedger
       .command("prune")

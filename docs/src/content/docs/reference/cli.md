@@ -1029,44 +1029,6 @@ Every one takes `--root`, `--config`, `--registry`, `--error-text` and `--tenant
 `remove-stale` take `--actor` too. Exit codes: `0` done, `1` bad arguments, `2` the project could not be loaded,
 the call was refused, or something was left as said above.
 
-## `bounda forget-ledger expire`
-
-Gives every entry of a Workers KV [forget ledger](/guides/personal-data/#keeping-the-ledger-short)
-the expiration `keepFor` sets: KV expires a key only as it was written, so the keys written before
-`keepFor` was set, or while it was longer, keep the expiration they had, none at first. Run it once
-after setting or shortening `keepFor`, from the project's root.
-
-```bash
-bounda forget-ledger expire --binding FORGET_LEDGER --keep-for 35d
-```
-
-It runs the project's own wrangler, logged in to the account: it lists every object's keys under
-the ledger, writes again with their expiration those that expire later than `keepFor` after their
-forgetting or never, and removes those already past it, through `wrangler kv bulk`. A key that is
-not an entry of the ledger is never touched. What it gives each tenant's entries is recorded in the
-[access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
-`expireForgetLedger`, through the project's `app/audit.ts`, as `--actor`, and as `failed` when
-wrangler failed once it may have written some. It prints what it changed:
-
-```
-gave 1204 entries the expiration keepFor sets; removed 37 already past it
-```
-
-| Option | Meaning |
-| --- | --- |
-| `--binding <name>` | The KV namespace's binding in `wrangler.jsonc`, as `kvForgetLedger({ binding })` names it |
-| `--keep-for <duration>` | The configuration's `keepFor`, such as `35d` |
-| `--local` | The local state of `wrangler dev` instead of the deployed namespace |
-| `--env <name>`, `--wrangler-config <path>`, `--persist-to <dir>` | As wrangler takes `--env`, `--config` and `--persist-to` |
-| `--root <dir>` | The project's root, where wrangler is installed |
-| `--config <file>`, `--registry <file>` | The project's configuration and generated registry, whose `app/audit.ts` receives the records |
-| `--actor <id>` | Who runs it, named in each record |
-| `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
-
-Exit codes: `0` done, `1` bad arguments, `2` the project or its registry did not load, wrangler
-failed, is not installed, `@bounda-dev/cloudflare` is not, or `app/audit.ts` refused a record; the
-failure is printed as [error text](#error-text) says.
-
 ## `bounda forget-ledger prune`
 
 Prunes a SQL [forget ledger](/guides/personal-data/#keeping-the-ledger-short) past `keepFor` with no
@@ -1130,8 +1092,7 @@ again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bou
 | `--error-text` | Print the message of the error it fails on, as [error text](#error-text) says |
 
 It refuses a configuration without `runtime.personalData.forgetLedger` or its `keepFor`, a ledger
-that expires its entries on its own, as Workers KV and the keeper do (for KV keys written before
-`keepFor` was set, run [`bounda forget-ledger expire`](#bounda-forget-ledger-expire)), a storage
+that expires its entries on its own, as the keeper does, a storage
 only its host opens, as a Durable Object's, and, for `--all-tenants`, a ledger of your own without
 `tenants` and a `tenants` export that is not a list of tenant names. With `--all-tenants`, a tenant
 whose configuration or stores cannot be read is named on standard error, as a tenant that could
@@ -1171,7 +1132,7 @@ the order given, as the reconciliation applies it: a forgetting, a change of res
 redaction or a disclosure, under its own id and time, decided by the same checks in the
 transaction that applies it. The app first reconciles the ledger the configuration names, as it
 does at its start, so what the reconciliation applies, and the restore that tells, is its own: on a
-ledger whose reads lag, as Workers KV's, once they show what was written before it started. Each
+ledger whose reads lag, once they show what was written before it started. Each
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a change of restrictions applies only while no later one is held. It

@@ -459,17 +459,14 @@ export interface ForgetLedgerPruneAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
- * Entries of a forget ledger that erases them on its own, as Workers KV does, given the expiration
- * `keepFor` sets: recorded as the store takes them, since it erases each then with no code running
- * to record it. Each append the app makes, `actor` `null`, one record for the entries it wrote,
- * an intention and its committed copy each;
- * and each tenant's entries `bounda forget-ledger expire` and `expireKvForgetLedger` reach, as
- * whoever runs them, `removed` counting those already past `keepFor`, removed at once. `entries` is
- * how many were given an expiration, the first of them to go at `expiresFrom` and the last at
- * `expiresUntil`, `null` with none, as the app asks it: Workers KV takes whole seconds, and a
- * minute at the soonest, so it may erase one that much later. `failed` when the write rejected once it may have landed, as
- * one given up for the ledger's timeout goes on behind, with what it was writing; `detail` is
- * `null` for a call refused.
+ * Entries of a forget ledger that erases them on its own, a ledger of your own without `prune`,
+ * given the expiration `keepFor` sets: recorded as the store takes them, since it erases each then
+ * with no code running to record it. One record per append the app makes, `actor` `null`, for the
+ * entries it wrote, an intention and its committed copy each. `entries` is how many were given an
+ * expiration, the first of them to go at `expiresFrom` and the last at `expiresUntil`, `null` with
+ * none, as the app asks it. `failed` when the write rejected once it may have landed, as one given
+ * up for the ledger's timeout goes on behind, with what it was writing; `detail` is `null` for a
+ * call refused.
  */
 export interface ForgetLedgerExpiryAccess extends AccessRecord<CallOutcome> {
   readonly operation: "expireForgetLedger";
@@ -477,7 +474,6 @@ export interface ForgetLedgerExpiryAccess extends AccessRecord<CallOutcome> {
     readonly entries: number;
     readonly expiresFrom: string | null;
     readonly expiresUntil: string | null;
-    readonly removed: number;
   } | null;
 }
 
@@ -535,8 +531,7 @@ export interface ResealAccess extends AccessRecord {
  * tenant itself; one it names among `formerForgetLedgers`, `former`; or one another tenant's
  * configuration, `namedBy`, names, which holds entries of the tenant from before its ledger moved.
  * `ok` once the store holds nothing of the tenant, `failed` when the clear failed, which is tried
- * again. `detail` is `null` for a clear that failed. A sweep of a Workers KV ledger that removes
- * what landed after the clear is recorded the same way, `namedBy` the tenant.
+ * again. `detail` is `null` for a clear that failed.
  */
 export interface ForgetLedgerClearAccess extends AccessRecord {
   readonly operation: "clearForgetLedger";

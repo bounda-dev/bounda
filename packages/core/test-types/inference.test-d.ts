@@ -211,7 +211,6 @@ import {
   checkActor,
   ERASURE_EXEMPTIONS,
   fieldBuilder,
-  forgetLedgerExpiryLogOf,
   forgetLedgerPruneLogOf,
   hostLogOf,
   idempotencyKeyFor,
@@ -876,7 +875,6 @@ describe("personal data", () => {
       }),
     ).toBeFunction();
     expectTypeOf(() => forgetLedgerPruneLogOf({ registry: withoutAudit, logger })).toBeFunction();
-    expectTypeOf(() => forgetLedgerExpiryLogOf({ registry: withoutAudit, logger })).toBeFunction();
     expectTypeOf<PersonalDataAccess["operation"]>().toEqualTypeOf<
       | "query"
       | "command"
@@ -1075,7 +1073,6 @@ describe("personal data", () => {
       readonly entries: number;
       readonly expiresFrom: string | null;
       readonly expiresUntil: string | null;
-      readonly removed: number;
     } | null>();
     expectTypeOf<ForgetLedgerExpiryAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
     expectTypeOf<DeadLettersPurgeAccess["detail"]>().toEqualTypeOf<{

@@ -7,11 +7,7 @@
     "STORE_REGION": "eu-test",
     "BOUNDA_MASTER_KEY": "5hmVukCECFtCyFw3rgVhT/y8hR2OrZBY5JonQlvHN1U="
   },
-  "kv_namespaces": [
-    { "binding": "FORGET_LEDGER", "id": "forget-ledger" },
-    { "binding": "TENANT_KEYS", "id": "tenant-keys" },
-    { "binding": "FORMER_LEDGER", "id": "former-ledger" }
-  ],
+  "kv_namespaces": [{ "binding": "TENANT_KEYS", "id": "tenant-keys" }],
   "durable_objects": {
     "bindings": [
       { "name": "STORE", "class_name": "Store" },
@@ -21,8 +17,6 @@
       { "name": "REGION_STORE", "class_name": "RegionStore" },
       { "name": "RETAINED_STORE", "class_name": "RetainedStore" },
       { "name": "WRAPPED_STORE", "class_name": "WrappedStore" },
-      { "name": "LEDGER_STORE", "class_name": "LedgerStore" },
-      { "name": "EXPIRING_LEDGER_STORE", "class_name": "ExpiringLedgerStore" },
       { "name": "SNAPSHOT_STORE", "class_name": "SnapshotStore" },
       { "name": "WITNESSED_STORE", "class_name": "WitnessedStore" },
       { "name": "BARE", "class_name": "Bare" },
@@ -37,7 +31,8 @@
       { "name": "MOVED_STORE", "class_name": "MovedStore" },
       { "name": "FORMER_KEEPER", "class_name": "FormerKeeper" },
       { "name": "LEDGER_MOVED_STORE", "class_name": "LedgerMovedStore" },
-      { "name": "FORMER_LEDGER_KEEPER", "class_name": "FormerLedgerKeeper" }
+      { "name": "FORMER_LEDGER_KEEPER", "class_name": "FormerLedgerKeeper" },
+      { "name": "LEDGER_KEEPER", "class_name": "LedgerKeeper" }
     ]
   },
   "migrations": [
@@ -46,7 +41,6 @@
     { "tag": "v3", "new_sqlite_classes": ["RegionStore"] },
     { "tag": "v4", "new_sqlite_classes": ["RetainedStore"] },
     { "tag": "v5", "new_sqlite_classes": ["WrappedStore"] },
-    { "tag": "v6", "new_sqlite_classes": ["LedgerStore"] },
     { "tag": "v7", "new_sqlite_classes": ["SnapshotStore"] },
     { "tag": "v8", "new_sqlite_classes": ["WitnessedStore"] },
     { "tag": "v9", "new_sqlite_classes": ["EuStore", "UnboundEuStore"] },
@@ -56,7 +50,7 @@
     },
     { "tag": "v11", "new_sqlite_classes": ["UnboundSplitKeeper"] },
     { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] },
-    { "tag": "v13", "new_sqlite_classes": ["ExpiringLedgerStore"] },
-    { "tag": "v14", "new_sqlite_classes": ["LedgerMovedStore", "FormerLedgerKeeper"] }
+    { "tag": "v14", "new_sqlite_classes": ["LedgerMovedStore", "FormerLedgerKeeper"] },
+    { "tag": "v15", "new_sqlite_classes": ["LedgerKeeper"] }
   ]
 }

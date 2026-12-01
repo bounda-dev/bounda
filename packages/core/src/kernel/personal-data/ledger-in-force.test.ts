@@ -187,7 +187,7 @@ describe("the forget ledger in force", () => {
     expect(alone).toBeInstanceOf(ConfigurationError);
     expect(alone).toMatchObject({
       message:
-        'app/personal-data.ts declares categories, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), kvForgetLedger({ binding }) on Cloudflare, or one from defineForgetLedger',
+        'app/personal-data.ts declares categories, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), durableObjectForgetLedger({ storage }) on Cloudflare, or one from defineForgetLedger',
     });
     expect(
       refusal({ storage: sqlite, runtime: { personalData: { formerForgetLedgers: [memory()] } } }),

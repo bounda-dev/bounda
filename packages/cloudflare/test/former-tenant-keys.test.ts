@@ -5,7 +5,6 @@ import type { TenantKeyRecord } from "@bounda-dev/core/adapter";
 import { defineTenantKeyStore, type ForgetLedgerSource } from "@bounda-dev/core/config";
 import { describe, expect, it, vi } from "vitest";
 import { connect } from "../src/client.ts";
-import { kvForgetLedger } from "../src/forget-ledger.ts";
 import { durableObjectForgetLedger, durableObjectTenantKeys } from "../src/keeper-stores.ts";
 import { unwrap } from "../src/outcome.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
@@ -219,9 +218,6 @@ describe("the stores of tenant keys on Cloudflare", () => {
       store.kind === "bounda-forget-ledger"
         ? (await store.create({ env, tenant: "acme" })).storeId
         : undefined;
-    expect(await ledgerOf(kvForgetLedger({ binding: "FORGET_LEDGER" }))).toMatch(
-      /^bounda-kv-forget-ledger:FORGET_LEDGER:/,
-    );
     expect(
       await ledgerOf(
         durableObjectForgetLedger({ storage: movedConfig.storage, binding: "FORMER_KEEPER" }),
@@ -229,26 +225,20 @@ describe("the stores of tenant keys on Cloudflare", () => {
     ).toBe("bounda-keeper-forget-ledger:FORMER_KEEPER:");
   });
 
-  it("give every tenant's forget ledger in one namespace, or one keeper binding, one storeId", async () => {
+  it("give every tenant's forget ledger in one keeper binding one storeId", async () => {
     const ledgerOf = async (store: ForgetLedgerSource, tenant: string) =>
       store.kind === "bounda-forget-ledger"
         ? (await store.create({ env, tenant })).storeId
         : undefined;
-    const kv = kvForgetLedger({ binding: "FORGET_LEDGER" });
-    expect(await ledgerOf(kv, "acme")).toBeDefined();
-    expect(await ledgerOf(kv, "acme")).toBe(await ledgerOf(kv, "globex"));
-    expect(await ledgerOf(kvForgetLedger({ binding: "FORGET_LEDGER" }), "acme")).toBe(
-      await ledgerOf(kv, "acme"),
-    );
     const keeper = (binding: string) =>
       durableObjectForgetLedger({ storage: movedConfig.storage, binding });
+    expect(await ledgerOf(keeper("FORMER_KEEPER"), "acme")).toBeDefined();
     expect(await ledgerOf(keeper("FORMER_KEEPER"), "acme")).toBe(
       await ledgerOf(keeper("FORMER_KEEPER"), "globex"),
     );
     expect(await ledgerOf(keeper("KEEPER"), "acme")).not.toBe(
       await ledgerOf(keeper("FORMER_KEEPER"), "acme"),
     );
-    expect(await ledgerOf(keeper("FORMER_KEEPER"), "acme")).not.toBe(await ledgerOf(kv, "acme"));
   });
 });
 

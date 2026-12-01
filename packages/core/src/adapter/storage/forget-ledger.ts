@@ -348,7 +348,7 @@ export interface ForgetLedger {
    * reject with its error, writing nothing, once it is raised, whatever instance calls them, and
    * one under way when it is raised ends before `set` resolves. `read`, `readMark`, `pruneMarks`, `prune` and
    * `clear` go on. A ledger several instances write must check it in the same atomic step as the
-   * write; one only the tenant's own object writes, as KV is, may check it in that object.
+   * write; one only the tenant's own writer writes may check it in that writer.
    */
   readonly fence: TenantFenceStore;
   /**

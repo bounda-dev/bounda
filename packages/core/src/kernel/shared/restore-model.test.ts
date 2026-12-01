@@ -345,7 +345,9 @@ const snapshotOf = (db: DatabaseSync): Snapshot => ({
   ),
 });
 
-// How long a read of the KV ledger may lag a write: a few ticks, so lags end within a trace.
+// "KV" below is the model's ledger whose reads lag within its `visibilityDelayMs`, as a ledger of
+// your own may declare, its writes kept as a key-value store keeps them: no ledger of Bounda's lags.
+// How long a read of it may lag a write: a few ticks, so lags end within a trace.
 const KV_DELAY_MS = 2 * GENERATION_INTERVAL_MS;
 
 // How far ahead of the model's clock, or behind it, an instance's clock may run: well past the KV
@@ -356,9 +358,9 @@ type KvValue =
   | { readonly kind: "entry"; readonly entry: LandedForgetLedgerEntry }
   | { readonly kind: "mark"; readonly name: string; readonly mark: ForgetLedgerMark };
 
-// A put, or a delete when `value` is `null`, as Workers KV takes it: a read shows it from some
-// moment within `KV_DELAY_MS` of when it landed, `showsAt`, and until then the key as the writes
-// before it left it. Of the writes a read shows, the last one landed wins.
+// A put, or a delete when `value` is `null`, as a key-value store takes it: a read shows it from
+// some moment within `KV_DELAY_MS` of when it landed, `showsAt`, and until then the key as the
+// writes before it left it. Of the writes a read shows, the last one landed wins.
 interface KvWrite {
   readonly key: string;
   readonly value: KvValue | null;
@@ -366,7 +368,7 @@ interface KvWrite {
   readonly showsAt: number;
 }
 
-// Workers KV as one location's reads see it: every key a write lands under shows within the delay,
+// The key-value store as one reader sees it: every key a write lands under shows within the delay,
 // each after a lag of its own, a delete as a put; once shown, it stays shown until a later write
 // to the key shows. `lagOf` picks each write's lag, at most `KV_DELAY_MS`.
 const createLaggingKv = (now: () => number, lagOf: () => number) => {
@@ -407,8 +409,8 @@ const marksIn = (view: ReadonlyMap<string, KvValue>, name: string): ForgetLedger
     .flatMap((held) => (held.kind === "mark" && held.name === name ? [held.mark] : []))
     .sort(byMarkValue);
 
-// The entries a KV view holds, a committed copy winning over the intention of the same event, as
-// `kvForgetLedger` reads them, each with when it was put.
+// The entries a KV view holds, a committed copy winning over the intention of the same event, each
+// with when it was put.
 const entriesIn = (view: ReadonlyMap<string, KvValue>): LandedForgetLedgerEntry[] => {
   const byEvent = new Map<string, LandedForgetLedgerEntry>();
   for (const held of view.values()) {
@@ -421,7 +423,7 @@ const entriesIn = (view: ReadonlyMap<string, KvValue>): LandedForgetLedgerEntry[
 
 // A ledger as a remote store is: down, down for committed copies alone, or taking writes it lands
 // only later, as a call given up for its timeout does. A mark only ever goes up, whoever raises it.
-// The SQL ledger reads every write at once. Workers KV keeps every value raised under a mark, and
+// The SQL ledger reads every write at once. KV keeps every value raised under a mark, and
 // a write, an entry's, its intention's removal, a mark's or a prune's, shows only after a lag of
 // its own, at most `KV_DELAY_MS`.
 const createModelLedger = (
@@ -458,8 +460,7 @@ const createModelLedger = (
     [];
   // On KV, of each object running, when each append it put that the ledger takes only later was
   // put, which the object holds in its memory under way until it lands: its reads hand out no entry
-  // put after it, as `kvForgetLedger`'s do. An object that stops or is evicted loses them, and its
-  // writes land all the same.
+  // put after it. An object that stops or is evicted loses them, and its writes land all the same.
   const horizons = new Set<Set<number>>();
   const refuse = (): never => {
     throw new Error("the ledger is down");
@@ -502,8 +503,8 @@ const createModelLedger = (
     if (kind === "sql") return (await inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER })) ?? [];
     const underWay = held.flatMap((landings) => [...landings]);
     const horizon = shownOnly ? Math.min(...underWay, Number.POSITIVE_INFINITY) : Infinity;
-    // Of an entry's landings, its latest committed copy's stands, else its latest intention's, as
-    // `kvForgetLedger` reads them: a write that lands late lands beside the others, never over one.
+    // Of an entry's landings, its latest committed copy's stands, else its latest intention's: a
+    // write that lands late lands beside the others, never over one.
     const standing = new Map<string, LandedForgetLedgerEntry>();
     for (const [key, value] of kv.view(shownOnly)) {
       if (value.kind !== "entry" || !key.startsWith(`landed/${prefix}/`)) continue;
@@ -536,8 +537,8 @@ const createModelLedger = (
           if (committed !== false && !committedAt.has(eventId)) committedAt.set(eventId, now());
         }
         if (kind === "sql") return inner.append(entries, { landedAfter: landed - 1 });
-        // An intention and its committed copy each have a key, as `kvForgetLedger` writes them,
-        // and each again under where it landed, which shows with it.
+        // An intention and its committed copy each have a key, and each again under where it
+        // landed, which shows with it.
         for (const entry of entries) {
           const { committed: _, ...copy } = entry;
           const stored = entry.committed === false ? { ...entry, landed } : { ...copy, landed };
@@ -571,7 +572,7 @@ const createModelLedger = (
       .slice(0, limit);
   };
   const ledger: ForgetLedger = {
-    // Workers KV lists a key within the delay: the app reads the ledger once more after it.
+    // KV lists a key within the delay: the app reads the ledger once more after it.
     ...(kind === "kv" ? { visibilityDelayMs: KV_DELAY_MS } : {}),
     append: (entries, options) => appendAs(0, new Set(), entries, options),
     read: async (args: ReadForgetLedgerArgs) => {
@@ -628,7 +629,7 @@ const createModelLedger = (
       return inner.clear();
     },
     fence,
-    // Workers KV expires its keys on its own: only the SQL ledger is pruned.
+    // KV expires its keys on its own: only the SQL ledger is pruned.
     ...(kind === "sql"
       ? {
           // What a prune removes landed no longer: a write that lands it again lands it then.
@@ -777,7 +778,7 @@ interface ModelRun {
   readonly trace: readonly string[];
 }
 
-// The lag of each write to the KV ledger in turn, again from the first once all are taken; every
+// The lag of each write to the KV store in turn, again from the first once all are taken; every
 // write lags the whole delay without any.
 const lagsOf = (lags: readonly number[]): (() => number) => {
   let next = 0;
@@ -1232,7 +1233,8 @@ const createWorld = (
 
   const startInstance = async (instance: Instance): Promise<void> => {
     if (instances[instance] !== null || starting.has(instance)) return;
-    // A Durable Object, the one app a KV ledger serves, runs once at a time, a start under way too.
+    // The lagging ledger is modelled written by one app at a time, a start under way too, as a
+    // Durable Object runs.
     if (kind === "kv" && (instances.some((live) => live !== null) || starting.size > 0)) return;
     starting.add(instance);
     try {
@@ -1931,7 +1933,7 @@ const createWorld = (
       case "restore":
       case "restoreInPlace": {
         const copy = backups.get(action.slot);
-        // A Durable Object, the one app a KV ledger serves, puts no copy back in place.
+        // The lagging ledger is modelled beside a Durable Object, which puts no copy back in place.
         if (copy === undefined || (action.kind === "restoreInPlace" && kind === "kv")) return;
         const replaced = unlooked?.replaced ?? snapshotOf(db);
         const replacedCounts = unlooked?.counts ?? lineage.counts;
@@ -2329,7 +2331,7 @@ describe("restore counting, against its model", () => {
         fc.asyncProperty(
           fc.array(actionOf(), { minLength: 1, maxLength: LENGTH, ...SIZE }),
           fc.scheduler(),
-          // How long each write to the KV ledger takes to show, in turn.
+          // How long each write to the KV store takes to show, in turn.
           fc.array(fc.nat(KV_DELAY_MS), { maxLength: 16, ...SIZE }),
           // How far ahead of the model's clock, or behind it, each instance's clock runs, in turn.
           fc.array(fc.integer({ min: -SKEW_MS, max: SKEW_MS }), { maxLength: 8, ...SIZE }),

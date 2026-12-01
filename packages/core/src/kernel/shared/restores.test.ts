@@ -1709,7 +1709,7 @@ describe("createRestoreWatch, on a ledger whose reads lag", () => {
   const byValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
     b.value - a.value || Date.parse(a.raisedAt) - Date.parse(b.raisedAt);
 
-  // As Workers KV: every value raised kept with its time, a read showing those that landed `LAG`
+  // A ledger whose reads lag: every value raised kept with its time, a read showing those that landed `LAG`
   // ago, and the younger only once `shown`.
   const setUpLagging = async () => {
     const { checkpointStore } = await memory().createStorage();

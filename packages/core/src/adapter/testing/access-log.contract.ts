@@ -300,7 +300,7 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
       const { config } = await configOf({
         personalData: {
           forgetLedger: {
-            // As Workers KV keeps it: no prune, each entry erased keepFor after it, by the store.
+            // A ledger without prune: each entry erased keepFor after it, by the store.
             store: defineForgetLedger(async ({ tenant, keepForMs }) => {
               const { prune: _, ...expiring } = await ledger.createForgetLedger({
                 tenant,
@@ -325,7 +325,6 @@ export const accessLogContract: AccessLogContractFunction = ({ create }) => {
               entries: 1,
               expiresFrom: expiresAt,
               expiresUntil: expiresAt,
-              removed: 0,
             }),
           ),
         ),
