@@ -8,7 +8,7 @@ import type {
 import { landedCursorOf } from "./landing.ts";
 import { FORGET_LEDGER_PAGE, landedReadFrom } from "./reconciliation.ts";
 
-export type ReadLedger = Pick<ForgetLedger, "read" | "readLanded" | "readMark">;
+export type ReadLedger = Pick<ForgetLedger, "readLanded" | "readMark">;
 
 // What the reconciliation of a database reads of the ledger its configuration names, from where
 // its cursors say.

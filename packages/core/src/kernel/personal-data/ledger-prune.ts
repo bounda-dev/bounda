@@ -366,7 +366,7 @@ const appliedBefore = async ({
 };
 
 interface OldestUnappliedArgs {
-  readonly ledger: ReadLedger;
+  readonly ledger: ReadLedger & Pick<ForgetLedger, "read">;
   readonly rules: () => ReconciliationRules;
   readonly now: Date;
   readonly followed: boolean;
@@ -775,8 +775,7 @@ const pruneOpened = async ({
         })))();
       return formerTold;
     };
-    // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
-    // entry landed late would read as applied.
+    // Read as the database's reconciliation reads it, in the order the ledger took its writes.
     const pruning = {
       read: ledger.read.bind(ledger),
       readMark: ledger.readMark.bind(ledger),

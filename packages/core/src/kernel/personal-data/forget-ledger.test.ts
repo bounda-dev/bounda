@@ -303,20 +303,25 @@ describe("a forget ledger that declares how late its reads show a write", () => 
   it("is refused when another tenant's ledger gives it by forTenant, closing all it opened", async () => {
     // A store told by text names the configuration's scope; one told by an object does not.
     const objectStore = {};
-    for (const [alphaStore, closes] of [
-      ["alpha-store", true],
-      [objectStore, true],
+    for (const [alphaStore, closes, given] of [
+      ["alpha-store", true, "lagging"],
+      [objectStore, true, "lagging"],
       // One that cannot be closed is refused all the same.
-      ["alpha-store", false],
+      ["alpha-store", false, "lagging"],
+      // Nor one without readLanded, scoped or not.
+      ["alpha-store", true, "byTime"],
+      [objectStore, true, "byTime"],
     ] as const) {
       const closed: string[] = [];
       const source = defineForgetLedger(({ tenant }) => ({
         ...createMemoryForgetLedgers().ledgerOf(tenant),
         storeId: tenant === "alpha" ? alphaStore : "default",
         forTenant: async (other: string) => {
-          const { close: _, ...unclosable } = lagging(closed, `given ${other}`);
+          const refused = lagging(closed, `given ${other}`);
+          const { close: _, ...unclosable } = refused;
+          const { readLanded: __, visibilityDelayMs: ___, ...byTime } = refused;
           return {
-            ...(closes ? lagging(closed, `given ${other}`) : unclosable),
+            ...((given === "byTime" ? byTime : closes ? refused : unclosable) as ForgetLedger),
             storeId: alphaStore,
           };
         },
