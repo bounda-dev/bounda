@@ -1829,6 +1829,10 @@ The storage's fourteenth version on SQLite, its fifteenth on PostgreSQL, tells t
 until then apart by the recipient's identity and transfer too, each as it was; before it, each
 person, port, recipient and category kept one.
 
+A forget ledger entry written before disclosures kept their transfer is not migrated: reading it
+fails, naming its event, as it does for any disclosure the ledger cannot read, and the entry is
+yours to correct or remove.
+
 ### Disclosures and restores
 
 The first disclosure of each category of a person to a recipient under each identity and transfer
@@ -3355,8 +3359,8 @@ on an intention until the same entry is appended without it, in the same call or
 after which it reads committed whatever is appended again, and an intention's `reached`, where the
 database stood when it was written, which it may drop once the entry is committed, and a
 disclosure's `transfer` as it was appended, never derived again, which `ledgerDisclosureOf` from
-`@bounda-dev/core/adapter` reads back, with the transfer of one stored before disclosures kept it
-derived from its country and safeguard, and `null` for one it cannot read, which must never be read
+`@bounda-dev/core/adapter` reads back, and `null` for one it cannot read, one stored before
+disclosures kept their transfer included, whose transfer nothing derives, which must never be read
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
 rather than leave it out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from

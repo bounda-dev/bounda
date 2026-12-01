@@ -20,7 +20,6 @@ import {
   forgetLedgerRedactionStatement,
   forgetLedgerRestrictionStatement,
   forgetLedgerStatements,
-  migrateForgetLedgerTransfers,
 } from "../sql/forget-ledger.ts";
 import { quoteIdentifier, storageTableNameFor } from "../sql/identifiers.ts";
 import { indexKeysTableStatement } from "../sql/index-key-store.ts";
@@ -528,10 +527,9 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
         await tx.run(forgetLedgerMarkTimeStatement(table, sqliteDialect), []);
       },
     },
-    {
-      version: 13,
-      migrate: (tx) => migrateForgetLedgerTransfers(tx, table, sqliteDialect),
-    },
+    // Kept for the numbering. It derived the transfer of a disclosure written before disclosures
+    // kept one, which no ledger reads that way any more: an entry without its transfer is refused.
+    { version: 13, migrate: async () => {} },
     {
       version: 14,
       migrate: async (tx) => {

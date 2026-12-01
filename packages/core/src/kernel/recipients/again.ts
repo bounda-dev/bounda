@@ -42,18 +42,13 @@ export const forgottenSince: ForgottenSinceFunction = (events, { forgottenAt, di
   });
 
 export interface DisclosureHeldFunction {
-  (
-    held: readonly StoredDisclosure[],
-    entry: Pick<ForgetLedgerEntry, "forgottenAt"> & { readonly disclosure: LedgerDisclosure },
-  ): boolean;
+  (held: readonly StoredDisclosure[], disclosure: LedgerDisclosure): boolean;
 }
 
-// Whether the store holds the entry's disclosure: under its identity and transfer, or under its
-// identity and safeguard as first recorded when the entry was written, by the same call. A ledger
-// derives the transfer of an entry written before it kept one as the lists read now, as
-// `ledgerDisclosureOf` reads it, which may not be the one the store kept; any other transfer is a
-// disclosure of its own.
-export const disclosureHeld: DisclosureHeldFunction = (held, { forgottenAt, disclosure }) =>
+// Whether the store holds the entry's disclosure: under its identity and its whole transfer. Any
+// other transfer, one that differs in the regime or the partial adequacy decision alone included,
+// is a disclosure of its own, whenever it was first recorded.
+export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
   held.some(
     (each) =>
       each.port === disclosure.port &&
@@ -61,9 +56,7 @@ export const disclosureHeld: DisclosureHeldFunction = (held, { forgottenAt, disc
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&
       each.category === disclosure.category &&
-      (transferText(each.transfer) === transferText(disclosure.transfer) ||
-        ((each.transfer?.safeguard ?? null) === (disclosure.transfer?.safeguard ?? null) &&
-          each.firstAt === forgottenAt)),
+      transferText(each.transfer) === transferText(disclosure.transfer),
   );
 
 /**
@@ -92,7 +85,7 @@ export const discloseAgain: DiscloseAgainFunction = ({
       });
       if (
         forgottenSince(events, entry) ||
-        disclosureHeld(await transaction.recipients.disclosures(personId), entry)
+        disclosureHeld(await transaction.recipients.disclosures(personId), disclosure)
       ) {
         return false;
       }

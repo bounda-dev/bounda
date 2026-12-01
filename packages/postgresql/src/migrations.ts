@@ -20,7 +20,6 @@ import {
   indexKeysTableStatement,
   type MigrateSchemasArgs,
   markRetiredKeys,
-  migrateForgetLedgerTransfers,
   migrateSchemas,
   postgresqlDialect,
   quoteIdentifier,
@@ -552,10 +551,9 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
       version: 12,
       migrate: (tx) => tx.run(forgetLedgerMarkTimeStatement(table, postgresqlDialect), []),
     },
-    {
-      version: 13,
-      migrate: (tx) => migrateForgetLedgerTransfers(tx, table, postgresqlDialect),
-    },
+    // Kept for the numbering. It derived the transfer of a disclosure written before disclosures
+    // kept one, which no ledger reads that way any more: an entry without its transfer is refused.
+    { version: 13, migrate: async () => {} },
     {
       version: 14,
       migrate: async (tx) => {

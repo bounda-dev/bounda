@@ -686,9 +686,10 @@ amended or struck down does not change what allowed it, what the person is told 
 nor what the recorded disclosure says of it, and the accountability of 5(2) rests on what was true
 then. The record of processing describes the transfers the app makes now, 30(1)(e), from the
 declarations; the disclosures recorded hold the ones it made. A
-disclosure recorded before Bounda kept its transfer takes the one its country and safeguard name as
-Bounda reads them: in a database, the store's and the ledger's, once, as it is migrated, and kept
-from then on; in a ledger of your own, as `ledgerDisclosureOf` reads it back.
+disclosure the store recorded before Bounda kept its transfer takes the one its country and
+safeguard name as Bounda reads them, once, as the database is migrated, and keeps it from then on.
+A forget ledger entry without its transfer takes none: `ledgerDisclosureOf` reads it back as
+`null`, and the ledger fails the read.
 
 Every database and store declares where it keeps its data, a country in lower case or an area such
 as the EU (`DataLocation`): `location: "eu"` on

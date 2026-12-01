@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
+import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
@@ -18,6 +19,7 @@ import {
   openedOf,
   PersonalDataChangedError,
 } from "./gate.ts";
+import { recipientTransferOf } from "./transfer.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
@@ -257,6 +259,54 @@ describe("createDisclosures", () => {
     expect(ledgered).toHaveLength(1);
     expect(accesses).toHaveLength(2);
     expect(sent).toEqual(["ana", "ana"]);
+  });
+
+  it("sends to the ledger a disclosure under the transfer the lists read now, when the store holds one to the same recipient that differs only in the decision an adequacy decision changed since, and none the store holds as it is", async () => {
+    await key("c-1", "contact", "f-contact");
+    await key("c-2", "contact", "f-contact-2");
+    const adequate = recipient({ country: "US", safeguard: "adequacy" });
+    const now = recipientTransferOf("US", "adequacy") as NonNullable<Disclosure["transfer"]>;
+    const held = (person: string, transfer: Disclosure["transfer"]): Disclosure => ({
+      person,
+      port: "customer.mailer",
+      recipient: "Mailchimp",
+      kind: "processor",
+      country: "US",
+      transfer,
+      category: "contact",
+    });
+    const before = new Date("2026-01-01T00:00:00.000Z").toISOString();
+    await storage.transact(async (transaction) => {
+      await transaction.recipients.disclose(
+        [held("c-1", { ...now, partialAdequacy: null }), held("c-2", { ...now, regime: "EEA" })],
+        before,
+      );
+    });
+    const sent: string[] = [];
+    const bound = disclosuresOf(runtimeOf(adequate)).bind(
+      "customer",
+      { mailer: mailer(sent) },
+      run([
+        { person: "c-1", fingerprint: "f-contact", fence: undefined },
+        { person: "c-2", fingerprint: "f-contact-2", fence: undefined },
+      ]),
+    ) as { mailer: Mailer };
+    await bound.mailer.send("ana");
+    expect(ledgered).toEqual([[held("c-1", now), held("c-2", now)]]);
+    for (const person of ["c-1", "c-2"]) {
+      expect(
+        (await storage.recipients.disclosures(person)).map(({ transfer, firstAt }) => [
+          transferText(transfer ?? null) === transferText(now),
+          firstAt,
+        ]),
+      ).toEqual([
+        [false, before],
+        [true, NOW.toISOString()],
+      ]);
+    }
+    // The transfer now held, a call again sends nothing to the ledger.
+    await bound.mailer.send("ana");
+    expect(ledgered).toHaveLength(1);
   });
 
   it("calls a port that is a function itself after recording, and records nothing for a run that read nothing of it", async () => {

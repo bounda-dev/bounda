@@ -5,6 +5,7 @@ import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
+import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import { recipientStatuses, recipientsOf, recipientsOfPage } from "./listing.ts";
@@ -536,6 +537,48 @@ describe("recipientsOf, merged and ordered", () => {
       ["US", scc, "2026-02-01T00:00:00.000Z", "2026-02-05T00:00:00.000Z", ["contact", "invoices"]],
       ["CA", canada, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["invoices"]],
       ["US", adequacy, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["contact"]],
+    ]);
+  });
+
+  it("lists a disclosure made after a later adequacy decision beside the earlier one to the same recipient, whichever field of the transfer the decision changed alone", async () => {
+    await key("c-1", "contact");
+    const adequacy = {
+      safeguard: "adequacy",
+      article: "45",
+      regime: "US",
+      partialAdequacy: PARTIAL_ADEQUACY.US,
+    } as const;
+    const before = [
+      { ...adequacy, partialAdequacy: null },
+      { ...adequacy, regime: "EEA" },
+    ] as const;
+    const crm = { port: "customer.crm", recipient: "Brevo", kind: "third-party" };
+    for (const [index, transfer] of before.entries()) {
+      await storage.recipients.disclose(
+        [disclosure({ ...crm, transfer })],
+        `2026-02-0${index + 1}T00:00:00.000Z`,
+      );
+    }
+    await storage.recipients.disclose(
+      [disclosure({ ...crm, transfer: adequacy })],
+      "2026-02-03T00:00:00.000Z",
+    );
+    await storage.recipients.disclose(
+      [disclosure({ ...crm, transfer: adequacy })],
+      "2026-02-05T00:00:00.000Z",
+    );
+    expect(
+      (await recipientsOf({ storage, recipients: runtime, categories, personId: "c-1" }))
+        .filter(({ port, status }) => port === "customer.crm" && status === "disclosed")
+        .map(({ transfer, firstDisclosedAt, lastDisclosedAt }) => [
+          transfer,
+          firstDisclosedAt,
+          lastDisclosedAt,
+        ]),
+    ).toEqual([
+      [before[0], "2026-02-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"],
+      [before[1], "2026-02-02T00:00:00.000Z", "2026-02-02T00:00:00.000Z"],
+      [adequacy, "2026-02-03T00:00:00.000Z", "2026-02-05T00:00:00.000Z"],
     ]);
   });
 
