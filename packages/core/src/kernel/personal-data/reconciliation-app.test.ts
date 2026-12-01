@@ -36,7 +36,6 @@ import {
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_HELD_UNTIL,
   FORGET_LEDGER_LANDED,
-  FORGET_LEDGER_REREAD_MS,
   FORGET_LEDGER_RESTORED,
 } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -550,6 +549,27 @@ describe("the former stores an app reads", () => {
       await expect(starting).rejects.toThrow(/declares visibilityDelayMs/);
     }
   });
+
+  it("refuse to start, with a configuration error, a ledger in force or a former one without readLanded", async () => {
+    const kept = memory();
+    // Read by time, as a ledger of your own written before Bounda required readLanded.
+    const byTime = defineForgetLedger(async ({ tenant }) => {
+      const { readLanded: _, ...ledger } = await kept.createForgetLedger({ tenant });
+      return ledger as ForgetLedger;
+    });
+    for (const personalData of [
+      { forgetLedger: { store: byTime } },
+      { forgetLedger: { store: memory() }, formerForgetLedgers: [byTime] },
+    ]) {
+      const starting = createApp({
+        registry,
+        config: { storage: memory(), runtime: { personalData } },
+        clock: createFixedClock(START),
+      });
+      await expect(starting).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(starting).rejects.toThrow(/has no readLanded/);
+    }
+  });
 });
 
 describe("the forget ledger", () => {
@@ -683,30 +703,6 @@ describe("the forget ledger", () => {
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
   });
 
-  it("reads a ledger without readLanded from a while before its cursor, never from further back", async () => {
-    const storage = memory();
-    const ledgerAdapter = memory();
-    // Read by time, as a ledger of your own without `readLanded` is.
-    const byTime = defineForgetLedger(async ({ tenant }) => {
-      const { readLanded: _, ...ledger } = await ledgerAdapter.createForgetLedger({ tenant });
-      return ledger;
-    });
-    const { app: first, register } = await start({ storage, forgetLedger: byTime });
-    await register("c-1");
-    await register("c-2");
-    await first.stop();
-    const cursor = START.getTime() + 2 * FORGET_LEDGER_REREAD_MS;
-    const written = await storage.createStorage();
-    await written.checkpointStore.set(FORGET_LEDGER_CURSOR, cursor);
-    await (await opened(ledgerAdapter)).append([
-      entry("c-1", "too-old", new Date(cursor - FORGET_LEDGER_REREAD_MS - 1)),
-      entry("c-2", "in-window", new Date(cursor - FORGET_LEDGER_REREAD_MS + 1)),
-    ]);
-    const { forgotten } = await start({ storage, forgetLedger: byTime, now: new Date(cursor) });
-    expect(await forgotten()).toEqual([["c-2", "requested"]]);
-    expect(await written.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(cursor);
-  });
-
   it("reads the ledger from where the last write the database read landed, whatever the time of what landed since", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
@@ -759,12 +755,13 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           if (failures > 0) {
             failures -= 1;
             throw new Error("ledger is down");
           }
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -819,10 +816,11 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           reads += 1;
           if (down) throw new Error("ledger is down");
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -873,7 +871,8 @@ describe("the forget ledger", () => {
     const storage = memory();
     const broken = defineForgetLedger(async () => ({
       append: async () => undefined,
-      read: async () => {
+      read: async () => [],
+      readLanded: async () => {
         throw new Error("ledger is down");
       },
       readMark: async () => [],
@@ -921,9 +920,10 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           await answered;
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -949,7 +949,7 @@ describe("the forget ledger", () => {
       code: "FORGET_LEDGER_UNRECONCILED",
       cause: {
         code: "FORGET_LEDGER_TIMEOUT",
-        operation: "read",
+        operation: "readLanded",
         timeoutMs: DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
       },
     });
@@ -1003,9 +1003,10 @@ describe("the forget ledger", () => {
         clear: async () => true,
         fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
         append: (entries) => inner.append(entries),
-        read: (args) => {
+        read: (args) => inner.read(args),
+        readLanded: (args) => {
           reconciling = true;
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -1037,6 +1038,7 @@ describe("the forget ledger", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -1178,6 +1180,7 @@ describe("the forget ledger", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -1223,6 +1226,7 @@ describe("the forget ledger", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -1266,9 +1270,10 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           reads += 1;
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -1314,13 +1319,14 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           reads += 1;
           if (failures > 0) {
             failures -= 1;
             throw new Error("ledger is down");
           }
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -1418,7 +1424,8 @@ describe("the forget ledger", () => {
       clear: async () => true,
       fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
       append: async () => {},
-      read: async () => {
+      read: async () => [],
+      readLanded: async () => {
         throw down;
       },
       close: async () => {
@@ -1448,9 +1455,10 @@ describe("the forget ledger", () => {
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
         fence: inner.fence,
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           await answered;
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       };
     });
@@ -1481,7 +1489,7 @@ describe("the forget ledger", () => {
     }
     await expect(starting).rejects.toMatchObject({
       code: "FORGET_LEDGER_UNRECONCILED",
-      cause: { code: "FORGET_LEDGER_TIMEOUT", operation: "read", timeoutMs: 60_000 },
+      cause: { code: "FORGET_LEDGER_TIMEOUT", operation: "readLanded", timeoutMs: 60_000 },
     });
     answer();
     const app = await createApp({
@@ -1668,6 +1676,7 @@ describe("the intention a forgetting records first", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -1745,6 +1754,7 @@ describe("the intention a forgetting records first", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -1784,6 +1794,7 @@ describe("the intention a forgetting records first", () => {
       const inner = await opened(ledgerAdapter);
       return {
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,

@@ -96,6 +96,7 @@ const withLedger = async (categories = personalCategories) => {
             keysAtRecord.push(await harness.storage.personalKeys.get("c-1", "default"));
           },
           read: async () => [],
+          readLanded: async () => [],
         },
         timeoutMs: 1_000,
         clock: harness.clock,

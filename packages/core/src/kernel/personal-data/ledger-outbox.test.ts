@@ -39,6 +39,7 @@ describe("the forget ledger's outbox", () => {
           appended.push(entries);
         },
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -176,6 +177,7 @@ describe("the forget ledger's outbox", () => {
           appended.push(entries);
         },
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -255,6 +257,7 @@ describe("a forget ledger's source", () => {
     const definition = defineForgetLedger(() => ({
       append: async () => {},
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -280,6 +283,7 @@ describe("a forget ledger's source", () => {
       return {
         append: async () => {},
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -396,6 +400,10 @@ describe("the forget ledger bound by its timeout", () => {
           calls.push(`read ${limit}`);
           return [entry];
         },
+        readLanded: async ({ limit }) => {
+          calls.push(`readLanded ${limit}`);
+          return [{ ...entry, landed: 1 }];
+        },
         prune: async ({ before }) => {
           calls.push(`prune ${before}`);
           return 0;
@@ -409,6 +417,7 @@ describe("the forget ledger bound by its timeout", () => {
     });
     await ledger.append([entry]);
     expect(await ledger.read({ limit: 3 })).toEqual([entry]);
+    expect(await ledger.readLanded({ limit: 2 })).toEqual([{ ...entry, landed: 1 }]);
     await ledger.prune?.({ before: "t" });
     expect(await ledger.readMark("m")).toEqual([
       { value: 7, raisedAt: "2026-01-01T00:00:00.000Z" },
@@ -420,6 +429,7 @@ describe("the forget ledger bound by its timeout", () => {
     expect(calls).toEqual([
       "append 1",
       "read 3",
+      "readLanded 2",
       "prune t",
       "readMark m",
       "raiseMark m 8",
@@ -433,6 +443,7 @@ describe("the forget ledger bound by its timeout", () => {
       ledger: {
         append: async () => {},
         read: async () => [],
+        readLanded: async () => [],
         readMark: async () => [],
         raiseMark: async () => undefined,
         clear: async () => true,
@@ -462,6 +473,7 @@ describe("the forget ledger bound by its timeout", () => {
             answer = resolve;
           }),
         read: () => Promise.reject(new Error("down")),
+        readLanded: never,
         prune: () => new Promise<number>(() => undefined),
       },
       timeoutMs: 500,

@@ -38,7 +38,6 @@ import { keySourcesOf } from "./key-hierarchy.ts";
 import { landedCursorOf } from "./landing.ts";
 import {
   eitherReads,
-  formerReadsOf,
   landedSince,
   type ReadLedger,
   type ReconciledReads,
@@ -237,9 +236,6 @@ export interface StrandedEntriesArgs {
   readonly now: Date;
   // The ledger walked, past `after` and before `until`.
   readonly ledger: Pick<ForgetLedger, "read">;
-  // Whether `ledger` is the one the configuration names, which `reads` says the database's
-  // reconciliation reads from where it stops reading it by time.
-  readonly named: boolean;
   readonly reads: ReconciledReads;
   readonly after?: ForgetLedgerPosition | undefined;
   readonly until?: string | undefined;
@@ -261,16 +257,12 @@ export const strandedEntries: StrandedEntriesFunction = async ({
   rules,
   now,
   ledger,
-  named,
   reads,
   after: from,
-  until: asked,
+  until,
   limit,
   pageSize = FORGET_LEDGER_PAGE,
 }) => {
-  const { before } = reads;
-  const until =
-    named && before !== undefined && (asked === undefined || before < asked) ? before : asked;
   const found: ForgetLedgerEntry[] = [];
   let after = from;
   for (;;) {
@@ -353,10 +345,12 @@ const appliedBefore = async ({
                   rules,
                   now,
                   ledger,
-                  named: false,
                   reads:
                     former !== undefined && (await former())
-                      ? eitherReads(reads, await formerReadsOf({ ledger, checkpoints, pageSize }))
+                      ? eitherReads(
+                          reads,
+                          await reconciledReadsOf({ ledger, checkpoints, pageSize }),
+                        )
                       : reads,
                   after: { forgottenAt: unapplied.before, eventId: "" },
                   until: cutoff,
@@ -381,8 +375,8 @@ interface OldestUnappliedArgs {
 }
 
 // The oldest entry before `cutoff` the database has yet to apply: of those its reconciliation
-// reads, when it follows the ledger, else from the oldest. By landing, those landed since it last
-// read, whatever their time; by time, from a while before its cursor.
+// reads, when it follows the ledger, those landed since it last read, whatever their time; else
+// from the oldest.
 const oldestUnapplied = async (
   storage: AppliedStorage,
   { ledger, rules, now, followed, cutoff, pageSize }: OldestUnappliedArgs,
@@ -402,11 +396,11 @@ const oldestUnapplied = async (
     coveredRead ??= storage.checkpointStore.get(RESTORE_COVERED);
     return coveredRead;
   };
-  const { readLanded } = ledger;
-  if (followed && readLanded !== undefined) {
+  if (followed) {
     const from = landedReadFrom(await landedCursorOf(ledger, storage.checkpointStore));
     let before: string | null = null;
-    for await (const page of landedSince({ readLanded: readLanded.bind(ledger) }, from, pageSize)) {
+    const landed = { readLanded: ledger.readLanded.bind(ledger) };
+    for await (const page of landedSince(landed, from, pageSize)) {
       const stand = standAfter();
       for (const entry of page) {
         if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
@@ -418,11 +412,7 @@ const oldestUnapplied = async (
     }
     return before === null ? null : { before };
   }
-  const reads = followed
-    ? await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore, pageSize })
-    : undefined;
-  let after: ForgetLedgerPosition | undefined =
-    reads?.before === undefined ? undefined : { forgottenAt: reads.before, eventId: "" };
+  let after: ForgetLedgerPosition | undefined;
   for (;;) {
     const page = await ledger.read({ ...(after === undefined ? {} : { after }), limit: pageSize });
     const stand = standAfter();
@@ -787,13 +777,12 @@ const pruneOpened = async ({
     };
     // Read as the database's reconciliation reads it, in the order it took its writes: by time, an
     // entry landed late would read as applied.
-    const { readLanded } = ledger;
     const pruning = {
       read: ledger.read.bind(ledger),
       readMark: ledger.readMark.bind(ledger),
       fence: ledger.fence,
       prune: prune.bind(ledger),
-      ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(ledger) }),
+      readLanded: ledger.readLanded.bind(ledger),
     };
     // Told before anything goes, so a ledger the configuration names that cannot be read prunes
     // nothing.

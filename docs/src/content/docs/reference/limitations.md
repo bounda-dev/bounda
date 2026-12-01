@@ -32,11 +32,6 @@ get today. Each item says why, so nobody discovers it the hard way:
   lands before then lands. An app without `runtime.personalData.tenantKeys` and without personal
   data keeps no such record, so a copy taken before a freeze takes writes again until the next
   `freezeTenant`. Restore with `bounda restore`.
-- **A ledger of your own without `readLanded`** is read by time, from fifteen minutes before the
-  time of the last entry the database applied: an entry that lands later than that, as one whose
-  call was given up for the ledger's timeout, is never read. Bounda's ledgers hand their entries
-  out in the order they took them. See
-  [the forget ledger](/guides/personal-data/#the-forget-ledger).
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
   left, which the app's reconciliation reads only while the configuration names it among
   `formerForgetLedgers`, from the cursor the database keeps of it: an entry there from before that

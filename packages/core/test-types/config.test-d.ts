@@ -72,6 +72,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerMark,
   ForgetLedgerPosition,
+  LandedForgetLedgerEntry,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerReached,
@@ -80,6 +81,7 @@ import type {
   Placement,
   PruneForgetLedgerArgs,
   ReadForgetLedgerArgs,
+  ReadLandedForgetLedgerArgs,
   RuntimeTextFunction,
   TenantFence,
 } from "@bounda-dev/core/adapter";
@@ -642,6 +644,10 @@ describe("defineConfig", () => {
           expectTypeOf(args).toEqualTypeOf<ReadForgetLedgerArgs>();
           return [];
         },
+        readLanded: async (args) => {
+          expectTypeOf(args).toEqualTypeOf<ReadLandedForgetLedgerArgs>();
+          return [];
+        },
         prune: async (args) => {
           expectTypeOf(args).toEqualTypeOf<PruneForgetLedgerArgs>();
           return 0;
@@ -752,6 +758,7 @@ describe("defineConfig", () => {
     const strong = {
       append: async () => undefined,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -765,6 +772,12 @@ describe("defineConfig", () => {
     defineForgetLedger(() => ({ ...strong, visibilityDelayMs: 60_000 }));
     // @ts-expect-error nor does one whose definition resolves it
     defineForgetLedger(async () => ({ ...strong, visibilityDelayMs: 60_000 }));
+    const { readLanded: _, ...byTime } = strong;
+    // @ts-expect-error every forget ledger hands its entries out by landing
+    defineForgetLedger(() => byTime);
+    expectTypeOf<ForgetLedger["readLanded"]>().toEqualTypeOf<
+      (args: ReadLandedForgetLedgerArgs) => Promise<readonly LandedForgetLedgerEntry[]>
+    >();
     expectTypeOf<ForgetLedger["prune"]>().toEqualTypeOf<
       ((args: PruneForgetLedgerArgs) => Promise<number>) | undefined
     >();

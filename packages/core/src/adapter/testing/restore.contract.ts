@@ -52,7 +52,6 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   LANDED_PER_MS,
-  type ReadLandedForgetLedgerArgs,
 } from "../storage/forget-ledger.ts";
 import type { InspectedStore } from "../storage/inspection.ts";
 import type { Table } from "../storage/table.ts";
@@ -601,18 +600,11 @@ const faultyLedger = (source: ForgetLedgerSource) => {
         if (state.entriesFailing) throw new Error("the ledger's entries are down");
         return inner.read(readArgs);
       },
-      ...(inner.readLanded === undefined
-        ? {}
-        : {
-            readLanded: async (readArgs: ReadLandedForgetLedgerArgs) => {
-              down();
-              if (state.entriesFailing) throw new Error("the ledger's entries are down");
-              return (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(
-                inner,
-                readArgs,
-              );
-            },
-          }),
+      readLanded: async (readArgs) => {
+        down();
+        if (state.entriesFailing) throw new Error("the ledger's entries are down");
+        return inner.readLanded(readArgs);
+      },
       readMark: async (name) => {
         down();
         return inner.readMark(name);
@@ -1495,7 +1487,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         );
         expect(bob).toBeDefined();
         expect(
-          (await ledger.readLanded?.({ limit: 10 }))?.every(
+          (await ledger.readLanded({ limit: 10 })).every(
             ({ landed }) => landed > (Date.now() + 3_600_000 - 600_000) * LANDED_PER_MS,
           ),
         ).toBe(true);

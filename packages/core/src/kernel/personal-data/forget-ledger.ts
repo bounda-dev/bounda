@@ -160,7 +160,7 @@ export const physicalStoreOf: PhysicalStoreOfFunction = (opened, source) =>
 
 /**
  * Refuses a ledger adapter that points at the storage's own database, and a ledger that declares
- * `visibilityDelayMs`.
+ * `visibilityDelayMs` or lacks `readLanded`.
  */
 export const openForgetLedger: OpenForgetLedgerFunction = async ({
   source,
@@ -347,9 +347,7 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
       set: (fence) => bound("fence.set", () => ledger.fence.set(fence)),
     },
     ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
-    ...(readLanded === undefined
-      ? {}
-      : { readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)) }),
+    readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)),
     ...(prune === undefined
       ? {}
       : { prune: (args) => bound("prune", () => prune.call(ledger, args)) }),

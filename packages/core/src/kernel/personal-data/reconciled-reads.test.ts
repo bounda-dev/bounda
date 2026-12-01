@@ -8,11 +8,8 @@ import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import {
   eitherReads,
-  formerReadsOf,
-  holds,
   landedSince,
   type ReconciledReads,
-  readsByTime,
   reconciledReadsOf,
 } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
@@ -25,7 +22,7 @@ const entry = (eventId: string, forgottenAt = "2026-01-01T00:00:00.000Z"): Forge
   reason: "requested",
 });
 
-// A memory ledger read by landing, each read recorded; a time ledger without `readLanded`.
+// A memory ledger read by landing, each read recorded.
 const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
   const inner = createMemoryForgetLedgers().ledgerOf("acme");
   for (const each of entries) await inner.append([each]);
@@ -43,8 +40,7 @@ const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
       return readLanded.call(inner, args);
     },
   };
-  const { readLanded: _, ...byTime } = inner;
-  return { landed, byTime, reads };
+  return { landed, reads };
 };
 
 describe("the pages of a ledger by landing", () => {
@@ -78,26 +74,9 @@ describe("the pages of a ledger by landing", () => {
 });
 
 describe("what the reconciliation of a database reads", () => {
-  it("reads by time, from its cursor less what it reads again, the entries the ledger holds at their time, whatever their id", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const { byTime } = await ledgerWith([entry("A-upper", at), entry("e-lower", at)]);
-    const reads = readsByTime(byTime, at, 1);
-    expect(reads.before).toBe(at);
-    expect(await reads.reads(entry("A-upper", at))).toBe(true);
-    expect(await reads.reads(entry("e-lower", at))).toBe(true);
-    expect(await reads.reads(entry("e-other", at))).toBe(false);
-    expect(await reads.reads(entry("A-upper", "2025-12-31T23:59:59.999Z"))).toBe(false);
-    // Held only at another time, the entry is not there.
-    expect(await holds(byTime, entry("e-lower", "2025-12-31T23:59:59.999Z"))).toBe(false);
-  });
-
-  it("reads everything of a database without Bounda's tables, by time or by landing", async () => {
-    const { landed, byTime } = await ledgerWith([entry("e-1", "1970-01-01T00:00:00.000Z")]);
-    const timed = await reconciledReadsOf({ ledger: byTime, checkpoints: null });
-    expect(timed.before).toBe(new Date(-15 * 60_000).toISOString());
-    expect(await timed.reads(entry("e-1", "1970-01-01T00:00:00.000Z"))).toBe(true);
+  it("reads everything of a database without Bounda's tables", async () => {
+    const { landed } = await ledgerWith([entry("e-1", "1970-01-01T00:00:00.000Z")]);
     const byLanding = await reconciledReadsOf({ ledger: landed, checkpoints: null });
-    expect(byLanding.before).toBeUndefined();
     expect(await byLanding.reads(entry("e-1"))).toBe(true);
   });
 
@@ -130,22 +109,17 @@ describe("what the reconciliation of a database reads", () => {
     expect(await reads.reads(entry("late"))).toBe(true);
     expect(await reads.reads(entry("read"))).toBe(false);
   });
-  it("reads an entry a record of its hand application names where it reads, by time or by landing, whatever the entry's own time", async () => {
+  it("reads an entry a record of its hand application names where it reads, whatever the entry's own time", async () => {
     const at = "2026-01-01T00:00:00.000Z";
     const lost = entry("e-old", "2025-06-01T00:00:00.000Z");
     const record: ForgetLedgerEntry = {
       ...entry("r-1", at),
       appliedAgain: { eventId: lost.eventId, forgottenAt: lost.forgottenAt },
     };
-    const { landed, byTime } = await ledgerWith([record]);
-    const timed = readsByTime(byTime, at, 1);
-    expect(await timed.reads(lost)).toBe(true);
-    expect(await timed.reads(entry("e-other", lost.forgottenAt))).toBe(false);
-    // A record before where it reads tells it nothing.
-    expect(await readsByTime(byTime, "2026-01-01T00:00:00.001Z", 1).reads(lost)).toBe(false);
-    expect(await (await reconciledReadsOf({ ledger: landed, checkpoints: null })).reads(lost)).toBe(
-      true,
-    );
+    const { landed } = await ledgerWith([record]);
+    const all = await reconciledReadsOf({ ledger: landed, checkpoints: null });
+    expect(await all.reads(lost)).toBe(true);
+    expect(await all.reads(entry("e-other", lost.forgottenAt))).toBe(false);
     const [{ landed: recorded } = { landed: 0 }] = await landed.readLanded({ limit: 1 });
     const past = await reconciledReadsOf({
       ledger: landed,
@@ -156,14 +130,11 @@ describe("what the reconciliation of a database reads", () => {
 });
 
 describe("what the reconciliation reads of a former store", () => {
-  it("reads one without readLanded whole, and one with it past the row the database keeps of it", async () => {
-    const { landed, byTime } = await ledgerWith([entry("e-1"), entry("e-2")]);
-    const whole = await formerReadsOf({ ledger: byTime, checkpoints: null });
-    expect(await whole.reads(entry("anything"))).toBe(true);
-    expect(whole.before).toBeUndefined();
+  it("reads one past the row the database keeps of it", async () => {
+    const { landed } = await ledgerWith([entry("e-1"), entry("e-2")]);
     const [first] = (await landed.readLanded({ limit: 1 })) ?? [];
     const rows = new Map([[landedRowOf(7), first?.landed ?? 0]]);
-    const past = await formerReadsOf({
+    const past = await reconciledReadsOf({
       ledger: landed,
       checkpoints: { get: async (name) => rows.get(name) ?? 0 },
       pageSize: 1,
@@ -172,22 +143,20 @@ describe("what the reconciliation reads of a former store", () => {
     expect(await past.reads(entry("e-1"))).toBe(true);
     expect(await past.reads(entry("e-2"))).toBe(true);
     rows.set(landedRowOf(7), Number.MAX_SAFE_INTEGER);
-    const none = await formerReadsOf({
+    const none = await reconciledReadsOf({
       ledger: landed,
       checkpoints: { get: async (name) => rows.get(name) ?? 0 },
     });
     expect(await none.reads(entry("e-2"))).toBe(false);
   });
 
-  it("reads an entry in either the ledger named or the former store, before as the named says", async () => {
-    const of = (ids: readonly string[], before?: string): ReconciledReads => ({
+  it("reads an entry in either the ledger named or the former store", async () => {
+    const of = (ids: readonly string[]): ReconciledReads => ({
       reads: async ({ eventId }) => ids.includes(eventId),
-      before,
     });
-    const either = eitherReads(of(["a"], "2026-01-01T00:00:00.000Z"), of(["b"]));
+    const either = eitherReads(of(["a"]), of(["b"]));
     expect(await either.reads(entry("a"))).toBe(true);
     expect(await either.reads(entry("b"))).toBe(true);
     expect(await either.reads(entry("c"))).toBe(false);
-    expect(either.before).toBe("2026-01-01T00:00:00.000Z");
   });
 });

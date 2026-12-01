@@ -165,13 +165,13 @@ describe("a ledger whose writes land past what the database read", () => {
     expect(await landed.read({ limit: 10 })).toEqual([]);
     await landed.close?.();
     expect(closed).toEqual(["closed"]);
-    const { readLanded: _, prune: __, pruneMarks: ___, ...bare } = inner;
+    const { prune: _, pruneMarks: __, ...bare } = inner;
     const plain = landingLedger({
       ledger: bare,
       checkpoints: checkpointsAt({}),
       clock: createFixedClock(AT),
     }).ledger;
-    for (const member of ["readLanded", "prune", "pruneMarks", "close", "storeId"]) {
+    for (const member of ["prune", "pruneMarks", "close", "storeId"]) {
       expect(Object.keys(plain)).not.toContain(member);
     }
   });
@@ -231,17 +231,9 @@ describe("the store of a configuration", () => {
     expect(await scoped.clear()).toBe(true);
     await scoped.close?.();
     expect(closed).toEqual(["closed"]);
-    const { readLanded: _, prune: __, pruneMarks: ___, tenants: ____, ...bare } = inner;
+    const { prune: _, pruneMarks: __, tenants: ___, ...bare } = inner;
     const plain = scopedForgetLedger(bare, "a");
-    for (const member of [
-      "readLanded",
-      "prune",
-      "pruneMarks",
-      "tenants",
-      "forTenant",
-      "close",
-      "storeId",
-    ]) {
+    for (const member of ["prune", "pruneMarks", "tenants", "forTenant", "close", "storeId"]) {
       expect(Object.keys(plain)).not.toContain(member);
     }
   });

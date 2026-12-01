@@ -61,18 +61,11 @@ const highest = async (ledger: ForgetLedger, name: string): Promise<number> =>
   (await ledger.readMark(name))[0]?.value ?? 0;
 const LATER = new Date(Date.UTC(2026, 10, 7, 14)).toISOString();
 
-const landedOf = (ledger: ForgetLedger): NonNullable<ForgetLedger["readLanded"]> => {
-  const { readLanded } = ledger;
-  if (readLanded === undefined) throw new Error("the ledger is read by time alone");
-  return readLanded.bind(ledger);
-};
-
 const landedAll = async (ledger: ForgetLedger, limit = 2): Promise<LandedForgetLedgerEntry[]> => {
   const all: LandedForgetLedgerEntry[] = [];
   for (;;) {
     const last = all.at(-1);
-    const page =
-      (await ledger.readLanded?.({ limit, ...(last === undefined ? {} : { after: last }) })) ?? [];
+    const page = await ledger.readLanded({ limit, ...(last === undefined ? {} : { after: last }) });
     all.push(...page);
     if (page.length < limit) return all;
   }
@@ -111,17 +104,15 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await ledger.append([committed, entry("c-2", "e-2", 2)]);
       const fresh = await ledgerFor("tenant-a");
       expect(await fresh.read({ limit: 10 })).toEqual([committed, entry("c-2", "e-2", 2)]);
-      if (fresh.readLanded !== undefined) {
-        expect(
-          (await fresh.readLanded({ limit: 10 })).map(({ eventId, committed: kept }) => [
-            eventId,
-            kept,
-          ]),
-        ).toEqual([
-          ["e-1", undefined],
-          ["e-2", undefined],
-        ]);
-      }
+      expect(
+        (await fresh.readLanded({ limit: 10 })).map(({ eventId, committed: kept }) => [
+          eventId,
+          kept,
+        ]),
+      ).toEqual([
+        ["e-1", undefined],
+        ["e-2", undefined],
+      ]);
       await ledger.raiseMark("restore:generation", mark(4, 1));
       expect(await (await ledgerFor("tenant-a")).readMark("restore:generation")).toEqual([
         mark(4, 1),
@@ -554,9 +545,8 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await other.readMark("never")).toEqual([]);
     });
 
-    it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
-      const readLanded = landedOf(ledger);
+    it("hands its entries out in the order it took them, each landed past every one before and no earlier than its time, in bounded pages", async () => {
+      const readLanded = ledger.readLanded.bind(ledger);
       expect(await readLanded({ limit: 10 })).toEqual([]);
       const before = Date.now() * LANDED_PER_MS;
       const appended = [3, 1, 2].map((minute) => entry(`c-${minute}`, `e-${minute}`, minute));
@@ -575,11 +565,10 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         ),
       ).toEqual(["e-1", "e-2"]);
       // Another tenant's are its own.
-      expect(await (await ledgerFor("tenant-b")).readLanded?.({ limit: 10 })).toEqual([]);
+      expect(await (await ledgerFor("tenant-b")).readLanded({ limit: 10 })).toEqual([]);
     });
 
-    it("lands again an intention turned committed, past every entry taken before, and leaves one appended again unchanged where it landed", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+    it("lands again an intention turned committed, past every entry taken before, and leaves one appended again unchanged where it landed", async () => {
       const intended: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
       await ledger.append([intended]);
       await ledger.append([entry("c-2", "e-2", 2)]);
@@ -595,14 +584,13 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(after[1]?.committed).toBeUndefined();
     });
 
-    it("lands a write taken after a read past every landing that read handed out, however old its time, and past entries pruned or cleared", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+    it("lands a write taken after a read past every landing that read handed out, however old its time, and past entries pruned or cleared", async () => {
       await ledger.append([entry("c-5", "e-5", 50), entry("c-6", "e-6", 55)]);
       const read = await landedAll(ledger);
       const latest = Math.max(...read.map(({ landed }) => landed));
       // Older than everything read, as a write given up for its timeout lands late.
       await ledger.append([entry("c-1", "e-1", 1)]);
-      const late = await ledger.readLanded?.({
+      const late = await ledger.readLanded({
         after: { landed: latest, eventId: "\uffff" },
         limit: 10,
       });
@@ -612,14 +600,13 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       await ledger.append([entry("c-2", "e-2", 2)]);
       while (!(await ledger.clear()));
       await ledger.append([entry("c-3", "e-3", 3)]);
-      const [after] = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+      const [after] = await ledger.readLanded({ limit: 10 });
       expect(after?.landed).toBeGreaterThan(
         Math.max(latest, ...(late ?? []).map(({ landed }) => landed)),
       );
     });
 
-    it("lands every write past the landing it is appended after, though the writer's clock runs behind it, as one in a store the ledger moved to does", async (context) => {
-      if (ledger.readLanded === undefined) context.skip("the ledger is read by time alone");
+    it("lands every write past the landing it is appended after, though the writer's clock runs behind it, as one in a store the ledger moved to does", async () => {
       // A database that read up to an hour ahead of this writer's clock, in the store before.
       const ahead = (Date.now() + 3_600_000) * LANDED_PER_MS;
       await ledger.append([entry("c-1", "e-1", 1), entry("c-2", "e-2", 2)], {

@@ -3,7 +3,6 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
-  ReadForgetLedgerArgs,
   ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
@@ -49,32 +48,21 @@ const keyed = async (storage: Storage, persons: readonly string[]): Promise<void
   }
 };
 
-// A memory ledger, a store of its own, its reads recorded: by landing, or by time alone.
+// A memory ledger, a store of its own, its reads by landing recorded.
 const storeOf = async ({
   entries = [],
-  landed = true,
 }: {
   readonly entries?: readonly ForgetLedgerEntry[];
-  readonly landed?: boolean;
 } = {}) => {
   const inner = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
   await inner.append(entries);
-  const reads: (ReadForgetLedgerArgs | ReadLandedForgetLedgerArgs)[] = [];
-  const { readLanded, ...rest } = inner;
+  const reads: ReadLandedForgetLedgerArgs[] = [];
   const ledger: ForgetLedger = {
-    ...rest,
-    read: async (args) => {
+    ...inner,
+    readLanded: async (args) => {
       reads.push(args);
-      return inner.read(args);
+      return inner.readLanded(args);
     },
-    ...(landed && readLanded !== undefined
-      ? {
-          readLanded: async (args: ReadLandedForgetLedgerArgs) => {
-            reads.push(args);
-            return readLanded.call(inner, args);
-          },
-        }
-      : {}),
   };
   return { ledger, reads, append: (more: readonly ForgetLedgerEntry[]) => inner.append(more) };
 };
@@ -193,29 +181,6 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     // The cursor's own landing is read again, a full page, then the next.
     expect(former.reads.at(-2)).toStrictEqual({ after: { landed: read, eventId: "" }, limit: 2 });
     expect(await forgotten(set.storage, "c-2")).toBe(true);
-  });
-
-  it("reads a former store without readLanded whole, every time", async () => {
-    const former = await storeOf({ entries: [entry("c-1", "e-1")], landed: false });
-    const { landing, rows } = landingAt(1);
-    const { reconciliation, storage } = await setUp({
-      inForce: null,
-      formers: opened([{ ledger: former.ledger, landing }]),
-      persons: ["c-1"],
-    });
-    const asked: unknown[] = [];
-    const { checkpointStore } = storage;
-    const get = checkpointStore.get.bind(checkpointStore);
-    checkpointStore.get = (name) => {
-      asked.push(name);
-      return get(name);
-    };
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-    expect(await reconciliation.reconcile(NOW)).toBe(0);
-    expect(former.reads).toStrictEqual([{ limit: 2 }, { limit: 2 }]);
-    // No store's row: it has no landing to keep.
-    expect(rows).toEqual([]);
-    expect(asked.every((name) => typeof name === "string")).toBe(true);
   });
 
   it("reads a former store that shares the row of the ledger in force from where the database read it, and leaves the row to that ledger", async () => {

@@ -16,7 +16,6 @@ import { createForgetIntentions } from "./intention.ts";
 import {
   type ApplyEntryAgainArgs,
   FORGET_LEDGER_CURSOR,
-  FORGET_LEDGER_REREAD_MS,
   type ForgetAgainArgs,
 } from "./reconciliation.ts";
 import type { Redactions } from "./redact.ts";
@@ -50,7 +49,8 @@ vi.mock("./reconciliation.ts", async (actual) => ({
 }));
 
 const CURSOR = Date.parse("2026-03-01T00:00:00.000Z");
-const READ_FROM = new Date(CURSOR - FORGET_LEDGER_REREAD_MS).toISOString();
+// A while before the cursor.
+const EARLIER = new Date(CURSOR - 15 * 60_000).toISOString();
 
 const entry = (eventId: string, forgottenAt: string): ForgetLedgerEntry => ({
   personId: `p-${eventId}`,
@@ -69,32 +69,6 @@ const storage = {
 } as unknown as ApplyEntriesAgainArgs["storage"];
 
 describe("applying entries again", () => {
-  it("leaves to the reconciliation one the ledger holds from where it reads, and tells each person forgotten", async () => {
-    // Read by time, as a ledger of your own without `readLanded` is.
-    const { readLanded: _, ...ledger } = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
-    const atReadFrom = entry("at", READ_FROM);
-    const before = entry("before", new Date(Date.parse(READ_FROM) - 1).toISOString());
-    const restricted = entry("restricted", "2026-01-01T00:00:00.000Z");
-    await ledger.append([atReadFrom, before]);
-    applied.set("before", "forgetting");
-    applied.set("restricted", "restriction");
-    const forgotten: string[] = [];
-    const done = await applyEntriesAgain({
-      storage,
-      ledger,
-      entries: [atReadFrom, before, restricted],
-      actor: undefined,
-      forgotten: (personId: string) => forgotten.push(personId),
-    } as unknown as ApplyEntriesAgainArgs);
-    expect(done).toEqual([
-      { personId: "p-at", eventId: "at", kind: "forgetting", outcome: "reconciled" },
-      { personId: "p-before", eventId: "before", kind: "forgetting", outcome: "applied" },
-      // What it applied says what it was.
-      { personId: "p-restricted", eventId: "restricted", kind: "restriction", outcome: "applied" },
-    ]);
-    expect(forgotten).toEqual(["p-before"]);
-  });
-
   it("marks committed the record of what it applied, and leaves an intention that of what applied nothing", async () => {
     const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
     const clock = createFixedClock(new Date(CURSOR));
@@ -148,7 +122,7 @@ describe("applying entries again", () => {
         clock: createFixedClock(new Date(CURSOR)),
         logger: silentLogger,
         redactions: given,
-        entries: [entry("e-1", READ_FROM)],
+        entries: [entry("e-1", EARLIER)],
         actor: undefined,
         forgotten: () => undefined,
       } as unknown as ApplyEntriesAgainArgs);
@@ -230,7 +204,7 @@ describe("applying entries again", () => {
       applyEntriesAgain({
         storage,
         ledger: null,
-        entries: [entry("", READ_FROM), { ...entry("x", READ_FROM), personId: "" }],
+        entries: [entry("", EARLIER), { ...entry("x", EARLIER), personId: "" }],
         actor: undefined,
         forgotten: () => undefined,
       } as unknown as ApplyEntriesAgainArgs),

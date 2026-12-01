@@ -385,24 +385,23 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect(await entriesOf(ledger)).toEqual(["cy", "ana"]);
   });
 
-  it("prunes by time a ledger of your own without readLanded", async () => {
+  it("refuses to prune a ledger of your own without readLanded, pruning nothing", async () => {
     const storage = memory();
     const ledgerAdapter = memory();
     const byTime = defineForgetLedger(async ({ tenant }) => {
       const { readLanded: _, ...ledger } = await ledgerAdapter.createForgetLedger({ tenant });
-      return ledger;
+      return ledger as ForgetLedger;
     });
-    const config = configOf(storage, byTime, "30d");
-    await start(config).then((app) => app.stop());
     const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
-    await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - DAY))]);
-
-    expect(
-      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
-    ).toMatchObject({
-      before: new Date(START.getTime() - DAY).toISOString(),
-      unapplied: true,
-    });
+    await ledger.append([entry("cy", "lost-cy", new Date(START.getTime() - 40 * DAY))]);
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry,
+        config: configOf(storage, byTime, "30d"),
+        now: LATER,
+      }),
+    ).rejects.toThrow(/has no readLanded/);
     expect(await entriesOf(ledger)).toEqual(["cy"]);
   });
 
@@ -1248,59 +1247,6 @@ describe("the entries of a tenant no app applies", () => {
         now: LATER,
       }),
     ).toMatchObject({ named: false, former: true, unapplied: true, stranded: false });
-  });
-
-  it("tells stranded, in another store, an entry after where the ledger it names, read by time, is read from", async () => {
-    const storage = memory();
-    const before = memory();
-    const now = memory();
-    const byTime = defineForgetLedger(async ({ tenant }) => {
-      const { readLanded: _, ...ledger } = await now.createForgetLedger({ tenant });
-      return ledger;
-    });
-    const app = await start(configOf(storage, byTime, "30d"));
-    await register(app, "bob");
-    await app.stop();
-    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
-      entry("bob", "lost-bob", new Date(START.getTime() + 60_000)),
-    ]);
-    expect(
-      await pruneTenantForgetLedger({
-        logger: silentLogger,
-        registry,
-        config: configOf(storage, byTime, "30d"),
-        store: before,
-        now: LATER,
-      }),
-    ).toMatchObject({ named: false, former: false, unapplied: true, stranded: true });
-  });
-
-  it("lists from another store what the ledger it names, read by time, lacks, whatever the time it reads from", async () => {
-    const storage = memory();
-    const before = memory();
-    const now = memory();
-    // As a ledger of your own without `readLanded` is.
-    const byTime = defineForgetLedger(async ({ tenant }) => {
-      const { readLanded: _, ...ledger } = await now.createForgetLedger({ tenant });
-      return ledger;
-    });
-    const app = await start(configOf(storage, byTime, "30d"));
-    await register(app, "bob");
-    await app.stop();
-    const lostBob = entry("bob", "lost-bob", new Date(START.getTime() + 60_000));
-    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([lostBob]);
-    const project: ProjectConfig = ({ tenant }) =>
-      tenant === "holder" ? configOf(memory(), before) : configOf(storage, byTime, "30d");
-    expect(
-      (
-        await listStrandedForgetLedgerEntries({
-          config: project,
-          registry,
-          tenants: ["holder"],
-          now: LATER,
-        })
-      ).entries,
-    ).toEqual([lostBob]);
   });
 
   it("lists every entry a database without Bounda's tables lacks that the ledger it names does not hold, and names a tenant it could not reach", async () => {

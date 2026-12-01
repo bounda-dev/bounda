@@ -32,6 +32,7 @@ const formerKeys = defineTenantKeyStore(() => createMemoryTenantKeyStore());
 const forgetLedger = defineForgetLedger(() => ({
   append: async () => {},
   read: async () => [],
+  readLanded: async () => [],
   readMark: async () => [],
   raiseMark: async () => undefined,
   clear: async () => true,

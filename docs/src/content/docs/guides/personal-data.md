@@ -3360,13 +3360,14 @@ derived from its country and safeguard, and `null` for one it cannot read, which
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
 rather than leave it out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
-`@bounda-dev/core/adapter` sorts them so; its optional `readLanded` returns them in the order it
+`@bounda-dev/core/adapter` sorts them so; its `readLanded`, required, returns them in the order it
 took them, each with `landed`, past every value it gave a write before, past the `landedAfter`
 its `append` was given, the highest landing the database has read, and no lower than the time
 the write landed in milliseconds times `LANDED_PER_MS`, an entry turned committed landing again and
-one appended again unchanged staying where it landed, and `byLanding` sorts them so; a ledger without it is read by time from a while before the cursor, and an
-entry that lands more than fifteen minutes after the reconciliation read past its time is never
-read; its optional `prune` removes the entries older than a
+one appended again unchanged staying where it landed, and `byLanding` sorts them so: the
+reconciliation reads the ledger by landing alone, never by time, so a write that lands late is read
+however old its time, and a ledger without `readLanded` fails the start with `ConfigurationError`,
+and the type refuses it; its optional `prune` removes the entries older than a
 time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
@@ -3610,8 +3611,8 @@ database holds what it records, or nothing can apply it, whatever the cursor rea
 would prove of the database, read again, stays. Name the store left among
 [`formerForgetLedgers`](#moving-the-ledger), so the app reads it. An entry older than `keepFor` the
 database has not applied, kept in the store left behind, that something would still apply, as the
-reconciliation decides it, that the ledger the configuration names lacks, or holds from before
-what its reconciliation reads again, and that the store left holds from before where the
+reconciliation decides it, that the ledger the configuration names lacks, or holds only where its
+reconciliation has read past, and that the store left holds from before where the
 reconciliation reads it, or at all when the configuration does not name it among
 `formerForgetLedgers`, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
@@ -3671,8 +3672,7 @@ ledger in force: by landing, from the row the database keeps of where it last re
 which a copy restored brings back as it held it. A copy taken before the move, or before a
 forgetting the ledger kept only in the store it left, is forgotten again with nothing to run by
 hand, and a committed entry there that the database lacks tells a restore, counted once though
-the ledger in force holds a copy of it. A former ledger without `readLanded` is read whole every
-time. The app opens each
+the ledger in force holds a copy of it. The app opens each
 former ledger when its reconciliation first reads it, at the start, and keeps it open until it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
 is held and tried again as for a ledger in force that cannot be read, and fails the start, and so

@@ -5,7 +5,6 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   LANDED_PER_MS,
-  type ReadForgetLedgerArgs,
   type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
@@ -13,6 +12,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
@@ -31,7 +31,6 @@ import {
   FORGET_LEDGER_HELD_UNTIL,
   FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
-  FORGET_LEDGER_REREAD_MS,
   type ForgetAgainEntry,
   forgetAgain,
   NEVER_DUE,
@@ -62,9 +61,14 @@ const keyed = async (storage: Storage, persons: readonly string[]): Promise<void
   }
 };
 
+// A ledger holding `entries`, as the test adds to them, landed in the order given, whose reads by
+// landing are recorded.
 const recordingLedger = (entries: readonly ForgetLedgerEntry[]) => {
-  const reads: ReadForgetLedgerArgs[] = [];
-  const inner = memory();
+  const reads: ReadLandedForgetLedgerArgs[] = [];
+  const inner = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+  const appended = async (): Promise<void> => {
+    for (const each of entries) await inner.append([each]);
+  };
   const ledger: ForgetLedger = {
     readMark: async () => [],
     raiseMark: async () => undefined,
@@ -72,10 +76,13 @@ const recordingLedger = (entries: readonly ForgetLedgerEntry[]) => {
     fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
     append: async () => {},
     read: async (args) => {
+      await appended();
+      return inner.read(args);
+    },
+    readLanded: async (args) => {
       reads.push(args);
-      const opened = await inner.createForgetLedger({ tenant: DEFAULT_TENANT });
-      await opened.append(entries);
-      return opened.read(args);
+      await appended();
+      return inner.readLanded(args);
     },
   };
   return { ledger, reads };
@@ -104,9 +111,9 @@ const setUp = async ({
   const { reads } = recording;
   const ledger: ForgetLedger = {
     ...recording.ledger,
-    read: async (args) => {
+    readLanded: async (args) => {
       if (reads.length >= readsBeforeFailing) throw new Error("ledger is down");
-      return recording.ledger.read(args);
+      return recording.ledger.readLanded(args);
     },
   };
   const reconciliation = createForgetLedgerReconciliation({
@@ -170,7 +177,10 @@ describe("the forget ledger's reconciliation", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(5);
     expect(reads).toHaveLength(3);
     expect(reads[0]).toStrictEqual({ limit: 2 });
-    expect(reads[1]).toEqual({ after: { forgottenAt: at(1), eventId: "e-1" }, limit: 2 });
+    expect(reads[1]).toEqual({
+      after: { landed: expect.any(Number), eventId: "e-1" },
+      limit: 2,
+    });
     expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(4)));
   });
 
@@ -209,18 +219,6 @@ describe("the forget ledger's reconciliation", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(1);
   });
 
-  it("reads from the very start of the window before the cursor", async () => {
-    const { reconciliation, storage } = await setUp({
-      entries: [entry("c-1", "A-first", at(0))],
-      persons: ["c-1"],
-    });
-    await storage.checkpointStore.set(
-      FORGET_LEDGER_CURSOR,
-      Date.parse(at(0)) + FORGET_LEDGER_REREAD_MS,
-    );
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-  });
-
   it("leaves the cursor where it was for an entry whose time it cannot read", async () => {
     const { reconciliation, storage } = await setUp({
       entries: [entry("c-1", "e-1", "not a time")],
@@ -231,7 +229,7 @@ describe("the forget ledger's reconciliation", () => {
 
   it("never moves the cursor back", async () => {
     const { reconciliation, storage } = await setUp({ entries: [entry("c-1", "e-1", at(1))] });
-    const later = Date.parse(at(1)) + FORGET_LEDGER_REREAD_MS - 1;
+    const later = Date.parse(at(1)) + 60_000;
     await storage.checkpointStore.set(FORGET_LEDGER_CURSOR, later);
     await reconciliation.reconcile(NOW);
     expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(later);
@@ -287,12 +285,13 @@ describe("the forget ledger's reconciliation", () => {
         clear: async () => true,
         fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
         append: async () => {},
-        read: async (args) => {
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
           if (failures > 0) {
             failures -= 1;
             throw new Error("down");
           }
-          return inner.read(args);
+          return inner.readLanded(args);
         },
       },
       storage,
@@ -343,7 +342,8 @@ describe("the forget ledger's reconciliation", () => {
         clear: async () => true,
         fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
         append: async () => {},
-        read: async () => {
+        read: async () => [],
+        readLanded: async () => {
           reads += 1;
           throw new Error("down");
         },
@@ -642,24 +642,6 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(ahead);
   });
 
-  it("reads a ledger without readLanded by time, though a restore was found, and gives its store no row", async () => {
-    const { ledger: landed, append } = await landingLedger();
-    const { readLanded: _, ...ledger } = landed;
-    const asked: string[] = [];
-    const landing: Landing = {
-      row: async () => {
-        asked.push("row");
-        return landedRowOf(5);
-      },
-    };
-    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing });
-    await append([entry("c-1", "e-1", at(1))]);
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-    await reconciliation.restored(true);
-    await reconciliation.reconcile(NOW);
-    expect(asked).toEqual([]);
-  });
-
   it("reads a store that refuses a mark from the first every time, and keeps nothing of where", async () => {
     const { ledger, reads, append } = await landingLedger();
     const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-2"], {
@@ -697,8 +679,8 @@ describe("the forget ledger's reconciliation, by landing", () => {
     const cursor = await storage.checkpointStore.get(FORGET_LEDGER_LANDED);
     expect(cursor).toBeGreaterThan(0);
     expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(Date.parse(at(55)));
-    // Older by far than what a read by time takes again.
-    const old = new Date(Date.parse(at(55)) - 2 * FORGET_LEDGER_REREAD_MS).toISOString();
+    // Older by far than the last entry read: a day before it.
+    const old = new Date(Date.parse(at(55)) - 24 * 60 * 60_000).toISOString();
     await append([entry("c-3", "e-3", old)]);
     reads.length = 0;
     expect(await reconciliation.reconcile(NOW)).toBe(1);
@@ -779,13 +761,13 @@ describe("the forget ledger's periodic reconciliation", () => {
       retentionDue: NEVER_DUE,
       ledger: {
         ...ledger,
-        read: async (args) => {
+        readLanded: async (args) => {
           if (left > 0) {
             left -= 1;
             reads.push(args);
             throw new Error("down");
           }
-          return ledger.read(args);
+          return ledger.readLanded(args);
         },
         ...(prune === undefined ? {} : { prune }),
       },
@@ -1782,6 +1764,7 @@ describe("forgetAgain", () => {
             recorded.push(...entries);
           },
           read: async () => [],
+          readLanded: async () => [],
         },
         timeoutMs: 1_000,
         clock,

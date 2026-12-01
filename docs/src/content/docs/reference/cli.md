@@ -1078,7 +1078,7 @@ initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its config
 ```
 
 An entry kept in a store the configuration no longer names that something would still apply, that
-the ledger it names lacks, or holds from before what its reconciliation reads again, and that the
+the ledger it names lacks, or holds only where its reconciliation has read past, and that the
 store holds from before where the reconciliation reads it, or at all when the configuration does
 not name it among `formerForgetLedgers`, no app ever applies: the command names the tenant on standard error and fails, until the entry is applied
 again with [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).

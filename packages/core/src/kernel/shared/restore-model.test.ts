@@ -36,15 +36,10 @@ import {
   reconciliationRulesOf,
   strandedEntries,
 } from "../personal-data/ledger-prune.ts";
-import {
-  eitherReads,
-  formerReadsOf,
-  reconciledReadsOf,
-} from "../personal-data/reconciled-reads.ts";
+import { eitherReads, reconciledReadsOf } from "../personal-data/reconciled-reads.ts";
 import {
   FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_LAST_RUN,
-  FORGET_LEDGER_REREAD_MS,
   landedReadFrom,
 } from "../personal-data/reconciliation.ts";
 import { appRetentionDue } from "../personal-data/retention.ts";
@@ -149,8 +144,9 @@ const registry = {
 const START = new Date("2026-04-01T00:00:00.000Z");
 const RECONCILE_EVERY_MS = 24 * 60 * 60_000;
 const RETENTION_MS = 24 * 60 * 60_000;
-// How long before it lands a stranded forgetting was made: past what a reconciliation reads again.
-const STRANDED_AGO_MS = 2 * FORGET_LEDGER_REREAD_MS;
+// How long before it lands a stranded forgetting was made: long before, as one left in another
+// store is.
+const STRANDED_AGO_MS = 30 * 60_000;
 
 type Instance = 0 | 1;
 const INSTANCES: readonly Instance[] = [0, 1];
@@ -373,7 +369,7 @@ const createModelLedger = (gate: () => Promise<void>, now: () => number) => {
   };
   // Every entry with where it landed.
   const landedOf = async (): Promise<readonly LandedForgetLedgerEntry[]> =>
-    (await inner.readLanded?.({ limit: Number.MAX_SAFE_INTEGER })) ?? [];
+    inner.readLanded({ limit: Number.MAX_SAFE_INTEGER });
   // Appends as a writer whose clock runs `skew` ahead of the model's, or behind it.
   const appendAs = (
     skew: number,
@@ -399,7 +395,7 @@ const createModelLedger = (gate: () => Promise<void>, now: () => number) => {
     },
     readLanded: async ({ after, limit }) => {
       await reading();
-      return (await inner.readLanded?.({ ...(after === undefined ? {} : { after }), limit })) ?? [];
+      return inner.readLanded({ ...(after === undefined ? {} : { after }), limit });
     },
     readMark: async (name) => {
       await reading();
@@ -582,8 +578,7 @@ const createWorld = (
   const former: ForgetLedger = {
     append: (entries, options) => left.ledger.append(entries, options),
     read: (args) => left.ledger.read(args),
-    readLanded: (args) =>
-      (left.ledger.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(left.ledger, args),
+    readLanded: (args) => left.ledger.readLanded(args),
     readMark: (name) => left.ledger.readMark(name),
     raiseMark: (name, mark) => left.ledger.raiseMark(name, mark),
     pruneMarks: (name, before) =>
@@ -1125,7 +1120,7 @@ const createWorld = (
         [ledger.ledger, true],
         [former, false],
       ] as const) {
-        const { prune: removes, readLanded } = target;
+        const { prune: removes } = target;
         if (removes === undefined) continue;
         await pruneAsApplied({
           ledger: {
@@ -1133,7 +1128,7 @@ const createWorld = (
             readMark: target.readMark.bind(target),
             fence: target.fence,
             prune: removes.bind(target),
-            ...(readLanded === undefined ? {} : { readLanded: readLanded.bind(target) }),
+            readLanded: target.readLanded.bind(target),
           },
           forgotten: async () => false,
           withStorage: (work) => work(storage),
@@ -1371,7 +1366,6 @@ const createWorld = (
             rules: () => rules,
             now: new Date(now),
             ledger: former,
-            named: false,
             // As `bounda forget-ledger stranded` reads them: what the app reads of a store its
             // configuration names among the former ones is not stranded.
             reads: await (async () => {
@@ -1382,7 +1376,10 @@ const createWorld = (
               return named
                 ? eitherReads(
                     reads,
-                    await formerReadsOf({ ledger: former, checkpoints: storage.checkpointStore }),
+                    await reconciledReadsOf({
+                      ledger: former,
+                      checkpoints: storage.checkpointStore,
+                    }),
                   )
                 : reads;
             })(),

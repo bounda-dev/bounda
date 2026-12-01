@@ -1319,6 +1319,7 @@ describe("the retention and the forget ledger", () => {
             recorded.push(...entries);
           },
           read: async () => [],
+          readLanded: async () => [],
         },
         timeoutMs: 1_000,
         clock,

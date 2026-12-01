@@ -845,6 +845,7 @@ describe("a database restored while the app was stopped", () => {
       return {
         append: (entries) => inner.append(entries),
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),
@@ -887,6 +888,7 @@ describe("a database restored while the app was stopped", () => {
           await inner.append(entries);
         },
         read: (args) => inner.read(args),
+        readLanded: (args) => inner.readLanded(args),
         readMark: async () => [],
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
         clear: () => inner.clear(),

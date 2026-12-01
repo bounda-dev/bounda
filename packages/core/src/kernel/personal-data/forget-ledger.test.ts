@@ -44,6 +44,7 @@ describe("a forget ledger bounded in time", () => {
     const ledger = {
       append: async () => undefined,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -57,8 +58,6 @@ describe("a forget ledger bounded in time", () => {
       boundForgetLedger({ ledger: { ...ledger, storeId: store }, timeoutMs: 1_000, clock }).storeId,
     ).toBe(store);
     expect("storeId" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
-    // Read by time, as the ledger it bounds is.
-    expect("readLanded" in boundForgetLedger({ ledger, timeoutMs: 1_000, clock })).toBe(false);
   });
 });
 
@@ -80,6 +79,7 @@ describe("a tenant's ledger in a store another tenant's configuration opened", (
       storeId: store,
       append: async () => undefined,
       read: async () => [],
+      readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
       clear: async () => true,
@@ -270,6 +270,31 @@ describe("a forget ledger that declares how late its reads show a write", () => 
       await expect(opening).rejects.toBeInstanceOf(ConfigurationError);
       await expect(opening).rejects.toThrow(
         /declares visibilityDelayMs, which Bounda no longer takes: a forget ledger must show every write it accepted to the next read/,
+      );
+    }
+    expect(closed).toEqual(["defined", "adapter"]);
+  });
+
+  it("is refused without readLanded, with a configuration error that names the change, and closed", async () => {
+    const closed: string[] = [];
+    const byTime = (name: string): ForgetLedger => {
+      const { readLanded: _, ...ledger } = createMemoryForgetLedgers().ledgerOf("acme");
+      return {
+        ...(ledger as ForgetLedger),
+        close: async () => {
+          closed.push(name);
+        },
+      };
+    };
+    const sources = [
+      defineForgetLedger(() => byTime("defined")),
+      { ...memory(), createForgetLedger: async () => byTime("adapter") },
+    ];
+    for (const source of sources) {
+      const opening = openForgetLedger({ source, storage: memory(), env: {}, tenant: "acme" });
+      await expect(opening).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(opening).rejects.toThrow(
+        /has no readLanded, which every forget ledger now gives: read by time, an entry that lands after a reconciliation read past its time is never applied again after a restore/,
       );
     }
     expect(closed).toEqual(["defined", "adapter"]);

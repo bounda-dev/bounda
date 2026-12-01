@@ -260,7 +260,7 @@ export interface ForgetLedger {
    * Adds the entries, one per `eventId`, each with every field it has: an event names one person
    * at one time, so appending the same entries again leaves the ledger as it was. The one field an
    * entry appended again changes is `committed`: an entry appended committed, in this call or
-   * before, reads committed from then on, whatever is appended after. A ledger with `readLanded`
+   * before, reads committed from then on, whatever is appended after. The ledger
    * lands every write this call takes past `options.landedAfter`.
    */
   append(entries: readonly ForgetLedgerEntry[], options?: AppendForgetLedgerOptions): Promise<void>;
@@ -272,11 +272,11 @@ export interface ForgetLedger {
    * Up to `limit` entries past `after`, in the order the ledger took them, each with `landed`:
    * what the runtime reads the ledger by, so a write that lands late, however old its
    * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
-   * after a read that handed out that landing. A ledger without it is read by `forgottenAt`, and a
-   * write that lands more than fifteen minutes after a reconciliation read past its time is never
-   * read.
+   * after a read that handed out that landing. Required: a ledger read by `forgottenAt` alone
+   * would never show again a write that lands after a reconciliation read past its time, and one
+   * without it fails the start with `ConfigurationError`.
    */
-  readLanded?(args: ReadLandedForgetLedgerArgs): Promise<readonly LandedForgetLedgerEntry[]>;
+  readLanded(args: ReadLandedForgetLedgerArgs): Promise<readonly LandedForgetLedgerEntry[]>;
   /**
    * Removed: a ledger whose reads lag its writes is no forget ledger, since an entry shown later
    * than any bound it declares is never read again. A ledger that sets it fails the start with

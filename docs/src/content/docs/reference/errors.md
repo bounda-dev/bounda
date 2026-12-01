@@ -109,7 +109,8 @@ dead letter with `errorType: "retriable_exhausted"`.
   but `memory()`, or with `formerForgetLedgers` alone; by a configuration that still sets
   `forgetLedger.strict`, which is gone: the ledger is always strict; and by a forget ledger, in
   force or among `formerForgetLedgers`, that still declares `visibilityDelayMs`, which is gone too:
-  every forget ledger shows each write it took to the next read.
+  every forget ledger shows each write it took to the next read; and by one without `readLanded`,
+  which every forget ledger now gives, so none is read by time.
 - **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`; a call's answer). Thrown by
   `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data to a
   [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's

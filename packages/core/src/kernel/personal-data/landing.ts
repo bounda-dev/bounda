@@ -33,7 +33,7 @@ export const scopedForgetLedger: ScopedForgetLedgerFunction = (ledger, scope) =>
     clear: () => ledger.clear(),
     fence: ledger.fence,
     ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
-    ...(readLanded === undefined ? {} : { readLanded: (args) => readLanded.call(ledger, args) }),
+    readLanded: (args) => readLanded.call(ledger, args),
     ...(prune === undefined ? {} : { prune: (args) => prune.call(ledger, args) }),
     ...(pruneMarks === undefined
       ? {}
@@ -174,7 +174,7 @@ export const landingLedger: LandingLedgerFunction = ({
       clear: () => ledger.clear(),
       fence: ledger.fence,
       ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
-      ...(readLanded === undefined ? {} : { readLanded: (args) => readLanded.call(ledger, args) }),
+      readLanded: (args) => readLanded.call(ledger, args),
       ...(prune === undefined ? {} : { prune: (args) => prune.call(ledger, args) }),
       ...(pruneMarks === undefined
         ? {}
