@@ -163,9 +163,16 @@ export const generate: GenerateFunction = async ({ scaffolder, install = true })
     await run("npm", ["install", "--no-audit", "--progress=false", "--prefer-online"], {
       cwd: project,
     });
+    // A first install can hoist a version that misses another package's optional peer range,
+    // leaving a lockfile `npm ci` refuses; a second one moves it. The copy's CI runs `npm ci`.
+    await run("npm", ["install", "--no-audit", "--progress=false"], { cwd: project });
+    await run("npm", ["ci", "--dry-run", "--ignore-scripts", "--no-audit"], { cwd: project });
+    // `wrangler types` types what `.dev.vars` sets: stand in the one a user makes from the example,
+    // so the committed file does not change once they have it.
+    await cp(join(project, ".dev.vars.example"), join(project, ".dev.vars"));
     await run("npx", ["wrangler", "types"], { cwd: project });
-    for (const directory of ["node_modules", ".wrangler"]) {
-      await rm(join(project, directory), { recursive: true, force: true });
+    for (const path of ["node_modules", ".wrangler", ".dev.vars"]) {
+      await rm(join(project, path), { recursive: true, force: true });
     }
   }
   return { root, project, layer };

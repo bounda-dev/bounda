@@ -20,6 +20,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The tests and wrangler dev read the master key from .dev.vars; a deployment sets its own.
+      - run: echo "BOUNDA_MASTER_KEY=$(openssl rand -base64 32)" > .dev.vars
       - run: npm run check
       - run: npm test
       - run: npx playwright install --with-deps chromium
