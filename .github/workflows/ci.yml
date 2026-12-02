@@ -165,6 +165,37 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm docs:build
 
+  # The release workflow runs `changeset version` only once a change is on main, where a failure
+  # blocks every release until fixed. A changeset of its own makes the run version every package
+  # of the fixed group and write their changelogs even when none is pending, and the lint checks
+  # what it wrote as the version pull request's CI will.
+  version:
+    name: Version packages (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - shell: bash
+        run: |
+          versions() {
+            jq -r '.fixed[][]' .changeset/config.json | while IFS= read -r name; do
+              jq -r --arg name "$name" 'select(.name == $name) | .version' packages/*/package.json
+            done
+          }
+          before=$(versions | sort -u)
+          printf -- '---\n"@bounda-dev/core": patch\n---\n\nVersion dry run.\n' > .changeset/ci-version-dry-run.md
+          pnpm changeset version
+          after=$(versions)
+          count=$(jq '[.fixed[][]] | length' .changeset/config.json)
+          if [ "$(wc -l <<<"$after")" -ne "$count" ] || [ "$(sort -u <<<"$after" | wc -l)" -ne 1 ] || [ "$(sort -u <<<"$after")" = "$before" ]; then
+            echo "::error::changeset version left the fixed group at: $(tr '\n' ' ' <<<"$after")"
+            exit 1
+          fi
+      - run: pnpm lint
+
   changes:
     name: Changed packages
     runs-on: ubuntu-latest
@@ -577,7 +608,7 @@ jobs:
   # does not reach them.
   passed:
     name: CI passed
-    needs: [check, test, test-report, docs, changes, windows, guard-malloc, mutation-plan, mutation-matrix, mutation, mutation-report]
+    needs: [check, test, test-report, docs, version, changes, windows, guard-malloc, mutation-plan, mutation-matrix, mutation, mutation-report]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
