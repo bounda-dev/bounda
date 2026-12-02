@@ -19,11 +19,17 @@ repository is generated from it on every release.
 
 ```bash
 npm install
+echo "BOUNDA_MASTER_KEY=$(openssl rand -base64 32)" > .dev.vars
 npm test             # the app and its API, inside workerd
 npm run test:e2e     # the page against wrangler dev, in Playwright
 npm run dev          # wrangler dev on http://localhost:8787
 npm run deploy       # wrangler deploy, to your Cloudflare account
 ```
+
+`.dev.vars` holds the master key every person's key is wrapped under, which the tests and
+`wrangler dev` read; `.dev.vars.example` says what else can go there. A deployment needs its own:
+the Deploy button asks for it, or set it with `npx wrangler secret put BOUNDA_MASTER_KEY`. Keep it,
+since a new key cannot open what the old one wrapped.
 
 Every script first runs `bounda generate`, which writes the typed registry under `.bounda/` and a
 `+types/` folder next to each module; run it yourself after adding a module, so your editor sees

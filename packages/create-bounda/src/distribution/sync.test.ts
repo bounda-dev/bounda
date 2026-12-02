@@ -62,6 +62,12 @@ describe("generate", () => {
     expect(await readFile(join(project, "README.md"), "utf8")).toContain(
       "deploy.workers.cloudflare.com/?url=https://github.com/bounda-dev/bounda-cloudflare-template",
     );
+    // Without the `.dev.vars` the copy leaves out, the tests and wrangler dev have no master key.
+    const createsDevVars = 'echo "BOUNDA_MASTER_KEY=$(openssl rand -base64 32)" > .dev.vars';
+    expect(await readFile(join(project, "README.md"), "utf8")).toContain(createsDevVars);
+    expect(await readFile(join(project, ".github/workflows/ci.yml"), "utf8")).toContain(
+      createsDevVars,
+    );
     expect(await readFile(join(project, ".gitignore"), "utf8")).toContain("test-results/\n");
     expect(await readFile(join(project, "LICENSE"), "utf8")).toContain("Apache License");
     expect(await readFile(join(project, "e2e/demo.spec.ts"), "utf8")).toContain("Place order");
