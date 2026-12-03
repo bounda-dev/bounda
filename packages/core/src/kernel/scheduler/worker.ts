@@ -651,7 +651,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
         );
         await storage.scheduler.defer({ claim: entry, executeAt });
-        logger.warn("scheduled command waits for code that reads an event newer code wrote", {
+        logger.warn("scheduled command waits for code that knows what newer code wrote", {
           command: entry.command.type,
           dedupeKey: entry.dedupeKey,
           executeAt: executeAt.toISOString(),

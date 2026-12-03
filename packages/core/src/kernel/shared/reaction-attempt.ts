@@ -16,8 +16,8 @@ export interface RunAttemptArgs {
   readonly key: ClaimKey;
   readonly retry: ResolvedRetryConfig;
   /**
-   * What the reaction waits between attempts that meet an event newer code wrote, whatever `retry`
-   * says: none of them counts, since the code that reads the event will run it.
+   * What the reaction waits between attempts that meet what newer code wrote, whatever `retry`
+   * says: none of them counts, since the code that knows it will run them.
    */
   readonly backoff: Pick<DispatcherBackoff, "baseDelayMs">;
   readonly leaseMs: number;
@@ -56,7 +56,8 @@ export interface RunAttemptFunction {
   (args: RunAttemptArgs): Promise<ReactionOutcome>;
 }
 
-// What the inbox keeps as the last error of an attempt that met an event newer code wrote.
+// What the inbox keeps as the last error of an attempt that met what newer code wrote, an event
+// or the keys of a category alike: the mark of a wait no attempt counts.
 const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_AHEAD" });
 
 /**
@@ -67,7 +68,7 @@ const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_
  * out again meanwhile stops there. Once the reruns are spent the conflict is a retriable failure.
  * A failure of the reaction spends an attempt and holds the event for its back-off, until the
  * attempts run out or the failure is terminal, when the give-up is committed with the claim; one
- * that met an event newer code wrote spends none and is never given up. A commit or a renewal
+ * that met what newer code wrote spends none and is never given up. A commit or a renewal
  * that fails for any other reason is thrown as it is: the claim stays pending until its lease
  * expires.
  */

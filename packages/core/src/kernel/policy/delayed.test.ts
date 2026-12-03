@@ -492,7 +492,7 @@ describe("delayed policies", () => {
     for (const dedupeKey of keys) {
       expect(entries).toContainEqual({
         level: "warn",
-        message: "scheduled command waits for code that reads an event newer code wrote",
+        message: "scheduled command waits for code that knows what newer code wrote",
         fields: expect.objectContaining({
           command: DELAYED_POLICY_COMMAND,
           dedupeKey,

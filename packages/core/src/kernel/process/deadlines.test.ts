@@ -1518,7 +1518,7 @@ describe("process deadlines in an app", () => {
     expect(await app.deadLetters.list()).toEqual([]);
     expect(entries).toContainEqual({
       level: "warn",
-      message: "scheduled command waits for code that reads an event newer code wrote",
+      message: "scheduled command waits for code that knows what newer code wrote",
       fields: expect.objectContaining({
         command: PROCESS_DEADLINE_COMMAND,
         dedupeKey: "process-deadline:order.reminders:o-1",

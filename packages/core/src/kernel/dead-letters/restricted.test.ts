@@ -609,7 +609,7 @@ describe("the retry of a restricted person's dead letters", () => {
     expect(await raw.eventStore.lastPosition()).toBe(head);
     expect(entries).toContainEqual({
       level: "warn",
-      message: "scheduled command waits for code that reads an event newer code wrote",
+      message: "scheduled command waits for code that knows what newer code wrote",
       fields: expect.objectContaining({
         command: RETRY_RESTRICTED_COMMAND,
         dedupeKey: "retry-restricted:c-1",

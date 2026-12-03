@@ -223,7 +223,7 @@ describe("an app that meets an event newer code wrote", () => {
     ]);
     expect(entries).toContainEqual({
       level: "warn",
-      message: "scheduled command waits for code that reads an event newer code wrote",
+      message: "scheduled command waits for code that knows what newer code wrote",
       fields: expect.objectContaining({
         command: "ArchiveOrder",
         dedupeKey: expect.any(String),
