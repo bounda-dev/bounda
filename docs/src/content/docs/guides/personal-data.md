@@ -1463,10 +1463,15 @@ import type { Audit } from "./.bounda/types";
 export const onPersonalDataAccess: Audit.OnPersonalDataAccess = async ({ access, env }) => {
   await fetch(env.AUDIT_URL, { method: "POST", body: JSON.stringify(access) });
 };
+
+// Where the host log goes: see Refused requests.
+export const onHostRejection: Audit.OnHostRejection = ({ rejection, logger }) => {
+  logger.info("request refused", { ...rejection });
+};
 ```
 
 The generator puts it in the registry, which checks it against `AuditModule`, and the app refuses
-to start when it does not export the function, so every host gets it: `boot()`, `createApp`, the
+to start when it does not export both functions, so every host gets it: `boot()`, `createApp`, the
 Durable Object, React Router. It receives the record with the host's `env`, the `tenant` and the
 app's logger, as a port's `create` does. A test app never calls it: `createTestApp` sends the
 records to its `logger`, or to the `onPersonalDataAccess` the test passes. It runs once the call
