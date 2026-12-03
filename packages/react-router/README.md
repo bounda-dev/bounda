@@ -35,7 +35,7 @@ under `app/domain` and `app/read`, and serves `@bounda-dev/react-router/app`:
 ```tsx
 // app/root.tsx
 import { boundaMiddleware } from "@bounda-dev/react-router/app";
-export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware];
+export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware()];
 
 // app/routes/orders.tsx
 import { bounda } from "@bounda-dev/react-router/app";
@@ -61,7 +61,7 @@ the same thing without the plugin, for a server module of your own.
 
 On Cloudflare, with `storage: cloudflare()` and `@cloudflare/vite-plugin`, the same plugin serves
 the app from the Worker: each loader and action reaches the Durable Object of the tenant that
-`app/tenant.ts` names. A new project gets all of it from
+`boundaMiddleware({ tenant })` names. A new project gets all of it from
 `npm create bounda@latest my-app -- --runtime cloudflare --framework react-router`.
 
 ## Status

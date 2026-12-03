@@ -1,5 +1,4 @@
-import { type BoundaClient, ConfigurationError, type Registry } from "@bounda-dev/core";
-import type { ImportModuleFunction } from "@bounda-dev/core/node";
+import type { BoundaClient, Registry } from "@bounda-dev/core";
 import type { MiddlewareFunction } from "react-router";
 
 /**
@@ -45,33 +44,4 @@ export const actAs: ActAsFunction = async (client, actor, args, refuse) => {
     await refuse("actor-invalid");
     throw error;
   }
-};
-
-export interface ActorOfModuleFunction {
-  (importActor: ImportModuleFunction): ActorFunction;
-}
-
-/**
- * The `actor` that `app/actor.ts` exports, imported on the first request that needs it, and
- * again on the next one when that import failed.
- */
-export const actorOfModule: ActorOfModuleFunction = (importActor) => {
-  let loading: Promise<ActorFunction> | undefined;
-  const load = (): Promise<ActorFunction> => {
-    if (loading !== undefined) return loading;
-    const current = importActor().then(({ actor }) => {
-      if (typeof actor !== "function") {
-        throw new ConfigurationError(
-          "app/actor.ts does not export actor, a function of the request that names who makes it",
-        );
-      }
-      return actor as ActorFunction;
-    });
-    loading = current;
-    current.catch(() => {
-      loading = undefined;
-    });
-    return current;
-  };
-  return async (args) => (await load())(args);
 };

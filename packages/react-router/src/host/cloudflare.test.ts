@@ -46,6 +46,8 @@ const middlewareArgs = () => {
   return { context, args: { request: new Request(url), url, pattern: "/", params: {}, context } };
 };
 
+const acme = () => "acme";
+
 const counted = (module: Readonly<Record<string, unknown>>) => {
   const imported = { count: 0 };
   const load: ImportModuleFunction = async () => {
@@ -67,24 +69,23 @@ afterEach(() => {
 });
 
 describe("createHost under the workerd condition", () => {
-  it("imports the configuration and the tenant on the first request only, and serves the tenant's store", async () => {
+  it("imports the configuration on the first request only, and serves the store its middleware's tenant names", async () => {
     const config = counted({ default: { storage: cloudflare() } });
-    const tenant = counted({ tenant: () => "acme" });
     const { bounda, boundaMiddleware } = createHost({
       root: "/project",
       registry,
       importConfig: config.load,
-      importTenant: tenant.load,
       consistency: "eventual",
     });
-    expect([config.imported.count, tenant.imported.count]).toEqual([0, 0]);
+    const middleware = boundaMiddleware({ tenant: acme });
+    expect(config.imported.count).toBe(0);
 
     for (const orderId of ["o-1", "o-2"]) {
       const { context, args } = middlewareArgs();
-      await boundaMiddleware(args, async () => undefined);
+      await middleware(args, async () => undefined);
       await Reflect.get(context.get(bounda).commands, "placeOrder")({ orderId });
     }
-    expect([config.imported.count, tenant.imported.count]).toEqual([1, 1]);
+    expect(config.imported.count).toBe(1);
     expect(store.calls).toEqual([
       ["acme", "command", "placeOrder", { orderId: "o-1" }, undefined, "eventual", undefined],
       ["acme", "command", "placeOrder", { orderId: "o-2" }, undefined, "eventual", undefined],
@@ -95,25 +96,22 @@ describe("createHost under the workerd condition", () => {
     const { bounda, boundaMiddleware } = createHost({
       registry,
       importConfig: async () => ({ default: { storage: cloudflare({ jurisdiction: "eu" }) } }),
-      importTenant: async () => ({ tenant: () => "acme" }),
       consistency: "eventual",
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: acme })(args, async () => undefined);
     await Reflect.get(context.get(bounda).queries, "getOrder")({});
     expect(store.calls).toEqual([["eu/acme", "query", "getOrder", {}, undefined, undefined]]);
   });
 
-  it("acts as the actor of app/actor.ts, when the project has one, over RPC", async () => {
+  it("acts as the actor its middleware takes, over RPC", async () => {
     const { bounda, boundaMiddleware } = createHost({
       registry,
       importConfig: async () => ({ default: { storage: cloudflare() } }),
-      importTenant: async () => ({ tenant: () => "acme" }),
-      importActor: async () => ({ actor: () => "user-1" }),
       consistency: "eventual",
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: acme, actor: () => "user-1" })(args, async () => undefined);
     await Reflect.get(context.get(bounda).commands, "placeOrder")({ orderId: "o-1" });
     expect(store.calls).toEqual([
       ["acme", "command", "placeOrder", { orderId: "o-1" }, undefined, "eventual", "user-1"],
@@ -133,11 +131,10 @@ describe("createHost under the workerd condition", () => {
         },
       },
       importConfig: async () => ({ default: { storage: cloudflare() } }),
-      importTenant: async () => ({ tenant: () => "" }),
       consistency: "eventual",
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: () => "" })(args, async () => undefined);
     await expect(context.get(bounda).getLag()).rejects.toThrow(ConfigurationError);
     expect(refused).toEqual([
       {
@@ -158,11 +155,10 @@ describe("createHost under the workerd condition", () => {
       const { bounda, boundaMiddleware } = createHost({
         registry,
         importConfig: async () => ({ default: { storage: cloudflare() } }),
-        importTenant: async () => ({ tenant: () => "" }),
         consistency: "eventual",
       });
       const { context, args } = middlewareArgs();
-      await boundaMiddleware(args, async () => undefined);
+      await boundaMiddleware({ tenant: () => "" })(args, async () => undefined);
       await expect(context.get(bounda).getLag()).rejects.toThrow(ConfigurationError);
     } finally {
       spy.mockRestore();
@@ -180,46 +176,36 @@ describe("createHost under the workerd condition", () => {
     ]);
   });
 
-  it("rejects a request when the project has no app/tenant.ts", async () => {
+  it("refuses at once a middleware without a tenant, or with one that is no function", () => {
     const { boundaMiddleware } = createHost({
       registry,
       importConfig: async () => ({ default: { storage: cloudflare() } }),
       consistency: "read-your-writes",
     });
-    await expect(boundaMiddleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
+    expect(() => boundaMiddleware()).toThrow(
       new ConfigurationError(
-        'On Cloudflare every request reaches the store of its tenant: create app/tenant.ts and export tenant from it, a function of the request that names the store, such as () => "default" for a single one',
+        'On Cloudflare every request reaches the store of its tenant: pass tenant to boundaMiddleware, a function of the request that names the store, such as boundaMiddleware({ tenant: () => "default" }) for a single one',
       ),
     );
-  });
-
-  it("rejects a request while app/tenant.ts exports no tenant, and imports it again on the next", async () => {
-    const modules: Readonly<Record<string, unknown>>[] = [{}, { tenant: () => "acme" }];
-    const { bounda, boundaMiddleware } = createHost({
-      registry,
-      importConfig: async () => ({ default: { storage: cloudflare() } }),
-      importTenant: async () => modules.shift() ?? {},
-      consistency: "read-your-writes",
-    });
-    await expect(boundaMiddleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
+    expect(() => boundaMiddleware({ tenant: "acme" as unknown as () => string })).toThrow(
       new ConfigurationError(
-        "app/tenant.ts does not export tenant, a function of the request that names its store",
+        'tenant must be a function that names the store of a request, such as () => "default"',
       ),
     );
-    const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
-    await context.get(bounda).getLag();
-    expect(store.calls).toEqual([["acme", "lag"]]);
+    expect(() => boundaMiddleware({ tenant: acme, actor: "user-1" as never })).toThrow(
+      ConfigurationError,
+    );
   });
 
   it("rejects a request when bounda.config.ts has no default export", async () => {
     const { boundaMiddleware } = createHost({
       registry,
       importConfig: async () => ({}),
-      importTenant: async () => ({ tenant: () => "acme" }),
       consistency: "read-your-writes",
     });
-    await expect(boundaMiddleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
+    await expect(
+      boundaMiddleware({ tenant: acme })(middlewareArgs().args, async () => undefined),
+    ).rejects.toThrow(
       new ConfigurationError("bounda.config.ts does not export the configuration (default export)"),
     );
   });
@@ -311,10 +297,9 @@ describe("createHost under the workerd condition: handleError", () => {
                 }),
           },
         }),
-        importTenant: async () => ({ tenant: () => "acme" }),
         consistency: "eventual",
       });
-      await host.boundaMiddleware(middlewareArgs().args, async () => undefined);
+      await host.boundaMiddleware({ tenant: acme })(middlewareArgs().args, async () => undefined);
       expect(
         await logged(() =>
           host.handleError(new Error("ana@example.com"), { request: new Request("http://w/a") }),
@@ -329,10 +314,9 @@ describe("createHost under the workerd condition: handleError", () => {
       importConfig: async () => ({
         default: { storage: cloudflare(), runtime: { telemetry: { errorText: "include" } } },
       }),
-      importTenant: async () => ({ tenant: () => "acme" }),
       consistency: "eventual",
     });
-    await host.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await host.boundaMiddleware({ tenant: acme })(middlewareArgs().args, async () => undefined);
     const found = await searchedThrough(host, () =>
       logged(() =>
         host.handleError(new Error("ana@example.com"), { request: new Request("http://w/a") }),
@@ -349,7 +333,6 @@ describe("createHost under the workerd condition: handleError", () => {
     const { handleError } = createHost({
       registry,
       importConfig: config.load,
-      importTenant: async () => ({ tenant: () => "acme" }),
       consistency: "eventual",
     });
     const error = new Error("ana@example.com");

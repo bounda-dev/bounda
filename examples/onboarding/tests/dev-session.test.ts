@@ -1,6 +1,6 @@
 import { RouterContextProvider } from "react-router";
 import { describe, expect, it } from "vitest";
-import { actor } from "../app/actor.ts";
+import { devActorOf } from "../app/dev-session.server.ts";
 import { action } from "../app/routes/session.tsx";
 
 const ORIGIN = "http://localhost:5173";
@@ -26,13 +26,9 @@ const cookieOf = (response: Response): string =>
   response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
 
 const actorOf = (cookie?: string) =>
-  actor({
-    request: new Request(`${ORIGIN}/`, cookie === undefined ? {} : { headers: { Cookie: cookie } }),
-    url: new URL(`${ORIGIN}/`),
-    pattern: "/",
-    params: {},
-    context: new RouterContextProvider(),
-  });
+  devActorOf(
+    new Request(`${ORIGIN}/`, cookie === undefined ? {} : { headers: { Cookie: cookie } }),
+  );
 
 describe("the development session", () => {
   it("acts as the id signed in with, back on the page the form was on, and as nobody once out", async () => {

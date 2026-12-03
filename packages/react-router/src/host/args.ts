@@ -16,14 +16,6 @@ export interface CreateHostArgs<R extends Registry = AppRegistry> {
    * Imports `bounda.config.ts`.
    */
   readonly importConfig: ImportModuleFunction;
-  /**
-   * Imports `app/tenant.ts`, when the project has one.
-   */
-  readonly importTenant?: ImportModuleFunction | undefined;
-  /**
-   * Imports `app/actor.ts`, when the project has one.
-   */
-  readonly importActor?: ImportModuleFunction | undefined;
   readonly consistency: Consistency;
   /**
    * What `runtime.telemetry.errorText` is when the configuration sets none, and what

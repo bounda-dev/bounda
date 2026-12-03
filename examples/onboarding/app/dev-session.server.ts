@@ -1,7 +1,7 @@
 import { createCookie, redirect } from "react-router";
 
 // A development sign-in: whoever opens the app says who they are, and nothing checks it. An app
-// with users reads its real session in app/actor.ts instead, and drops this file.
+// with users reads its real session in the actor of app/root.tsx instead, and drops this file.
 const devActorCookie = createCookie("dev-actor", { httpOnly: true, sameSite: "lax", path: "/" });
 
 // An id, never a name or an email: events keep the actor in the clear and are never deleted.

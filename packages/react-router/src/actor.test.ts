@@ -1,7 +1,7 @@
 import { type BoundaClient, ConfigurationError, type Registry } from "@bounda-dev/core";
 import { RouterContextProvider } from "react-router";
 import { describe, expect, it } from "vitest";
-import { actAs, actorOfModule, type RequestArgs } from "./actor.ts";
+import { actAs, type RequestArgs } from "./actor.ts";
 
 const requestArgs = (user?: string): RequestArgs => {
   const url = new URL("http://localhost/");
@@ -78,30 +78,5 @@ describe("actAs", () => {
         down,
       ),
     ).rejects.toThrow("audit sink down");
-  });
-});
-
-describe("actorOfModule", () => {
-  it("imports app/actor.ts on the first request only and calls its actor with each request", async () => {
-    let imports = 0;
-    const actor = actorOfModule(async () => {
-      imports += 1;
-      return { actor: fromHeader };
-    });
-    expect(imports).toBe(0);
-    expect(await actor(requestArgs("user-1"))).toBe("user-1");
-    expect(await actor(requestArgs())).toBeUndefined();
-    expect(imports).toBe(1);
-  });
-
-  it("refuses a module that exports no actor function, and imports it again on the next request", async () => {
-    const modules = [{}, { actor: "user-1" }, { actor: () => "user-1" }];
-    const actor = actorOfModule(async () => modules.shift() ?? {});
-    const refusal = new ConfigurationError(
-      "app/actor.ts does not export actor, a function of the request that names who makes it",
-    );
-    await expect(actor(requestArgs())).rejects.toThrow(refusal);
-    await expect(actor(requestArgs())).rejects.toThrow(refusal);
-    expect(await actor(requestArgs())).toBe("user-1");
   });
 });

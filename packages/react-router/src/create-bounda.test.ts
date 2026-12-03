@@ -92,17 +92,19 @@ describe("createBounda", () => {
     const { bounda, boundaMiddleware, dispose } = createBounda({
       key: uniqueKey(),
       boot: async () => acting.app,
+    });
+    const middleware = boundaMiddleware({
       actor: ({ request }) => request.headers.get("x-user") ?? undefined,
     });
     const signedIn = middlewareArgs();
     signedIn.args.request.headers.set("x-user", "user-1");
     signedIn.args.request.headers.set("Idempotency-Key", "req-1");
-    await boundaMiddleware(signedIn.args, async () => undefined);
+    await middleware(signedIn.args, async () => undefined);
     const served = signedIn.context.get(bounda);
     await (served.commands as unknown as OrderCommands).placeOrder();
     await (served.as("user-2").commands as unknown as OrderCommands).placeOrder();
     const anonymous = middlewareArgs();
-    await boundaMiddleware(anonymous.args, async () => undefined);
+    await middleware(anonymous.args, async () => undefined);
     await (anonymous.context.get(bounda).commands as unknown as OrderCommands).placeOrder();
 
     const key = idempotencyKeyFor("req-1", "placeOrder");
@@ -124,7 +126,7 @@ describe("createBounda", () => {
       boot: async () => fake.app,
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware()(args, async () => undefined);
 
     const served = context.get(bounda);
     expect(served).not.toBe(fake.app);
@@ -142,7 +144,7 @@ describe("createBounda", () => {
       boot: async () => fake.app,
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware()(args, async () => undefined);
 
     expect(context.get(bounda)).toBe(fake.app);
     await (context.get(bounda).commands as unknown as OrderCommands).placeOrder();
@@ -178,10 +180,10 @@ describe("createBounda", () => {
     const first = middlewareArgs();
     const second = middlewareArgs();
     const results = await Promise.all([
-      boundaMiddleware(first.args, async () => "first"),
-      boundaMiddleware(second.args, async () => "second"),
+      boundaMiddleware()(first.args, async () => "first"),
+      boundaMiddleware()(second.args, async () => "second"),
     ]);
-    await boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     expect(results).toEqual(["first", "second"]);
     expect(boots).toBe(1);
@@ -210,9 +212,9 @@ describe("createBounda", () => {
     });
     const keyed = middlewareArgs();
     keyed.args.request.headers.set("Idempotency-Key", "req-1");
-    await boundaMiddleware(keyed.args, async () => undefined);
+    await boundaMiddleware()(keyed.args, async () => undefined);
     const plain = middlewareArgs();
-    await boundaMiddleware(plain.args, async () => undefined);
+    await boundaMiddleware()(plain.args, async () => undefined);
     const commandsOf = (context: RouterContextProvider) =>
       context.get(bounda).commands as unknown as {
         placeOrder: (payload: unknown, options?: unknown) => Promise<unknown>;
@@ -251,7 +253,7 @@ describe("createBounda", () => {
       method: "POST",
       body: new URLSearchParams({ idempotencyKey: "form-1", orderId: "o-1" }),
     });
-    await boundaMiddleware({ ...args, request }, async () => undefined);
+    await boundaMiddleware()({ ...args, request }, async () => undefined);
     const orderId = (await request.formData()).get("orderId");
     await (
       context.get(bounda).commands as unknown as {
@@ -268,7 +270,7 @@ describe("createBounda", () => {
       boot: async () => fakeApp("one").app,
     });
     const response = new Response("ok");
-    await expect(boundaMiddleware(middlewareArgs().args, async () => response)).resolves.toBe(
+    await expect(boundaMiddleware()(middlewareArgs().args, async () => response)).resolves.toBe(
       response,
     );
   });
@@ -285,7 +287,7 @@ describe("createBounda", () => {
         }),
     });
     const { context, args } = middlewareArgs();
-    const pending = boundaMiddleware(args, async () => "done");
+    const pending = boundaMiddleware()(args, async () => "done");
     await Promise.resolve();
     expect(() => context.get(bounda)).toThrow("No value found for context");
     release();
@@ -306,11 +308,11 @@ describe("createBounda", () => {
       },
     });
 
-    await expect(boundaMiddleware(middlewareArgs().args, async () => "unreached")).rejects.toThrow(
-      "database is down",
-    );
+    await expect(
+      boundaMiddleware()(middlewareArgs().args, async () => "unreached"),
+    ).rejects.toThrow("database is down");
     const { context, args } = middlewareArgs();
-    expect(await boundaMiddleware(args, async () => "served")).toBe("served");
+    expect(await boundaMiddleware()(args, async () => "served")).toBe("served");
     expect(attempts).toBe(2);
     expect(context.get(bounda)).toBe(fake.app);
     expect(fake.calls).toEqual(["start"]);
@@ -321,11 +323,11 @@ describe("createBounda", () => {
     const first = fakeApp("first");
     const second = fakeApp("second");
     const before = createBounda({ consistency: "eventual", key, boot: async () => first.app });
-    await before.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await before.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     const after = createBounda({ consistency: "eventual", key, boot: async () => second.app });
     const { context, args } = middlewareArgs();
-    await after.boundaMiddleware(args, async () => undefined);
+    await after.boundaMiddleware()(args, async () => undefined);
     expect(first.calls).toEqual(["start", "stop"]);
     expect(context.get(after.bounda)).toBe(second.app);
     expect(second.calls).toEqual(["start"]);
@@ -341,7 +343,7 @@ describe("createBounda", () => {
       timeline.push("first stopped");
     };
     const before = createBounda({ consistency: "eventual", key, boot: async () => first.app });
-    await before.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await before.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     const after = createBounda({
       consistency: "eventual",
@@ -351,7 +353,7 @@ describe("createBounda", () => {
         return fakeApp("second").app;
       },
     });
-    const serving = after.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const serving = after.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await drained();
     expect(timeline).toEqual([]);
     stopped.resolve();
@@ -369,7 +371,7 @@ describe("createBounda", () => {
       timeline.push("first stopped");
     };
     const one = createBounda({ consistency: "eventual", key, boot: async () => first.app });
-    await one.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await one.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     createBounda({ consistency: "eventual", key, boot: async () => fakeApp("unused").app });
     const three = createBounda({
@@ -380,7 +382,7 @@ describe("createBounda", () => {
         return fakeApp("third").app;
       },
     });
-    const serving = three.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const serving = three.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await drained();
     expect(timeline).toEqual([]);
     stopped.resolve();
@@ -400,7 +402,7 @@ describe("createBounda", () => {
           release = () => resolve(first.app);
         }),
     });
-    const pending = before.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const pending = before.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     const again = createBounda({
       consistency: "eventual",
@@ -409,7 +411,7 @@ describe("createBounda", () => {
     });
     release();
     await pending;
-    await again.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await again.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     expect(first.calls).toEqual(["start", "stop"]);
   });
 
@@ -423,7 +425,7 @@ describe("createBounda", () => {
       timeline.push("first stopped");
     };
     const one = createBounda({ consistency: "eventual", key, boot: async () => first.app });
-    await one.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await one.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     const two = createBounda({
       consistency: "eventual",
@@ -445,7 +447,7 @@ describe("createBounda", () => {
       key,
       boot: async () => fakeApp("one").app,
     });
-    await one.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await one.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     let booting = false;
     const two = createBounda({
@@ -457,7 +459,7 @@ describe("createBounda", () => {
       },
     });
     await drained();
-    const serving = two.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const serving = two.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     expect(booting).toBe(true);
     await serving;
   });
@@ -477,10 +479,10 @@ describe("createBounda", () => {
     const first = gated("first");
     const second = gated("second");
     const one = createBounda({ consistency: "eventual", key, boot: async () => first.app });
-    await one.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await one.boundaMiddleware()(middlewareArgs().args, async () => undefined);
 
     const two = createBounda({ consistency: "eventual", key, boot: async () => second.app });
-    const booted = two.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const booted = two.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     const three = createBounda({
       consistency: "eventual",
       key,
@@ -491,7 +493,7 @@ describe("createBounda", () => {
     });
     first.release();
     await booted.catch(() => undefined);
-    const serving = three.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const serving = three.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await drained();
     expect(timeline).toEqual(["first stopped"]);
     second.release();
@@ -515,8 +517,8 @@ describe("createBounda", () => {
 
     const a = middlewareArgs();
     const b = middlewareArgs();
-    await first.boundaMiddleware(a.args, async () => undefined);
-    await second.boundaMiddleware(b.args, async () => undefined);
+    await first.boundaMiddleware()(a.args, async () => undefined);
+    await second.boundaMiddleware()(b.args, async () => undefined);
 
     expect(a.context.get(first.bounda)).toBe(one.app);
     expect(b.context.get(second.bounda)).toBe(two.app);
@@ -536,12 +538,12 @@ describe("createBounda", () => {
       },
     });
 
-    await boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await dispose();
     expect(first.calls).toEqual(["start", "stop"]);
 
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware()(args, async () => undefined);
     expect(context.get(bounda)).toBe(second.app);
     expect(second.calls).toEqual(["start"]);
   });
@@ -557,7 +559,7 @@ describe("createBounda", () => {
           release = () => resolve(fake.app);
         }),
     });
-    const pending = boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const pending = boundaMiddleware()(middlewareArgs().args, async () => undefined);
     const disposing = dispose();
     release();
     await pending;
@@ -582,17 +584,17 @@ describe("createBounda", () => {
       },
     });
 
-    const first = boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const first = boundaMiddleware()(middlewareArgs().args, async () => undefined);
     const disposing = dispose();
     const { context, args } = middlewareArgs();
-    const second = boundaMiddleware(args, async () => "served");
+    const second = boundaMiddleware()(args, async () => "served");
     failFirst(new Error("late failure"));
     await expect(first).rejects.toThrow("late failure");
     await disposing;
     expect(await second).toBe("served");
     expect(context.get(bounda)).toBe(replacement.app);
 
-    await boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await boundaMiddleware()(middlewareArgs().args, async () => undefined);
     expect(boots).toBe(2);
   });
 
@@ -613,7 +615,7 @@ describe("createBounda", () => {
           release = reject;
         }),
     });
-    const pending = failing.boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const pending = failing.boundaMiddleware()(middlewareArgs().args, async () => undefined);
     const disposing = failing.dispose();
     release(new Error("boom"));
     await expect(pending).rejects.toThrow("boom");
@@ -636,7 +638,6 @@ describe("createBounda with a tenant per request", () => {
     const { bounda, boundaMiddleware } = createBounda({
       consistency: "eventual",
       key: uniqueKey(),
-      tenant: tenantOfHeader,
       boot: async (args) => {
         booted.push(args?.tenant);
         const app = fakeApp(args?.tenant ?? "none");
@@ -648,10 +649,10 @@ describe("createBounda with a tenant per request", () => {
     const globex = requestFor("globex");
     const again = requestFor("acme");
     await Promise.all([
-      boundaMiddleware(acme.args, async () => undefined),
-      boundaMiddleware(globex.args, async () => undefined),
+      boundaMiddleware({ tenant: tenantOfHeader })(acme.args, async () => undefined),
+      boundaMiddleware({ tenant: tenantOfHeader })(globex.args, async () => undefined),
     ]);
-    await boundaMiddleware(again.args, async () => undefined);
+    await boundaMiddleware({ tenant: tenantOfHeader })(again.args, async () => undefined);
     expect(booted.sort()).toEqual(["acme", "globex"]);
     expect(acme.context.get(bounda)).toBe(apps.get("acme")?.app);
     expect(again.context.get(bounda)).toBe(apps.get("acme")?.app);
@@ -665,7 +666,6 @@ describe("createBounda with a tenant per request", () => {
       createBounda({
         consistency: "eventual",
         key,
-        tenant: tenantOfHeader,
         boot: async (args) => {
           const app = fakeApp(args?.tenant ?? "none");
           apps.push(app);
@@ -673,16 +673,28 @@ describe("createBounda with a tenant per request", () => {
         },
       });
     const first = declare();
-    await first.boundaMiddleware(requestFor("acme").args, async () => undefined);
-    await first.boundaMiddleware(requestFor("globex").args, async () => undefined);
+    await first.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
+    await first.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("globex").args,
+      async () => undefined,
+    );
     await first.dispose();
     expect(apps.map(({ calls }) => calls)).toEqual([
       ["start", "stop"],
       ["start", "stop"],
     ]);
-    await first.boundaMiddleware(requestFor("acme").args, async () => undefined);
+    await first.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
     const second = declare();
-    await second.boundaMiddleware(requestFor("acme").args, async () => undefined);
+    await second.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
     expect(apps.map(({ calls }) => calls)).toEqual([
       ["start", "stop"],
       ["start", "stop"],
@@ -697,7 +709,6 @@ describe("createBounda with a tenant per request", () => {
       createBounda({
         consistency: "eventual",
         key,
-        tenant: tenantOfHeader,
         boot: async (args) => {
           const app = fakeApp(`${key}/${args?.tenant}`);
           return { ...app.app, stop: async () => void stopped.push(`${key}/${args?.tenant}`) };
@@ -706,8 +717,14 @@ describe("createBounda with a tenant per request", () => {
     const [first, second] = [uniqueKey(), uniqueKey()];
     const one = declare(first);
     const other = declare(second);
-    await one.boundaMiddleware(requestFor("acme").args, async () => undefined);
-    await other.boundaMiddleware(requestFor("acme").args, async () => undefined);
+    await one.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
+    await other.boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
     const again = declare(first);
     await drained();
     expect(stopped).toEqual([`${first}/acme`]);
@@ -729,7 +746,6 @@ describe("createBounda with a tenant per request", () => {
     const { boundaMiddleware, dispose, handleError } = createBounda({
       consistency: "eventual",
       key: uniqueKey(),
-      tenant: tenantOfHeader,
       logger,
       errorText: "omit",
       boot: async (args) => {
@@ -746,9 +762,15 @@ describe("createBounda with a tenant per request", () => {
     expect(lines.at(-1)?.[1]).not.toHaveProperty("errorMessage");
     // A tenant whose app did not boot has no rule: the one that booted gives it.
     await expect(
-      boundaMiddleware(requestFor("broken").args, async () => undefined),
+      boundaMiddleware({ tenant: tenantOfHeader })(
+        requestFor("broken").args,
+        async () => undefined,
+      ),
     ).rejects.toThrow("broken does not boot");
-    await boundaMiddleware(requestFor("acme").args, async () => undefined);
+    await boundaMiddleware({ tenant: tenantOfHeader })(
+      requestFor("acme").args,
+      async () => undefined,
+    );
     await handleError(failed, { request });
     expect(lines.at(-1)?.[1]).toMatchObject({ errorMessage: "no account for ana@example.com" });
     await dispose();
@@ -763,7 +785,6 @@ describe("createBounda with a tenant per request", () => {
     const { boundaMiddleware, dispose } = createBounda({
       consistency: "eventual",
       key: uniqueKey(),
-      tenant: tenantOfHeader,
       tenantApps,
       boot: async (args) => {
         const name = args?.tenant ?? "none";
@@ -771,8 +792,9 @@ describe("createBounda with a tenant per request", () => {
         return { ...fakeApp(name).app, stop: async () => void stopped.push(name) };
       },
     });
+    const middleware = boundaMiddleware({ tenant: tenantOfHeader });
     const serve = (name: string, next: () => Promise<unknown> = async () => undefined) =>
-      boundaMiddleware(requestFor(name).args, next);
+      middleware(requestFor(name).args, next);
     return { serve, dispose, stopped, booted };
   };
 
@@ -887,42 +909,40 @@ describe("createBounda with a tenant per request", () => {
   });
 
   it("refuses a bound of less than one app, or an idle time that is no duration", () => {
-    expect(() =>
-      createBounda({ key: uniqueKey(), tenant: tenantOfHeader, tenantApps: { idleMs: 0 } }),
-    ).not.toThrow();
+    expect(() => createBounda({ key: uniqueKey(), tenantApps: { idleMs: 0 } })).not.toThrow();
     expect(() =>
       createBounda({
         key: uniqueKey(),
-        tenant: tenantOfHeader,
         tenantApps: { idleMs: "1m" as unknown as number },
       }),
     ).toThrow(
       new ConfigurationError("tenantApps.idleMs must be a duration in milliseconds, got 1m"),
     );
     for (const tenantApps of [{ max: 0 }, { max: 1.5 }, { idleMs: -1 }, { idleMs: Number.NaN }]) {
-      expect(() => createBounda({ key: uniqueKey(), tenant: tenantOfHeader, tenantApps })).toThrow(
-        ConfigurationError,
-      );
+      expect(() => createBounda({ key: uniqueKey(), tenantApps })).toThrow(ConfigurationError);
     }
     expect(DEFAULT_TENANT_APPS).toBe(100);
     expect(DEFAULT_TENANT_IDLE_MS).toBe(15 * 60_000);
   });
 
-  it("refuses a tenant that is no function, and a name that is no string", async () => {
-    expect(() =>
-      createBounda({ key: uniqueKey(), tenant: "acme" as unknown as () => string }),
-    ).toThrow(
+  it("refuses at once a tenant or an actor that is no function, and a name that is no string", async () => {
+    const { boundaMiddleware } = createBounda({
+      consistency: "eventual",
+      key: uniqueKey(),
+      boot: async () => fakeApp("never").app,
+    });
+    expect(() => boundaMiddleware({ tenant: "acme" as unknown as () => string })).toThrow(
       new ConfigurationError(
         'tenant must be a function that names the store of a request, such as () => "default"',
       ),
     );
-    const { boundaMiddleware } = createBounda({
-      consistency: "eventual",
-      key: uniqueKey(),
-      tenant: () => 42 as unknown as string,
-      boot: async () => fakeApp("never").app,
-    });
-    await expect(boundaMiddleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
+    expect(() => boundaMiddleware({ actor: "user-1" as unknown as () => string })).toThrow(
+      new ConfigurationError(
+        "actor must be a function of the request that names who makes it, or undefined for nobody",
+      ),
+    );
+    const middleware = boundaMiddleware({ tenant: () => 42 as unknown as string });
+    await expect(middleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
       new ConfigurationError(
         "tenant must name the store of a request with a non-empty string, got 42",
       ),
@@ -975,27 +995,27 @@ describe("createBounda's host log", () => {
     const { boundaMiddleware, dispose } = createBounda({
       consistency: "eventual",
       key: uniqueKey(),
+      boot: async () => strictApp(),
+      registry,
+    });
+    const middleware = boundaMiddleware({
       tenant: ({ request }) => {
         const tenant = request.headers.get("x-tenant");
         if (tenant === "none") throw new Error("no such workspace");
         return tenant ?? "";
       },
       actor: actorOfHeader,
-      boot: async () => strictApp(),
-      registry,
     });
     const next = async () => undefined;
-    await expect(boundaMiddleware(requestOf({}).args, next)).rejects.toThrow(ConfigurationError);
-    await expect(boundaMiddleware(requestOf({ "x-tenant": "none" }).args, next)).rejects.toThrow(
+    await expect(middleware(requestOf({}).args, next)).rejects.toThrow(ConfigurationError);
+    await expect(middleware(requestOf({ "x-tenant": "none" }).args, next)).rejects.toThrow(
       "no such workspace",
     );
-    await expect(boundaMiddleware(requestOf({ "x-tenant": "acme" }).args, next)).rejects.toBe(
-      signIn,
-    );
+    await expect(middleware(requestOf({ "x-tenant": "acme" }).args, next)).rejects.toBe(signIn);
     await expect(
-      boundaMiddleware(requestOf({ "x-tenant": "acme", "x-user": "" }).args, next),
+      middleware(requestOf({ "x-tenant": "acme", "x-user": "" }).args, next),
     ).rejects.toThrow(ValidationError);
-    await boundaMiddleware(requestOf({ "x-tenant": "acme", "x-user": "user-1" }).args, next);
+    await middleware(requestOf({ "x-tenant": "acme", "x-user": "user-1" }).args, next);
 
     const refusal = (rejection: Omit<HostRejection, "at" | "target">) => ({
       rejection: { at: expect.any(String), target: "/orders/:orderId", ...rejection },
@@ -1015,13 +1035,12 @@ describe("createBounda's host log", () => {
     const { records, registry } = auditing();
     const { boundaMiddleware, dispose } = createBounda({
       key: uniqueKey(),
-      actor: actorOfHeader,
       boot: async () => ({ ...strictApp(), tenant: "acme" }) as BoundaApp,
       registry,
     });
-    await expect(boundaMiddleware(requestOf({}, "/").args, async () => undefined)).rejects.toBe(
-      signIn,
-    );
+    await expect(
+      boundaMiddleware({ actor: actorOfHeader })(requestOf({}, "/").args, async () => undefined),
+    ).rejects.toBe(signIn);
     expect(records.map(({ rejection }) => rejection)).toEqual([
       {
         at: expect.any(String),
@@ -1044,12 +1063,11 @@ describe("createBounda's host log", () => {
     };
     const logged = createBounda({
       key: uniqueKey(),
-      tenant: () => "",
       boot: async () => strictApp(),
       logger,
     });
     await expect(
-      logged.boundaMiddleware(requestOf({}).args, async () => undefined),
+      logged.boundaMiddleware({ tenant: () => "" })(requestOf({}).args, async () => undefined),
     ).rejects.toThrow(ConfigurationError);
     expect(entries).toEqual([
       [
@@ -1065,7 +1083,6 @@ describe("createBounda's host log", () => {
     ]);
     const down = createBounda({
       key: uniqueKey(),
-      tenant: () => "",
       boot: async () => strictApp(),
       registry: {
         aggregates: {},
@@ -1078,9 +1095,9 @@ describe("createBounda's host log", () => {
         },
       },
     });
-    await expect(down.boundaMiddleware(requestOf({}).args, async () => undefined)).rejects.toThrow(
-      "audit sink down",
-    );
+    await expect(
+      down.boundaMiddleware({ tenant: () => "" })(requestOf({}).args, async () => undefined),
+    ).rejects.toThrow("audit sink down");
   });
 });
 
@@ -1118,7 +1135,7 @@ describe("createBounda's handleError", () => {
     expect(lines.at(-1)?.[1]).toMatchObject({ errorMessage: "no account for ana@example.com" });
 
     booting = withErrorText("omit");
-    await boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await handleError(thrown(), { request: request() });
     expect(lines.at(-1)).toEqual(["request failed", { method: "GET", errorName: "Error" }]);
     await dispose();
@@ -1133,7 +1150,7 @@ describe("createBounda's handleError", () => {
       key: uniqueKey(),
       logger,
     });
-    const failed = await boundaMiddleware(middlewareArgs().args, async () => undefined).catch(
+    const failed = await boundaMiddleware()(middlewareArgs().args, async () => undefined).catch(
       (error: unknown) => error,
     );
     await handleError(failed, { request: request() });
@@ -1170,7 +1187,7 @@ describe("createBounda's handleError", () => {
       key: uniqueKey(),
       logger,
     });
-    const booting = boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const booting = boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await handleError(thrown(), { request: request() });
     expect(lines).toHaveLength(1);
     finish(withErrorText("include"));
@@ -1193,7 +1210,7 @@ describe("createBounda's handleError", () => {
       key: uniqueKey(),
       logger,
     });
-    const booting = boundaMiddleware(middlewareArgs().args, async () => undefined);
+    const booting = boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await Promise.resolve();
     const disposed = dispose();
     finish(withErrorText("include"));
@@ -1251,7 +1268,7 @@ describe("createBounda given a witness", () => {
       logger: silentLogger,
       witness,
     });
-    await boundaMiddleware(middlewareArgs().args, async () => undefined);
+    await boundaMiddleware()(middlewareArgs().args, async () => undefined);
     await handleError(new Error("no account for ana@example.com"), {
       request: new Request("http://localhost/accounts"),
     });
@@ -1274,11 +1291,13 @@ describe("createBounda given a witness", () => {
     try {
       const { boundaMiddleware, handleError, dispose } = createBounda({
         key: uniqueKey(),
-        tenant: () => "acme",
         boot: bootWith(given),
         witness,
       });
-      await boundaMiddleware(middlewareArgs().args, async () => undefined);
+      await boundaMiddleware({ tenant: () => "acme" })(
+        middlewareArgs().args,
+        async () => undefined,
+      );
       await handleError(new Error("no account for ana@example.com"), {
         request: new Request("http://localhost/accounts"),
       });
@@ -1301,15 +1320,12 @@ describe("createBounda given a witness", () => {
       return createApp({ registry: empty, config: { storage: memory() } });
     };
     const single = createBounda({ key: uniqueKey(), boot, logger: silentLogger });
-    const tenants = createBounda({
-      key: uniqueKey(),
-      tenant: () => "acme",
-      boot,
-      logger: silentLogger,
-    });
-    for (const { boundaMiddleware } of [single, tenants]) {
-      await boundaMiddleware(middlewareArgs().args, async () => undefined);
-    }
+    const tenants = createBounda({ key: uniqueKey(), boot, logger: silentLogger });
+    await single.boundaMiddleware()(middlewareArgs().args, async () => undefined);
+    await tenants.boundaMiddleware({ tenant: () => "acme" })(
+      middlewareArgs().args,
+      async () => undefined,
+    );
     expect(calls).toStrictEqual([undefined, { tenant: "acme" }]);
     await single.dispose();
     await tenants.dispose();

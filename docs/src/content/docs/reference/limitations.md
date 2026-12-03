@@ -162,8 +162,8 @@ the app itself, refuse. What it does not see:
   stream is read stops it with `TenantForgottenError` on the page it reaches, which the access log
   records as `failed`, and the host log does not.
 - **Why a tenant function threw.** `tenant-unresolved` is recorded whatever made it throw: a
-  request it refuses, or an `app/tenant.ts` that does not import. Read the host's error log beside
-  it to tell them apart.
+  request it refuses, or a bug in it, such as a module it imports that fails. Read the host's
+  error log beside it to tell them apart.
 - **The tenant of an actor refused on Cloudflare.** React Router's Cloudflare host names the tenant
   on the request's first call, after the actor: an `actor-unresolved` or `actor-invalid` there has
   `tenant: null`.

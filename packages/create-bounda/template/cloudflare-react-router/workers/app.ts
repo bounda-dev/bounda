@@ -5,7 +5,8 @@ import config from "../bounda.config.ts";
 
 /**
  * The Durable Object class bound as STORE in wrangler.jsonc. Each instance is one tenant's store,
- * with everything it keeps in the object's own SQLite; app/tenant.ts picks it for each request.
+ * with everything it keeps in the object's own SQLite; the middleware in app/root.tsx picks it
+ * for each request.
  */
 export class Store extends createBoundaObject({ registry, config }) {}
 

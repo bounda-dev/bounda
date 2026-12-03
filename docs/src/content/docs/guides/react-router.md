@@ -43,15 +43,21 @@ Bounda's modules live in the same `app/` directory as your routes: `app/domain` 
 next to `app/routes`, `app/root.tsx` and `app/routes.ts`. The generator only looks at those two
 directories and ignores the rest.
 
-Mount the middleware in the root route:
+Mount the middleware in the root route. `boundaMiddleware()` makes it, and takes what only your
+app knows about a request: who makes it, its [`actor`](#who-makes-a-request), and, for a project
+that serves several tenants, the [`tenant`](#tenants) it reaches.
 
 ```tsx
 // app/root.tsx
 import { boundaMiddleware } from "@bounda-dev/react-router/app";
 import type { Route } from "./+types/root";
 
-export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware];
+export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware()];
 ```
+
+React Router keeps `middleware` out of the client bundle, along with what only it imports, so
+both functions can read server-only modules such as your sessions. Mounting `boundaMiddleware`
+itself, without calling it, fails the first request with a `ConfigurationError` saying so.
 
 ## Actions dispatch, loaders query
 
@@ -249,44 +255,50 @@ key are in [idempotent commands](/guides/idempotent-commands/#keys-in-react-rout
 ## Who makes a request
 
 Every event can say who acted: the `actor` in its metadata, an id the host names for the
-request (see [Who acts](/concepts/ids-causation-and-correlation/#who-acts)). The plugin takes it
-from an optional `app/actor.ts`, which exports `actor`, a function of what a middleware receives,
-the `request`, the route's `params` and the `context`. With React Router's sessions it reads the
-signed-in user:
+request (see [Who acts](/concepts/ids-causation-and-correlation/#who-acts)). The middleware takes
+it as its `actor` option, a function of what a middleware receives, the `request`, the route's
+`params` and the `context`. With React Router's sessions it reads the signed-in user:
 
-```ts
-// app/actor.ts
-import type { ActorFunction } from "@bounda-dev/react-router";
+```tsx
+// app/root.tsx
+import { boundaMiddleware } from "@bounda-dev/react-router/app";
+import type { Route } from "./+types/root";
 import { getSession } from "./sessions.server";
 
-export const actor: ActorFunction = async ({ request }) => {
-  const session = await getSession(request.headers.get("Cookie"));
-  return session.get("userId");
-};
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({
+    actor: async ({ request }) => {
+      const session = await getSession(request.headers.get("Cookie"));
+      return session.get("userId");
+    },
+  }),
+];
 ```
+
+`ActorFunction` from `@bounda-dev/react-router` types it when it lives in a module of its own.
 
 The middleware calls it once per request, before the loaders and actions run, and the client in
 `context.get(bounda)` already acts as the id it returns: every command an action dispatches
 carries it, and so does every event, the ones the policies and processes it starts write
 included. `undefined` means nobody, such as a visitor who is not signed in, and those requests
-act as nobody, as every request does without the file. When an earlier middleware authenticates
+act as nobody, as every request does without an `actor`. When an earlier middleware authenticates
 the request and puts the user in the context, read it from there,
 `({ context }) => context.get(userContext)?.id`, and mount `boundaMiddleware` after it.
 
 Return an id, never a name or an email: events keep it in the clear and are never deleted. An
 action that acts for someone else binds the client again, as
 `context.get(bounda).as("billing-service")`, which keeps the request's idempotency key and reads
-its own writes as the context's client does. A file that does not export an `actor` function
-fails the request saying so, and so does an actor that is not a string of 1 to 255 characters.
+its own writes as the context's client does. An `actor` that is no function fails when the
+middleware is made, saying so, and a request fails when it names an actor that is not a string of
+1 to 255 characters.
 An `actor` that throws refuses the request, as one does that throws `redirect("/sign-in")` for a
 visitor it will not serve. Both refusals are recorded in the [host
 log](/guides/personal-data/#refused-requests), `actor-invalid` and `actor-unresolved`, under the
 route's pattern and the request's tenant, without the actor.
-On Cloudflare the actor goes over RPC with every call, and the Durable Object acts as it. Adding
-or removing `app/actor.ts` is picked up on the next request.
+On Cloudflare the actor goes over RPC with every call, and the Durable Object acts as it.
 
 The [onboarding example](/examples/onboarding/) has
-an `app/actor.ts` that reads a development sign-in, a cookie holding whatever id you type, so its
+an `actor` that reads a development sign-in, a cookie holding whatever id you type, so its
 pages show who registered and who activated each user. It is no authentication; it stands where a
 real session goes.
 
@@ -341,14 +353,15 @@ right after.
 
 On Node one app serves every request, for the tenant `BOUNDA_TENANT` names, `default` without it.
 A project that serves several tenants, each with its own database and its own
-[key](/guides/personal-data/#tenants), adds `app/tenant.ts`, as on Cloudflare below, and exports
-its configuration as a function of the tenant:
+[key](/guides/personal-data/#tenants), names the tenant of each request with the middleware's
+`tenant` option, as on Cloudflare below, and exports its configuration as a function of the
+tenant:
 
-```ts
-// app/tenant.ts
-import type { TenantFunction } from "@bounda-dev/react-router";
-
-export const tenant: TenantFunction = ({ params }) => params.workspace ?? "default";
+```tsx
+// app/root.tsx
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({ tenant: ({ params }) => params.workspace ?? "default" }),
+];
 ```
 
 ```ts
@@ -446,33 +459,32 @@ export default { fetch: (request: Request) => handler(request) };
 }
 ```
 
-```ts
-// app/tenant.ts
-import type { TenantFunction } from "@bounda-dev/react-router/cloudflare";
-
+```tsx
+// app/root.tsx
 // One store for every request. Name one per customer instead to keep their data apart.
-export const tenant: TenantFunction = () => "default";
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({ tenant: () => "default" }),
+];
 ```
 
-`app/tenant.ts` names the store each request reaches. It receives what a middleware does, the
+The middleware's `tenant` names the store each request reaches. It receives what a middleware does, the
 `request`, the route's `params` and the `context`, so the tenant can come from the URL, such as
 `({ params }) => params.workspace ?? "default"`, or from what an earlier middleware put in the
 context, such as the signed-in user, a non-empty string. It runs the first time a request uses
 `bounda`, once per request. Every tenant is its own object with its own events and read models; a single tenant is a
-choice, so there is no default, and without the file the first request fails saying what to
-create.
+choice, so there is no default: `boundaMiddleware()` without a `tenant` throws a
+`ConfigurationError` saying what to pass, when `app/root.tsx` loads.
 
 The binding is `STORE` unless the configuration names another with `cloudflare({ binding })`, and
 every object is reached in the jurisdiction `cloudflare({ jurisdiction })` names, as
 [on the adapter](/adapters/cloudflare/#data-location): `create-bounda` writes `"eu"`.
 What runs in the Worker is a client of the object, so there is no app to boot there: the first
-request imports the configuration and `app/tenant.ts`, and `dispose()` does nothing. Policies,
+request imports the configuration, and `dispose()` does nothing. Policies,
 processes and scheduled commands run in the object's alarm, as
 [on the adapter](/adapters/cloudflare/#how-it-runs).
 
 - `react-router dev` runs the Worker and the object in `workerd`, as in production. A change
-  under `app/domain` or `app/read` reloads both, and adding or removing `app/tenant.ts` or
-  `app/actor.ts` is picked up on the next request.
+  under `app/domain` or `app/read` reloads both.
 - `react-router build` writes the Worker and its `wrangler.json`; `wrangler deploy` deploys it.
 - Bounda loads no `.env` here: the Worker's variables and secrets come from Wrangler, locally from
   `.dev.vars`, and port implementations receive them as `env` in `create`.
@@ -491,7 +503,7 @@ processes and scheduled commands run in the object's alarm, as
 |---|---|---|
 | `consistency` | `"read-your-writes"` | `"read-your-writes"` reads its own writes; `"eventual"` serves the app as booted. |
 | `debounceMs` | `100` | Quiet time after a change before regenerating. |
-| `tenantApps` | `{ max: 100, idleMs: 900000 }` | With `app/tenant.ts` on Node: how many tenants' apps run at once, and for how long one is kept without a request. |
+| `tenantApps` | `{ max: 100, idleMs: 900000 }` | With a `tenant` on Node: how many tenants' apps run at once, and for how long one is kept without a request. |
 
 ## Without the plugin
 
@@ -513,32 +525,34 @@ Import the registry by value and the configuration through `importConfig`, as ab
 build bundles both and a change to either re-evaluates this file in development; `createBounda`
 then stops the app booted before, and the next request boots a new one once that stop has
 finished, so the two never hold the storage at the same time. Its options are `boot` (how to
-create the app, `boot()` by default), `consistency`, `actor` (the function `app/actor.ts` would
-export), `tenant` (the function `app/tenant.ts` would export: one app per tenant, `boot` called
-with `{ tenant }`), `tenantApps` (as the plugin's), `key` (where the running app is kept on `globalThis`, one app per key), `registry` (whose
+create the app, `boot()` by default; with a `tenant`, one app per tenant, `boot` called with
+`{ tenant }`), `consistency`, `tenantApps` (as the plugin's), `key` (where the running app is kept on `globalThis`, one app per key), `registry` (whose
 `app/audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
 the project's), and for `handleError` and the host log without `app/audit.ts` a `logger`
 (`createConsoleLogger()` by default), and the `errorText` `handleError` follows before an app has
-booted (`"omit"` by default). `dispose()` stops the running app and forgets it, and resolves
+booted (`"omit"` by default). The `boundaMiddleware` it returns takes `actor` and `tenant`, as the
+plugin's does. `dispose()` stops the running app and forgets it, and resolves
 once every app booted under that key has stopped. Export `handleError` from
 `app/entry.server.tsx` as [above](#logging-errors). Import `failure` from
 `@bounda-dev/react-router`.
 
 On Cloudflare, `createBounda` from `@bounda-dev/react-router/cloudflare` takes the configuration
-and the tenant instead, and reads the binding from the Worker's `env`:
+instead, and reads the binding from the Worker's `env`; its middleware requires the `tenant`:
 
 ```ts
 // app/bounda.server.ts
 import { createBounda } from "@bounda-dev/react-router/cloudflare";
 import config from "../bounda.config.ts";
 
-export const { bounda, boundaMiddleware, handleError } = createBounda({
-  config,
-  tenant: ({ params }) => params.workspace ?? "default",
-});
+export const { bounda, boundaMiddleware, handleError } = createBounda({ config });
+
+// app/root.tsx
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({ tenant: ({ params }) => params.workspace ?? "default" }),
+];
 ```
 
-It takes `consistency`, `actor`, `registry`, as on Node, and a `logger` for `handleError` and the
+It takes `consistency` and `registry`, as on Node, and a `logger` for `handleError` and the
 host log (`workersLogger` from `@bounda-dev/cloudflare` by default) too, and throws `ConfigurationError` when `storage` is not `cloudflare()`,
-when the Worker has no such binding, without a `tenant` function, or for a `consistency` it does
-not know.
+when the Worker has no such binding, or for a `consistency` it does not know; its
+`boundaMiddleware` throws one without a `tenant` function.

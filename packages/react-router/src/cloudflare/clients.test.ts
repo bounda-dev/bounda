@@ -37,18 +37,18 @@ describe("cloudflareClients", () => {
   it("reaches the store the tenant names, through the binding the config names, only once a request uses it", async () => {
     const store = storeNamespace();
     const tenants: string[] = [];
+    const tenant: TenantFunction = (args) => {
+      const name = byWorkspace(args) as string;
+      tenants.push(name);
+      return name;
+    };
     const clientOf = cloudflareClients<Registry>({
       env: { ORDERS: store.namespace },
       config: { storage: cloudflare({ binding: "ORDERS" }) },
-      tenant: (args) => {
-        const name = byWorkspace(args) as string;
-        tenants.push(name);
-        return name;
-      },
       consistency: "eventual",
     });
 
-    const client = clientOf(requestArgs({ workspace: "acme" }), unused);
+    const client = clientOf(requestArgs({ workspace: "acme" }), tenant, unused);
     expectTypeOf(client).toEqualTypeOf<BoundaClient<Registry>>();
     expect(tenants).toEqual([]);
     await Reflect.get(client.commands, "placeOrder")({ orderId: "o-1" }, { correlationId: "c-1" });
@@ -67,7 +67,10 @@ describe("cloudflareClients", () => {
       ["acme", "query", "getOrder", { orderId: "o-1" }, undefined, undefined],
     ]);
 
-    await Reflect.get(clientOf(requestArgs(), unused).queries, "getOrder")({ orderId: "o-1" });
+    await Reflect.get(
+      clientOf(requestArgs(), tenant, unused).queries,
+      "getOrder",
+    )({ orderId: "o-1" });
     expect(tenants).toEqual(["acme", "default"]);
   });
 
@@ -76,10 +79,12 @@ describe("cloudflareClients", () => {
     const clientOf = cloudflareClients<Registry>({
       env: { STORE: store.namespace },
       config: { storage: cloudflare({ jurisdiction: "eu" }) },
-      tenant: byWorkspace,
       consistency: "eventual",
     });
-    await Reflect.get(clientOf(requestArgs({ workspace: "acme" }), unused).queries, "getOrder")({});
+    await Reflect.get(
+      clientOf(requestArgs({ workspace: "acme" }), byWorkspace, unused).queries,
+      "getOrder",
+    )({});
     expect(store.calls).toEqual([["eu/acme", "query", "getOrder", {}, undefined, undefined]]);
   });
 
@@ -88,9 +93,8 @@ describe("cloudflareClients", () => {
     const client = cloudflareClients<Registry>({
       env: { STORE: store.namespace },
       config: { storage: cloudflare() },
-      tenant: async () => "acme",
       consistency: "read-your-writes",
-    })(requestArgs(), unused);
+    })(requestArgs(), async () => "acme", unused);
 
     await client.getLag();
     await client.status();
@@ -154,14 +158,17 @@ describe("cloudflareClients", () => {
     const client = cloudflareClients<Registry>({
       env: { STORE: store.namespace },
       config: { storage: cloudflare() },
-      tenant: () => {
+      consistency: "read-your-writes",
+    })(
+      args,
+      () => {
         calls += 1;
         throw new Error("no session");
       },
-      consistency: "read-your-writes",
-    })(args, async (...refusal) => {
-      refused.push(refusal);
-    });
+      async (...refusal) => {
+        refused.push(refusal);
+      },
+    );
 
     await expect(client.getLag()).rejects.toThrow("no session");
     await expect(client.getLag()).rejects.toThrow("no session");
@@ -180,9 +187,8 @@ describe("cloudflareClients", () => {
       const client = cloudflareClients<Registry>({
         env: { STORE: store.namespace },
         config: { storage: cloudflare() },
-        tenant: (() => named) as unknown as TenantFunction,
         consistency: "read-your-writes",
-      })(requestArgs(), async (_args, reason) => {
+      })(requestArgs(), (() => named) as unknown as TenantFunction, async (_args, reason) => {
         refused.push([reason]);
       });
 
@@ -200,13 +206,16 @@ describe("cloudflareClients", () => {
     const client = cloudflareClients<Registry>({
       env: { STORE: storeNamespace().namespace },
       config: { storage: cloudflare() },
-      tenant: () => {
+      consistency: "read-your-writes",
+    })(
+      requestArgs(),
+      () => {
         throw new Error("no session");
       },
-      consistency: "read-your-writes",
-    })(requestArgs(), async () => {
-      throw new Error("audit sink down");
-    });
+      async () => {
+        throw new Error("audit sink down");
+      },
+    );
     await expect(client.getLag()).rejects.toThrow("audit sink down");
   });
 
@@ -215,7 +224,6 @@ describe("cloudflareClients", () => {
       cloudflareClients({
         env: {},
         config: { storage: { kind: "bounda-adapter", name: "sqlite", options: {} } },
-        tenant: byWorkspace,
         consistency: "read-your-writes",
       }),
     ).toThrow(
@@ -230,7 +238,6 @@ describe("cloudflareClients", () => {
       cloudflareClients({
         env: { STORE: storeNamespace().namespace },
         config: { storage: cloudflare({ binding: "ORDERS" }) },
-        tenant: byWorkspace,
         consistency: "read-your-writes",
       }),
     ).toThrow(
@@ -248,7 +255,6 @@ describe("cloudflareClients", () => {
           storage: cloudflare({ jurisdiction: "eu" }),
           readModels: { orders: cloudflare() },
         },
-        tenant: byWorkspace,
         consistency: "read-your-writes",
       }),
     ).toThrow("The read model orders lives in the tenant's Durable Object");
@@ -268,28 +274,15 @@ describe("cloudflareClients", () => {
         },
       },
       config: { storage: cloudflare({ jurisdiction: "eu" }) },
-      tenant: byWorkspace,
       consistency: "eventual",
     });
     for (const workspace of ["acme", "globex"]) {
-      await Reflect.get(clientOf(requestArgs({ workspace }), unused).queries, "getOrder")({});
+      await Reflect.get(
+        clientOf(requestArgs({ workspace }), byWorkspace, unused).queries,
+        "getOrder",
+      )({});
     }
     expect(narrowed).toEqual(["eu"]);
     expect(store.calls.map(([tenant]) => tenant)).toEqual(["eu/acme", "eu/globex"]);
-  });
-
-  it("refuses a tenant that is not a function", () => {
-    expect(() =>
-      cloudflareClients({
-        env: { STORE: storeNamespace().namespace },
-        config: { storage: cloudflare() },
-        tenant: "acme" as unknown as TenantFunction,
-        consistency: "read-your-writes",
-      }),
-    ).toThrow(
-      new ConfigurationError(
-        'tenant must be a function that names the store of a request, such as () => "default"',
-      ),
-    );
   });
 });

@@ -1,7 +1,7 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import { RouterContextProvider } from "react-router";
 import { describe, expect, it } from "vitest";
-import { tenantOfModule, tenantOfRequest } from "./tenant.ts";
+import { tenantOfRequest } from "./tenant.ts";
 
 const url = new URL("http://localhost/");
 const args = {
@@ -11,20 +11,6 @@ const args = {
   params: {},
   context: new RouterContextProvider(),
 };
-
-describe("tenantOfModule", () => {
-  it("takes the tenant app/tenant.ts exports, and refuses a module without one", async () => {
-    const tenant = async () => "acme";
-    expect(tenantOfModule({ tenant })).toBe(tenant);
-    for (const module of [{}, { tenant: "acme" }, { default: tenant }]) {
-      expect(() => tenantOfModule(module)).toThrow(
-        new ConfigurationError(
-          "app/tenant.ts does not export tenant, a function of the request that names its store",
-        ),
-      );
-    }
-  });
-});
 
 describe("tenantOfRequest", () => {
   it("names the request's tenant, awaited, and refuses anything but a non-empty string", async () => {
