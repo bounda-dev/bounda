@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigurationError, StorageSchemaTooNewError } from "../../contracts/errors.ts";
 import { ON_DISK_TIMEOUT_MS } from "../../kernel/test-support.ts";
 import type { SqlDatabase } from "../sql/database.ts";
+import { DEFAULT_TABLE_PREFIX, storageTableNameFor } from "../sql/identifiers.ts";
+import { schemaMigrationsTableFor } from "../sql/migrations.ts";
+import { pendingEvent, testMetadata } from "../testing/fixtures.ts";
 import { createSqliteAdapter } from "./adapter.ts";
 import {
   type NodeSqliteAdapter,
@@ -245,6 +248,44 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     const held = await live.adapter.schemaVersions();
     await live.adapter.restore?.({ copy });
     expect(await live.adapter.schemaVersions()).toEqual(held);
+  });
+
+  it("catalogues every kind of event a copy taken before the catalogue holds, each at its schema version", async () => {
+    const copy = fresh("copy");
+    const source = open(copy);
+    const stores = await source.adapter.createStorage();
+    await stores.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "o-1", version: 1 }),
+        {
+          ...pendingEvent({ aggregateId: "o-1", version: 2, type: "OrderShipped" }),
+          metadata: { ...testMetadata, schemaVersion: 2 },
+        },
+      ],
+    });
+    await stores.close();
+    // As a Bounda from before the catalogue left it.
+    source.db.exec(
+      `DROP TABLE "${storageTableNameFor({ prefix: DEFAULT_TABLE_PREFIX, table: "eventTypes" })}"`,
+    );
+    source.db.exec(
+      `DELETE FROM ${schemaMigrationsTableFor(DEFAULT_TABLE_PREFIX)} WHERE "scope" = 'storage' AND "version" >= 15`,
+    );
+    const live = open(fresh("live"));
+    await (await live.adapter.createStorage()).close();
+    await live.adapter.restore?.({ copy });
+    const restored = await live.adapter.createStorage();
+    expect(
+      (await restored.eventStore.types())
+        .map(
+          ({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`,
+        )
+        .sort(),
+    ).toEqual(["order.OrderPlaced@1", "order.OrderShipped@2"]);
+    await restored.close();
   });
 
   it("refuses a copy a newer version migrated, a copy of another tenant's, and none at all, changing nothing", async () => {
