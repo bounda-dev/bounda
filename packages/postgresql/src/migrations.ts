@@ -3,6 +3,7 @@ import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
   eventTypesTableStatement,
   fillEventTypesStatement,
+  fillPersonalCategoriesStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
@@ -23,6 +24,7 @@ import {
   type MigrateSchemasArgs,
   markRetiredKeys,
   migrateSchemas,
+  personalCategoriesTableStatement,
   postgresqlDialect,
   quoteIdentifier,
   readSchemaVersions,
@@ -299,10 +301,10 @@ const keyDisclosuresByTransfer = async (
 };
 
 /**
- * The sixteenth migration: the catalogue of event types, filled with every kind of event the
- * store already holds.
+ * The sixteenth migration: the catalogues of event types and of personal categories, filled with
+ * every kind of event and every category of key the store already holds.
  */
-const catalogueEventTypes = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
   await tx.run(
     eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
     [],
@@ -312,6 +314,20 @@ const catalogueEventTypes = async (tx: SqlTransaction, tables: StorageTables): P
       table: tables.eventTypes,
       events: tables.events,
       schemaVersion: `("metadata"->>'schemaVersion')::integer`,
+    }),
+    [],
+  );
+  await tx.run(
+    personalCategoriesTableStatement({
+      dialect: postgresqlDialect,
+      table: tables.personalCategories,
+    }),
+    [],
+  );
+  await tx.run(
+    fillPersonalCategoriesStatement({
+      table: tables.personalCategories,
+      keys: tables.personalKeys,
     }),
     [],
   );
@@ -347,6 +363,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.tenancy,
       tables.supersededKeys,
       tables.eventTypes,
+      tables.personalCategories,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -356,6 +373,10 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tenancyTableStatement(tables.tenancy),
       ...supersededKeysTableStatements(tables.supersededKeys),
       eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
+      personalCategoriesTableStatement({
+        dialect: postgresqlDialect,
+        table: tables.personalCategories,
+      }),
     ],
   },
   migrations: [
@@ -445,7 +466,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     },
     { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
     { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
-    { version: 16, migrate: (tx) => catalogueEventTypes(tx, tables) },
+    { version: 16, migrate: (tx) => catalogue(tx, tables) },
   ],
 });
 

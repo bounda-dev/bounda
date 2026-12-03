@@ -108,6 +108,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         ["bounda_dead_letters", "deadLetters"],
         ["bounda_idempotency_keys", "idempotencyKeys"],
         ["bounda_personal_keys", "personalKeys"],
+        ["bounda_personal_categories", "personalCategories"],
         ["bounda_index_keys", "indexKeys"],
         ["bounda_persons", "persons"],
         ["bounda_snapshots", "snapshots"],

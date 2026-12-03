@@ -53,6 +53,7 @@ const READS: Readonly<Record<string, readonly string[]>> = {
     "nextRetainedHoldEnd",
     "persons",
     "predecessors",
+    "recordedCategories",
   ],
   persons: ["countIdle", "get", "listIdle", "nextHoldEnd", "restrictions", "scan"],
   recipients: [

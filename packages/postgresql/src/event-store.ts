@@ -1,13 +1,17 @@
 import { ConcurrencyError, type EventMetadata, type StoredEvent } from "@bounda-dev/core";
-import type { EventStore } from "@bounda-dev/core/adapter";
+import type { EventStore, StoredEventType } from "@bounda-dev/core/adapter";
 import {
   checkSqlAppend,
   eventTypeOfRow,
   insertEventsStatements,
+  kindsOfEvents,
+  type PendingEventTypes,
+  pendingEventTypes,
   positionsByVersion,
   postgresqlDialect,
   recordEventTypesStatements,
-  recordResealedTypeStatement,
+  runInOrder,
+  type SqlTransaction,
   selectEventTypesStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
@@ -19,6 +23,11 @@ export interface CreatePostgresqlEventStoreArgs {
    * The catalogue of event types, which every append and reseal records in.
    */
   readonly eventTypes: string;
+  /**
+   * The kinds of an open transaction, which records them before it commits; absent, each append
+   * and reseal records its own.
+   */
+  readonly pending?: PendingEventTypes;
   /**
    * Text hashed into the advisory lock every append takes for the duration of its transaction.
    */
@@ -79,12 +88,21 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
   db,
   table,
   eventTypes,
+  pending,
   lockKey,
   channel,
   personalKeys,
   restrictions,
   persons,
 }) => {
+  const record = async (tx: SqlTransaction, kinds: readonly StoredEventType[]): Promise<void> => {
+    if (pending === undefined) {
+      await runInOrder(
+        tx,
+        recordEventTypesStatements({ dialect: postgresqlDialect, table: eventTypes, kinds }),
+      );
+    } else pending.add(kinds);
+  };
   const currentVersion = async (
     executor: Pick<PostgresqlDatabase, "all">,
     aggregateType: string,
@@ -128,13 +146,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
-        for (const { sql, params } of recordEventTypesStatements({
-          dialect: postgresqlDialect,
-          table: eventTypes,
-          events,
-        })) {
-          await tx.run(sql, params);
-        }
+        await record(tx, kindsOfEvents(events));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -224,25 +236,26 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       );
       return Number(row?.position ?? 0);
     },
-    types: async () =>
-      (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
+    types: async () => {
+      const kinds = pendingEventTypes();
+      kinds.add((await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow));
+      if (pending !== undefined) kinds.add(pending.held());
+      return kinds.held();
+    },
     reseal: (events) =>
       db.write(async (tx) => {
+        const kinds: StoredEventType[] = [];
         for (const { position, payload, person, schemaVersion } of events) {
-          await tx.run(
-            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3`,
+          const rows = await tx.all(
+            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type"`,
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
           if (schemaVersion === undefined) continue;
-          const { sql, params } = recordResealedTypeStatement({
-            dialect: postgresqlDialect,
-            table: eventTypes,
-            events: table,
-            position,
-            schemaVersion,
-          });
-          await tx.run(sql, params);
+          kinds.push(
+            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+          );
         }
+        await record(tx, kinds);
       }),
   };
 };

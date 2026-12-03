@@ -15,6 +15,7 @@ import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../module
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
@@ -981,14 +982,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // waits for it rather than counting once more. The attempts are written first and cleared
   // first, so a hold half written counts one failure more than there was, and one half cleared
   // leaves only its end, which the next failure outlasts or waits for.
-  const hold = async (at: number): Promise<void> => {
+  const hold = async (at: number, failed: boolean): Promise<void> => {
     const held = await storedHold().catch(() => local);
     if (held !== null && !isReleasedBy(held, new Date(at))) {
       local = held;
       dueAt = Date.parse(held.until);
       return;
     }
-    local = holdAfter({ held, at, failed: true });
+    local = holdAfter({ held, at, failed });
     dueAt = Date.parse(local.until);
     await checkpointStore.set(FORGET_LEDGER_ATTEMPTS, local.attempts);
     await checkpointStore.set(FORGET_LEDGER_HELD_UNTIL, dueAt);
@@ -1011,11 +1012,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       ({ forgotten, intended, young } = await run(at));
     } catch (error) {
       done = false;
-      logger.error(
-        "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
-        { error },
-      );
-      await hold(at).catch((holdError: unknown) =>
+      // What newer code wrote waits for that code, spending no attempt.
+      const ahead = metNewerCode(error);
+      if (ahead) {
+        logger.warn(
+          "forget ledger's reconciliation waits for code that knows what newer code wrote; persons a restored backup brought back are not forgotten yet",
+          { error },
+        );
+      } else {
+        logger.error(
+          "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
+          { error },
+        );
+      }
+      await hold(at, !ahead).catch((holdError: unknown) =>
         logger.error("forget ledger's reconciliation could not be held", { error: holdError }),
       );
       return { failed: error };

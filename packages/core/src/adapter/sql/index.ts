@@ -28,18 +28,20 @@ export type {
   EventTypesTableStatementFunction,
   FillEventTypesStatementArgs,
   FillEventTypesStatementFunction,
+  KindsOfEventsFunction,
+  PendingEventTypes,
+  PendingEventTypesFunction,
   RecordEventTypesArgs,
   RecordEventTypesFunction,
-  RecordResealedTypeArgs,
-  RecordResealedTypeFunction,
   SelectEventTypesFunction,
 } from "./event-types.ts";
 export {
   eventTypeOfRow,
   eventTypesTableStatement,
   fillEventTypesStatement,
+  kindsOfEvents,
+  pendingEventTypes,
   recordEventTypesStatements,
-  recordResealedTypeStatement,
   selectEventTypesStatement,
 } from "./event-types.ts";
 export type {
@@ -104,6 +106,16 @@ export {
 } from "./migrations.ts";
 export type { CreateSqlPersonStoreArgs, CreateSqlPersonStoreFunction } from "./person-store.ts";
 export { createSqlPersonStore, WHOLE_PERSON } from "./person-store.ts";
+export type {
+  FillPersonalCategoriesStatementArgs,
+  FillPersonalCategoriesStatementFunction,
+  PersonalCategoriesTableStatementArgs,
+  PersonalCategoriesTableStatementFunction,
+} from "./personal-categories.ts";
+export {
+  fillPersonalCategoriesStatement,
+  personalCategoriesTableStatement,
+} from "./personal-categories.ts";
 export type {
   CreateSqlPersonalKeyStoreArgs,
   CreateSqlPersonalKeyStoreFunction,

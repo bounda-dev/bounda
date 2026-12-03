@@ -14,7 +14,7 @@ export type DeferredStores = Pick<
 >;
 
 export interface DeferredWriteTarget {
-  readonly inboxLedger: Pick<DeferredStores["inboxLedger"], "complete" | "fail">;
+  readonly inboxLedger: Pick<DeferredStores["inboxLedger"], "complete" | "fail" | "release">;
   readonly deadLetterStore: Pick<
     DeferredStores["deadLetterStore"],
     "add" | "updateStatus" | "remove" | "reseal"
@@ -91,6 +91,7 @@ export const deferWrites: DeferWritesFunction = ({
         get: inboxLedger.get,
         complete: later((target, args) => target.inboxLedger.complete(args)),
         fail: later((target, args) => target.inboxLedger.fail(args)),
+        release: later((target, args) => target.inboxLedger.release(args)),
         renew: inboxLedger.renew,
       },
       deadLetterStore: {

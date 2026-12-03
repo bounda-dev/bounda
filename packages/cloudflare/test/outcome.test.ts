@@ -1,8 +1,25 @@
-import { DomainError, NotFoundError, type Rejection, ValidationError } from "@bounda-dev/core";
+import {
+  CategoryAheadError,
+  DomainError,
+  NotFoundError,
+  type Rejection,
+  SchemaAheadError,
+  ValidationError,
+} from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { refused, settle, unwrap } from "../src/outcome.ts";
+import { type RpcRefusal, refused, settle, unwrap } from "../src/outcome.ts";
 
 const issues = [{ path: ["total"], message: "Expected number" }];
+
+const ahead = {
+  eventId: "e-1",
+  aggregateType: "order",
+  aggregateId: "o-1",
+  type: "OrderPlaced",
+  position: 7,
+  schemaVersion: 3,
+  known: 2,
+};
 
 describe("settle", () => {
   it("answers the value of work that succeeds", async () => {
@@ -92,6 +109,42 @@ describe("unwrap", () => {
 
 describe("refused", () => {
   const since = "2026-01-01T00:00:00.000Z";
+
+  it("throws an event newer code wrote again as the SchemaAheadError it was, with every field", async () => {
+    const outcome = await settle(() => Promise.reject(new SchemaAheadError(ahead)));
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: "SCHEMA_AHEAD", ahead } });
+    const error = refused((outcome as { readonly refusal: RpcRefusal }).refusal);
+    expect(error).toBeInstanceOf(SchemaAheadError);
+    expect({ ...error, message: error.message }).toStrictEqual({
+      ...new SchemaAheadError(ahead),
+      message: new SchemaAheadError(ahead).message,
+    });
+    const plain = refused({ name: "SchemaAheadError", code: "SCHEMA_AHEAD", message: "ahead" });
+    expect(plain.constructor).toBe(Error);
+    const other = refused({ name: "NotFoundError", code: "NOT_FOUND", message: "Gone", ahead });
+    expect(other.constructor).toBe(Error);
+  });
+
+  it("throws keys of a category newer code declares again as the CategoryAheadError it was", async () => {
+    const outcome = await settle(() => Promise.reject(new CategoryAheadError("health")));
+    expect(outcome).toMatchObject({
+      ok: false,
+      refusal: { code: "SCHEMA_AHEAD", aheadCategory: "health" },
+    });
+    const error = refused((outcome as { readonly refusal: RpcRefusal }).refusal);
+    expect(error).toBeInstanceOf(CategoryAheadError);
+    expect({ ...error, message: error.message }).toStrictEqual({
+      ...new CategoryAheadError("health"),
+      message: new CategoryAheadError("health").message,
+    });
+    const other = refused({
+      name: "NotFoundError",
+      code: "NOT_FOUND",
+      message: "Gone",
+      aheadCategory: "health",
+    });
+    expect(other.constructor).toBe(Error);
+  });
 
   it("throws a fence's refusal again as the error it was, and nothing else as one", () => {
     expect(

@@ -519,6 +519,7 @@ describe("sqlite adapter on a file", () => {
       "app_index_keys",
       "app_migrations",
       "app_person_rows",
+      "app_personal_categories",
       "app_personal_keys",
       "app_persons",
       "app_recipients",

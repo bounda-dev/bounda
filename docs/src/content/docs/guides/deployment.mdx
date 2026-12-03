@@ -278,11 +278,15 @@ event types tells each instance which events it can read
 - An instance of the previous code that meets an event the new code wrote never reads it in a
   shape it does not know. A command that meets it fails with
   [`SCHEMA_AHEAD`](/reference/errors/#codes), which the hosts answer with a 503, so a load
-  balancer sends it again elsewhere; reactions and scheduled work wait with the dispatcher's
-  back-off; a projection stops before the event, and its lag in `bounda status` and
+  balancer sends it again elsewhere; reactions and scheduled work try again every
+  `dispatcher.backoff.baseDelay`, spending none of their attempts; a projection stops before the event, and its lag in `bounda status` and
   `app.status()` grows until an instance of the new code projects it.
 - An instance of the previous code that starts once the store holds such an event is refused,
   with a `ConfigurationError` naming each kind it cannot read.
+- A deploy that adds a personal-data category rolls the same way: an instance of the previous code
+  never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
+  its reactions and retention until the new code runs
+  ([changing a category](/guides/personal-data/#changing-a-category)).
 - Roll forward, never back: once the new code wrote an event, only code that reads it can serve.
   To take the change back, deploy code that still reads the events, with the upcaster or the type
   kept, rather than the code before it.

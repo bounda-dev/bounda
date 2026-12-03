@@ -5,11 +5,13 @@ import { ConcurrencyError } from "../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import { memory } from "../memory/index.ts";
 import {
+  RUNTIME_SCHEMA_VERSION,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "../modules/bounda-events.ts";
+import {
   type AppendSystemEventArgs,
   appendSystemEvent,
   RUNTIME_EVENT_TYPES,
-  RUNTIME_SCHEMA_VERSION,
-  SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./system-events.ts";
 
 const context = { correlationId: "corr", causationId: "cause", depth: 2 };

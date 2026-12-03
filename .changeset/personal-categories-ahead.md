@@ -1,0 +1,7 @@
+---
+"@bounda-dev/core": minor
+"@bounda-dev/postgresql": minor
+"@bounda-dev/cloudflare": minor
+---
+
+The store keeps a catalogue of the personal-data categories a key was ever given in, `bounda_personal_categories`, which `personalKeys.add` records in its own transaction and a storage migration fills from the keys already there; `PersonalKeyStore` gains `recordedCategories()`, which an adapter of your own implements, and inspection lists it as the `personalCategories` store. An app reads it at start, so a category newer code adds while a deploy rolls is never forgotten by an instance of the older code, which cannot tell whether that code keeps it: a forget of a person as a whole or by category, and `forgetTenant` whatever `despiteLegalObligations` says, fail with the new transient `CategoryAheadError` (`SCHEMA_AHEAD`, naming the category), forgetting nothing, which `@bounda-dev/react-router` and `@bounda-dev/cloudflare` answer with 503; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay` and the retention holds the person to try again later, neither spending an attempt; the retention keeps what a forgetting kept in that category. A forget of given keys goes ahead, and a category the store held at start that the app no longer declares is forgotten as before. A `CategoryAheadError` thrown inside a Durable Object reaches the Worker as itself. Roll forward: once the newer code runs on every instance, the forget goes through.

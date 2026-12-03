@@ -29,6 +29,15 @@ export interface KeptPersonalKeyStore extends WithEntries<PersonalKeyStore, stri
    */
   supersededRows(): readonly Readonly<Record<string, unknown>>[];
   /**
+   * The catalogue of categories, as an inspection lists it.
+   */
+  categoryRows(): readonly Readonly<Record<string, unknown>>[];
+  /**
+   * Takes the category out of the catalogue: what a transaction that recorded it puts back when
+   * it fails.
+   */
+  unrecord(category: string): void;
+  /**
    * Whether the person holds the key of that fingerprint in force, always for a `null` one,
    * answered at once: the memory snapshot store checks it in the same step as it writes, so no
    * forget runs between the two.
@@ -117,6 +126,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
 }) => {
   const keys = new Map<string, KeptPersonalKey>();
   const superseded = new Map<string, KeptSupersededKey>();
+  const recorded = new Set<string>();
   const supersededBy = (person: string, fingerprint: string): KeptSupersededKey[] =>
     [...superseded.values()].filter(
       (old) => old.person === person && old.successor === fingerprint,
@@ -197,6 +207,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
           page,
         ),
       add: async (person, category, key) => {
+        recorded.add(category);
         const existing = inForce(person, category);
         if (existing !== undefined) return stored(existing);
         const kept: KeptPersonalKey = {
@@ -223,6 +234,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         [...new Set([...keys.values()].map(({ category }) => category))].sort((a, b) =>
           a < b ? -1 : a > b ? 1 : 0,
         ),
+      recordedCategories: async () => [...recorded].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       clear: async () => {
         const removed = keys.size;
         keys.clear();
@@ -389,5 +401,9 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
     },
     keyRows: () => [...keys.values()].map((kept) => ({ ...kept })),
     supersededRows: () => [...superseded.values()].map((old) => ({ ...old })),
+    categoryRows: () => [...recorded].map((category) => ({ category })),
+    unrecord: (category) => {
+      recorded.delete(category);
+    },
   };
 };

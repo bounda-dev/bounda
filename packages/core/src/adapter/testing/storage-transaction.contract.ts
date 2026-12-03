@@ -277,6 +277,21 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       ]);
     });
 
+    it("records the category of a key it adds with the rest, or not at all", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.add("c-1", "invoices", stored("i"));
+          expect(await transaction.personalKeys.recordedCategories()).toEqual(["invoices"]);
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.personalKeys.add("c-1", "invoices", stored("i")),
+      );
+      expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
+    });
+
     it("adds and removes personal keys with the rest, or not at all", async () => {
       await storage.personalKeys.add("c-1", D, stored("1"));
       const work = async (tx: StorageTransaction) => {

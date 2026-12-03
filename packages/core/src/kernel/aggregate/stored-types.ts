@@ -1,13 +1,13 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { StoredEventType } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
-import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import {
-  RUNTIME_EVENT_TYPES,
+  BOUNDA_AGGREGATE,
   RUNTIME_SCHEMA_VERSION,
   SCHEDULED_COMMAND_FAILED_EVENT,
-} from "../system-events.ts";
+} from "../../modules/bounda-events.ts";
+import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
@@ -20,10 +20,6 @@ export interface KnownVersionArgs {
   readonly aggregates: AggregatesRuntime;
   readonly aggregateType: string;
   readonly type: string;
-  /**
-   * The event's `metadata.system`; absent for a kind of the catalogue, which does not tell.
-   */
-  readonly system?: boolean;
 }
 
 export interface KnownVersionFunction {
@@ -33,24 +29,18 @@ export interface KnownVersionFunction {
 /**
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
- * version the runtime writes them in.
+ * version the runtime writes them in. The aggregate type and the type alone tell whose a kind is,
+ * as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`.
  */
-export const knownVersionOf: KnownVersionFunction = ({
-  aggregates,
-  aggregateType,
-  type,
-  system,
-}) => {
+export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
     return BOUNDA_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
   if (processOfStream(aggregateType) !== null) {
     return PROCESS_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
-  const failed = type === SCHEDULED_COMMAND_FAILED_EVENT ? RUNTIME_SCHEMA_VERSION : null;
-  if (system === true) return failed;
-  const own = aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion ?? null;
-  return system === false ? own : (own ?? failed);
+  if (type === SCHEDULED_COMMAND_FAILED_EVENT) return RUNTIME_SCHEMA_VERSION;
+  return aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion ?? null;
 };
 
 /**

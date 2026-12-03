@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import type { Storage } from "../adapter.ts";
 import { ForgottenSinceLoadError } from "../storage/append-checks.ts";
-import type { AppendArgs, EventStore, PendingEvent } from "../storage/event-store.ts";
+import type {
+  AppendArgs,
+  EventStore,
+  PendingEvent,
+  StoredEventType,
+} from "../storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY as D } from "../storage/personal-key-store.ts";
 import { pendingEvent, testPersonalKey } from "./fixtures.ts";
 
@@ -853,13 +858,14 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual([]);
     });
 
-    const kindsIn = async () =>
-      [...(await store.types())].sort(
+    const sorted = (kinds: readonly StoredEventType[]) =>
+      [...kinds].sort(
         (a, b) =>
           a.aggregateType.localeCompare(b.aggregateType) ||
           a.type.localeCompare(b.type) ||
           a.schemaVersion - b.schemaVersion,
       );
+    const kindsIn = async () => sorted(await store.types());
 
     const inVersion = (event: PendingEvent, schemaVersion: number): PendingEvent => ({
       ...event,
@@ -957,6 +963,68 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         }),
       );
       expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("shows a transaction the kinds its appends and reseals write before it commits, and nobody once it rolls back", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+      });
+      const written = [
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+        { aggregateType: "payment", type: "PaymentRequested", schemaVersion: 1 },
+      ];
+      const writing = (fail: boolean) =>
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.append({
+            aggregateType: "payment",
+            aggregateId: "9",
+            expectedVersion: 0,
+            events: [
+              pendingEvent({
+                aggregateType: "payment",
+                aggregateId: "9",
+                version: 1,
+                type: "PaymentRequested",
+              }),
+            ],
+          });
+          await transaction.eventStore.reseal([
+            { position: 1, payload: {}, person: null, schemaVersion: 3 },
+          ]);
+          expect(sorted(await transaction.eventStore.types())).toEqual(written);
+          if (fail) throw new Error("undone");
+        });
+      await expect(writing(true)).rejects.toThrow("undone");
+      expect(await kindsIn()).toEqual([written[0]]);
+      await writing(false);
+      expect(await kindsIn()).toEqual(written);
+    });
+
+    it("commits two transactions that first write the same new kinds in opposite orders, recording each once", async () => {
+      const writing = (aggregateId: string, types: readonly string[]) =>
+        storage.transact(async (transaction) => {
+          for (const [index, type] of types.entries()) {
+            await transaction.eventStore.append({
+              aggregateType: "order",
+              aggregateId,
+              expectedVersion: index,
+              events: [pendingEvent({ aggregateId, version: index + 1, type })],
+            });
+          }
+        });
+      await Promise.all([
+        writing("1", ["OrderPaid", "OrderPlaced"]),
+        writing("2", ["OrderPlaced", "OrderPaid"]),
+      ]);
+      expect(await store.lastPosition()).toBe(4);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
         { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
       ]);
     });

@@ -24,6 +24,7 @@ import type {
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
 import {
+  CategoryAheadError,
   ConfigurationError,
   ForgetLedgerUnavailableError,
   ForgetLedgerUnreconciledError,
@@ -1088,6 +1089,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const stored = checkStoredTypes({ types: await adapted.eventStore.types(), aggregates });
+    // And before anything forgets: a category recorded since is one only newer code declares.
+    const recordedCategories = await adapted.personalKeys.recordedCategories();
     const ledgerConfig = config.runtime.personalData.forgetLedger;
     const keepForMs = ledgerConfig?.keepForMs ?? null;
     let forgetLedger: {
@@ -1352,6 +1355,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const personalCategories = buildPersonalCategories({
       module: registry.personalData,
       retention: config.runtime.personalData.retention,
+      recorded: recordedCategories,
     });
     checkMarkedCategories({
       categories: personalCategories,
@@ -2688,7 +2692,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }
       const earlier = keys.tenantKeys.forgotten();
       if (earlier === null) {
-        const held = (await written.personalKeys.categories()).filter(
+        const categories = await written.personalKeys.categories();
+        // Newer code declares it, and may keep its keys whatever this call says.
+        const ahead = categories.find((category) => personalCategories.ahead(category));
+        if (ahead !== undefined) throw runtimeText(new CategoryAheadError(ahead));
+        const held = categories.filter(
           (category) => personalCategories.of(category)?.basis === "legal-obligation",
         );
         if (held.length > 0 && !despiteLegalObligations) {

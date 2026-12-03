@@ -105,7 +105,8 @@ A database written before the catalogue has it filled from its events when it mi
   - A command fails, and the hosts answer 503: the same request passes on an instance that runs
     the newer code.
   - A policy, a process, a notice to a recipient, a scheduled command, a deadline and a delayed
-    policy wait with the dispatcher's back-off, and are never given up or dead-lettered for it.
+    policy try again every `dispatcher.backoff.baseDelay`, spending none of their attempts, and
+    are never given up or dead-lettered for it.
     Retrying a dead letter by hand rejects, and the letter stays `failed`.
   - A projection, and every other subscriber, stops before the event: the events before it go
     through, its lag shows where it waits, and its last failure names the event.

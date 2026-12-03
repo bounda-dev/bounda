@@ -29,6 +29,7 @@ import {
   testContext,
   testDeadLetter,
   testMetadata,
+  testPersonalKey,
 } from "./fixtures.ts";
 import { contractFields } from "./table.contract.ts";
 
@@ -519,7 +520,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });
 
-    it("catalogues, at its own version, every kind of event the store already holds, each at the schema version it was written in", async () => {
+    it("catalogues, at its own version, every kind of event and every category of key the store already holds, each kind at the schema version it was written in", async () => {
       const target = await create();
       await opened(target.adapter, async (storage) => {
         await storage.checkpointStore.set("projection:x", 3);
@@ -543,11 +544,16 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           expectedVersion: 0,
           events: [pendingEvent({ aggregateId: "o-2", version: 1 })],
         });
+        await storage.personalKeys.add("c-1", "invoices", testPersonalKey("i"));
+        await storage.personalKeys.add("c-1", "contact", testPersonalKey("c"));
+        await storage.personalKeys.add("c-2", "contact", testPersonalKey("d"));
       });
       const shape = await shapeOf(target, dialect);
-      await target.execute(
-        `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table: "eventTypes" })}"`,
-      );
+      for (const table of ["eventTypes", "personalCategories"]) {
+        await target.execute(
+          `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table })}"`,
+        );
+      }
       await target.execute(
         `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${CATALOGUED[dialect]}`,
       );
@@ -561,6 +567,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             )
             .sort(),
         ).toEqual(["order.OrderPlaced@1", "order.OrderPlaced@2", "order.OrderShipped@1"]);
+        expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "invoices"]);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });

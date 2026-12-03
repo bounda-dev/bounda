@@ -2,7 +2,7 @@ import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { type Retention, retentionEnd } from "../../contracts/duration.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -187,6 +187,10 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     ({ key }) => fingerprints === undefined || fingerprints.includes(key.fingerprint),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
+  // Newer code declares the category, and may keep its key: nothing goes until that code runs.
+  const ahead =
+    scope.kind === "keys" ? undefined : asked.find(({ category }) => categories.ahead(category));
+  if (ahead !== undefined) throw new CategoryAheadError(ahead.category);
   let activity: Promise<string | null> | undefined;
   const lastActive = (): Promise<string | null> => {
     activity ??= lastActivity({

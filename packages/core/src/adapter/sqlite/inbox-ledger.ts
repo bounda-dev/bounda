@@ -64,6 +64,12 @@ export const createSqliteInboxLedger: CreateSqliteInboxLedgerFunction = ({ db, t
     },
     complete: (args) => settle(`"status" = 'succeeded'`, [], args),
     fail: (args) => settle(`"status" = 'failed', "last_error" = ?`, [args.error], args),
+    release: (args) =>
+      settle(
+        `"status" = 'failed', "attempts" = "attempts" - 1, "last_error" = ?`,
+        [args.error],
+        args,
+      ),
     renew: (args) => settle(`"claimed_at" = ?`, [args.now.toISOString()], args),
     get: async ({ handler, eventId }) => {
       const [row] = await db.all(

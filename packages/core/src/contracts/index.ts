@@ -27,6 +27,7 @@ export type {
 export { asDuration, parseDuration } from "./duration.ts";
 export {
   BoundaError,
+  CategoryAheadError,
   ChainDepthExceededError,
   ClaimLostError,
   ConcurrencyError,

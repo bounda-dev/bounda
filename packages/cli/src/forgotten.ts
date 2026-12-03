@@ -5,14 +5,13 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   PERSONAL_DATA_FORGOTTEN_REASONS,
   type PersonalDataForgottenReason,
+  RUNTIME_SCHEMA_VERSION,
   SchemaAheadError,
 } from "@bounda-dev/core";
 import { type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
 import { InvalidArgumentError } from "commander";
 
 const PAGE = 1_000;
-// The schema version of `PersonalDataForgotten` whose payload this reader knows.
-const FORGOTTEN_SCHEMA_VERSION = 1;
 const POSITION = /^\d+$/;
 // A date, and a time after it if any, as ISO 8601 writes them; `Date.parse` alone takes "-3".
 const DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/;
@@ -89,7 +88,7 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
       if (event.aggregateType !== BOUNDA_AGGREGATE) continue;
       if (event.type !== PERSONAL_DATA_FORGOTTEN_EVENT) continue;
       if (since.kind === "date" && Date.parse(event.timestamp) < since.value) continue;
-      if (event.metadata.schemaVersion > FORGOTTEN_SCHEMA_VERSION) {
+      if (event.metadata.schemaVersion > RUNTIME_SCHEMA_VERSION) {
         throw new SchemaAheadError({
           eventId: event.id,
           aggregateType: event.aggregateType,
@@ -97,7 +96,7 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
           type: event.type,
           position: event.position,
           schemaVersion: event.metadata.schemaVersion,
-          known: FORGOTTEN_SCHEMA_VERSION,
+          known: RUNTIME_SCHEMA_VERSION,
         });
       }
       const reason = fieldOf(event.payload, "reason");

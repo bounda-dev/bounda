@@ -273,6 +273,11 @@ export const memory: MemoryFunction = (options = {}) => {
             key: ["person", "fingerprint"],
             rows: personalKeys.supersededRows(),
           }),
+          storageTable({
+            table: "personalCategories",
+            key: ["category"],
+            rows: personalKeys.categoryRows(),
+          }),
           storageTable({ table: "indexKeys", key: ["scope"], rows: indexKeys.rows() }),
           storageTable({ table: "tenancy", key: ["scope"], rows: tenancy.rows() }),
           storageTable({
@@ -326,6 +331,7 @@ export const memory: MemoryFunction = (options = {}) => {
           personalKeys: personalKeys.entries,
           persons: persons.entries,
         },
+        unrecordCategory: personalKeys.unrecord,
       });
       const behind = (pass?: "forgotten"): Storage => ({
         eventStore: fence.guard(raw.eventStore, FENCED_WRITES.eventStore, pass),

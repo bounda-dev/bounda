@@ -1,15 +1,17 @@
 import { ConcurrencyError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { EventMetadata } from "../../contracts/metadata.ts";
-import type { EventStore } from "../index.ts";
+import type { EventStore, StoredEventType } from "../index.ts";
 import { checkSqlAppend } from "../sql/append-checks.ts";
-import type { SqlDatabase } from "../sql/database.ts";
+import { runInOrder, type SqlDatabase, type SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
 import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts";
 import {
   eventTypeOfRow,
+  kindsOfEvents,
+  type PendingEventTypes,
+  pendingEventTypes,
   recordEventTypesStatements,
-  recordResealedTypeStatement,
   selectEventTypesStatement,
 } from "../sql/event-types.ts";
 
@@ -20,6 +22,11 @@ export interface CreateSqliteEventStoreArgs {
    * The catalogue of event types, which every append and reseal records in.
    */
   readonly eventTypes: string;
+  /**
+   * The kinds of an open transaction, which records them before it commits; absent, each append
+   * and reseal records its own.
+   */
+  readonly pending?: PendingEventTypes;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -64,9 +71,18 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   db,
   table,
   eventTypes,
+  pending,
   personalKeys,
   restrictions,
 }) => {
+  const record = async (tx: SqlTransaction, kinds: readonly StoredEventType[]): Promise<void> => {
+    if (pending === undefined) {
+      await runInOrder(
+        tx,
+        recordEventTypesStatements({ dialect: sqliteDialect, table: eventTypes, kinds }),
+      );
+    } else pending.add(kinds);
+  };
   const currentVersion = async (
     executor: Pick<SqlDatabase, "all">,
     aggregateType: string,
@@ -107,13 +123,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
-        for (const { sql, params } of recordEventTypesStatements({
-          dialect: sqliteDialect,
-          table: eventTypes,
-          events,
-        })) {
-          await tx.run(sql, params);
-        }
+        await record(tx, kindsOfEvents(events));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -199,13 +209,18 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       );
       return Number(row?.position ?? 0);
     },
-    types: async () =>
-      (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
+    types: async () => {
+      const kinds = pendingEventTypes();
+      kinds.add((await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow));
+      if (pending !== undefined) kinds.add(pending.held());
+      return kinds.held();
+    },
     reseal: (events) =>
       db.write(async (tx) => {
+        const kinds: StoredEventType[] = [];
         for (const { position, payload, person, schemaVersion } of events) {
-          await tx.run(
-            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ?`,
+          const rows = await tx.all(
+            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ? RETURNING "aggregate_type", "type"`,
             [
               JSON.stringify(payload),
               person,
@@ -215,15 +230,11 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
             ],
           );
           if (schemaVersion === undefined) continue;
-          const { sql, params } = recordResealedTypeStatement({
-            dialect: sqliteDialect,
-            table: eventTypes,
-            events: table,
-            position,
-            schemaVersion,
-          });
-          await tx.run(sql, params);
+          kinds.push(
+            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+          );
         }
+        await record(tx, kinds);
       }),
   };
 };

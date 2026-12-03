@@ -44,7 +44,7 @@ const setUp = async () => {
       storage,
       key,
       retry,
-      backoff: { baseDelayMs: 1_000, maxDelayMs: 60_000 },
+      backoff: { baseDelayMs: 1_000 },
       leaseMs: 60_000,
       concurrencyRetries,
       clock,
@@ -139,7 +139,7 @@ describe("runAttempt", () => {
     expect(waiting).toEqual(["2026-01-01T00:00:03.000Z"]);
   });
 
-  it("holds a reaction that met an event newer code wrote with the dispatcher's back-off, doubling up to its most, and never gives it up, whatever its retry says", async () => {
+  it("holds a reaction that met an event newer code wrote with the dispatcher's base delay, counting no attempt and never giving it up, whatever its retry says", async () => {
     const { storage, clock, runs, retries, gaveUp, waiting, attempt, failing } = await setUp();
     const run = failing(
       () =>
@@ -155,29 +155,57 @@ describe("runAttempt", () => {
     );
     const none: ResolvedRetryConfig = { ...exponential, strategy: "none", maxAttempts: 1 };
     expect(await attempt({ retry: none, run })).toBe("hold");
-    // The back-off of the attempts that follow: 1s doubling, up to the 60s most.
-    for (const delayMs of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
-      clock.advance(delayMs - 1);
+    for (let round = 0; round < 8; round += 1) {
+      clock.advance(999);
       expect(await attempt({ retry: none, run })).toBe("hold");
       const attempts = runs.length;
       clock.advance(1);
       expect(await attempt({ retry: none, run })).toBe("hold");
       expect(runs).toHaveLength(attempts + 1);
     }
+    expect(runs).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
     expect(await storage.inboxLedger.get(key)).toMatchObject({
       status: "failed",
-      attempts: 9,
+      attempts: 0,
       lastError: "SchemaAheadError (SCHEMA_AHEAD)",
     });
-    expect(retries).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(retries).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(gaveUp).toEqual([]);
     expect(waiting).toEqual([]);
     expect(await storage.deadLetterStore.count()).toBe(0);
     expect(await storage.eventStore.lastPosition()).toBe(0);
-    // Once the code that reads the event runs, the reaction goes through.
-    clock.advance(60_000);
+    clock.advance(1_000);
     expect(await attempt({ retry: none })).toBe("done");
-    expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded", attempts: 10 });
+    expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded", attempts: 1 });
+  });
+
+  it("gives the first failure of its own after an event newer code wrote every attempt its retry allows", async () => {
+    const { storage, clock, gaveUp, waiting, attempt, failing } = await setUp();
+    const ahead = failing(
+      () =>
+        new SchemaAheadError({
+          eventId: "e9",
+          aggregateType: "order",
+          aggregateId: "1",
+          type: "OrderPaid",
+          position: 9,
+          schemaVersion: 2,
+          known: 1,
+        }),
+    );
+    const network = failing(() => new Error("network"));
+    for (let round = 0; round < 5; round += 1) {
+      expect(await attempt({ run: ahead })).toBe("hold");
+      clock.advance(1_000);
+    }
+    expect(await attempt({ run: network })).toBe("hold");
+    expect(waiting).toEqual(["2026-01-01T00:00:06.000Z"]);
+    clock.advance(1_000);
+    expect(await attempt({ run: network })).toBe("hold");
+    clock.advance(2_000);
+    expect(await attempt({ run: network })).toBe("done");
+    expect(gaveUp).toEqual(["3:retriable_exhausted"]);
+    expect(await storage.inboxLedger.get(key)).toMatchObject({ attempts: 3 });
   });
 
   it("gives up on a terminal failure at once, committing the dead letter with the claim and nothing of the run", async () => {

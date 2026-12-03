@@ -5,15 +5,13 @@ import { memory } from "../../memory/index.ts";
 import {
   BOUNDA_AGGREGATE,
   BOUNDA_EVENTS,
+  RUNTIME_SCHEMA_VERSION,
+  SCHEDULED_COMMAND_FAILED_EVENT,
   TENANT_FORGOTTEN_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
-import {
-  RUNTIME_EVENT_TYPES,
-  RUNTIME_SCHEMA_VERSION,
-  SCHEDULED_COMMAND_FAILED_EVENT,
-} from "../system-events.ts";
+import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { checkStoredTypes, knownVersionOf, storedTypesOf } from "./stored-types.ts";
@@ -62,40 +60,18 @@ describe("knownVersionOf", () => {
 
   it("reads an app's event in its module's version, and a kind with no module in none", () => {
     expect(knownVersionOf({ aggregates, aggregateType: "order", type: "OrderPlaced" })).toBe(1);
-    expect(
-      knownVersionOf({ aggregates, aggregateType: "order", type: "OrderPlaced", system: false }),
-    ).toBe(1);
     expect(knownVersionOf({ aggregates, aggregateType: "order", type: "OrderLost" })).toBeNull();
     expect(
       knownVersionOf({ aggregates, aggregateType: "invoice", type: "OrderPlaced" }),
     ).toBeNull();
   });
 
-  it("reads a scheduled command's failure, on any stream, in the runtime's version, and no other system event", () => {
+  it("reads a scheduled command's failure, on any stream, in the runtime's version", () => {
     for (const aggregateType of ["order", "invoice"]) {
-      for (const system of [true, undefined]) {
-        expect(
-          knownVersionOf({
-            aggregates,
-            aggregateType,
-            type: SCHEDULED_COMMAND_FAILED_EVENT,
-            ...(system === undefined ? {} : { system }),
-          }),
-        ).toBe(RUNTIME_SCHEMA_VERSION);
-      }
+      expect(
+        knownVersionOf({ aggregates, aggregateType, type: SCHEDULED_COMMAND_FAILED_EVENT }),
+      ).toBe(RUNTIME_SCHEMA_VERSION);
     }
-    // Written by the app, not the runtime: only a module of that name reads it.
-    expect(
-      knownVersionOf({
-        aggregates,
-        aggregateType: "order",
-        type: SCHEDULED_COMMAND_FAILED_EVENT,
-        system: false,
-      }),
-    ).toBeNull();
-    expect(
-      knownVersionOf({ aggregates, aggregateType: "order", type: "OrderPlaced", system: true }),
-    ).toBeNull();
   });
 
   it("knows every event a module of the runtime's aggregate names, and the tenant's forgetting", () => {

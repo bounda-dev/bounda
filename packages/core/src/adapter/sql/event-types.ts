@@ -54,13 +54,71 @@ export const fillEventTypesStatement: FillEventTypesStatementFunction = ({
 }) =>
   `INSERT INTO ${table} ("aggregate_type", "type", "schema_version") SELECT DISTINCT "aggregate_type", "type", ${schemaVersion} FROM ${events} WHERE TRUE ON CONFLICT DO NOTHING`;
 
+export interface KindsOfEventsFunction {
+  (
+    events: readonly Pick<PendingEvent, "aggregateType" | "type" | "metadata">[],
+  ): readonly StoredEventType[];
+}
+
+/**
+ * The kind of each event, as the catalogue keeps it.
+ */
+export const kindsOfEvents: KindsOfEventsFunction = (events) =>
+  events.map(({ aggregateType, type, metadata }) => ({
+    aggregateType,
+    type,
+    schemaVersion: metadata.schemaVersion,
+  }));
+
+// Each kind once, in one order every writer shares, so two that record the same new kinds wait on
+// each other instead of deadlocking.
+const ordered = (kinds: readonly StoredEventType[]): readonly StoredEventType[] => {
+  const unique = new Map<string, StoredEventType>();
+  for (const kind of kinds) {
+    unique.set(JSON.stringify([kind.aggregateType, kind.type, kind.schemaVersion]), kind);
+  }
+  return [...unique.values()].sort(
+    (a, b) =>
+      codePointOrder(a.aggregateType, b.aggregateType) ||
+      codePointOrder(a.type, b.type) ||
+      a.schemaVersion - b.schemaVersion,
+  );
+};
+
+/**
+ * The kinds a transaction's appends and reseals record in the catalogue, held until the
+ * transaction records them all at once just before it commits: two transactions that first write
+ * the same kinds, in whatever order, then wait on each other instead of deadlocking.
+ */
+export interface PendingEventTypes {
+  add(kinds: readonly StoredEventType[]): void;
+  /**
+   * Every kind held, each once, in the order `recordEventTypesStatements` records them.
+   */
+  held(): readonly StoredEventType[];
+}
+
+export interface PendingEventTypesFunction {
+  (): PendingEventTypes;
+}
+
+export const pendingEventTypes: PendingEventTypesFunction = () => {
+  const kinds: StoredEventType[] = [];
+  return {
+    add: (added) => {
+      kinds.push(...added);
+    },
+    held: () => ordered(kinds),
+  };
+};
+
 export interface RecordEventTypesArgs {
   readonly dialect: Pick<SqlDialect, "placeholder">;
   /**
    * Already quoted.
    */
   readonly table: string;
-  readonly events: readonly PendingEvent[];
+  readonly kinds: readonly StoredEventType[];
 }
 
 export interface RecordEventTypesFunction {
@@ -71,33 +129,18 @@ const PARAMETERS_PER_TYPE = 3;
 
 const TYPES_PER_INSERT = Math.floor(MAX_PARAMETERS_PER_STATEMENT / PARAMETERS_PER_TYPE);
 
-const kindsOf = (events: readonly PendingEvent[]): readonly StoredEventType[] => {
-  const kinds = new Map<string, StoredEventType>();
-  for (const { aggregateType, type, metadata } of events) {
-    const kind = { aggregateType, type, schemaVersion: metadata.schemaVersion };
-    kinds.set(JSON.stringify([aggregateType, type, metadata.schemaVersion]), kind);
-  }
-  // In one order every writer shares, so two that record the same new kinds wait on each other
-  // instead of deadlocking.
-  return [...kinds.values()].sort(
-    (a, b) =>
-      codePointOrder(a.aggregateType, b.aggregateType) ||
-      codePointOrder(a.type, b.type) ||
-      a.schemaVersion - b.schemaVersion,
-  );
-};
-
 /**
- * The statements an append runs in its transaction to record the kinds of `events` in the
- * catalogue, each once, leaving a kind already there as it is, so two writers recording the same
- * one never conflict.
+ * The statements that record `kinds` in the catalogue, each once, in the order every writer
+ * shares, leaving a kind already there as it is, so two writers recording the same one never
+ * conflict: what an append or a reseal runs in its transaction, or a transaction just before it
+ * commits.
  */
 export const recordEventTypesStatements: RecordEventTypesFunction = ({
   dialect,
   table,
-  events,
+  kinds: given,
 }) => {
-  const kinds = kindsOf(events);
+  const kinds = ordered(given);
   const statements: InsertStatement[] = [];
   for (let start = 0; start < kinds.length; start += TYPES_PER_INSERT) {
     const slice = kinds.slice(start, start + TYPES_PER_INSERT);
@@ -116,36 +159,6 @@ export const recordEventTypesStatements: RecordEventTypesFunction = ({
   }
   return statements;
 };
-
-export interface RecordResealedTypeArgs {
-  readonly dialect: Pick<SqlDialect, "placeholder">;
-  /**
-   * Both already quoted.
-   */
-  readonly table: string;
-  readonly events: string;
-  readonly position: number;
-  readonly schemaVersion: number;
-}
-
-export interface RecordResealedTypeFunction {
-  (args: RecordResealedTypeArgs): InsertStatement;
-}
-
-/**
- * The statement a reseal runs in its transaction to record the kind it gives the event at
- * `position` by writing it in `schemaVersion`.
- */
-export const recordResealedTypeStatement: RecordResealedTypeFunction = ({
-  dialect,
-  table,
-  events,
-  position,
-  schemaVersion,
-}) => ({
-  sql: `INSERT INTO ${table} ("aggregate_type", "type", "schema_version") SELECT "aggregate_type", "type", CAST(${dialect.placeholder(1)} AS INTEGER) FROM ${events} WHERE "position" = ${dialect.placeholder(2)} ON CONFLICT DO NOTHING`,
-  params: [schemaVersion, position],
-});
 
 export interface SelectEventTypesFunction {
   (table: string): string;

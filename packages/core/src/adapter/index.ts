@@ -128,6 +128,7 @@ export type {
   ClaimStatus,
   FailClaimArgs,
   InboxLedger,
+  ReleaseClaimArgs,
   RenewClaimArgs,
   SettleClaimArgs,
 } from "./storage/inbox-ledger.ts";

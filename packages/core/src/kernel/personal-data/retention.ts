@@ -25,6 +25,7 @@ import {
 import type { Subscriber } from "../dispatch/delivery.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createLease } from "../shared/lease.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import type { RecordAccess } from "./access.ts";
 import { isActivity } from "./activity.ts";
 import { formatRetention, type PersonalCategories, type PersonalCategory } from "./categories.ts";
@@ -459,21 +460,27 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     }) satisfies Sweepable<DueKey>;
 
   // What a forgetting kept that no erasure exemption keeps any more, as a category whose
-  // declaration changed or that the app no longer declares, goes at once.
+  // declaration changed or that the app no longer declares, goes at once; a category only newer
+  // code declares, recorded since the start, waits for that code.
   const exempt = categories.declared
     .filter(({ exemptions }) => exemptions.length > 0)
     .map(({ name }) => name);
+  const spared = async (): Promise<readonly string[]> => [
+    ...exempt,
+    ...(await storage.personalKeys.recordedCategories()).filter((name) => categories.ahead(name)),
+  ];
   const keptBeyond: Sweepable<DueKey> = {
     activeBefore: () => undefined,
     deadlineOf: ({ retainedSince }) => Date.parse(retainedSince ?? ""),
-    list: ({ releasedBy, limit }) =>
+    list: async ({ releasedBy, limit }) =>
       storage.personalKeys.listRetained({
-        except: exempt,
+        except: await spared(),
         ...(releasedBy === undefined ? {} : { releasedBy }),
         limit,
       }),
-    count: () => storage.personalKeys.countRetained({ except: exempt }),
-    nextHoldEnd: (after) => storage.personalKeys.nextRetainedHoldEnd({ except: exempt, after }),
+    count: async () => storage.personalKeys.countRetained({ except: await spared() }),
+    nextHoldEnd: async (after) =>
+      storage.personalKeys.nextRetainedHoldEnd({ except: await spared(), after }),
     holdOf: (due) => due.hold,
     forget: (due) =>
       forgetting(
@@ -487,7 +494,8 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
           return (row?.restrictedSince ?? null) !== null ||
             key === null ||
             key.retainedSince === null ||
-            exempt.includes(key.category)
+            exempt.includes(key.category) ||
+            categories.ahead(key.category)
             ? "skipped"
             : "go";
         },
@@ -541,6 +549,17 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       if (outcome !== "undone") return { forgotten: outcome === "forgotten", kept: true };
       return { forgotten: false, kept: await hold(sweepable, due, at, false) };
     } catch (error) {
+      // Newer code forgets it, or keeps it: no attempt is spent waiting for that code.
+      if (metNewerCode(error)) {
+        logger.warn(
+          "personal data past the retention waits for code that knows what newer code wrote",
+          {
+            ...sweepable.describe(due),
+            error,
+          },
+        );
+        return { forgotten: false, kept: await hold(sweepable, due, at, false) };
+      }
       logger.error("personal data past the retention could not be forgotten", {
         ...sweepable.describe(due),
         error,

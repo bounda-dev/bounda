@@ -332,6 +332,12 @@ export interface PersonalKeyStore {
    */
   categories(): Promise<readonly string[]>;
   /**
+   * Every category a key was ever added in, each once, in order, held or not: `add` records its
+   * category in the same transaction, and a removal keeps it. What a start reads to tell a
+   * category the app stopped declaring from one only newer code declares.
+   */
+  recordedCategories(): Promise<readonly string[]>;
+  /**
    * Removes every key of every person, and resolves to how many it removed: what forgetting the
    * tenant does, once its own key is gone.
    */

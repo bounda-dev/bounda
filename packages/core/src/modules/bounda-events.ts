@@ -14,6 +14,19 @@ import type { NotifiedRecipient } from "./recipient.ts";
 export const BOUNDA_AGGREGATE: "bounda" = "bounda";
 
 /**
+ * Appended by the runtime to the stream of a scheduled command's aggregate once the command is
+ * given up. No event of the app can take the name.
+ */
+export const SCHEDULED_COMMAND_FAILED_EVENT: "ScheduledCommandFailed" = "ScheduledCommandFailed";
+
+/**
+ * The schema version of every event the runtime writes itself: those of `bounda`,
+ * `ScheduledCommandFailed` and a process's lifecycle. One of them stored in a later version was
+ * written by a newer Bounda, and reading it rejects with `SchemaAheadError`.
+ */
+export const RUNTIME_SCHEMA_VERSION: number = 1;
+
+/**
  * Appended to the stream `bounda:<personId>` once the person's key is gone, by `forget(personId)`,
  * a policy or process that forgets them, or the retention: every event's personal field of theirs
  * reads as `null` from then on, and every read model that projects such fields handles it. It

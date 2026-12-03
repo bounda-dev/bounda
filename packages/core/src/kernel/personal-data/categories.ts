@@ -82,6 +82,12 @@ export interface PersonalCategories {
   readonly default: PersonalCategory;
   of(name: string): PersonalCategory | undefined;
   /**
+   * Whether keys of the category were given by newer code: the app does not declare it, and the
+   * store had recorded none of it when the app started. Forgetting them as a category the app
+   * stopped declaring would forget what that code keeps.
+   */
+  ahead(name: string): boolean;
+  /**
    * The automated decisions `bounda.personal-data.ts` declares, in its order.
    */
   readonly decisions: readonly DeclaredDecision[];
@@ -93,6 +99,10 @@ export interface BuildPersonalCategoriesArgs {
    * `runtime.personalData.retention`, the default category's.
    */
   readonly retention: Retention | null;
+  /**
+   * The categories the store recorded when the app started; without them, none is ahead.
+   */
+  readonly recorded?: readonly string[];
 }
 
 export interface BuildPersonalCategoriesFunction {
@@ -400,7 +410,11 @@ const decisionsIn = (
  * Throws `ConfigurationError` for a declaration the types would have refused, for a project that
  * skipped the type check.
  */
-export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({ module, retention }) => {
+export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
+  module,
+  retention,
+  recorded,
+}) => {
   const declared = declaredIn(module);
   const fallback: PersonalCategory = {
     name: DEFAULT_PERSONAL_CATEGORY,
@@ -415,11 +429,13 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({ modul
   };
   const all = [fallback, ...declared];
   const byName = new Map(all.map((category) => [category.name, category]));
+  const atStart = recorded === undefined ? undefined : new Set(recorded);
   return {
     all,
     declared,
     default: fallback,
     of: (name) => byName.get(name),
+    ahead: (name) => atStart !== undefined && !byName.has(name) && !atStart.has(name),
     decisions: decisionsIn(module, byName),
   };
 };

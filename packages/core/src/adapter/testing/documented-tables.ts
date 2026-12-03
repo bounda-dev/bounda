@@ -12,6 +12,7 @@ export const DOCUMENTED_TABLES: readonly string[] = [
   "personal_keys",
   "index_keys",
   "superseded_keys",
+  "personal_categories",
   "tenancy",
   "tenant_fence",
   "persons",

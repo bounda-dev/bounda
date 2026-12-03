@@ -7,18 +7,19 @@ import { ClaimLostError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { DispatcherBackoff } from "../dispatch/dispatcher.ts";
 import { CommitFailed, commitAttempt, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ReactionOutcome } from "./in-order.ts";
+import { metNewerCode } from "./newer-code.ts";
 import type { PendingRetries } from "./pending-retries.ts";
-import { classifyFailure, errorIdentity, errorLabel, retryDelayMs, thrownValue } from "./retry.ts";
+import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "./retry.ts";
 
 export interface RunAttemptArgs {
   readonly storage: Storage;
   readonly key: ClaimKey;
   readonly retry: ResolvedRetryConfig;
   /**
-   * What the reaction waits with, whatever `retry` says, once it meets an event newer code wrote:
-   * it is never given up for that, since the code that reads the event will run it.
+   * What the reaction waits between attempts that meet an event newer code wrote, whatever `retry`
+   * says: none of them counts, since the code that reads the event will run it.
    */
-  readonly backoff: DispatcherBackoff;
+  readonly backoff: Pick<DispatcherBackoff, "baseDelayMs">;
   readonly leaseMs: number;
   /**
    * How many times the attempt runs again, on a fresh unit, when its commit finds a stream moved.
@@ -55,6 +56,9 @@ export interface RunAttemptFunction {
   (args: RunAttemptArgs): Promise<ReactionOutcome>;
 }
 
+// What the inbox keeps as the last error of an attempt that met an event newer code wrote.
+const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_AHEAD" });
+
 /**
  * Runs one attempt of a reaction to one event: claims the event in the inbox, runs the reaction
  * on a unit of work and commits the unit with the claim's completion, or records the failure. A
@@ -62,13 +66,11 @@ export interface RunAttemptFunction {
  * attempt; the claim's lease starts again before each rerun, and an attempt whose claim was handed
  * out again meanwhile stops there. Once the reruns are spent the conflict is a retriable failure.
  * A failure of the reaction spends an attempt and holds the event for its back-off, until the
- * attempts run out or the failure is terminal, when the give-up is committed with the claim. A
- * commit or a renewal that fails for any other reason is thrown as it is: the claim stays pending
- * until its lease expires.
+ * attempts run out or the failure is terminal, when the give-up is committed with the claim; one
+ * that met an event newer code wrote spends none and is never given up. A commit or a renewal
+ * that fails for any other reason is thrown as it is: the claim stays pending until its lease
+ * expires.
  */
-// What the inbox keeps as the last error of an attempt that met an event newer code wrote.
-const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_AHEAD" });
-
 export const runAttempt: RunAttemptFunction = async ({
   storage,
   key,
@@ -85,13 +87,7 @@ export const runAttempt: RunAttemptFunction = async ({
 }) => {
   const spent = (attempts: number): boolean =>
     attempts >= retry.maxAttempts || retry.strategy === "none";
-  const ahead = (error: unknown): boolean => thrownValue(error) instanceof SchemaAheadError;
-  const delayMs = (attempts: number, aheadOf: boolean): number =>
-    aheadOf
-      ? Math.min(backoff.maxDelayMs, backoff.baseDelayMs * 2 ** (attempts - 1))
-      : retryDelayMs({ retry, attempt: attempts });
   const gaveUpOn = (error: unknown, attempts: number): DeadLetterErrorType | undefined => {
-    if (ahead(error)) return undefined;
     if (classifyFailure(error) === "terminal") return "terminal";
     if (spent(attempts)) return "retriable_exhausted";
     return undefined;
@@ -101,12 +97,13 @@ export const runAttempt: RunAttemptFunction = async ({
   if (existing?.status === "succeeded") return "done";
   if (existing?.status === "failed") {
     // A wait for newer code is not one a test's clock can skip past: nothing here ends it.
-    const aheadOf = existing.lastError === AHEAD;
+    const ahead = existing.lastError === AHEAD;
     const dueAt = new Date(
-      new Date(existing.claimedAt).getTime() + delayMs(existing.attempts, aheadOf),
+      new Date(existing.claimedAt).getTime() +
+        (ahead ? backoff.baseDelayMs : retryDelayMs({ retry, attempt: existing.attempts })),
     );
     if (now < dueAt) {
-      if (!aheadOf) pendingRetries.waiting(dueAt);
+      if (!ahead) pendingRetries.waiting(dueAt);
       return "hold";
     }
   }
@@ -140,14 +137,24 @@ export const runAttempt: RunAttemptFunction = async ({
   } catch (error) {
     if (lost(error)) return "hold";
     if (error instanceof CommitFailed) throw error.cause;
+    if (metNewerCode(error)) {
+      try {
+        await storage.inboxLedger.release({ ...claim, error: AHEAD });
+      } catch (releasing) {
+        if (lost(releasing)) return "hold";
+        throw releasing;
+      }
+      willRetry(attempts - 1, error);
+      return "hold";
+    }
     const gaveUp = gaveUpOn(error, attempts);
     const label = errorLabel(errorIdentity(error));
     try {
       if (gaveUp === undefined) {
         await storage.inboxLedger.fail({ ...claim, error: label });
-        if (!ahead(error)) {
-          pendingRetries.waiting(new Date(now.getTime() + delayMs(attempts, false)));
-        }
+        pendingRetries.waiting(
+          new Date(now.getTime() + retryDelayMs({ retry, attempt: attempts })),
+        );
         willRetry(attempts, error);
         return "hold";
       }

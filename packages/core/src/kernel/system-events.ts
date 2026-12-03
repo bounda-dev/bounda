@@ -9,12 +9,11 @@ import {
   PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
+  RUNTIME_SCHEMA_VERSION,
+  SCHEDULED_COMMAND_FAILED_EVENT,
   TENANT_FORGOTTEN_EVENT,
 } from "../modules/bounda-events.ts";
 import type { ErrorIdentity } from "./shared/retry.ts";
-
-// Policies may react to it as to any other event.
-export const SCHEDULED_COMMAND_FAILED_EVENT: "ScheduledCommandFailed" = "ScheduledCommandFailed";
 
 // Every event `appendSystemEvent` writes: those of the `bounda` aggregate, and
 // `ScheduledCommandFailed`, on the stream of the scheduled command's aggregate. What the store
@@ -30,9 +29,6 @@ export const RUNTIME_EVENT_TYPES = [
 ] as const;
 
 export type RuntimeEventType = (typeof RUNTIME_EVENT_TYPES)[number];
-
-// The schema version of every event the runtime writes itself, process lifecycle events included.
-export const RUNTIME_SCHEMA_VERSION = 1;
 
 /**
  * Names the error without its text, which may quote personal data: that stays with the dead

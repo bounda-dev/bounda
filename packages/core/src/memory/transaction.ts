@@ -43,6 +43,10 @@ export interface CreateMemoryStorageTransactionArgs {
     readonly personalKeys: StoreEntries<string>;
     readonly persons: StoreEntries<string>;
   };
+  /**
+   * Takes a category out of the key store's catalogue, for a failed transaction that recorded it.
+   */
+  readonly unrecordCategory: (category: string) => void;
 }
 
 export interface CreateMemoryStorageTransactionFunction {
@@ -51,7 +55,7 @@ export interface CreateMemoryStorageTransactionFunction {
 
 type CreateUndoLogArgs = Omit<
   CreateMemoryStorageTransactionArgs,
-  "eventStore" | "personalKeys" | "persons" | "snapshotStore" | "recipients"
+  "eventStore" | "personalKeys" | "persons" | "snapshotStore" | "recipients" | "unrecordCategory"
 >;
 
 interface UndoLog {
@@ -134,6 +138,7 @@ const trackedPersonalKeys = (
   entries: StoreEntries<string>,
   undos: Undos,
   removed: Set<string>,
+  unrecord: (category: string) => void,
 ): PersonalKeyStore => {
   const tracked = trackedBy(undos);
   const id = (person: string, fingerprint: string): string =>
@@ -163,8 +168,14 @@ const trackedPersonalKeys = (
     list: (person) => personalKeys.list(person),
     listMany: (persons) => personalKeys.listMany(persons),
     persons: (args) => personalKeys.persons(args),
-    add: (person, category, key) =>
-      tracked(entries, id(person, key.fingerprint), () => personalKeys.add(person, category, key)),
+    add: async (person, category, key) => {
+      if (!(await personalKeys.recordedCategories()).includes(category)) {
+        undos.push(() => unrecord(category));
+      }
+      return tracked(entries, id(person, key.fingerprint), () =>
+        personalKeys.add(person, category, key),
+      );
+    },
     remove: async (person, fingerprint) => {
       removed.add(id(person, fingerprint));
       return trackedAll(
@@ -225,6 +236,7 @@ const trackedPersonalKeys = (
     countWrappedUnder: (args) => personalKeys.countWrappedUnder(args),
     kids: () => personalKeys.kids(),
     categories: () => personalKeys.categories(),
+    recordedCategories: () => personalKeys.recordedCategories(),
     // Only once the tenant is forgotten, never inside a transaction.
     clear: () => personalKeys.clear(),
     // Only after a restore, never inside a transaction.
@@ -357,6 +369,7 @@ const createUndoLog = ({
       inboxLedger: {
         complete: (args) => tracked(entries.inboxLedger, args, () => inboxLedger.complete(args)),
         fail: (args) => tracked(entries.inboxLedger, args, () => inboxLedger.fail(args)),
+        release: (args) => tracked(entries.inboxLedger, args, () => inboxLedger.release(args)),
       },
       deadLetterStore: {
         add: (letter) =>
@@ -427,6 +440,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   persons,
   snapshotStore,
   recipients,
+  unrecordCategory,
   ...live
 }) => {
   const commits = createMemoryLocks();
@@ -455,7 +469,13 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         eventStore: staged,
         ...stores,
         ...trackedForgets(deferred, live, atOnce),
-        personalKeys: trackedPersonalKeys(personalKeys, live.entries.personalKeys, atOnce, removed),
+        personalKeys: trackedPersonalKeys(
+          personalKeys,
+          live.entries.personalKeys,
+          atOnce,
+          removed,
+          unrecordCategory,
+        ),
         persons: trackedPersons(persons, live.entries.persons, atOnce, restricted, recorded),
         recipients: trackedRecipients(recipients, atOnce),
         snapshotStore,

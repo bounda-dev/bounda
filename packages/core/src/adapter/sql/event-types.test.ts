@@ -5,13 +5,15 @@ import { MAX_PARAMETERS_PER_STATEMENT } from "./event-rows.ts";
 import {
   eventTypeOfRow,
   eventTypesTableStatement,
+  kindsOfEvents,
+  pendingEventTypes,
   recordEventTypesStatements,
-  recordResealedTypeStatement,
 } from "./event-types.ts";
 
-const ofKind = (aggregateType: string, type: string, schemaVersion: number, version = 1) => ({
-  ...pendingEvent({ aggregateType, aggregateId: "1", version, type }),
-  metadata: { ...testMetadata, schemaVersion },
+const ofKind = (aggregateType: string, type: string, schemaVersion: number) => ({
+  aggregateType,
+  type,
+  schemaVersion,
 });
 
 describe("eventTypesTableStatement", () => {
@@ -30,10 +32,37 @@ describe("eventTypesTableStatement", () => {
   });
 });
 
-describe("recordEventTypesStatements", () => {
-  it("records nothing for no events", () => {
+describe("kindsOfEvents", () => {
+  it("takes each event's aggregate type, type and the schema version its metadata names", () => {
     expect(
-      recordEventTypesStatements({ dialect: postgresqlDialect, table: '"t"', events: [] }),
+      kindsOfEvents([
+        {
+          ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 1, type: "A" }),
+          metadata: { ...testMetadata, schemaVersion: 3 },
+        },
+      ]),
+    ).toEqual([{ aggregateType: "order", type: "A", schemaVersion: 3 }]);
+  });
+});
+
+describe("pendingEventTypes", () => {
+  it("holds every kind added, each once, in the order the catalogue records them", () => {
+    const pending = pendingEventTypes();
+    expect(pending.held()).toEqual([]);
+    pending.add([ofKind("order", "b", 1), ofKind("order", "a", 2)]);
+    pending.add([ofKind("order", "a", 2), ofKind("Zeta", "z", 1)]);
+    expect(pending.held()).toEqual([
+      ofKind("Zeta", "z", 1),
+      ofKind("order", "a", 2),
+      ofKind("order", "b", 1),
+    ]);
+  });
+});
+
+describe("recordEventTypesStatements", () => {
+  it("records nothing for no kinds", () => {
+    expect(
+      recordEventTypesStatements({ dialect: postgresqlDialect, table: '"t"', kinds: [] }),
     ).toEqual([]);
   });
 
@@ -42,10 +71,10 @@ describe("recordEventTypesStatements", () => {
       recordEventTypesStatements({
         dialect: postgresqlDialect,
         table: '"t"',
-        events: [
-          ofKind("order", "OrderPlaced", 1, 1),
-          ofKind("order", "OrderPlaced", 1, 2),
-          ofKind("order", "OrderPlaced", 2, 3),
+        kinds: [
+          ofKind("order", "OrderPlaced", 1),
+          ofKind("order", "OrderPlaced", 1),
+          ofKind("order", "OrderPlaced", 2),
         ],
       }),
     ).toEqual([
@@ -60,7 +89,7 @@ describe("recordEventTypesStatements", () => {
     const [statement] = recordEventTypesStatements({
       dialect: sqliteDialect,
       table: '"t"',
-      events: [
+      kinds: [
         ofKind("order", "a", 10),
         ofKind("order", "a", 2),
         ofKind("order", "B", 1),
@@ -89,7 +118,7 @@ describe("recordEventTypesStatements", () => {
     const statements = recordEventTypesStatements({
       dialect: postgresqlDialect,
       table: '"t"',
-      events: Array.from({ length: perStatement + 1 }, (_, index) =>
+      kinds: Array.from({ length: perStatement + 1 }, (_, index) =>
         ofKind("order", `T${String(index).padStart(3, "0")}`, 1),
       ),
     });
@@ -97,23 +126,6 @@ describe("recordEventTypesStatements", () => {
     expect(statements[1]).toEqual({
       sql: 'INSERT INTO "t" ("aggregate_type", "type", "schema_version") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
       params: ["order", `T${String(perStatement).padStart(3, "0")}`, 1],
-    });
-  });
-});
-
-describe("recordResealedTypeStatement", () => {
-  it("records the kind of the event at the position, in the schema version the reseal writes", () => {
-    expect(
-      recordResealedTypeStatement({
-        dialect: postgresqlDialect,
-        table: '"t"',
-        events: '"e"',
-        position: 7,
-        schemaVersion: 3,
-      }),
-    ).toEqual({
-      sql: 'INSERT INTO "t" ("aggregate_type", "type", "schema_version") SELECT "aggregate_type", "type", CAST($1 AS INTEGER) FROM "e" WHERE "position" = $2 ON CONFLICT DO NOTHING',
-      params: [3, 7],
     });
   });
 });

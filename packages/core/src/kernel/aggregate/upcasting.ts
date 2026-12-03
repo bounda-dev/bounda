@@ -81,17 +81,16 @@ interface GuardArgs extends WithUpcastingArgs {
 const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): GuardedEventStore => {
   const reading = (event: StoredEvent): Reading => {
     const { aggregateType, type, metadata } = event;
-    const system = metadata.system === true;
-    const known = knownVersionOf({ aggregates, aggregateType, type, system });
+    const known = knownVersionOf({ aggregates, aggregateType, type });
     const from = metadata.schemaVersion;
     // A kind the catalogue held at the start that no module reads any more is read as stored.
     if (known === null && stored.has({ aggregateType, type, schemaVersion: from })) {
       return { event };
     }
     if (known === null || from > known) return { unreadable: event, known };
-    if (!current || system || from === known) return { event };
+    // The runtime's own events have no module, and only ever one version.
     const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
-    if (runtime === undefined) return { event };
+    if (!current || runtime === undefined || from === known) return { event };
     const upcast = (held: StoredEvent): StoredEvent => ({
       ...held,
       payload: upcastPayload(runtime.upcasts, from, held.payload),

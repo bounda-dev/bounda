@@ -444,6 +444,26 @@ export class SchemaAheadError extends BoundaError {
 }
 
 /**
+ * Thrown when forgetting would remove keys of a personal category this code neither declares nor
+ * found in the store when the app started: newer code declares it, and may keep what it holds, so
+ * nothing is forgotten in part. It goes away once that code runs on every instance; roll forward,
+ * never back. A forget, a tenant's forgetting and a reaction that forgets fail with it, and wait
+ * as `SchemaAheadError` makes them; the retention leaves such keys alone. A host answers it with
+ * 503, for the client to try again.
+ */
+export class CategoryAheadError extends BoundaError {
+  readonly category: string;
+
+  constructor(category: string) {
+    super(
+      "SCHEMA_AHEAD",
+      `Personal data of the category "${category}" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back`,
+    );
+    this.category = category;
+  }
+}
+
+/**
  * Thrown when a command handler returns events that do not fit whether its aggregate exists: an
  * aggregate one of whose events exports `begin` starts with such an event, and an event that only
  * exports `begin` cannot go on an aggregate that exists. A bug in the handler, not a refusal:
