@@ -9,8 +9,6 @@ import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts
 import {
   eventTypeOfRow,
   kindsOfEvents,
-  type PendingEventTypes,
-  pendingEventTypes,
   recordEventTypesStatements,
   selectEventTypesStatement,
 } from "../sql/event-types.ts";
@@ -19,14 +17,10 @@ export interface CreateSqliteEventStoreArgs {
   readonly db: SqlDatabase;
   readonly table: string;
   /**
-   * The catalogue of event types, which every append and reseal records in.
+   * The catalogue of event types, which every append and reseal records in. SQLite runs one
+   * write transaction at a time, so the order they record in can hold no lock against another.
    */
   readonly eventTypes: string;
-  /**
-   * The kinds of an open transaction, which records them before it commits; absent, each append
-   * and reseal records its own.
-   */
-  readonly pending?: PendingEventTypes;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -71,18 +65,14 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   db,
   table,
   eventTypes,
-  pending,
   personalKeys,
   restrictions,
 }) => {
-  const record = async (tx: SqlTransaction, kinds: readonly StoredEventType[]): Promise<void> => {
-    if (pending === undefined) {
-      await runInOrder(
-        tx,
-        recordEventTypesStatements({ dialect: sqliteDialect, table: eventTypes, kinds }),
-      );
-    } else pending.add(kinds);
-  };
+  const record = (tx: SqlTransaction, kinds: readonly StoredEventType[]): Promise<void> =>
+    runInOrder(
+      tx,
+      recordEventTypesStatements({ dialect: sqliteDialect, table: eventTypes, kinds }),
+    );
   const currentVersion = async (
     executor: Pick<SqlDatabase, "all">,
     aggregateType: string,
@@ -209,12 +199,8 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       );
       return Number(row?.position ?? 0);
     },
-    types: async () => {
-      const kinds = pendingEventTypes();
-      kinds.add((await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow));
-      if (pending !== undefined) kinds.add(pending.held());
-      return kinds.held();
-    },
+    types: async () =>
+      (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
     reseal: (events) =>
       db.write(async (tx) => {
         const kinds: StoredEventType[] = [];

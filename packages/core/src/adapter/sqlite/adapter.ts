@@ -9,13 +9,8 @@ import type {
 } from "../adapter.ts";
 import type { Placement } from "../adapter-definition.ts";
 import { createSqlCheckpointStore } from "../sql/checkpoint-store.ts";
-import { runInOrder, type SqlDatabase, type SqlTransaction } from "../sql/database.ts";
+import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
-import {
-  type PendingEventTypes,
-  pendingEventTypes,
-  recordEventTypesStatements,
-} from "../sql/event-types.ts";
 import { createSqlForgetLedger } from "../sql/forget-ledger.ts";
 import { quoteIdentifier, storageTableNameFor } from "../sql/identifiers.ts";
 import { createSqlIndexKeyStore } from "../sql/index-key-store.ts";
@@ -218,15 +213,11 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           prefix: tablePrefix,
           scopes: [scopes.storage, scopes.checkpoints],
         });
-        const storesOver = (
-          database: SqlDatabase,
-          pending?: PendingEventTypes,
-        ): StorageTransaction => ({
+        const storesOver = (database: SqlDatabase): StorageTransaction => ({
           eventStore: createSqliteEventStore({
             db: database,
             table: tables.events,
             eventTypes: tables.eventTypes,
-            ...(pending === undefined ? {} : { pending }),
             personalKeys: tables.personalKeys,
             restrictions: tables.restrictions,
           }),
@@ -313,20 +304,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           fence: fenceStore,
           forgotten: () => storageBehind(fence.guard(db, "forgotten")),
           ...(discard === undefined ? {} : { discard }),
-          transact: (work) =>
-            guarded.write(async (tx) => {
-              const pending = pendingEventTypes();
-              const result = await work(storesOver(boundTo(tx), pending));
-              await runInOrder(
-                tx,
-                recordEventTypesStatements({
-                  dialect: sqliteDialect,
-                  table: tables.eventTypes,
-                  kinds: pending.held(),
-                }),
-              );
-              return result;
-            }),
+          transact: (work) => guarded.write((tx) => work(storesOver(boundTo(tx)))),
           close: release,
         });
         return storageBehind(fence.guard(db));
