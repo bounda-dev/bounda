@@ -108,6 +108,9 @@ change to how its state is folded does.
 - **Renaming or removing an event type.** Upcasters change the payload, not the type. A stored
   event whose module is gone still fails to fold; keep the module, even if its `evolve` changes
   nothing (`() => ({})`).
-- **Process state.** A process keeps its state in its own lifecycle events. Changing that
-  state's shape has the same problem and no upcaster yet; a `state.upcast.ts` in the process
-  directory is the natural extension when it is needed.
+- **Renaming or retyping a field of a process state.** A process keeps its state in its own
+  lifecycle events and parses it with its `state` schema whenever it loads an instance, so a field
+  added with a default and a field taken out need nothing. A renamed or retyped field has no
+  upcaster yet: a stored state the schema refuses fails the steps that reach it
+  ([a process state on load](/guides/reacting-to-events/#which-instance-an-event-reaches)). A
+  `state.upcast.ts` in the process directory is the natural extension when it is needed.

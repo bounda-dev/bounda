@@ -77,6 +77,15 @@ terminal error. The compiler checks it first: the `+types` of every handler asse
 returns fits the state, so a field of the wrong type, or a plain string where a deadline wants an
 `Instant`, is a type error reported in that `+types` file.
 
+The state a handler gets is parsed with `state` too, whenever the instance is loaded, so it is
+always what the type says: a field added to the schema since the state was stored arrives with its
+default, one taken out of it is gone, and a process with no `state` gets `{}`. A stored state the
+schema refuses, such as a field whose type changed, fails every step that would hand it to a
+handler or write it again with `VALIDATION_FAILED`, which holds the instance as any failure does
+([a failed process](/guides/dead-letters/#a-failed-process)); an event that only completes the
+instance still completes it. Since the state goes through `state` at every load and every step, a
+`.transform()` in it must take what it returns and return it unchanged.
+
 A state that holds personal data marks its fields with `personal()` and names whose they are with
 `person()`, both from `Process.StateArgs`, as an event's payload does: the marked fields are stored
 encrypted, read as `null` once that person is forgotten, and the instance carries on. See
