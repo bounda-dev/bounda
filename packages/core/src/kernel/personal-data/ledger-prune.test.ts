@@ -747,6 +747,7 @@ const key = (
 const pruneIntention = async (
   intention: { readonly [Key in keyof ForgetLedgerEntry]?: ForgetLedgerEntry[Key] | undefined },
   args: DatabaseArgs,
+  rules: ReconciliationRules = RULES,
 ): Promise<unknown> => {
   const ledger = await landedLedgerWith([
     entry("1", 3, { committed: false, fingerprints: ["f-1"], ...intention } as ForgetLedgerEntry),
@@ -759,6 +760,7 @@ const pruneIntention = async (
     withStorage,
     keepForMs: KEEP_FOR_MS,
     now: NOW,
+    rules: () => rules,
   });
 };
 
@@ -784,6 +786,18 @@ describe("pruning intentions nothing applies, with no app running", () => {
       [{ categories: [] }, [key("f-1")], REMOVED],
     ] as const) {
       expect(await pruneIntention(intention, { keys })).toEqual(expected);
+    }
+  });
+
+  it("keeps a forgetting's intention that names a category only newer code declares, which only that code can tell applied", async () => {
+    const newer: ReconciliationRules = {
+      ...RULES,
+      categories: { ...RULES.categories, ahead: (name) => name === "billing" },
+    };
+    for (const intention of [{ categories: ["billing"] }, { categories: ["contact", "billing"] }]) {
+      expect(await pruneIntention(intention, { keys: [key("f-1", "billing")] }, newer)).toEqual(
+        KEPT,
+      );
     }
   });
 

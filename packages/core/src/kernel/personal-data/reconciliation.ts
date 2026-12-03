@@ -8,6 +8,7 @@ import type {
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { CategoryAheadError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
@@ -281,7 +282,8 @@ export const standsShortOf: StandsShortOfFunction = (stand, reached) =>
  * transaction that forgets them, so of two instances doing it at once, the one whose append
  * conflicts finds it done on its retry. An entry that reads as applied takes no transaction. A
  * complete entry is committed under its own id, time and reason; any other takes an intention of
- * its own, as a request. A category the app no longer has has no key to forget. Resolves `null`
+ * its own, as a request. A category the app no longer has has no key to forget; one only newer code
+ * declares throws `CategoryAheadError`, for that code to forget it again. Resolves `null`
  * when it forgot nobody. `storage` is the store as written: nothing here reads a personal field.
  */
 export const forgetAgain: ForgetAgainFunction = async ({
@@ -307,6 +309,9 @@ export const forgetAgain: ForgetAgainFunction = async ({
   ) {
     return null;
   }
+  // Newer code forgot a category this code does not know yet: only that code can forget it again.
+  const ahead = asked?.find((category) => categories.ahead(category));
+  if (ahead !== undefined) throw new CategoryAheadError(ahead);
   const coverage = coverageOf(entry, categories);
   if (coverage === null) return null;
   const { scope: asScope } = coverage;

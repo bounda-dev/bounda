@@ -376,12 +376,13 @@ instances, so it cannot tell whether the new code keeps a key given in it. The s
 category a key was ever given in, and an instance reads that record when it starts: a category
 recorded then that the app does not declare is one removed, forgotten as above, and one recorded
 after the start is the new code's. Its keys are never taken by the previous code: a forget of a
-person as a whole or by category, and a tenant's forget whatever `despiteLegalObligations` says,
-fails with [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category),
-forgetting nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay` and the
-[retention](#retention) holds the person to try again later, both spending none of their attempts;
-and what a forgetting kept in that category stays. A forget of given keys goes ahead. Once the new code runs on every instance, the
-forget goes through: roll forward, never back.
+person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
+[`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
+nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
+[retention](#retention) holds the person to try again later and keeps what a forgetting kept in
+that category; and the forget ledger's reconciliation waits for the new code to forget again what
+it forgot in that category, all spending none of their attempts. A forget of other categories goes
+ahead. Once the new code runs on every instance, the forget goes through: roll forward, never back.
 
 ## In a command's payload
 

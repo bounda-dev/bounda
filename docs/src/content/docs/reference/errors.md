@@ -158,11 +158,12 @@ dead letter with `errorType: "retriable_exhausted"`.
   the version this code reads, `null` when it has no module for the type. Or a forget would take
   keys newer code gave in a personal-data category this code does not declare
   ([changing a category](/guides/personal-data/#changing-a-category)): `CategoryAheadError`, with
-  `category`. A command, a forget or a tenant's forget fails with it; a policy, process, scheduled
-  command, deadline or delayed policy tries again every `dispatcher.backoff.baseDelay`, spending
-  none of its attempts, and never becomes a dead letter for it; the retention holds the person and
-  tries again later, spending none either; a projection or other subscriber stops before the event;
-  a rebuild or an export stops whole. Deploy the newer code on every instance: roll forward, never back.
+  `category`. A command, a forget of a person as a whole or a tenant's forget fails with it; a
+  policy, process, scheduled command, deadline or delayed policy tries again every
+  `dispatcher.backoff.baseDelay`, spending none of its attempts, and never becomes a dead letter
+  for it; the retention and the forget ledger's reconciliation hold and try again later, spending
+  none either; a projection or other subscriber stops before the event; a rebuild or an export
+  stops whole. Deploy the newer code on every instance: roll forward, never back.
 - **`CLAIM_LOST`** (`ClaimLostError`; handled by the runtime). A reaction's inbox claim expired and
   another instance took it over. The attempt writes nothing; the other instance's run is the one
   that counts.

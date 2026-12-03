@@ -1554,6 +1554,29 @@ describe("forgetAgain", () => {
     await expect(refused).rejects.toThrow("forgetting again needs the id of the person");
   });
 
+  it("refuses, writing nothing, to forget again a category only newer code declares", async () => {
+    const storage = await memory().createStorage();
+    await storage.personalKeys.add("c-1", "profile", testPersonalKey("1"));
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const refused = forgetAgain({
+      recipients: NO_RECIPIENTS,
+      storage,
+      intentions: withoutLedger({ ids, clock }),
+      ids,
+      clock,
+      concurrencyRetries: 3,
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+      batchSize: 10,
+      entry: { personId: "c-1", eventId: "e-1", categories: ["profile"] },
+      retentionDue: NEVER_DUE,
+      record: true,
+    });
+    await expect(refused).rejects.toEqual(new CategoryAheadError("profile"));
+    expect(await storage.personalKeys.list("c-1")).toHaveLength(1);
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+  });
+
   it("takes no transaction for a person it has nothing to forget", async () => {
     const storage = await memory().createStorage();
     let transactions = 0;
