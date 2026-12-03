@@ -6,6 +6,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
+import { loadedState } from "./handlers.ts";
 import {
   foldProcess,
   type LifecycleEntry,
@@ -74,12 +75,14 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       ? hidingRetained(eventStore)
       : eventStore
     ).load(stream);
+    const folded = foldProcess({
+      initialState: process.initialState,
+      deadlineFields: process.deadlineFields,
+      events,
+    });
     const instance: Viewed = {
-      ...foldProcess({
-        initialState: process.initialState,
-        deadlineFields: process.deadlineFields,
-        events,
-      }),
+      ...folded,
+      ...loadedState(process, folded.state, instanceId),
       persons: opened,
       [VIEW]: view,
     };

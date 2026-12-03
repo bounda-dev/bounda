@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import { reachedKey } from "./deadlines.ts";
 import {
+  carriedState,
   deadlineContext,
   type FoldProcessArgs,
   foldProcess,
@@ -270,6 +272,20 @@ describe("foldProcess", () => {
   });
 });
 
+describe("carriedState", () => {
+  it("hands on a state its schema took", () => {
+    const state = { attempts: 0 };
+
+    expect(carriedState({ state, refused: null })).toBe(state);
+  });
+
+  it("throws why the schema refused the state", () => {
+    const refused = new ValidationError("refused", []);
+
+    expect(() => carriedState({ state: { attempts: "two" }, refused })).toThrow(refused);
+  });
+});
+
 describe("processAggregateType", () => {
   it("prefixes the process type", () => {
     expect(processAggregateType("order.orderPayment")).toBe("process:order.orderPayment");
@@ -357,6 +373,7 @@ describe("deadlineContext", () => {
           lifecycle(PROCESS_EVENTS.started, { state: {}, eventId: "e1", timeoutAt }, 1, "c1"),
         ],
       }),
+      refused: null,
       persons: [],
     };
     expect(deadlineContext(process, "o-1", instance, { field: "timeout", at: timeoutAt })).toEqual({

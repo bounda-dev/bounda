@@ -1,8 +1,9 @@
+import type { z } from "zod";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { ReactionDispatchResult } from "../../contracts/command.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { ValidationError, type ValidationIssue } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -32,7 +33,7 @@ import { ATTRIBUTES, actorAttribute, type TracerFunction, traced } from "../tele
 import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import { afterFrom, type Deadline } from "./deadlines.ts";
-import { instancePersonOf, type ProcessInstance } from "./lifecycle.ts";
+import { carriedState, instancePersonOf, type ProcessInstance } from "./lifecycle.ts";
 import { handlerOf } from "./routes.ts";
 
 export interface RunEventHandlerArgs {
@@ -293,6 +294,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
         },
         within,
         async (letThrough) => {
+          const state = carriedState(instance);
           const { returned } = await traced({
             tracer,
             errorText: config.runtime.telemetry.errorText,
@@ -320,7 +322,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
                         reaction,
                         idempotencyKey,
                         event.timestamp,
-                        { event, state: instance.state, aggregateId: instanceId },
+                        { event, state, aggregateId: instanceId },
                         within,
                         context.actor,
                         letThrough,
@@ -332,7 +334,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
                 clock,
               }),
           });
-          return validState(process, merged(instance.state, returned), instanceId);
+          return validState(process, merged(state, returned), instanceId);
         },
       ),
     );
@@ -357,7 +359,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     const handler = process.deadlineHandlers[due.field];
     if (handler === undefined) {
       return restrictedStep(process, context.actor, reads, within, async () => ({
-        state: validState(process, instance.state, instanceId),
+        state: validState(process, carriedState(instance), instanceId),
         decided: [],
       }));
     }
@@ -375,6 +377,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     );
     return runOf(reaction, () =>
       restrictedStep(process, context.actor, reads, within, async (letThrough) => {
+        const state = carriedState(instance);
         const { returned, decided } = await traced({
           tracer,
           errorText: config.runtime.telemetry.errorText,
@@ -396,7 +399,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
                       reaction,
                       idempotencyKey,
                       due.at,
-                      { state: instance.state, aggregateId: instanceId },
+                      { state, aggregateId: instanceId },
                       within,
                       context.actor,
                       letThrough,
@@ -409,7 +412,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
             }),
         });
         return {
-          state: validState(process, merged(instance.state, returned), instanceId),
+          state: validState(process, merged(state, returned), instanceId),
           decided,
         };
       }),
@@ -423,6 +426,12 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
 // object goes on as returned, for `validState` to refuse.
 const merged = (state: object, returned: unknown): unknown =>
   returned === undefined ? state : isRecord(returned) ? mergeFields(state, returned) : returned;
+
+const issuesOf = (error: z.ZodError): ValidationIssue[] =>
+  error.issues.map((issue) => ({
+    path: issue.path.filter((segment): segment is string | number => typeof segment !== "symbol"),
+    message: issue.message,
+  }));
 
 export interface ValidStateFunction {
   (
@@ -451,9 +460,29 @@ export const validState: ValidStateFunction = (process, state, instanceId) => {
   }
   throw new ValidationError(
     `Process ${process.name} returned a state its schema refuses`,
-    parsed.error.issues.map((issue) => ({
-      path: issue.path.filter((segment): segment is string | number => typeof segment !== "symbol"),
-      message: issue.message,
-    })),
+    issuesOf(parsed.error),
   );
+};
+
+export interface LoadedStateFunction {
+  (
+    process: Pick<ProcessRuntime, "name" | "stateSchema">,
+    stored: object,
+    instanceId: string,
+  ): Pick<ProcessInstance, "state" | "refused">;
+}
+
+// Parsed as a handler's return is, so the handler gets what its type promises, but with no check
+// of whom the state names: a handler may still name the person a later schema asks for.
+export const loadedState: LoadedStateFunction = (process, stored, instanceId) => {
+  if (process.stateSchema === null) return { state: {}, refused: null };
+  const parsed = process.stateSchema.safeParse(stored);
+  if (parsed.success) return { state: parsed.data as object, refused: null };
+  return {
+    state: stored,
+    refused: new ValidationError(
+      `Process ${process.name} loaded a state for ${instanceId} its schema refuses`,
+      issuesOf(parsed.error),
+    ),
+  };
 };
