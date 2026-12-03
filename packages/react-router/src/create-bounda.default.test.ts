@@ -24,7 +24,7 @@ describe("createBounda without arguments", () => {
     const context = new RouterContextProvider();
     const url = new URL("http://localhost/");
 
-    await boundaMiddleware(
+    await boundaMiddleware()(
       { request: new Request(url), url, pattern: "/", params: {}, context },
       async () => "ok",
     );

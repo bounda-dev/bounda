@@ -24,7 +24,8 @@ export const action = async ({ request, params, context }: Route.ActionArgs) => 
   return null;
 };
 
-// Who the request acted as, from app/actor.ts: the events record it, and this read model keeps it.
+// Who the request acted as, from the actor of app/root.tsx: the events record it, and this read
+// model keeps it.
 function ActedBy({ actor }: { readonly actor: string | undefined }) {
   return (
     <span className="muted">

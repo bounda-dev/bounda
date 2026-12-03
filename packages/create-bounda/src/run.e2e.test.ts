@@ -983,7 +983,9 @@ describe("a project created by create-bounda", () => {
       ],
       { runtime: "cloudflare", framework: "react-router" },
     );
-    expect(await readFile(join(project, "app/tenant.ts"), "utf8")).toContain('() => "default"');
+    expect(await readFile(join(project, "app/root.tsx"), "utf8")).toContain(
+      'boundaMiddleware({ tenant: () => "default" })',
+    );
     const reactRouter = join(project, "node_modules/@react-router/dev/bin.cjs");
     const wrangler = join(project, "node_modules/wrangler/bin/wrangler.js");
 

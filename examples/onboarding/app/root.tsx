@@ -15,7 +15,9 @@ import type { Route } from "./+types/root";
 import { devActorOf } from "./dev-session.server.ts";
 import "./app.css";
 
-export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware];
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({ actor: ({ request }) => devActorOf(request) }),
+];
 
 export const loader = async ({ request }: Route.LoaderArgs) => ({
   actor: (await devActorOf(request)) ?? null,

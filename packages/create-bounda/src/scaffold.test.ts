@@ -335,7 +335,6 @@ describe("scaffoldProject", () => {
       "app/root.tsx",
       "app/routes.ts",
       "app/routes/home.tsx",
-      "app/tenant.ts",
       "bounda.config.ts",
       "package.json",
       "public/favicon.ico",
@@ -393,11 +392,27 @@ describe("scaffoldProject", () => {
     const wrangler = await readFile(join(target, "wrangler.jsonc"), "utf8");
     expect(wrangler).toContain('"name": "web-edge"');
     expect(wrangler).toContain('"main": "./workers/app.ts"');
-    expect(await readFile(join(target, "app/tenant.ts"), "utf8")).toContain('() => "default"');
+    expect(await readFile(join(target, "app/root.tsx"), "utf8")).toContain(
+      'boundaMiddleware({ tenant: () => "default" })',
+    );
     const gitignore = await readFile(join(target, ".gitignore"), "utf8");
     expect(gitignore).toContain(".react-router/");
     expect(gitignore).toContain(".wrangler/");
     expect(await readFile(join(target, "README.md"), "utf8")).toContain("npm run deploy");
+  });
+
+  it("gives React Router on Cloudflare the shared root.tsx, but for the tenant its middleware names", async () => {
+    const root = (layer: string) => readFile(join(templateRoot, layer, "app/root.tsx"), "utf8");
+    const middleware = /\n(?:\/\/.*\n)*export const middleware[\s\S]*?\];\n/;
+    const [shared, cloudflare] = await Promise.all([
+      root("react-router"),
+      root("cloudflare-react-router"),
+    ]);
+    expect(shared.match(middleware)?.[0]).toContain("[boundaMiddleware()]");
+    expect(cloudflare.match(middleware)?.[0]).toContain(
+      'boundaMiddleware({ tenant: () => "default" })',
+    );
+    expect(cloudflare.replace(middleware, "\n")).toBe(shared.replace(middleware, "\n"));
   });
 
   it("spells every command in the README for the package manager", async () => {

@@ -14,8 +14,8 @@ export interface BoundaVitePluginOptions {
    */
   readonly debounceMs?: number;
   /**
-   * How many tenants' apps the Node host keeps running, and for how long without a request, for a
-   * project with `app/tenant.ts`: see `createBounda`'s `tenantApps`.
+   * How many tenants' apps the Node host keeps running, and for how long without a request, when
+   * `boundaMiddleware` takes a `tenant`: see `createBounda`'s `tenantApps`.
    */
   readonly tenantApps?: TenantAppsOptions;
 }

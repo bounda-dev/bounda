@@ -47,18 +47,20 @@ afterEach(() => {
   delete env.STORE;
 });
 
+const acme = () => "acme";
+
 describe("createBounda on Cloudflare", () => {
   it("puts in every request's context a client for the store its tenant names, through the Worker's binding", async () => {
     const store = storeNamespace();
     env.STORE = store.namespace;
     const { bounda, boundaMiddleware, dispose } = createBounda({
       config: { storage: cloudflare() },
-      tenant: ({ request }) => new URL(request.url).hostname,
     });
     expectTypeOf(bounda).toEqualTypeOf<RouterContext<BoundaClient<AppRegistry>>>();
+    const middleware = boundaMiddleware({ tenant: ({ request }) => new URL(request.url).hostname });
 
     const { context, args } = middlewareArgs();
-    expect(await boundaMiddleware(args, async () => "next")).toBe("next");
+    expect(await middleware(args, async () => "next")).toBe("next");
     await Reflect.get(context.get(bounda).commands, "placeOrder")({ orderId: "o-1" });
     expect(store.calls).toEqual([
       [
@@ -79,11 +81,12 @@ describe("createBounda on Cloudflare", () => {
     env.STORE = store.namespace;
     const { bounda, boundaMiddleware } = createBounda({
       config: { storage: cloudflare() },
-      tenant: () => "acme",
-      actor: async () => "user-1",
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: acme, actor: async () => "user-1" })(
+      args,
+      async () => undefined,
+    );
     await Reflect.get(context.get(bounda).commands, "placeOrder")({ orderId: "o-1" });
     expect(store.calls).toEqual([
       [
@@ -103,11 +106,10 @@ describe("createBounda on Cloudflare", () => {
     env.STORE = store.namespace;
     const { bounda, boundaMiddleware } = createBounda({
       config: { storage: cloudflare() },
-      tenant: () => "acme",
       consistency: "eventual",
     });
     const { context, args } = middlewareArgs();
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: acme })(args, async () => undefined);
     await Reflect.get(context.get(bounda).commands, "placeOrder")({ orderId: "o-1" });
     expect(store.calls).toEqual([
       ["acme", "command", "placeOrder", { orderId: "o-1" }, undefined, "eventual", undefined],
@@ -119,12 +121,11 @@ describe("createBounda on Cloudflare", () => {
     env.STORE = store.namespace;
     const { bounda, boundaMiddleware } = createBounda({
       config: { storage: cloudflare() },
-      tenant: () => "acme",
       consistency: "eventual",
     });
     const { context, args } = middlewareArgs();
     args.request.headers.set("Idempotency-Key", "req-1");
-    await boundaMiddleware(args, async () => undefined);
+    await boundaMiddleware({ tenant: acme })(args, async () => undefined);
     const commands = context.get(bounda).commands;
     await Reflect.get(commands, "placeOrder")({ orderId: "o-1" }, { correlationId: "c-1" });
     await Reflect.get(commands, "payOrder")({ orderId: "o-1" }, { idempotencyKey: "own" });
@@ -155,7 +156,6 @@ describe("createBounda on Cloudflare", () => {
     expect(() =>
       createBounda({
         config: { storage: cloudflare() },
-        tenant: () => "acme",
         consistency: "eventually" as Consistency,
       }),
     ).toThrow(
@@ -166,9 +166,19 @@ describe("createBounda on Cloudflare", () => {
     expect(() =>
       createBounda({
         config: { storage: cloudflare({ binding: "ORDERS" }) },
-        tenant: () => "acme",
       }),
     ).toThrow(ConfigurationError);
+  });
+
+  it("refuses at once a middleware without a tenant", () => {
+    env.STORE = storeNamespace().namespace;
+    const { boundaMiddleware } = createBounda({ config: { storage: cloudflare() } });
+    expect(() => boundaMiddleware()).toThrow(
+      new ConfigurationError(
+        'On Cloudflare every request reaches the store of its tenant: pass tenant to boundaMiddleware, a function of the request that names the store, such as boundaMiddleware({ tenant: () => "default" }) for a single one',
+      ),
+    );
+    expect(() => boundaMiddleware({ actor: () => "user-1" })).toThrow(ConfigurationError);
   });
 });
 
@@ -193,12 +203,6 @@ describe("createBounda on Cloudflare: the host log", () => {
     const records: OnHostRejectionArgs[] = [];
     const { bounda, boundaMiddleware } = createBounda({
       config: { storage: cloudflare() },
-      tenant: ({ request }) => request.headers.get("x-tenant") ?? "",
-      actor: ({ request }) => {
-        const user = request.headers.get("x-user");
-        if (user === null) throw new Response(null, { status: 401 });
-        return user;
-      },
       registry: {
         aggregates: {},
         readModels: {},
@@ -210,13 +214,21 @@ describe("createBounda on Cloudflare: the host log", () => {
         },
       },
     });
+    const middleware = boundaMiddleware({
+      tenant: ({ request }) => request.headers.get("x-tenant") ?? "",
+      actor: ({ request }) => {
+        const user = request.headers.get("x-user");
+        if (user === null) throw new Response(null, { status: 401 });
+        return user;
+      },
+    });
     const next = async () => undefined;
-    await expect(boundaMiddleware(requestOf({}).args, next)).rejects.toBeInstanceOf(Response);
-    await expect(boundaMiddleware(requestOf({ "x-user": "" }).args, next)).rejects.toMatchObject({
+    await expect(middleware(requestOf({}).args, next)).rejects.toBeInstanceOf(Response);
+    await expect(middleware(requestOf({ "x-user": "" }).args, next)).rejects.toMatchObject({
       code: "VALIDATION_FAILED",
     });
     const unnamed = requestOf({ "x-user": "user-1" });
-    await boundaMiddleware(unnamed.args, next);
+    await middleware(unnamed.args, next);
     await expect(unnamed.context.get(bounda).getLag()).rejects.toThrow(ConfigurationError);
     await expect(unnamed.context.get(bounda).status()).rejects.toThrow(ConfigurationError);
 
@@ -243,10 +255,6 @@ describe("createBounda on Cloudflare: the host log", () => {
     const entries: unknown[][] = [];
     const bounda = createBounda({
       config: { storage: cloudflare() },
-      tenant: () => "acme",
-      actor: () => {
-        throw new Response(null, { status: 401 });
-      },
       logger: {
         debug: () => undefined,
         info: (...entry: unknown[]) => void entries.push(entry),
@@ -255,7 +263,12 @@ describe("createBounda on Cloudflare: the host log", () => {
       },
     });
     await expect(
-      bounda.boundaMiddleware(requestOf({}).args, async () => undefined),
+      bounda.boundaMiddleware({
+        tenant: acme,
+        actor: () => {
+          throw new Response(null, { status: 401 });
+        },
+      })(requestOf({}).args, async () => undefined),
     ).rejects.toBeInstanceOf(Response);
     expect(entries).toEqual([
       [
@@ -315,7 +328,6 @@ describe("createBounda on Cloudflare: handleError", () => {
                     : { telemetry: { errorText: configured } },
               }),
         },
-        tenant: () => "default",
         logger,
       });
       await handleError(new Error("ana@example.com"), { request: new Request("http://w/a") });
@@ -341,7 +353,6 @@ describe("createBounda on Cloudflare: handleError", () => {
     const { lines, logger } = recording();
     const bounda = createBounda({
       config: { storage: cloudflare(), runtime: { telemetry: { errorText: "include" } } },
-      tenant: () => "default",
       logger,
     });
     const found = await searchedThrough(bounda, () =>
@@ -358,7 +369,6 @@ describe("createBounda on Cloudflare: handleError", () => {
     try {
       const { handleError } = createBounda({
         config: { storage: cloudflare() },
-        tenant: () => "default",
       });
       await handleError(new Error("ana@example.com"), { request: new Request("http://w/a") });
     } finally {

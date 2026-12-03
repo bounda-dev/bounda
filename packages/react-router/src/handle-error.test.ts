@@ -164,7 +164,7 @@ const serverBuild = (
       root: {
         id: "root",
         path: "",
-        module: { default: () => null, middleware: [bounda.boundaMiddleware] },
+        module: { default: () => null, middleware: [bounda.boundaMiddleware()] },
       },
       account: {
         id: "account",

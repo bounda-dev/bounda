@@ -7,6 +7,7 @@ import {
 import type { BootArgs } from "@bounda-dev/core/node";
 import { RouterContextProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BoundaMiddlewareOptions } from "../create-bounda.ts";
 import { failure } from "../failure.ts";
 import { personalDataExportResponse } from "../personal-data-export.ts";
 import { tenantExportResponse } from "../tenant-export.ts";
@@ -38,10 +39,10 @@ vi.mock("@bounda-dev/core/node", () => ({
 
 const registry = { aggregates: {}, readModels: {} } as Registry;
 
-const served = async (bounda: ReturnType<typeof createHost>) => {
+const served = async (bounda: ReturnType<typeof createHost>, options?: BoundaMiddlewareOptions) => {
   const context = new RouterContextProvider();
   const url = new URL("http://localhost/");
-  await bounda.boundaMiddleware(
+  await bounda.boundaMiddleware(options)(
     { request: new Request(url), url, pattern: "/", params: {}, context },
     async () => undefined,
   );
@@ -209,34 +210,16 @@ describe("createHost in Node", () => {
     expect(nodeHost.tenantExportResponse).toBe(tenantExportResponse);
   });
 
-  it("acts as the actor of app/actor.ts, when the project has one", async () => {
-    host = createHost({
-      registry,
-      importConfig: async () => ({}),
-      importActor: async () => ({ actor: () => "user-1" }),
-      consistency: "eventual",
-    });
-    expect(await served(host)).toEqual({ actedAs: "user-1" });
+  it("acts as the actor its middleware takes", async () => {
+    host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
+    expect(await served(host, { actor: () => "user-1" })).toEqual({ actedAs: "user-1" });
   });
 
-  it("boots an app for the tenant app/tenant.ts names, importing it once it imports", async () => {
-    let imports = 0;
-    host = createHost({
-      registry,
-      importConfig: async () => ({}),
-      importTenant: async () => {
-        imports += 1;
-        if (imports === 1) throw new Error("tenant.ts does not compile yet");
-        return {
-          tenant: ({ request }: { readonly request: Request }) => new URL(request.url).hostname,
-        };
-      },
-      consistency: "eventual",
-    });
-    await expect(served(host)).rejects.toThrow("tenant.ts does not compile yet");
-    expect(await served(host)).toBe(app);
-    expect(await served(host)).toBe(app);
-    expect(imports).toBe(2);
+  it("boots an app for the tenant its middleware names, with that tenant", async () => {
+    host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
+    const tenant = ({ request }: { readonly request: Request }) => new URL(request.url).hostname;
+    expect(await served(host, { tenant })).toBe(app);
+    expect(await served(host, { tenant })).toBe(app);
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
   });
 
@@ -253,15 +236,16 @@ describe("createHost in Node", () => {
         },
       },
       importConfig: async () => ({}),
-      importTenant: async () => ({ tenant: () => "acme" }),
-      importActor: async () => ({
+      consistency: "eventual",
+    });
+    await expect(
+      served(host, {
+        tenant: () => "acme",
         actor: () => {
           throw new Response(null, { status: 401 });
         },
       }),
-      consistency: "eventual",
-    });
-    await expect(served(host)).rejects.toBeInstanceOf(Response);
+    ).rejects.toBeInstanceOf(Response);
     expect(refused).toEqual([
       {
         at: expect.any(String),
@@ -284,7 +268,7 @@ describe("createHost in Node", () => {
     ).toThrow("tenantApps.max must be a whole number of at least 1, got 0");
   });
 
-  it("boots one app for every request without app/tenant.ts", async () => {
+  it("boots one app for every request without a tenant", async () => {
     host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
     await served(host);
     expect(booted.map(({ tenant }) => tenant)).toEqual([undefined]);

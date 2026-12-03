@@ -1,10 +1,11 @@
-import type { BoundaClient, Registry } from "@bounda-dev/core";
+import { type BoundaClient, ConfigurationError, type Registry } from "@bounda-dev/core";
 import { createContext } from "react-router";
-import { type ActorFunction, actAs } from "../actor.ts";
-import type { Bounda, BoundaMiddleware } from "../create-bounda.ts";
+import { actAs } from "../actor.ts";
+import type { Bounda, BoundaMiddlewareFunction } from "../create-bounda.ts";
 import type { HandleBoundaErrorFunction } from "../handle-error.ts";
 import type { RefuseRequestFunction } from "../host-log.ts";
 import { withIdempotencyKey } from "../idempotency-key.ts";
+import { checkMiddlewareOptions } from "../middleware-options.ts";
 import type { ClientOfFunction } from "./clients.ts";
 
 export interface ServeArgs<R extends Registry> {
@@ -14,7 +15,6 @@ export interface ServeArgs<R extends Registry> {
   readonly load: () => ClientOfFunction<R> | Promise<ClientOfFunction<R>>;
   readonly handleErrorOf: (host: object) => HandleBoundaErrorFunction;
   readonly refusalsOf: (host: object) => RefuseRequestFunction;
-  readonly actor?: ActorFunction | undefined;
 }
 
 export interface ServeFunction {
@@ -25,7 +25,6 @@ export const serve: ServeFunction = <R extends Registry>({
   load,
   handleErrorOf,
   refusalsOf,
-  actor,
 }: ServeArgs<R>): Bounda<R> => {
   const bounda = createContext<BoundaClient<R>>();
   let loading: Promise<ClientOfFunction<R>> | undefined;
@@ -41,12 +40,21 @@ export const serve: ServeFunction = <R extends Registry>({
 
   // The tenant is named on the request's first call, after the actor: an actor refused here is
   // recorded without one.
-  const boundaMiddleware: BoundaMiddleware = async (args, next) => {
-    const client = await actAs((await clients())(args, refuse), actor, args, (reason) =>
-      refuse(args, reason),
-    );
-    args.context.set(bounda, await withIdempotencyKey(client, args.request));
-    return next();
+  const boundaMiddleware: BoundaMiddlewareFunction = (options = {}) => {
+    checkMiddlewareOptions(options);
+    const { actor, tenant } = options;
+    if (tenant === undefined) {
+      throw new ConfigurationError(
+        'On Cloudflare every request reaches the store of its tenant: pass tenant to boundaMiddleware, a function of the request that names the store, such as boundaMiddleware({ tenant: () => "default" }) for a single one',
+      );
+    }
+    return async (args, next) => {
+      const client = await actAs((await clients())(args, tenant, refuse), actor, args, (reason) =>
+        refuse(args, reason),
+      );
+      args.context.set(bounda, await withIdempotencyKey(client, args.request));
+      return next();
+    };
   };
 
   // The app lives in its Durable Objects: nothing runs in the Worker to stop.

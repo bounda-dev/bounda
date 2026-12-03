@@ -500,10 +500,13 @@ runtime: {
 
 ## Outside `bounda.config.ts`
 
-- **React Router**: the `bounda()` Vite plugin takes `consistency` and `debounceMs`; see
-  [its options](/guides/react-router/#options).
+- **React Router**: the `bounda()` Vite plugin takes `consistency`, `debounceMs` and
+  `tenantApps`; see [its options](/guides/react-router/#options). `boundaMiddleware()` in
+  `app/root.tsx` takes the `actor` and the `tenant` of each request; see
+  [who makes a request](/guides/react-router/#who-makes-a-request) and
+  [tenants](/guides/react-router/#tenants).
 - **Cloudflare**: `createBoundaObject` takes `passesPerAlarm`, `createWorker` takes `tenantOf`
   and `consistency`, and `connect` takes `consistency`; see
-  [the Cloudflare adapter](/adapters/cloudflare/#how-it-runs). With React Router, `app/tenant.ts`
-  names the tenant; see [on Cloudflare](/guides/react-router/#on-cloudflare).
+  [the Cloudflare adapter](/adapters/cloudflare/#how-it-runs). With React Router, the
+  middleware's `tenant` names it; see [on Cloudflare](/guides/react-router/#on-cloudflare).
 - **Tests**: `createTestApp` takes its own `ports` and `config`; see [testing](/guides/testing/).
