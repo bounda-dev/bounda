@@ -3,9 +3,11 @@ import { z } from "zod";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { personalMarksOf } from "../personal-data/marks.ts";
 import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness.ts";
 import { type OrderProcessConfigArgs, orderAggregateEntry } from "../test-support.ts";
-import { validState } from "./handlers.ts";
+import { processStateArgs } from "./deadlines.ts";
+import { loadedState, validState } from "./handlers.ts";
 
 const refused = (run: () => unknown): ValidationError => {
   try {
@@ -76,6 +78,69 @@ describe("validState", () => {
     );
 
     expect(error.issues).toEqual([{ path: ["items", 0], message: "refused" }]);
+  });
+});
+
+describe("loadedState", () => {
+  const stateSchema = z.object({
+    attempts: z.number().default(0),
+    method: z.string().nullable().default(null),
+  });
+
+  it("fills the defaults a stored state lacks and drops the keys its schema does not declare", () => {
+    expect(
+      loadedState(
+        { name: "order.orderPayment", stateSchema },
+        { attempts: 2, removed: "gone" },
+        "o-1",
+      ),
+    ).toEqual({ state: { attempts: 2, method: null }, refused: null });
+  });
+
+  it("loads nothing of a stored state when the process declares none", () => {
+    expect(
+      loadedState(
+        { name: "order.orderPayment", stateSchema: null },
+        { attempts: 2, email: "ada@example.com" },
+        "o-1",
+      ),
+    ).toEqual({ state: {}, refused: null });
+  });
+
+  it("keeps a state its schema refuses as stored, with every issue by path and message", () => {
+    const stored = { attempts: "two", method: 1 };
+
+    const { state, refused: error } = loadedState(
+      { name: "order.orderPayment", stateSchema },
+      stored,
+      "o-1",
+    );
+
+    expect(state).toBe(stored);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error?.message).toBe(
+      "Process order.orderPayment loaded a state for o-1 its schema refuses",
+    );
+    expect(error?.issues).toEqual([
+      { path: ["attempts"], message: expect.any(String) },
+      { path: ["method"], message: expect.any(String) },
+    ]);
+  });
+
+  it("takes a personal value whose person the state does not name yet, which a handler may still name", () => {
+    const declared = z.object({
+      customerId: processStateArgs.person(z.string()).nullable().default(null),
+      email: processStateArgs.personal(z.email()).nullable().default(null),
+    });
+    const personal = personalMarksOf({ schema: declared, path: "state" });
+    const stored = { email: "ada@example.com" };
+
+    expect(
+      loadedState({ name: "order.orderPayment", stateSchema: declared }, stored, "o-1"),
+    ).toEqual({ state: { customerId: null, email: "ada@example.com" }, refused: null });
+    expect(() =>
+      validState({ name: "order.orderPayment", stateSchema: declared, personal }, stored, "o-1"),
+    ).toThrow(ValidationError);
   });
 });
 

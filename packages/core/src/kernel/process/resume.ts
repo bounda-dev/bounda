@@ -9,6 +9,7 @@ import { type Deadline, reachedKey } from "./deadlines.ts";
 import { blockedOn, deadlineSubject, drainFailureType, type ProcessFailures } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
+  carriedState,
   deadlineContext,
   instanceContext,
   type LifecycleEntry,
@@ -154,19 +155,20 @@ export const createResumeParked: CreateResumeParkedFunction = ({
     instance: ProcessInstance,
     event: StoredEvent,
   ): Promise<object> => {
-    if (handlerOf(process, event) === undefined) {
-      if (!completesOn(process, event)) letThrough(process, instanceId, event, logger);
-      return instance.state;
-    }
     try {
-      return await handlers.runEventHandler({
-        process,
-        event,
-        instanceId,
-        instance,
-        attempt: 1,
-        within: unit,
-      });
+      if (handlerOf(process, event) !== undefined) {
+        return await handlers.runEventHandler({
+          process,
+          event,
+          instanceId,
+          instance,
+          attempt: 1,
+          within: unit,
+        });
+      }
+      const state = carriedState(instance);
+      if (!completesOn(process, event)) letThrough(process, instanceId, event, logger);
+      return state;
     } catch (error) {
       throw new StepFailed(error);
     }

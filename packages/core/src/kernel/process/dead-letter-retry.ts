@@ -16,7 +16,12 @@ import { PROCESS_DEADLINE_COMMAND, reachedKey } from "./deadlines.ts";
 import type { DeadlineTarget } from "./deliver-deadline.ts";
 import { blockedOn } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
-import { instanceContext, lifecycleEntries, type ProcessInstance } from "./lifecycle.ts";
+import {
+  carriedState,
+  instanceContext,
+  lifecycleEntries,
+  type ProcessInstance,
+} from "./lifecycle.ts";
 import type { ResumeParked } from "./resume.ts";
 import { completesOn, handledEntries, handlerOf, letThrough, pendingFollowUp } from "./routes.ts";
 import type { DeadlineSchedule } from "./schedule.ts";
@@ -189,8 +194,9 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
           lifecycleEntries.completed(event, actor),
         ]);
       } else {
-        let state = current.state;
+        let state: object;
         if (handler === undefined) {
+          state = carriedState(current);
           letThrough(process, instanceId, event, logger);
         } else {
           state = await handlers.runEventHandler({

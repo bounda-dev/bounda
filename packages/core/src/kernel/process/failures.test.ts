@@ -93,6 +93,7 @@ const instance = (overrides: Partial<ProcessInstance> = {}): ProcessInstance => 
   exists: true,
   status: "failed",
   state: {},
+  refused: null,
   version: 2,
   handledEventIds: new Set(),
   timeoutAt: "2026-01-02T00:00:00.000Z",

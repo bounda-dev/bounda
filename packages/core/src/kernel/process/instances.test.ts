@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
@@ -77,10 +78,46 @@ describe("createProcessInstances", () => {
     expect((await instances.load(shipment, "o-1")).exists).toBe(false);
   });
 
+  it("loads the state parsed with its schema, and one the schema refuses as stored with why", async () => {
+    const storage = await memory().createStorage();
+    const instances = createProcessInstances({
+      eventStore: storage.eventStore,
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(new Date(0)),
+    });
+    const counted: ProcessRuntime = {
+      ...process,
+      stateSchema: z.object({ count: z.int().default(0), note: z.string().default("none") }),
+    };
+    const placed = { ...pendingEvent({ aggregateId: "o-1", version: 1 }), position: 1 };
+
+    const fresh = await instances.load(counted, "o-1");
+    expect(fresh.state).toEqual({ count: 0, note: "none" });
+    expect(fresh.refused).toBeNull();
+    await instances.append(counted, "o-1", fresh, [
+      lifecycleEntries.handled(placed, { count: 2, removed: true }),
+    ]);
+    const loaded = await instances.load(counted, "o-1");
+    expect(loaded.state).toEqual({ count: 2, note: "none" });
+    expect(loaded.refused).toBeNull();
+
+    const refusing = { ...counted, stateSchema: z.object({ count: z.string().default("none") }) };
+    const refused = await instances.load(refusing, "o-1");
+    expect(refused.state).toEqual({ count: 2, removed: true });
+    expect(refused.refused?.message).toBe(
+      "Process order.settlement loaded a state for o-1 its schema refuses",
+    );
+    expect(refused.version).toBe(1);
+  });
+
   it("loads with the keys the state was opened under, and appends only while they hold", async () => {
     const storage = await memory().createStorage();
     const onboarding: ProcessRuntime = {
       ...process,
+      stateSchema: z.object({
+        customerId: z.string().nullable().default(null),
+        email: z.string().nullable().default(null),
+      }),
       personal: {
         person: "customerId",
         fields: ["email"],

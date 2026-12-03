@@ -1,5 +1,6 @@
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
+import type { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
@@ -74,7 +75,16 @@ export const processOfStream: ProcessOfStreamFunction = (aggregateType) =>
 export interface ProcessInstance {
   readonly exists: boolean;
   readonly status: ProcessStatus;
+  /**
+   * Parsed with the state schema, or, when it refuses the state, as stored: for the deadlines and
+   * the person it names, never for a handler. `{}` for a process that declares no state.
+   */
   readonly state: object;
+  /**
+   * Why the state schema refuses the state as stored, which `carriedState` throws; `null` when it
+   * takes it.
+   */
+  readonly refused: ValidationError | null;
   readonly version: number;
   /**
    * The events whose handler already ran; the starting event only if it has a handler of its own.
@@ -122,9 +132,23 @@ export interface ProcessInstance {
 }
 
 /**
- * An instance as its events say it is, before the store tells whose fields it opened.
+ * An instance as its events say it is, before the store tells whose fields it opened and the
+ * schema parses its state.
  */
-export type FoldedProcess = Omit<ProcessInstance, "persons">;
+export type FoldedProcess = Omit<ProcessInstance, "persons" | "refused">;
+
+export interface CarriedStateFunction {
+  (instance: Pick<ProcessInstance, "state" | "refused">): object;
+}
+
+/**
+ * The state a step hands to a handler or writes again. Throws the `ValidationError` of a state its
+ * schema refused, so such a state fails the step rather than reaching a handler or a new event.
+ */
+export const carriedState: CarriedStateFunction = ({ state, refused }) => {
+  if (refused !== null) throw refused;
+  return state;
+};
 
 export interface InstancePersonOfFunction {
   (
