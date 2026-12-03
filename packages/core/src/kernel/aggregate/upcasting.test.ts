@@ -257,6 +257,23 @@ describe("withUpcasting", () => {
     }
   });
 
+  it("rejects an event of a kind this code has no module for whatever schema version it names, the first included", async () => {
+    const { raw, start } = await opened();
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [stored({ id: "zero", aggregateId: "o-9", type: "OrderShipped", schemaVersion: 0 })],
+    });
+    await expect(store.readAll({ afterPosition: 0, limit: 10 })).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      eventId: "zero",
+      schemaVersion: 0,
+      known: null,
+    });
+  });
+
   it("reads an event of a kind the catalogue held at the start that no module reads as stored", async () => {
     const { raw, start } = await opened([
       { type: "OrderShipped", payload: { carrier: "post" } },
