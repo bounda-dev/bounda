@@ -1,5 +1,13 @@
 # @bounda-dev/sqlite
 
+## 0.5.0
+
+### Patch Changes
+
+- Updated dependencies [2f318f2]
+- Updated dependencies [3df9cf9]
+  - @bounda-dev/core@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
