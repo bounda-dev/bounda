@@ -2,10 +2,12 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { PendingEvent } from "../../adapter/storage/event-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { GuardedEventStore } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { ATTRIBUTES, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
@@ -103,13 +105,20 @@ interface WalkerArgs {
   readonly marks?: string;
   readonly batchSize?: number;
   readonly logger?: Logger;
+  readonly eventStore?: GuardedEventStore;
 }
 
-const walker = ({ storage, marks = "m1", batchSize = 10, logger = silentLogger }: WalkerArgs) => {
+const walker = ({
+  storage,
+  marks = "m1",
+  batchSize = 10,
+  logger = silentLogger,
+  eventStore = readingAll(storage.eventStore),
+}: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
     tracer,
-    storage: { ...storage, eventStore: readingAll(storage.eventStore) },
+    storage: { ...storage, eventStore },
     reading: storage.eventStore,
     atRest: null,
     aggregates,
@@ -521,6 +530,68 @@ describe("the backfill's walk", () => {
     down = false;
     expect(await one.backfill.sweep(new Date(due.getTime() + 2 * HOLD_MS))).toBe(1);
     const left = await rows(base);
+    expect(left).not.toHaveProperty("m1:attempts");
+    expect(left).not.toHaveProperty("m1:held-until");
+  });
+
+  it("seals up to an event newer code wrote, then holds the walk before it, warning, until the code that reads it walks on", async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("customer", "c-1", "CustomerRegistered", { email: "a" }),
+      pending("customer", "c-2", "CustomerRegistered", { email: "b" }),
+      pending("customer", "c-3", "CustomerRegistered", { email: "c" }),
+    );
+    const error = new SchemaAheadError({
+      eventId: "customer-c-2-CustomerRegistered",
+      aggregateType: "customer",
+      aggregateId: "c-2",
+      type: "CustomerRegistered",
+      position: 2,
+      schemaVersion: 2,
+      known: 1,
+    });
+    let ahead = true;
+    const older: GuardedEventStore = {
+      ...readingAll(storage.eventStore),
+      readReadable: async (args) => {
+        const events = await storage.eventStore.readAll(args);
+        const at = ahead ? events.findIndex((event) => event.position === 2) : -1;
+        const unreadable = events[at];
+        return unreadable === undefined
+          ? { events }
+          : { events: events.slice(0, at), unreadable: { event: unreadable, error } };
+      },
+    };
+    const { logs, logger } = recording();
+    const { backfill } = walker({ storage, logger, eventStore: older });
+    expect(await backfill.sweep(START)).toBe(0);
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: false });
+    expect(await rows(storage)).toMatchObject({
+      "m1:attempts": 1,
+      "m1:held-until": START.getTime() + HOLD_MS,
+    });
+    const due = new Date(START.getTime() + HOLD_MS);
+    expect(await backfill.sweep(due)).toBe(0);
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: false });
+    expect(await rows(storage)).toMatchObject({
+      "m1:attempts": 2,
+      "m1:held-until": due.getTime() + 2 * HOLD_MS,
+    });
+    const waiting = [
+      "warn",
+      "personal data backfill waits at an event newer code wrote",
+      { error },
+    ];
+    expect(logs.filter(([level]) => level === "warn" || level === "error")).toEqual([
+      waiting,
+      waiting,
+    ]);
+
+    ahead = false;
+    expect(await backfill.sweep(new Date(due.getTime() + 2 * HOLD_MS))).toBe(2);
+    expect(await backfill.status()).toEqual({ position: 3, caughtUp: true });
+    const left = await rows(storage);
     expect(left).not.toHaveProperty("m1:attempts");
     expect(left).not.toHaveProperty("m1:held-until");
   });

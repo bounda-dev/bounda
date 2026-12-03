@@ -274,9 +274,15 @@ describe("withUpcasting", () => {
     ]);
   });
 
-  it("rejects with a configuration error an event this code cannot read whose kind no Bounda writer recorded", async () => {
+  it("rejects with a configuration error an event this code cannot read whose kind no Bounda writer recorded, though one near it did", async () => {
     const { raw, start } = await opened();
-    const foreign: EventStore = { ...raw, types: async () => [] };
+    // Kinds that each differ from the event's in one part alone.
+    const near = [
+      { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 4 },
+      { aggregateType: "order", type: "OrderShipped", schemaVersion: 4 },
+      { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+    ];
+    const foreign: EventStore = { ...raw, types: async () => near };
     const store = withUpcasting({ eventStore: foreign, aggregates, stored: start });
     await raw.append({
       aggregateType: "order",
@@ -288,6 +294,7 @@ describe("withUpcasting", () => {
       () => undefined,
       (thrown: unknown) => thrown,
     );
+    expect(await store.types()).toEqual(near);
     expect(error).toBeInstanceOf(ConfigurationError);
     expect((error as Error).message).toBe(
       "Event foreign (order.OrderPlaced of order:o-9, position 1) was written with schema version 4, which this code does not read, and the store's catalogue of event types does not hold its kind: no Bounda writer wrote it. Find what wrote it outside Bounda",

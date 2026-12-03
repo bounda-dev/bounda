@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PendingEvent } from "../adapter/storage/event-store.ts";
 import type { Table } from "../adapter/storage/table.ts";
+import { testDeadLetter } from "../adapter/testing/fixtures.ts";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../config/defaults.ts";
 import { ConfigurationError, SchemaAheadError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { silentLogger } from "../contracts/logger.ts";
@@ -9,7 +11,7 @@ import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
 import type { SubscriberLag } from "./dispatch/dispatcher.ts";
-import { orderAggregateEntry, readPart } from "./test-support.ts";
+import { createRecordingLogger, orderAggregateEntry, readPart } from "./test-support.ts";
 
 interface OrderRow {
   readonly orderId: string;
@@ -78,6 +80,20 @@ const newer = {
   },
 } as unknown as Registry;
 
+// Newer still: it writes `OrderPlaced` in its second schema version too.
+const newest = {
+  ...newer,
+  aggregates: {
+    order: {
+      ...newer.aggregates.order,
+      upcasts: {
+        orderPlaced: { upcasts: [(payload: unknown) => payload] },
+        orderPaid: { upcasts: [(payload: unknown) => payload] },
+      },
+    },
+  },
+} as unknown as Registry;
+
 const PAID_AHEAD = "paid-ahead";
 
 // What the newer code writes to `o-ahead`, as an instance running it beside this one does: the
@@ -122,7 +138,8 @@ const rowsOf = async (adapter: ReturnType<typeof memory>): Promise<readonly Orde
 // An app running this code, and an event newer code wrote after it started.
 const started = async () => {
   const adapter = memory();
-  const { app, clock } = await createTestApp({ registry, adapter, ports, config });
+  const { logger, entries } = createRecordingLogger("omit");
+  const { app, clock } = await createTestApp({ registry, adapter, ports, config, logger });
   const raw = await adapter.createStorage();
   await raw.eventStore.append({
     aggregateType: "order",
@@ -130,7 +147,7 @@ const started = async () => {
     expectedVersion: 0,
     events: written,
   });
-  return { adapter, app, clock, raw };
+  return { adapter, app, clock, raw, entries };
 };
 
 describe("an app that meets an event newer code wrote", () => {
@@ -170,7 +187,7 @@ describe("an app that meets an event newer code wrote", () => {
   });
 
   it("holds every subscriber at it, and a reaction and a scheduled command that read it, giving up none, until the code that reads it runs them all", async () => {
-    const { adapter, app, clock, raw } = await started();
+    const { adapter, app, clock, raw, entries } = await started();
     await app.commands.placeOrder?.({ orderId: "o-1", total: 3 });
     await app.commands.archiveOrder?.({ orderId: "o-ahead" }, { delay: "1h" });
     await app.runUntilIdle();
@@ -199,10 +216,22 @@ describe("an app that meets an event newer code wrote", () => {
     });
     // Nothing is given up for it, although the reactions retry nothing.
     expect(await app.deadLetters.list()).toEqual([]);
-    // The scheduled command waits, its attempts untouched.
+    // The scheduled command waits the dispatcher's first back-off, its attempts untouched.
+    const executeAt = new Date(clock.now().getTime() + DEFAULT_BACKOFF_BASE_DELAY_MS);
     expect(await raw.scheduler.list()).toMatchObject([
-      { command: { type: "ArchiveOrder" }, attempts: 0 },
+      { command: { type: "ArchiveOrder" }, attempts: 0, executeAt: executeAt.toISOString() },
     ]);
+    expect(entries).toContainEqual({
+      level: "warn",
+      message: "scheduled command waits for code that reads an event newer code wrote",
+      fields: expect.objectContaining({
+        command: "ArchiveOrder",
+        dedupeKey: expect.any(String),
+        executeAt: executeAt.toISOString(),
+        errorName: "SchemaAheadError",
+        errorCode: "SCHEMA_AHEAD",
+      }),
+    });
     // A rebuild stops at it too, keeping the live table.
     await expect(app.rebuildReadModel("orders")).rejects.toMatchObject({ code: "SCHEMA_AHEAD" });
     expect(await app.pendingRebuilds()).toEqual(["orders"]);
@@ -231,5 +260,70 @@ describe("an app that meets an event newer code wrote", () => {
     expect(rebuilt).toMatchObject({ done: true, position: await raw.eventStore.lastPosition() });
     expect(rebuilt.events).toBe(rebuilt.position - 1);
     await deployed.app.stop();
+  });
+
+  it("rejects a manual retry of a dead letter whose command reads an event newer code wrote, leaving it failed, until that code retries it", async () => {
+    const { adapter, app, clock, raw } = await started();
+    // A scheduled payment given up while the order was not placed yet.
+    const id = "letter-late";
+    await raw.deadLetterStore.add({
+      ...testDeadLetter(id),
+      kind: "scheduled",
+      handler: "PayOrder",
+      eventId: `command:${id}`,
+      eventType: "PayOrder",
+      aggregateId: "o-late",
+      errorName: "DomainError",
+      errorCode: "DOMAIN_ERROR",
+      payload: { orderId: "o-late", method: "card" },
+    });
+    // The newer code places the order, in a shape this code does not read.
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-late",
+      expectedVersion: 0,
+      events: [
+        {
+          ...(written[0] as PendingEvent),
+          id: "placed-late",
+          aggregateId: "o-late",
+          metadata: { ...(written[0] as PendingEvent).metadata, schemaVersion: 2 },
+        },
+      ],
+    });
+    await expect(app.deadLetters.retry(id)).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      eventId: "placed-late",
+    });
+    expect(await app.deadLetters.get(id)).toMatchObject({ status: "failed" });
+    await app.stop();
+
+    const deployed = await createTestApp({
+      registry: newest,
+      adapter,
+      ports,
+      config,
+      now: clock.now(),
+    });
+    await deployed.app.deadLetters.retry(id);
+    expect(await deployed.app.deadLetters.get(id)).toMatchObject({ status: "retried" });
+    expect(
+      (await raw.eventStore.load({ aggregateType: "order", aggregateId: "o-late" })).events.map(
+        ({ type }) => type,
+      ),
+    ).toEqual(["OrderPlaced", "OrderPaid"]);
+    await deployed.app.stop();
+  });
+
+  it("aborts a tenant's export at an event newer code wrote, handing out no end", async () => {
+    const { app } = await started();
+    await app.freezeTenant("default");
+    const kinds: string[] = [];
+    const reading = (async () => {
+      for await (const part of await app.exportTenant("default")) kinds.push(part.kind);
+    })();
+    await expect(reading).rejects.toMatchObject({ code: "SCHEMA_AHEAD", eventId: PAID_AHEAD });
+    expect(kinds).not.toContain("end");
+    await app.stop();
   });
 });

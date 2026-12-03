@@ -4,7 +4,7 @@ import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-stor
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { ResolvedRetryConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import { runAttempt } from "./reaction-attempt.ts";
@@ -130,6 +130,54 @@ describe("runAttempt", () => {
     expect(runs).toEqual([1, 2]);
     expect(waiting).toHaveLength(2);
     expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded", attempts: 2 });
+  });
+
+  it("waits with the retry's back-off, not the dispatcher's, for a failure of its own", async () => {
+    const { attempt, failing, waiting } = await setUp();
+    const slow: ResolvedRetryConfig = { ...exponential, baseDelayMs: 3_000 };
+    expect(await attempt({ retry: slow, run: failing(() => new Error("network")) })).toBe("hold");
+    expect(waiting).toEqual(["2026-01-01T00:00:03.000Z"]);
+  });
+
+  it("holds a reaction that met an event newer code wrote with the dispatcher's back-off, doubling up to its most, and never gives it up, whatever its retry says", async () => {
+    const { storage, clock, runs, retries, gaveUp, waiting, attempt, failing } = await setUp();
+    const run = failing(
+      () =>
+        new SchemaAheadError({
+          eventId: "e9",
+          aggregateType: "order",
+          aggregateId: "1",
+          type: "OrderPaid",
+          position: 9,
+          schemaVersion: 2,
+          known: 1,
+        }),
+    );
+    const none: ResolvedRetryConfig = { ...exponential, strategy: "none", maxAttempts: 1 };
+    expect(await attempt({ retry: none, run })).toBe("hold");
+    // The back-off of the attempts that follow: 1s doubling, up to the 60s most.
+    for (const delayMs of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      clock.advance(delayMs - 1);
+      expect(await attempt({ retry: none, run })).toBe("hold");
+      const attempts = runs.length;
+      clock.advance(1);
+      expect(await attempt({ retry: none, run })).toBe("hold");
+      expect(runs).toHaveLength(attempts + 1);
+    }
+    expect(await storage.inboxLedger.get(key)).toMatchObject({
+      status: "failed",
+      attempts: 9,
+      lastError: "SchemaAheadError (SCHEMA_AHEAD)",
+    });
+    expect(retries).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(gaveUp).toEqual([]);
+    expect(waiting).toEqual([]);
+    expect(await storage.deadLetterStore.count()).toBe(0);
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+    // Once the code that reads the event runs, the reaction goes through.
+    clock.advance(60_000);
+    expect(await attempt({ retry: none })).toBe("done");
+    expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded", attempts: 10 });
   });
 
   it("gives up on a terminal failure at once, committing the dead letter with the claim and nothing of the run", async () => {

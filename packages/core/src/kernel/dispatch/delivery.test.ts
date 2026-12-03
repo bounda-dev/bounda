@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -649,6 +650,96 @@ describe("the dispatcher with a checkpointed subscriber", () => {
     expect(transactions.waits).toEqual([false, true, true, true]);
     expect((await dispatcher.getLag()).subscribers).toEqual([
       { subscriber: "shared", position: 2, lag: 0 },
+    ]);
+  });
+});
+
+describe("the dispatcher at an event this code cannot read", () => {
+  it("brings each subscriber up to it on its own, one at rest too, logs where each waits and answers their lag, naming it", async () => {
+    const { eventStore, checkpointStore } = await setup(5);
+    const error = new SchemaAheadError({
+      eventId: "order-1-3",
+      aggregateType: "order",
+      aggregateId: "1",
+      type: "OrderPlaced",
+      position: 3,
+      schemaVersion: 2,
+      known: 1,
+    });
+    const seen: number[][] = [];
+    const { logger, entries } = createRecordingLogger("omit");
+    const dispatcher = createDispatcher({
+      tracer,
+      clock: createFixedClock(),
+      eventStore: {
+        ...eventStore,
+        // As the store of an app that reads up to the event at position 3 and not past it.
+        readReadable: async (args) => {
+          const events = await eventStore.readAll(args);
+          const at = events.findIndex((event) => event.position === 3);
+          const unreadable = events[at];
+          return unreadable === undefined
+            ? { events }
+            : { events: events.slice(0, at), unreadable: { event: unreadable, error } };
+        },
+      },
+      checkpointStore,
+      subscribers: [
+        {
+          name: "projecting",
+          kind: "projection",
+          process: async (events: readonly StoredEvent[]) => {
+            seen.push(events.map((event) => event.position));
+            return events.length;
+          },
+        },
+        {
+          name: "resting",
+          kind: "policy",
+          handles: () => false,
+          process: async (events) => events.length,
+        },
+      ],
+      batchSize: 10,
+      pollIntervalMs: 100,
+      logger,
+      errorText: "omit",
+    });
+    expect(await dispatcher.positionOf("resting")).toBe(0);
+    await dispatcher.runUntilIdle();
+    expect(seen).toEqual([[1, 2]]);
+    expect(await checkpointStore.get("projecting")).toBe(2);
+    expect(await checkpointStore.get("resting")).toBe(2);
+    expect(await dispatcher.positionOf("resting")).toBe(2);
+    const failing = {
+      position: 3,
+      eventId: "order-1-3",
+      eventType: "OrderPlaced",
+      errorName: "SchemaAheadError",
+      errorCode: "SCHEMA_AHEAD",
+    };
+    expect(await dispatcher.getLag()).toMatchObject({
+      lastPosition: 5,
+      maxLag: 3,
+      subscribers: [
+        { subscriber: "projecting", position: 2, lag: 3, failing },
+        { subscriber: "resting", position: 2, lag: 3, failing },
+      ],
+    });
+    const waits = (subscriber: string) => ({
+      level: "warn",
+      message: "subscriber waits at an event this code cannot read",
+      fields: {
+        subscriber,
+        afterPosition: 2,
+        failedPosition: 3,
+        errorName: "SchemaAheadError",
+        errorCode: "SCHEMA_AHEAD",
+      },
+    });
+    expect(entries.filter(({ level }) => level === "warn")).toEqual([
+      waits("projecting"),
+      waits("resting"),
     ]);
   });
 });

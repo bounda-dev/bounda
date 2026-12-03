@@ -16,6 +16,7 @@ import {
   RestoreUnreconciledError,
   rejectionOf,
   ScheduledClaimLostError,
+  SchemaAheadError,
   TenantFrozenError,
   ValidationError,
 } from "./errors.ts";
@@ -167,6 +168,23 @@ describe("errors", () => {
   it("say since when a tenant is frozen", () => {
     expect(new TenantFrozenError("acme", "2026-03-01T00:00:00.000Z").message).toBe(
       "Tenant acme is frozen since 2026-03-01T00:00:00.000Z: it takes no write",
+    );
+  });
+
+  it("say which event newer code wrote, in which version, and up to which this code reads it, if at all", () => {
+    const args = {
+      eventId: "e-7",
+      aggregateType: "order",
+      aggregateId: "o-1",
+      type: "OrderPaid",
+      position: 7,
+      schemaVersion: 3,
+    };
+    expect(new SchemaAheadError({ ...args, known: 2 }).message).toBe(
+      "Event e-7 (order.OrderPaid of order:o-1, position 7) was written with schema version 3 by newer code, and this code reads order.OrderPaid up to schema version 2. Deploy that code on every instance; roll forward, never back",
+    );
+    expect(new SchemaAheadError({ ...args, known: null }).message).toBe(
+      "Event e-7 (order.OrderPaid of order:o-1, position 7) was written with schema version 3 by newer code, and this code has no module for order.OrderPaid. Deploy that code on every instance; roll forward, never back",
     );
   });
 
