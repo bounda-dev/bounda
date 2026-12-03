@@ -234,7 +234,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         [...new Set([...keys.values()].map(({ category }) => category))].sort((a, b) =>
           a < b ? -1 : a > b ? 1 : 0,
         ),
-      recordedCategories: async () => [...recorded].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      recordedCategories: async () => [...recorded].sort(),
       clear: async () => {
         const removed = keys.size;
         keys.clear();

@@ -9,7 +9,11 @@ import {
 } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
+import {
+  CategoryAheadError,
+  ForgetLedgerUnavailableError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
@@ -308,6 +312,57 @@ describe("the forget ledger's reconciliation", () => {
     expect(await reconciliation.reconcile(NOW)).toEqual({ failed: new Error("down") });
     const due = reconciliation.nextDueAt() as Date;
     expect(await reconciliation.sweep(due)).toBe(1);
+  });
+
+  it("waits for newer code it met with a warning, spending no attempt, and reconciles once its hold ends", async () => {
+    const storage = await memory().createStorage();
+    const ahead = new CategoryAheadError("profile");
+    let reads = 0;
+    const { logger, entries } = createRecordingLogger("omit");
+    const reconciliation = createForgetLedgerReconciliation({
+      recipients: NO_RECIPIENTS,
+      intentions: withoutLedger({
+        ids: createSequentialIdGenerator(),
+        clock: createFixedClock(NOW),
+      }),
+      retentionDue: NEVER_DUE,
+      ledger: {
+        readMark: async () => [],
+        raiseMark: async () => undefined,
+        clear: async () => true,
+        fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
+        append: async () => {},
+        read: async () => [],
+        readLanded: async () => {
+          reads += 1;
+          if (reads === 1) throw ahead;
+          return [];
+        },
+      },
+      storage,
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(NOW),
+      logger,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      reconcileEveryMs: EVERY,
+      keepForMs: null,
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: ahead });
+    expect(entries).toEqual([
+      {
+        level: "warn",
+        message:
+          "forget ledger's reconciliation waits for code that knows what newer code wrote; persons a restored backup brought back are not forgotten yet",
+        fields: { errorName: "CategoryAheadError", errorCode: "SCHEMA_AHEAD" },
+      },
+    ]);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_ATTEMPTS)).toBe(0);
+    expect(reconciliation.nextDueAt()).toEqual(new Date(NOW.getTime() + HOLD_MS));
+    expect(await reconciliation.sweep(new Date(NOW.getTime() + HOLD_MS))).toBe(0);
+    expect(reads).toBe(2);
+    expect(await storage.checkpointStore.get(FORGET_LEDGER_HELD_UNTIL)).toBe(0);
   });
 
   it("keeps its own hold when the store cannot keep it, and logs it", async () => {

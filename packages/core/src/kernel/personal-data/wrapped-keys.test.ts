@@ -152,6 +152,7 @@ describe("createPersonalKeyWrapping", () => {
       ["listMany", [["c-1", "c-2"]]],
       ["kids", []],
       ["categories", []],
+      ["recordedCategories", []],
     ];
     for (const [name, args] of passed) {
       const call = keys[name] as (...args: unknown[]) => Promise<unknown>;

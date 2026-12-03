@@ -910,6 +910,74 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     expect(steps).toHaveLength(3);
   });
 
+  it("records a transaction's new kinds once its work is done, so a reseal that takes no append lock never deadlocks with it", async () => {
+    const storage = await openStorage();
+    const atVersion2 = (aggregateId: string, type: string) => {
+      const event = pendingEvent({ aggregateId, version: 1, type });
+      return { ...event, metadata: { ...event.metadata, schemaVersion: 2 } };
+    };
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "1", version: 1, type: "A" }),
+        pendingEvent({ aggregateId: "1", version: 2, type: "B" }),
+      ],
+    });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const transaction = storage.transact(async (tx) => {
+      await tx.eventStore.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 0,
+        events: [atVersion2("2", "B")],
+      });
+      wrote();
+      await held;
+      await tx.eventStore.append({
+        aggregateType: "order",
+        aggregateId: "3",
+        expectedVersion: 0,
+        events: [atVersion2("3", "A")],
+      });
+    });
+    await writing;
+    let resealed = false;
+    const reseal = storage.eventStore
+      .reseal([
+        { position: 1, payload: {}, person: null, schemaVersion: 2 },
+        { position: 2, payload: {}, person: null, schemaVersion: 2 },
+      ])
+      .finally(() => {
+        resealed = true;
+      });
+    // Written as it appends, the transaction's kind would hold the reseal on a row lock until it
+    // took the reseal's other kind itself.
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      if (resealed) return;
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    await Promise.all([transaction, reseal]);
+    expect(
+      (await storage.eventStore.types())
+        .map(({ type, schemaVersion }) => `${type}@${schemaVersion}`)
+        .sort(),
+    ).toEqual(["A@1", "A@2", "B@1", "B@2"]);
+  });
+
   it("never reports a version past the events a load from a later version returns", async () => {
     const adapter = fresh();
     const storage = await openStorage(adapter);

@@ -46,12 +46,13 @@ const record = {
 export const storageTransactionContract: StorageTransactionContractFunction = ({ create }) => {
   describe("storage transaction contract", () => {
     let storage: Storage;
+    let claimId: string;
 
     beforeEach(async () => {
       storage = await create();
-      expect(await storage.inboxLedger.tryClaim({ ...key, now, leaseMs: 1_000 })).toBeTypeOf(
-        "string",
-      );
+      const claimed = await storage.inboxLedger.tryClaim({ ...key, now, leaseMs: 1_000 });
+      expect(claimed).toBeTypeOf("string");
+      claimId = claimed ?? "";
     });
 
     const everything = (fail: boolean) =>
@@ -290,6 +291,35 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
         transaction.personalKeys.add("c-1", "invoices", stored("i")),
       );
       expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.add("c-2", "invoices", stored("j"));
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
+    });
+
+    it("releases a claim with the rest, or not at all", async () => {
+      await expect(
+        storage.transact(async (tx) => {
+          await tx.inboxLedger.release({
+            ...key,
+            claimId,
+            error: "SchemaAheadError (SCHEMA_AHEAD)",
+          });
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "pending", attempts: 1 });
+      await storage.transact((tx) =>
+        tx.inboxLedger.release({ ...key, claimId, error: "SchemaAheadError (SCHEMA_AHEAD)" }),
+      );
+      expect(await storage.inboxLedger.get(key)).toMatchObject({
+        status: "failed",
+        attempts: 0,
+        lastError: "SchemaAheadError (SCHEMA_AHEAD)",
+      });
     });
 
     it("adds and removes personal keys with the rest, or not at all", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BoundaError,
+  CategoryAheadError,
   ChainDepthExceededError,
   ConcurrencyError,
   ConfigurationError,
@@ -185,6 +186,17 @@ describe("errors", () => {
     );
     expect(new SchemaAheadError({ ...args, known: null }).message).toBe(
       "Event e-7 (order.OrderPaid of order:o-1, position 7) was written with schema version 3 by newer code, and this code has no module for order.OrderPaid. Deploy that code on every instance; roll forward, never back",
+    );
+  });
+
+  it("name the category newer code gave a key in that this code does not declare", () => {
+    const error = new CategoryAheadError("profile");
+    expect(error).toBeInstanceOf(BoundaError);
+    expect(error.code).toBe("SCHEMA_AHEAD");
+    expect(error.name).toBe("CategoryAheadError");
+    expect(error.category).toBe("profile");
+    expect(error.message).toBe(
+      'Personal data of the category "profile" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back',
     );
   });
 

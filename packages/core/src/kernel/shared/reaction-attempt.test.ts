@@ -4,7 +4,7 @@ import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-stor
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { ResolvedRetryConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
+import { CategoryAheadError, SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import { runAttempt } from "./reaction-attempt.ts";
@@ -456,5 +456,36 @@ describe("runAttempt", () => {
     expect(gaveUp).toEqual([]);
     expect(await storage.deadLetterStore.count()).toBe(0);
     expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "pending", attempts: 2 });
+  });
+
+  it("holds when the claim was handed out again before it releases a wait for newer code, and lets a store failure while releasing reach the caller", async () => {
+    const { storage, clock, retries, attempt, stage } = await setUp();
+    expect(
+      await attempt({
+        run: async (unit) => {
+          await stage(unit);
+          clock.advance(60_001);
+          await storage.inboxLedger.tryClaim({ ...key, now: clock.now(), leaseMs: 60_000 });
+          throw new CategoryAheadError("profile");
+        },
+      }),
+    ).toBe("hold");
+    expect(retries).toEqual([]);
+    expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "pending", attempts: 2 });
+
+    clock.advance(60_001);
+    storage.inboxLedger.release = async () => {
+      throw new Error("connection lost");
+    };
+    await expect(
+      attempt({
+        run: async (unit) => {
+          await stage(unit);
+          throw new CategoryAheadError("profile");
+        },
+      }),
+    ).rejects.toThrow("connection lost");
+    expect(retries).toEqual([]);
+    expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "pending", attempts: 3 });
   });
 });
