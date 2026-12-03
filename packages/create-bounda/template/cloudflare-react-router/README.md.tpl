@@ -22,9 +22,8 @@ it yourself after changing `wrangler.jsonc`, so your editor sees the bindings.
 app/domain/order/           the order aggregate
 app/read/orders/            a read model
 app/routes/home.tsx         a loader that queries and an action that dispatches
-app/root.tsx                mounts boundaMiddleware
+app/root.tsx                mounts boundaMiddleware, naming the Durable Object each request reaches
 app/entry.server.tsx        React Router's entry, with Bounda's handleError
-app/tenant.ts               names the Durable Object each request reaches
 bounda.config.ts            cloudflare({ jurisdiction: "eu" }), and the keeper of the keys
 .dev.vars                   the master key, and the text of errors in the logs, for development
 workers/app.ts              the Worker: React Router, and the Durable Object classes
@@ -34,9 +33,9 @@ tests/orders.test.ts        the domain, on an in-memory store
 tests/store.test.ts         the store, in its Durable Object in workerd
 ```
 
-Every request reaches the store `app/tenant.ts` names: `default`, for all of them. One store for
-everyone is a choice; to keep each customer's data apart, name theirs there, from the URL or the
-signed-in user. The [React Router guide](https://docs.bounda.dev/guides/react-router/#on-cloudflare)
+Every request reaches the store the `tenant` of `boundaMiddleware` in `app/root.tsx` names:
+`default`, for all of them. One store for everyone is a choice; to keep each customer's data apart,
+name theirs there, from the URL or the signed-in user. The [React Router guide](https://docs.bounda.dev/guides/react-router/#on-cloudflare)
 has the details.
 
 Every object is created in the EU and never leaves it, as `jurisdiction: "eu"` in

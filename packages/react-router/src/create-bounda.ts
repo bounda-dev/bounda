@@ -17,11 +17,12 @@ import { type ActorFunction, actAs } from "./actor.ts";
 import { createHandleError, type HandleBoundaErrorFunction } from "./handle-error.ts";
 import { requestRefusals } from "./host-log.ts";
 import { withIdempotencyKey } from "./idempotency-key.ts";
+import { checkMiddlewareOptions } from "./middleware-options.ts";
 import { type TenantFunction, tenantOfRequest } from "./tenant.ts";
 
 export interface BootBoundaArgs {
   /**
-   * The tenant the app serves, for a project whose `tenant` names one per request.
+   * The tenant the app serves, when the middleware's `tenant` names one per request.
    */
   readonly tenant?: string;
   /**
@@ -57,11 +58,6 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
    */
   readonly consistency?: Consistency;
   /**
-   * Who makes each request, which the client in its context acts as. Left out, requests act as
-   * nobody.
-   */
-  readonly actor?: ActorFunction;
-  /**
    * Where `handleError` logs, and the host log goes without `bounda.audit.ts`. Defaults to
    * `createConsoleLogger()` from `@bounda-dev/core/node`, the logger `boot()` defaults to.
    */
@@ -73,23 +69,17 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
    */
   readonly errorText?: ErrorText | undefined;
   /**
-   * Names the tenant of each request, for a project that serves several, each its own database:
-   * one app is booted for each tenant, `boot` called with it, on its first request, and kept
-   * under `key` and the tenant's name. Left out, one app serves every request.
-   */
-  readonly tenant?: TenantFunction | undefined;
-  /**
    * How many tenants' apps are kept running at once, and for how long one is kept without a
-   * request, with `tenant`. Past either, an app is stopped once its requests in flight have
-   * ended, and its tenant's next request boots it again. Defaults to `DEFAULT_TENANT_APPS` apps
-   * and `DEFAULT_TENANT_IDLE_MS`.
+   * request, when the middleware takes a `tenant`. Past either, an app is stopped once its
+   * requests in flight have ended, and its tenant's next request boots it again. Defaults to
+   * `DEFAULT_TENANT_APPS` apps and `DEFAULT_TENANT_IDLE_MS`.
    */
   readonly tenantApps?: TenantAppsOptions | undefined;
   /**
    * The registry `boot` runs, whose `bounda.audit.ts` receives the host log: each request refused
-   * before the app serves it, for a tenant `tenant` does not name or an actor `actor` does not.
-   * Left out, or without `bounda.audit.ts`, the records go to `logger` at `info`. The `bounda()`
-   * Vite plugin passes the project's.
+   * before the app serves it, for a tenant the middleware's `tenant` does not name or an actor its
+   * `actor` does not. Left out, or without `bounda.audit.ts`, the records go to `logger` at
+   * `info`. The `bounda()` Vite plugin passes the project's.
    */
   readonly registry?: Registry | undefined;
   /**
@@ -129,11 +119,38 @@ export const DEFAULT_TENANT_IDLE_MS: number = 15 * 60_000;
 /**
  * A React Router middleware that boots the app on the first request, starts it and puts it in
  * the context of every request, acting as the request's `actor`, its commands carrying the
- * request's `Idempotency-Key` header, when it has one, as their `idempotencyKey`. Mount it in
- * `root.tsx`, after any middleware `actor` reads from: `export const middleware = [boundaMiddleware]`.
+ * request's `Idempotency-Key` header, when it has one, as their `idempotencyKey`.
  */
 export interface BoundaMiddleware {
   <Result>(...args: Parameters<MiddlewareFunction<Result>>): Promise<Result>;
+}
+
+/**
+ * Who makes each request and which tenant it reaches, read from the request or from what an
+ * earlier middleware put in the context.
+ */
+export interface BoundaMiddlewareOptions {
+  /**
+   * Who makes each request, which the client in its context acts as. Left out, requests act as
+   * nobody.
+   */
+  readonly actor?: ActorFunction | undefined;
+  /**
+   * Names the tenant of each request, for a project that serves several, each its own database.
+   * In Node one app is booted for each tenant on its first request, and left out, one app serves
+   * every request; on Cloudflare it is required, since every request reaches its tenant's
+   * Durable Object.
+   */
+  readonly tenant?: TenantFunction | undefined;
+}
+
+/**
+ * The middleware to mount in `root.tsx`, after any middleware `actor` or `tenant` reads from:
+ * `export const middleware = [boundaMiddleware({ actor })]`. Throws `ConfigurationError` for an
+ * `actor` or a `tenant` that is no function, and on Cloudflare without a `tenant`.
+ */
+export interface BoundaMiddlewareFunction {
+  (options?: BoundaMiddlewareOptions): BoundaMiddleware;
 }
 
 /**
@@ -150,7 +167,7 @@ export interface Bounda<R extends Registry = AppRegistry> {
    * The context that holds the app in loaders and actions: `context.get(bounda)`.
    */
   readonly bounda: RouterContext<BoundaClient<R>>;
-  readonly boundaMiddleware: BoundaMiddleware;
+  readonly boundaMiddleware: BoundaMiddlewareFunction;
   readonly dispose: DisposeBoundaFunction;
   readonly handleError: HandleBoundaErrorFunction;
 }
@@ -275,7 +292,7 @@ const load = <R extends Registry>(
  * });
  *
  * // app/root.tsx
- * export const middleware = [boundaMiddleware];
+ * export const middleware = [boundaMiddleware({ actor })];
  *
  * // app/entry.server.tsx
  * export { handleError } from "./bounda.server.ts";
@@ -289,20 +306,13 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   boot: bootApp = async (args) => (await import("@bounda-dev/core/node")).boot<R>(args),
   key = DEFAULT_KEY,
   consistency = "read-your-writes",
-  actor,
   logger,
   errorText = "omit",
-  tenant,
   tenantApps: { max = DEFAULT_TENANT_APPS, idleMs = DEFAULT_TENANT_IDLE_MS } = {},
   registry,
   witness,
 }: CreateBoundaArgs<R> = {}): Bounda<R> => {
   checkConsistency(consistency);
-  if (tenant !== undefined && typeof tenant !== "function") {
-    throw new ConfigurationError(
-      'tenant must be a function that names the store of a request, such as () => "default"',
-    );
-  }
   checkTenantApps({ max, idleMs });
   const bounda = createContext<BoundaClient<R>>();
   const slot = slotFor<R>(key);
@@ -355,8 +365,10 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
     if (app.inFlight === 0) for (const resolve of app.drained.splice(0)) resolve();
   };
 
-  const boundaMiddleware: BoundaMiddleware = async (args, next) => {
-    if (tenant === undefined) {
+  // One app serves every request.
+  const sharedMiddleware =
+    (actor: ActorFunction | undefined): BoundaMiddleware =>
+    async (args, next) => {
       const booting = () => (witness === undefined ? bootApp() : bootApp({ witness }));
       const app = await load(slot, booting, consistency);
       const client = await actAs(app, actor, args, (reason) =>
@@ -364,30 +376,40 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
       );
       args.context.set(bounda, await withIdempotencyKey(client, args.request));
       return next();
-    }
-    let name: string;
-    try {
-      name = await tenantOfRequest(tenant, args);
-    } catch (error) {
-      await refuse(args, "tenant-unresolved");
-      throw error;
-    }
-    const app = tenantApp(name);
-    app.inFlight += 1;
-    try {
-      const booted = await load(
-        app.slot as Slot<R>,
-        () => bootApp({ tenant: name, ...(witness === undefined ? {} : { witness }) }),
-        consistency,
-      );
-      const client = await actAs(booted, actor, args, (reason) =>
-        refuse(args, reason, { tenant: name }),
-      );
-      args.context.set(bounda, await withIdempotencyKey(client, args.request));
-      return await next();
-    } finally {
-      release(app);
-    }
+    };
+
+  const tenantMiddleware =
+    (actor: ActorFunction | undefined, tenant: TenantFunction): BoundaMiddleware =>
+    async (args, next) => {
+      let name: string;
+      try {
+        name = await tenantOfRequest(tenant, args);
+      } catch (error) {
+        await refuse(args, "tenant-unresolved");
+        throw error;
+      }
+      const app = tenantApp(name);
+      app.inFlight += 1;
+      try {
+        const booted = await load(
+          app.slot as Slot<R>,
+          () => bootApp({ tenant: name, ...(witness === undefined ? {} : { witness }) }),
+          consistency,
+        );
+        const client = await actAs(booted, actor, args, (reason) =>
+          refuse(args, reason, { tenant: name }),
+        );
+        args.context.set(bounda, await withIdempotencyKey(client, args.request));
+        return await next();
+      } finally {
+        release(app);
+      }
+    };
+
+  const boundaMiddleware: BoundaMiddlewareFunction = (options = {}) => {
+    checkMiddlewareOptions(options);
+    const { actor, tenant } = options;
+    return tenant === undefined ? sharedMiddleware(actor) : tenantMiddleware(actor, tenant);
   };
 
   const dispose: DisposeBoundaFunction = async () => {

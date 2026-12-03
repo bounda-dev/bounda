@@ -13,7 +13,10 @@ export { tenantExportResponse } from "./tenant-export.ts";
 export const bounda: Bounda["bounda"] = provided.bounda;
 
 /**
- * The middleware to mount in `root.tsx`: `export const middleware = [boundaMiddleware]`.
+ * Makes the middleware to mount in `root.tsx`, acting as the request's `actor` and, with a
+ * `tenant`, serving the app of the request's tenant:
+ * `export const middleware = [boundaMiddleware({ actor })]`. Throws `ConfigurationError` for an
+ * `actor` or a `tenant` that is no function, and on Cloudflare without a `tenant`.
  */
 export const boundaMiddleware: Bounda["boundaMiddleware"] = provided.boundaMiddleware;
 

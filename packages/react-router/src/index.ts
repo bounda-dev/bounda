@@ -4,6 +4,8 @@ export type {
   BootBoundaFunction,
   Bounda,
   BoundaMiddleware,
+  BoundaMiddlewareFunction,
+  BoundaMiddlewareOptions,
   CreateBoundaArgs,
   CreateBoundaFunction,
   DisposeBoundaFunction,

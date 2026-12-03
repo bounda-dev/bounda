@@ -184,14 +184,14 @@ due, and `forget` cancels it: `PersonalDataForgotten` lists it in `cancelledComm
 
 **Who acts.** The header has a development sign-in: an id you type, such as `support-1`, kept in a
 cookie by `app/dev-session.server.ts`, which checks nothing and stands where a real session goes.
-`app/actor.ts` reads it ([who makes a request](/guides/react-router/#who-makes-a-request)):
+`app/root.tsx` hands it to the middleware as its `actor`
+([who makes a request](/guides/react-router/#who-makes-a-request)):
 
-```ts
-// app/actor.ts
-import type { ActorFunction } from "@bounda-dev/react-router";
-import { devActorOf } from "./dev-session.server.ts";
-
-export const actor: ActorFunction = ({ request }) => devActorOf(request);
+```tsx
+// app/root.tsx
+export const middleware: Route.MiddlewareFunction[] = [
+  boundaMiddleware({ actor: ({ request }) => devActorOf(request) }),
+];
 ```
 
 Every command a page dispatches then carries the id, and so do its events and those of the

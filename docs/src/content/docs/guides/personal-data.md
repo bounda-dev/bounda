@@ -2519,7 +2519,7 @@ another tenant's. Which tenant an app serves depends on the host:
   ```
 
   `boot()`, the CLI and the React Router host call it with the tenant they serve; the React Router
-  host boots one app per tenant its `app/tenant.ts` names (see
+  host boots one app per tenant its middleware's `tenant` names (see
   [React Router](/guides/react-router/#tenants)). `configForTenant` gives the configuration of one
   tenant, for code of your own.
 

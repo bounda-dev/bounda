@@ -26,8 +26,6 @@ const HOST_ID = `${PACKAGE_ID}/host`;
 const PACKAGE_PATTERN = /^@bounda-dev\/react-router(\/|$)/;
 const APP_DIRECTORY = "app";
 const CONFIG_FILE = "bounda.config.ts";
-const TENANT_FILE = "tenant.ts";
-const ACTOR_FILE = "actor.ts";
 const WATCHED = ["domain", "read"];
 // What the generator reads at the root, beside the configuration.
 const ROOT_FILES = ["bounda.personal-data.ts", "bounda.audit.ts"];
@@ -42,9 +40,9 @@ const EVENTS = ["add", "change", "unlink", "addDir", "unlinkDir"] as const;
  * re-evaluates this module, and the app reboots, whenever either changes, and so that a build
  * bundles both. In Node the configuration is imported once `boot` has loaded `.env`, which it may
  * read. Only the dev server pins `root`, since a build runs wherever it is deployed, from the
- * working directory, and logs the text of errors unless the configuration says otherwise. The `workerd` condition picks the Cloudflare host. The globs make `app/tenant.ts` and
- * `app/actor.ts` optional, and Vite serves this module again when either appears or goes. Paths go in with `/`,
- * Vite's form on every platform.
+ * working directory, and logs the text of errors unless the configuration says otherwise. The
+ * `workerd` condition picks the Cloudflare host. Paths go in with `/`, Vite's form on every
+ * platform.
  */
 // As JavaScript, so an `idleMs` of `Infinity`, which JSON cannot hold, means never.
 const tenantAppsLiteral = ({ max, idleMs }: TenantAppsOptions): string =>
@@ -66,8 +64,6 @@ const serverModule = (
     ...(command === "serve" ? [`  root: ${JSON.stringify(root)},`, '  errorText: "include",'] : []),
     "  registry,",
     `  importConfig: () => import(${JSON.stringify(normalizePath(join(root, CONFIG_FILE)))}),`,
-    `  importTenant: Object.values(import.meta.glob(${JSON.stringify(`/${APP_DIRECTORY}/${TENANT_FILE}`)}))[0],`,
-    `  importActor: Object.values(import.meta.glob(${JSON.stringify(`/${APP_DIRECTORY}/${ACTOR_FILE}`)}))[0],`,
     `  consistency: ${JSON.stringify(consistency)},`,
     ...(tenantApps === undefined ? [] : [`  tenantApps: ${tenantAppsLiteral(tenantApps)},`]),
     "});",

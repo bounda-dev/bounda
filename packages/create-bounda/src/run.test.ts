@@ -231,7 +231,7 @@ describe("create-bounda", () => {
     );
     expect(result.code).toBe(EXIT_OK);
     expect(result.stdout).toContain(
-      "created web in web (30 files, cloudflare, react-router, durable-object)",
+      "created web in web (29 files, cloudflare, react-router, durable-object)",
     );
     expect(result.stdout).toContain("next:\n  cd web\n  pnpm install\n  pnpm test\n  pnpm dev\n");
   });

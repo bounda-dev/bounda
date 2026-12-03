@@ -38,7 +38,7 @@ store](/guides/personal-data/#the-tenant-key-store), apart from its database. `b
 or `BOUNDA_TENANT` names it, `default` without either. To serve several tenants from one
 deployment, each with its own database, export the configuration as a function of the tenant and
 boot an app for each: one process per tenant, or several apps in one, each with its own
-`boot({ tenant })`. The React Router host does the latter when the project has `app/tenant.ts`
+`boot({ tenant })`. The React Router host does the latter when its middleware takes a `tenant`
 ([React Router](/guides/react-router/#tenants)); on Cloudflare every tenant is its own Durable
 Object. Give every database its own tenant name: a second database that claims a tenant whose key
 belongs to another is refused at the start. Run `bounda migrate --tenant <name>` once per tenant's

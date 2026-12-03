@@ -20,16 +20,15 @@ export type { TenantFunction } from "../tenant.ts";
 export interface CloudflareClientsArgs {
   readonly env: object;
   readonly config: Config;
-  readonly tenant: TenantFunction;
   readonly consistency: Consistency;
 }
 
 /**
- * The client of a request; `refuse` records in the host log a request whose tenant `tenant` does
- * not name.
+ * The client of a request, for the store `tenant` names; `refuse` records in the host log a
+ * request whose tenant `tenant` does not name.
  */
 export interface ClientOfFunction<R extends Registry> {
-  (args: RequestArgs, refuse: RefuseRequestFunction): BoundaClient<R>;
+  (args: RequestArgs, tenant: TenantFunction, refuse: RefuseRequestFunction): BoundaClient<R>;
 }
 
 export interface CloudflareClientsFunction {
@@ -66,7 +65,6 @@ const lazyStub = (stubOf: () => Promise<BoundaStub>): BoundaStub => ({
 export const cloudflareClients: CloudflareClientsFunction = <R extends Registry>({
   env,
   config,
-  tenant,
   consistency,
 }: CloudflareClientsArgs): ClientOfFunction<R> => {
   if (!isCloudflareDefinition(config.storage)) {
@@ -75,12 +73,7 @@ export const cloudflareClients: CloudflareClientsFunction = <R extends Registry>
     );
   }
   const namespace = boundaNamespace({ config, env });
-  if (typeof tenant !== "function") {
-    throw new ConfigurationError(
-      'tenant must be a function that names the store of a request, such as () => "default"',
-    );
-  }
-  return (args, refuse) => {
+  return (args, tenant, refuse) => {
     let stub: Promise<BoundaStub> | undefined;
     const stubOf = (): Promise<BoundaStub> => {
       stub ??= tenantOfRequest(tenant, args).then(

@@ -209,7 +209,7 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     expect(worker.resolve?.noExternal?.[0]?.test("@bounda-dev/react-router/host")).toBe(true);
   });
 
-  it("serves the server module wired to the project's registry, configuration and tenant, reading its own writes", () => {
+  it("serves the server module wired to the project's registry and configuration, reading its own writes", () => {
     const { configure, load } = harness("/project");
     configure("serve");
     const code = load("\0@bounda-dev/react-router/app", "server");
@@ -223,8 +223,6 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
         '  errorText: "include",',
         "  registry,",
         '  importConfig: () => import("/project/bounda.config.ts"),',
-        '  importTenant: Object.values(import.meta.glob("/app/tenant.ts"))[0],',
-        '  importActor: Object.values(import.meta.glob("/app/actor.ts"))[0],',
         '  consistency: "read-your-writes",',
         "});",
         'export { failure, personalDataExportResponse, tenantExportResponse } from "@bounda-dev/react-router/host";',

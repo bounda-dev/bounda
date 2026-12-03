@@ -133,7 +133,7 @@ export interface DispatcherConfig {
 export interface TenantConfigArgs {
   /**
    * The tenant the app serves: `DEFAULT_TENANT` unless the host names another, as `boot({ tenant
-   * })`, `BOUNDA_TENANT`, `bounda --tenant` or React Router's `app/tenant.ts` do.
+   * })`, `BOUNDA_TENANT`, `bounda --tenant` or React Router's `boundaMiddleware({ tenant })` do.
    */
   readonly tenant: string;
 }
