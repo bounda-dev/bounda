@@ -483,7 +483,7 @@ describe("watchProject", testOnDisk, () => {
       const { root, watching } = await start(watcher);
       await cookieIn(join(root, "app"));
       watcher.end(new Error("disk gone"), at);
-      await expect(watching).rejects.toThrow("disk gone");
+      await expect(watching).rejects.toMatchObject({ message: "disk gone" });
       expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([true, true]);
       expect(await cookies(join(root, "app"))).toEqual([]);
       expect(await cookies(root)).toEqual([]);
@@ -620,7 +620,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     const run = await begin(watcher, async () => {
       throw new Error("boom");
     });
-    const rejected = expect(run.done).rejects.toThrow("boom");
+    const rejected = expect(run.done).rejects.toMatchObject({ message: "boom" });
     await listening(watcher, run);
     await rejected;
     expect(run.announced()).toBe(0);
@@ -635,7 +635,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     watcher.end(new Error("disk gone"));
     await drained();
     first.resolve(true);
-    await expect(run.done).rejects.toThrow("disk gone");
+    await expect(run.done).rejects.toMatchObject({ message: "disk gone" });
     expect(run.announced()).toBe(0);
   });
 
@@ -668,7 +668,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     const run = await begin(watcher, async () => true);
     await cookieIn(watcher.calls[0]?.path ?? "");
     watcher.end(new Error("disk gone"));
-    await expect(run.done).rejects.toThrow("disk gone");
+    await expect(run.done).rejects.toMatchObject({ message: "disk gone" });
     expect(run.firstRuns()).toBe(1);
     expect(run.announced()).toBe(0);
   });

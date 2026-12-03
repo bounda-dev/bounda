@@ -28,8 +28,6 @@ const COOKIE_RETRY_MS = 50;
 
 const COOKIE_ATTEMPTS = 20;
 
-const ROOT_FILES: ReadonlySet<string> = new Set([AUDIT_FILE, PERSONAL_DATA_FILE]);
-
 interface Watched {
   readonly directory: string;
   readonly recursive: boolean;
@@ -47,7 +45,7 @@ const watchedOf = (root: string, appDir: string): readonly Watched[] => [
   {
     directory: root,
     recursive: false,
-    matters: (fileName) => typeof fileName === "string" && ROOT_FILES.has(fileName),
+    matters: (fileName) => fileName === AUDIT_FILE || fileName === PERSONAL_DATA_FILE,
   },
 ];
 
