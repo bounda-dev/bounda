@@ -58,12 +58,12 @@ export type CreateTestAppArgs<R extends Registry> = {
    */
   readonly tenant?: string;
   /**
-   * Where the access log goes, in place of the project's `app/audit.ts`, which a test app never
+   * Where the access log goes, in place of the project's `bounda.audit.ts`, which a test app never
    * calls, as it reaches no port the test did not ask for. Left out, the records go to `logger`.
    */
   readonly onPersonalDataAccess?: OnPersonalDataAccess;
   /**
-   * Where the host log goes, in place of the project's `app/audit.ts`: the calls the app refuses
+   * Where the host log goes, in place of the project's `bounda.audit.ts`: the calls the app refuses
    * for its tenant's state. Left out, the records go to `logger`.
    */
   readonly onHostRejection?: OnHostRejection;

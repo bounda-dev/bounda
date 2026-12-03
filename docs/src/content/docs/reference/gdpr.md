@@ -22,7 +22,7 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
 
 - **Lawfulness, fairness and transparency, 5(1)(a).** Bounda: every
   [category](/guides/personal-data/#categories) of personal data declares its legal basis, its
-  purposes and its sources in `app/personal-data.ts`, and the person's
+  purposes and its sources in `bounda.personal-data.ts`, and the person's
   [export](/guides/personal-data/#exporting-a-persons-data) and the [record of processing
   activities](/guides/personal-data/#the-record-of-processing-activities) repeat them. Left to the
   app: whether the basis holds, and saying so to the person (see [articles 12 to
@@ -493,7 +493,7 @@ information society service, 21(5), are the app's.
 
 ## Automated decisions (article 22)
 
-`app/personal-data.ts` must export
+`bounda.personal-data.ts` must export
 [`automatedDecisions`](/guides/personal-data/#categories), `{}` for none: each decision made by
 automated means alone with legal or similarly significant effects names its categories, its
 `logic`, `significance` and `consequences` in words for the person, whether it profiles, and its
@@ -737,7 +737,7 @@ Left to the controller: the safeguard itself, the clauses signed and the transfe
 assessment, and the truth of every `location` but the one Cloudflare holds an object to. Bounda
 cannot see where a PostgreSQL server, a SQLite file or a process runs, so a declared location is
 taken at its word, and the processes of a Node app must run where its storage is. Backups, logs and
-the access log `app/audit.ts` are where the app puts them; on Cloudflare, an object checks its
+the access log `bounda.audit.ts` are where the app puts them; on Cloudflare, an object checks its
 own jurisdiction, but Bounda cannot see where a Worker's secrets are kept, so the master key's
 location is the controller's to keep true. So is being within the scope of the adequacy decisions
 for Canada and the United States, which an `adequacyScope` states and Bounda cannot verify: the

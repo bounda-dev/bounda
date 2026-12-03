@@ -114,14 +114,14 @@ const started = async (registry: Registry, config: Config): Promise<BoundaApp> =
 };
 
 describe("what declares personal data", () => {
-  it("is a field marked personal() or person(), a read model that projects the forgetting, or a category app/personal-data.ts declares", () => {
+  it("is a field marked personal() or person(), a read model that projects the forgetting, or a category bounda.personal-data.ts declares", () => {
     expect(declaresPersonalData({ marks: true, forgets: false, module: undefined })).toBe(
       "The registry marks fields personal() or person()",
     );
     const module = (categories: unknown) =>
       ({ categories, automatedDecisions: {} }) as unknown as PersonalDataModule;
     expect(declaresPersonalData({ marks: false, forgets: false, module: module(MARKETING) })).toBe(
-      "app/personal-data.ts declares categories",
+      "bounda.personal-data.ts declares categories",
     );
     for (const categories of [{}, null, undefined, "marketing"]) {
       expect(
@@ -175,7 +175,7 @@ describe("the forget ledger in force", () => {
       try {
         withForgetLedgerInForce({
           config: resolveConfig(config),
-          declared: "app/personal-data.ts declares categories",
+          declared: "bounda.personal-data.ts declares categories",
           fallback: undefined,
         });
       } catch (error) {
@@ -187,7 +187,7 @@ describe("the forget ledger in force", () => {
     expect(alone).toBeInstanceOf(ConfigurationError);
     expect(alone).toMatchObject({
       message:
-        'app/personal-data.ts declares categories, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), durableObjectForgetLedger({ storage }) on Cloudflare, or one from defineForgetLedger',
+        'bounda.personal-data.ts declares categories, so runtime.personalData.forgetLedger is required: without it, a restored backup brings back whoever was forgotten after it was taken. Give it a store apart from the database, such as sqlite({ path: "./ledger/forget-ledger.db" }), durableObjectForgetLedger({ storage }) on Cloudflare, or one from defineForgetLedger',
     });
     expect(
       refusal({ storage: sqlite, runtime: { personalData: { formerForgetLedgers: [memory()] } } }),
@@ -212,7 +212,7 @@ describe("an app that declares personal data", () => {
     ["an event's field marked personal()", registryOf("personal")],
     ["an event's field marked person()", registryOf("person")],
     ["a read model's field marked .person()", registryOf("none", { view: "person" })],
-    ["a category of app/personal-data.ts", registryOf("none", { categories: MARKETING })],
+    ["a category of bounda.personal-data.ts", registryOf("none", { categories: MARKETING })],
     ["a read model that projects the forgetting", registryOf("none", { forgets: true })],
   ])("does not start without a forget ledger when it has %s", async (_what, registry) => {
     await expect(started(registry, { storage: sqlite() })).rejects.toThrow(

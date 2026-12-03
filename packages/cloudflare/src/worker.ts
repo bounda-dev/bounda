@@ -67,9 +67,9 @@ export interface CreateWorkerArgs {
    */
   readonly maxPayloadBytes?: number;
   /**
-   * The registry the objects run, whose `app/audit.ts` receives the host log: each request the
-   * Worker refuses before an object serves it. Left out, or without `app/audit.ts`, the records go
-   * to `logger`.
+   * The registry the objects run, whose `bounda.audit.ts` receives the host log: each request the
+   * Worker refuses before an object serves it. Left out, or without `bounda.audit.ts`, the records
+   * go to `logger`.
    */
   readonly registry?: Registry;
 }
@@ -210,13 +210,13 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * says, or else `runtime.telemetry.errorText`. Each request it refuses before an object serves
  * it, for a route it does not serve, a body it cannot read, a tenant `tenantOf` does not name or
  * an actor `actorOf` does not, is recorded first in the host log, the `onHostRejection` of
- * `registry`'s `app/audit.ts`. Its `scheduled`, run by a cron trigger, wakes every
+ * `registry`'s `bounda.audit.ts`. Its `scheduled`, run by a cron trigger, wakes every
  * object whose tenant's key is still under a previous master key, so a rotation of the master key
  * reaches the tenants whose objects sleep, and has every tenant a store of `formerTenantKeys`
  * holds a record of remove the copies of its key there, through its own object, the one writer of
  * its record, as `removeKeyCopies` does, moving first into the store in force the only record of
  * a tenant it holds none of. There is no authentication and no operator
- * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `app/audit.ts` does not export `onHostRejection`, when
+ * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `bounda.audit.ts` does not export `onHostRejection`, when
  * `storage` is not `cloudflare()` or for a `consistency` it does not know.
  */
 export const createWorker: CreateWorkerFunction = ({
@@ -230,7 +230,7 @@ export const createWorker: CreateWorkerFunction = ({
 }) => {
   const { binding } = cloudflareStorageOf(config).options;
   checkConsistency(consistency);
-  // An app/audit.ts without onHostRejection is refused here, not at the first refusal.
+  // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.
   hostLogOf({ registry, env: {}, logger });
   // One namespace per `env` the Worker is handed, rather than one per request.
   const namespaces = new WeakMap<object, DurableObjectNamespace | undefined>();

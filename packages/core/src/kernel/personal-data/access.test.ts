@@ -504,7 +504,7 @@ describe("the records of what goes without a person asking", () => {
     await expect(ledgerClearRecorder(undefined)(cleared)).resolves.toBeUndefined();
   });
 
-  it("sends the records of work with no app to the registry's app/audit.ts, or the logger without it, and refuses one without the hook", async () => {
+  it("sends the records of work with no app to the registry's bounda.audit.ts, or the logger without it, and refuses one without the hook", async () => {
     const received: OnPersonalDataAccessArgs[] = [];
     const audit = {
       onPersonalDataAccess: (args: OnPersonalDataAccessArgs) => {
@@ -539,7 +539,7 @@ describe("the records of what goes without a person asking", () => {
       }),
     ).toThrow(
       new ConfigurationError(
-        "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+        "bounda.audit.ts does not export onPersonalDataAccess, the function the access log goes to",
       ),
     );
   });

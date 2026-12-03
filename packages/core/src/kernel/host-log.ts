@@ -10,7 +10,7 @@ import type { Registry } from "../modules/registry.ts";
 import type { AppEnv } from "../register/index.ts";
 
 /**
- * The message a host log record goes to the logger under without `app/audit.ts`.
+ * The message a host log record goes to the logger under without `bounda.audit.ts`.
  */
 export const HOST_REJECTED = "request refused";
 
@@ -23,7 +23,7 @@ export interface RecordHostRejectionArgs {
 
 /**
  * Records one request refused before the app served it, in the host log: to `onHostRejection` of
- * `app/audit.ts`, or to the logger at `info` without it. Rejects with what `onHostRejection`
+ * `bounda.audit.ts`, or to the logger at `info` without it. Rejects with what `onHostRejection`
  * throws, which the refusal then rejects with in place of its own.
  */
 export interface RecordHostRejection {
@@ -60,8 +60,8 @@ export const createHostLog: CreateHostLogFunction =
 
 export interface HostLogOfArgs {
   /**
-   * The project's registry: its `app/audit.ts` receives the records. Left out, or without
-   * `app/audit.ts`, they go to `logger` at `info`, under `HOST_REJECTED`.
+   * The project's registry: its `bounda.audit.ts` receives the records. Left out, or without
+   * `bounda.audit.ts`, they go to `logger` at `info`, under `HOST_REJECTED`.
    */
   readonly registry?: Registry | undefined;
   /**
@@ -83,14 +83,14 @@ export interface HostLogOfFunction {
  * The host log of a host that serves an app's requests, for a host of its own: each request it
  * refuses before the app serves it, with no tenant, actor or route it takes, or a body it cannot
  * read, is recorded once, before the refusal goes out, as the hosts Bounda ships do. Throws
- * `ConfigurationError` when the registry's `app/audit.ts` does not export `onHostRejection`.
+ * `ConfigurationError` when the registry's `bounda.audit.ts` does not export `onHostRejection`.
  */
 export const hostLogOf: HostLogOfFunction = ({ registry, env, logger, clock = systemClock }) => {
   const audit = registry?.audit;
   const hook: unknown = audit === undefined ? undefined : Reflect.get(audit, "onHostRejection");
   if (audit !== undefined && typeof hook !== "function") {
     throw new ConfigurationError(
-      "app/audit.ts does not export onHostRejection, the function the host log goes to",
+      "bounda.audit.ts does not export onHostRejection, the function the host log goes to",
     );
   }
   return createHostLog({

@@ -452,6 +452,40 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     await close();
   });
 
+  it("regenerates when bounda.personal-data.ts or bounda.audit.ts at the root changes, and only there", async () => {
+    const root = await project();
+    const { configure, start, serve, recorded, clock, close } = harness(root, { debounceMs: 20 });
+    configure("serve");
+    await start();
+    const watcher = serve();
+    const registry = () => readFile(join(root, ".bounda/registry.ts"), "utf8");
+
+    for (const file of [
+      "app/bounda.audit.ts",
+      "app/bounda.personal-data.ts",
+      "other/bounda.personal-data.ts",
+      "bounda.audit.tsx",
+    ]) {
+      watcher.emit("change", join(root, file));
+    }
+    expect(clock.pending()).toBe(0);
+
+    for (const file of ["bounda.personal-data.ts", "bounda.audit.ts"]) {
+      await writeFile(join(root, file), "export {};\n");
+      watcher.emit("add", join(root, file));
+      expect(clock.pending()).toBe(1);
+      clock.advance(20);
+      await until(async () => (await registry()).includes(`../${file}`));
+      await rm(join(root, file));
+      watcher.emit("unlink", join(root, file));
+      expect(clock.pending()).toBe(1);
+      clock.advance(20);
+      await until(async () => !(await registry()).includes(`../${file}`));
+    }
+    expect(recorded.errors).toEqual([]);
+    await close();
+  });
+
   it("waits 100 ms of quiet before regenerating when no debounce is given", async () => {
     const root = await project();
     const { configure, start, serve, clock, close } = harness(root);

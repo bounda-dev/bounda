@@ -118,7 +118,7 @@ describe("createHost under the workerd condition", () => {
     ]);
   });
 
-  it("records the requests it refuses in the project's app/audit.ts", async () => {
+  it("records the requests it refuses in the project's bounda.audit.ts", async () => {
     const refused: HostRejection[] = [];
     const { bounda, boundaMiddleware } = createHost({
       registry: {
@@ -148,7 +148,7 @@ describe("createHost under the workerd condition", () => {
     expect(store.calls).toEqual([]);
   });
 
-  it("records the requests it refuses as one JSON line each without app/audit.ts", async () => {
+  it("records the requests it refuses as one JSON line each without bounda.audit.ts", async () => {
     const written: unknown[][] = [];
     const spy = vi.spyOn(console, "info").mockImplementation((...args) => void written.push(args));
     try {

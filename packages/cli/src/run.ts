@@ -48,6 +48,7 @@ import { Command, CommanderError, InvalidArgumentError, Option } from "commander
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
 import { formatTenantExportCounts, writeToFile, writeToOutput } from "./export-output.ts";
 import { parseForgetList, parseSince, readForgotten, type Since } from "./forgotten.ts";
+import { AUDIT_FILE, PERSONAL_DATA_FILE } from "./generate/discover.ts";
 import { generateProject } from "./generate/generate.ts";
 import { ConventionError } from "./generate/problems.ts";
 import { watchFromFirstRun } from "./generate/watch.ts";
@@ -1581,9 +1582,13 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
           onUnconfirmed: () =>
             line(
               stderr,
-              `warning: the file system has not reported a change under ${options.appDir}/; watching may miss changes`,
+              `warning: the file system has not reported a change under ${options.appDir}/ or at the project root; watching may miss changes`,
             ),
-          onWatching: () => line(stderr, `watching ${options.appDir}/ for changes`),
+          onWatching: () =>
+            line(
+              stderr,
+              `watching ${options.appDir}/, ${PERSONAL_DATA_FILE} and ${AUDIT_FILE} for changes`,
+            ),
         });
       } finally {
         process.off("SIGINT", stop);

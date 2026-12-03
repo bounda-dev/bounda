@@ -151,7 +151,7 @@ fresh key, so the corrected request runs instead of conflicting with the first.
 
 **Personal data, forgotten.** The email and the name are marked with `personal` wherever they
 appear, in the events and in the payloads of the commands that carry them, the scheduled reminder
-among them, in the category `account` that `app/personal-data.ts` declares on the basis of the
+among them, in the category `account` that `bounda.personal-data.ts` declares on the basis of the
 contract, and the person is the user, the aggregate's id
 ([personal data](/guides/personal-data/)):
 

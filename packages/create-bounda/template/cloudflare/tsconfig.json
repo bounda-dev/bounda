@@ -19,7 +19,7 @@
     "src",
     "tests",
     ".bounda/**/*",
-    "bounda.config.ts",
+    "bounda.*.ts",
     "vitest.config.ts",
     "worker-configuration.d.ts"
   ]

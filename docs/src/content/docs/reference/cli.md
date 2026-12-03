@@ -144,11 +144,14 @@ or add state.ts
 
 ### Watch mode
 
-`--watch` regenerates after each burst of changes, 100 ms after the last one, and ignores changes
-to `+types` and `.bounda` directories. It makes its first run only once it is listening, so a module saved while
-that run is going is regenerated right after it, and prints `watching app/ for changes` once that
-run has succeeded, on standard error. To know it is listening, it writes a file named `.bounda-watch-<uuid>` into
-the application directory until it sees the change come back, then removes it: the file system can
+`--watch` regenerates after each burst of changes, 100 ms after the last one, to the application
+directory, `bounda.personal-data.ts` or `bounda.audit.ts`, and ignores changes to `+types` and
+`.bounda` directories. It makes its first run only once it is listening, so a module saved while
+that run is going is regenerated right after it, and prints
+`watching app/, bounda.personal-data.ts and bounda.audit.ts for changes` once that run has
+succeeded, on standard error. To know it is listening, it writes a file named
+`.bounda-watch-<uuid>` into the application directory and the project root until it sees the
+change come back from each, then removes it: the file system can
 start listening a moment after it is asked to, and miss what changes before. When it has not seen
 it after 20 tries, a second, it prints a warning that watching may miss changes, removes the file
 and goes on. A run that fails prints its problems and watching goes on; a first run that fails
@@ -343,7 +346,7 @@ recipients
   a handler the app no longer runs, which wait for an operator to discard them, and each saying so
   when its store could not be read, the reason in the logs.
   The retention has a line for the app's, which forgets persons as a whole, under `default`, and
-  one for each category of `app/personal-data.ts`, which [forgets its
+  one for each category of `bounda.personal-data.ts`, which [forgets its
   keys](/guides/personal-data/#each-category-for-its-own-time), with how many are past it now and
   when the next comes due, and the keys a forgetting kept that no erasure exemption keeps any more.
 - every [recipient](/guides/personal-data/#recipients), as [`bounda recipients`](#bounda-recipients)
@@ -998,7 +1001,7 @@ acme: a copy of its key in the tenant key store default's configuration names am
 ```
 
 Each copy it judges is [recorded in the access
-log](/guides/personal-data/#erasures-restrictions-and-redactions) of the project's `app/audit.ts`,
+log](/guides/personal-data/#erasures-restrictions-and-redactions) of the project's `bounda.audit.ts`,
 which it loads from the registry, as `--actor` names who removed it. It exits with `2` while a copy
 is left or a store could not be listed, naming each:
 

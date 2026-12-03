@@ -33,7 +33,7 @@ export const TENANT_EXPORT_FORMAT: "bounda.tenant-export" = "bounda.tenant-expor
 export const TENANT_EXPORT_VERSION: 9 = 9;
 
 /**
- * A category of the app as `app/personal-data.ts` declares it, as `ExportedCategory` tells a
+ * A category of the app as `bounda.personal-data.ts` declares it, as `ExportedCategory` tells a
  * person of it, without what only holds for one person, and with the ports that bring its data in.
  */
 export interface TenantExportCategory

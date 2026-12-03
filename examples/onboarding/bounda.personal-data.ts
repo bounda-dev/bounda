@@ -1,10 +1,10 @@
-import type { PersonalData } from "./+types/personal-data";
+import type { PersonalData } from "./.bounda/types";
 
 export const categories = {
-  delivery: {
+  account: {
     basis: "contract",
-    retention: "1y",
-    purposes: ["Deliver what the customer orders"],
+    retention: "2y",
+    purposes: ["Run the member's account and onboard them"],
     sources: ["data-subject"],
   },
 } satisfies PersonalData.Categories;

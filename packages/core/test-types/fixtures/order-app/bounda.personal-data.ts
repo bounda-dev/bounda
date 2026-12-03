@@ -1,4 +1,4 @@
-import type { PersonalData } from "./+types/personal-data";
+import type { PersonalData } from "./.bounda/types";
 
 export const categories = {
   delivery: {

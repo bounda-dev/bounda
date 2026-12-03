@@ -586,7 +586,7 @@ export interface OnPersonalDataAccessArgs {
 }
 
 /**
- * Where the access log goes, exported from `app/audit.ts`: a log pipeline, a SIEM, a table of
+ * Where the access log goes, exported from `bounda.audit.ts`: a log pipeline, a SIEM, a table of
  * another database. Called once per call of an operation that reads personal data in the clear,
  * however it ends: after it read and before it settles, whether it hands its result out or
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
@@ -596,7 +596,7 @@ export interface OnPersonalDataAccessArgs {
  * per change the runtime makes on its own, as each `clearForgetLedger`. Never sampled. The operation
  * waits for it and rejects with what it throws, handing nothing out, since data handed out
  * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
- * app's logger at `error` instead, and work of the runtime goes on. Without `app/audit.ts`, each
+ * app's logger at `error` instead, and work of the runtime goes on. Without `bounda.audit.ts`, each
  * record goes to the app's logger at `info`.
  */
 export interface OnPersonalDataAccess {
@@ -668,17 +668,17 @@ export interface OnHostRejectionArgs {
 }
 
 /**
- * Where the host log goes, exported from `app/audit.ts` beside `onPersonalDataAccess`. Called once
- * per request refused before the app served it, and the refusal waits for it: when it throws, the
- * request fails with that error instead. Never sampled. Without `app/audit.ts`, each record goes
- * to the host's logger at `info`.
+ * Where the host log goes, exported from `bounda.audit.ts` beside `onPersonalDataAccess`. Called
+ * once per request refused before the app served it, and the refusal waits for it: when it throws,
+ * the request fails with that error instead. Never sampled. Without `bounda.audit.ts`, each record
+ * goes to the host's logger at `info`.
  */
 export interface OnHostRejection {
   (args: OnHostRejectionArgs): void | Promise<void>;
 }
 
 /**
- * The shape of `app/audit.ts`, which the generated registry checks it against.
+ * The shape of `bounda.audit.ts`, which the generated registry checks it against.
  */
 export interface AuditModule {
   readonly onPersonalDataAccess: OnPersonalDataAccess;

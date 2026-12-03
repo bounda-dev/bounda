@@ -223,7 +223,7 @@ describe("createHost in Node", () => {
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
   });
 
-  it("records the requests it refuses in the project's app/audit.ts", async () => {
+  it("records the requests it refuses in the project's bounda.audit.ts", async () => {
     const refused: HostRejection[] = [];
     host = createHost<Registry>({
       registry: {

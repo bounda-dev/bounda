@@ -187,16 +187,16 @@ const withPorts: ProjectModel = {
 };
 
 describe("emitRegistry", () => {
-  it("lists app/audit.ts as the registry's audit when the project has one, under an alias of its own beside a policy of the same name", () => {
-    const audit = { path: "/project/app/audit.ts", relativePath: "app/audit.ts" };
+  it("lists bounda.audit.ts as the registry's audit when the project has one, under an alias of its own beside a policy of the same name", () => {
+    const audit = { path: "/project/bounda.audit.ts", relativePath: "bounda.audit.ts" };
     const { content } = emitRegistry({
       model: { ...model, audit },
       path: "/project/.bounda/registry.ts",
     });
-    expect(content).toContain('import * as appAudit from "../app/audit.ts";');
+    expect(content).toContain('import * as appAudit from "../bounda.audit.ts";');
     expect(content).toContain("  },\n  audit: appAudit,\n} as const satisfies Registry;");
     expect(emitRegistry({ model, path: "/project/.bounda/registry.ts" }).content).not.toContain(
-      "app/audit.ts",
+      "bounda.audit.ts",
     );
   });
 
@@ -573,13 +573,65 @@ describe("emitTypes for an app without aggregates", () => {
           aggregates: [],
           readModels: [],
           personalData: {
-            path: "/project/app/personal-data.ts",
-            relativePath: "app/personal-data.ts",
+            path: "/project/bounda.personal-data.ts",
+            relativePath: "bounda.personal-data.ts",
           },
         },
         path: "/project/.bounda/types.ts",
       }).content,
     ).toContain(declaresExpect);
+  });
+});
+
+describe("emitTypes for the files at the project root", () => {
+  const personalData = {
+    path: "/project/bounda.personal-data.ts",
+    relativePath: "bounda.personal-data.ts",
+  };
+  const audit = { path: "/project/bounda.audit.ts", relativePath: "bounda.audit.ts" };
+
+  it("declares the contract each one imports, only when the project has it, and no +types for either", () => {
+    const typesOf = (extra: Partial<ProjectModel>) =>
+      emitTypes({ model: { ...model, ...extra }, path: "/project/.bounda/types.ts" }).content;
+    const personalDataContract = [
+      "export declare namespace PersonalData {",
+      "  type Categories = core.PersonalDataCategories;",
+      "  type AutomatedDecisions = core.AutomatedDecisions;",
+      "}",
+    ].join("\n");
+    const auditContract = [
+      "export declare namespace Audit {",
+      "  type OnPersonalDataAccess = core.OnPersonalDataAccess;",
+      "  type OnHostRejection = core.OnHostRejection;",
+      "}",
+    ].join("\n");
+    expect(typesOf({ personalData })).toContain(
+      [
+        'export type PersonalCategory = core.PersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
+        'export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof import("../bounda.personal-data.ts")>>;',
+        "",
+        personalDataContract,
+        "",
+        "export type",
+      ].join("\n"),
+    );
+    expect(typesOf({ personalData })).not.toContain("namespace Audit");
+    expect(typesOf({ audit })).toContain(
+      `export type PersonalCategory = never;\n\n${auditContract}\n\nexport type`,
+    );
+    expect(typesOf({ personalData, audit })).toContain(
+      `${personalDataContract}\n\n${auditContract}\n\nexport type`,
+    );
+    expect(typesOf({ audit })).not.toContain("namespace PersonalData");
+    expect(typesOf({})).not.toMatch(/namespace (PersonalData|Audit)/);
+    const generated = emitProject({ model: { ...model, personalData, audit } }).map((file) =>
+      slashed(file.path),
+    );
+    expect(generated.filter((path) => !path.startsWith("/project/app/"))).toEqual([
+      "/project/.bounda/registry.ts",
+      "/project/.bounda/register.d.ts",
+      "/project/.bounda/types.ts",
+    ]);
   });
 });
 
@@ -784,8 +836,8 @@ describe("emitProject with a port that declares a recipient", () => {
           ...withPorts,
           readModels: [],
           personalData: {
-            path: "/project/app/personal-data.ts",
-            relativePath: "app/personal-data.ts",
+            path: "/project/bounda.personal-data.ts",
+            relativePath: "bounda.personal-data.ts",
           },
         },
         path: "/project/.bounda/types.ts",

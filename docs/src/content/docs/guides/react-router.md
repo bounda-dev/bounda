@@ -528,8 +528,8 @@ then stops the app booted before, and the next request boots a new one once that
 finished, so the two never hold the storage at the same time. Its options are `boot` (how to
 create the app, `boot()` by default; with a `tenant`, one app per tenant, `boot` called with
 `{ tenant }`), `consistency`, `tenantApps` (as the plugin's), `key` (where the running app is kept on `globalThis`, one app per key), `registry` (whose
-`app/audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
-the project's), and for `handleError` and the host log without `app/audit.ts` a `logger`
+`bounda.audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
+the project's), and for `handleError` and the host log without `bounda.audit.ts` a `logger`
 (`createConsoleLogger()` by default), and the `errorText` `handleError` follows before an app has
 booted (`"omit"` by default). The `boundaMiddleware` it returns takes `actor` and `tenant`, as the
 plugin's does. `dispose()` stops the running app and forgets it, and resolves

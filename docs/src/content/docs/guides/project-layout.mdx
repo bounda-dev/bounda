@@ -11,6 +11,7 @@ A Bounda app is a tree of small modules. Each file is one concept and exports th
 concept needs; the folder it sits in and its name say what it is. `bounda generate` reads the tree
 and writes the registry and the types, so there is no central file to keep in sync. Only `app/domain` and
 `app/read` are read; anything else in `app/`, such as the routes of a web framework, is ignored.
+What holds for the whole app sits at the project root instead, beside `bounda.config.ts`.
 
 <FileTree>
 - app/
@@ -51,6 +52,9 @@ and writes the registry and the types, so there is no central file to keep in sy
       - infrastructure/
         - rates/ the implementations of the port rates.ts
           - ecb.ts
+- bounda.config.ts the configuration
+- bounda.personal-data.ts optional: the categories of personal data
+- bounda.audit.ts optional: where the access log and the host log go
 </FileTree>
 
 ## Names
@@ -456,9 +460,31 @@ A read model is `view.ts` (its table), `projections/<aggregate>/<event>.ts` (wha
 `queries/<name>.ts` (what reads it), with ports of its own for its queries.
 [Read models](/guides/read-models/) shows each one.
 
+## At the project root
+
+`bounda.personal-data.ts` declares the [categories of personal data](/guides/personal-data/#categories)
+the app keeps and the automated decisions it makes about a person; `bounda.audit.ts` says where the
+[access log](/guides/personal-data/#who-opened-what) and the
+[host log](/guides/personal-data/#refused-requests) go. Both are optional, and the generator reads
+neither anywhere else. They have no `+types` folder: each imports its contract from
+`.bounda/types.ts`.
+
+```ts
+// bounda.audit.ts
+import type { Audit } from "./.bounda/types";
+
+export const onPersonalDataAccess: Audit.OnPersonalDataAccess = ({ access, logger }) => {
+  logger.info("personal data accessed", { ...access });
+};
+
+export const onHostRejection: Audit.OnHostRejection = ({ rejection, logger }) => {
+  logger.info("request refused", { ...rejection });
+};
+```
+
 ## Generated files
 
-`bounda generate` writes `.bounda/` and a `+types/` directory next to each module. They are
+`bounda generate` writes `.bounda/` and a `+types/` directory next to each module under `app/`. They are
 derived from your code: keep them out of git, include `.bounda/**/*` in `tsconfig.json` and run
 the generator before anything type-checks. [Conventions](/reference/conventions/#generated-files)
 says what each file holds and how to set it up; `create-bounda` does it for you.

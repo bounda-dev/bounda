@@ -144,13 +144,13 @@ export interface CreateBoundaKeeperArgs {
    */
   readonly config: Config;
   /**
-   * The app's registry, whose `app/audit.ts` receives the record of each prune of a forget ledger
-   * the keeper's alarm makes, as the tenant's own object records its own.
+   * The app's registry, whose `bounda.audit.ts` receives the record of each prune of a forget
+   * ledger the keeper's alarm makes, as the tenant's own object records its own.
    */
   readonly registry: Registry;
   /**
-   * Where the records go without `app/audit.ts`, and a record its hook fails to take. Defaults to
-   * Workers Logs, as a Bounda object's.
+   * Where the records go without `bounda.audit.ts`, and a record its hook fails to take. Defaults
+   * to Workers Logs, as a Bounda object's.
    */
   readonly logger?: Logger;
 }
@@ -172,7 +172,7 @@ export interface CreateBoundaKeeperFunction {
  * tenant key store or forget ledger is kept elsewhere without a safeguard. A keeper created in
  * another jurisdiction than its store names, or reached by a name the stores never give, refuses
  * every call with `ConfigurationError`. Throws `ConfigurationError` too when the registry's
- * `app/audit.ts` does not export `onPersonalDataAccess`.
+ * `bounda.audit.ts` does not export `onPersonalDataAccess`.
  */
 export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
   config,

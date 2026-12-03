@@ -345,15 +345,16 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * work about them, with the error text sealed under their key opened, and the rows of every read
    * model with a field marked `.person()` that name them, with their fields marked `.personal()`.
    * A field left unmarked and whatever a policy sent out are not in it. Recorded in the access log,
-   * `app/audit.ts`'s `onPersonalDataAccess` or the app's logger at `info` without it: as `started`
-   * once it read the header, then again before it settles, whether it resolves or fails; rejects
-   * with what the hook throws. Rejects with `ValidationError` an empty id, recording nothing. When the person was
-   * forgotten, restricted, lifted or redacted while it read, it reads them again, each reading
-   * recorded, and rejects with `ConcurrencyError` after `runtime.commands.concurrencyRetries` more.
-   * Holds the whole export in memory: for a long history, `streamPersonalData`. Text the app's
-   * code wrote while it read data of someone else besides the person, an error's or a remembered
-   * rejection's, may quote it, so article 15(4) holds it back: it reads `null`, named in its
-   * record's `withheld`, unless `includeWithheld` opens it for the controller to weigh.
+   * `bounda.audit.ts`'s `onPersonalDataAccess` or the app's logger at `info` without it: as
+   * `started` once it read the header, then again before it settles, whether it resolves or fails;
+   * rejects with what the hook throws. Rejects with `ValidationError` an empty id, recording
+   * nothing. When the person was forgotten, restricted, lifted or redacted while it read, it reads
+   * them again, each reading recorded, and rejects with `ConcurrencyError` after
+   * `runtime.commands.concurrencyRetries` more. Holds the whole export in memory: for a long
+   * history, `streamPersonalData`. Text the app's code wrote while it read data of someone else
+   * besides the person, an error's or a remembered rejection's, may quote it, so article 15(4)
+   * holds it back: it reads `null`, named in its record's `withheld`, unless `includeWithheld`
+   * opens it for the controller to weigh.
    */
   exportPersonalData(
     personId: string,
@@ -898,12 +899,12 @@ export interface AssembleAppArgs<R extends Registry> {
   readonly pendingRetries?: PendingRetries;
   /**
    * Given by `createTestApp`: with `test`, the access log goes here instead of to the registry's
-   * `app/audit.ts`, and to the logger without it.
+   * `bounda.audit.ts`, and to the logger without it.
    */
   readonly onPersonalDataAccess?: OnPersonalDataAccess | undefined;
   /**
    * Given by `createTestApp`: with `test`, the host log goes here instead of to the registry's
-   * `app/audit.ts`, and to the logger without it.
+   * `bounda.audit.ts`, and to the logger without it.
    */
   readonly onHostRejection?: OnHostRejection | undefined;
   readonly witness?: Witness | undefined;

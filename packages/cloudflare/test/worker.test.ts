@@ -718,7 +718,7 @@ describe("createWorker's host log", () => {
     return { records, registry };
   };
 
-  it("records every request it refuses before an object serves it in app/audit.ts, with the Worker's env", async () => {
+  it("records every request it refuses before an object serves it in bounda.audit.ts, with the Worker's env", async () => {
     const { records, registry } = auditing();
     const worker = (
       tenantOf: CreateWorkerArgs["tenantOf"],
@@ -783,7 +783,7 @@ describe("createWorker's host log", () => {
     expect(JSON.stringify(records.map(({ rejection }) => rejection))).not.toContain("example.com");
   });
 
-  it("refuses at once a registry whose app/audit.ts does not export onHostRejection", () => {
+  it("refuses at once a registry whose bounda.audit.ts does not export onHostRejection", () => {
     expect(() =>
       createWorker({
         config: { storage: cloudflare({ binding: "SPY" }) },
@@ -823,7 +823,7 @@ describe("createWorker's host log", () => {
     expect(records).toEqual([]);
   });
 
-  it("goes to its logger at info without app/audit.ts, and fails the request when app/audit.ts throws", async () => {
+  it("goes to its logger at info without bounda.audit.ts, and fails the request when bounda.audit.ts throws", async () => {
     const infos: unknown[][] = [];
     const errors: unknown[][] = [];
     const logged = createWorker({

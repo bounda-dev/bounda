@@ -58,7 +58,7 @@ export const RETENTION_LEASE = "personal-data:retention:lease";
 export interface CategoryRetentionStatus {
   readonly category: string;
   /**
-   * As `app/personal-data.ts` writes it, `"30d"` or `"6y"`.
+   * As `bounda.personal-data.ts` writes it, `"30d"` or `"6y"`.
    */
   readonly retention: string;
   readonly due: number;

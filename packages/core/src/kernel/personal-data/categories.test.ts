@@ -90,7 +90,7 @@ describe("buildPersonalCategories", () => {
     expect(categories.of("nope")).toBeUndefined();
   });
 
-  it("has the default category alone without app/personal-data.ts", () => {
+  it("has the default category alone without bounda.personal-data.ts", () => {
     const categories = buildPersonalCategories({ module: undefined, retention: null });
     expect(categories.all).toEqual([
       {
@@ -138,7 +138,7 @@ describe("buildPersonalCategories", () => {
       sources: profile.sources,
     });
     expect(built.decisions).toEqual([{ name: "scoring", ...scoring }]);
-    const at = 'app/personal-data.ts: category "profile"';
+    const at = 'bounda.personal-data.ts: category "profile"';
     const purposes = `${at} must name its purposes, at least one, each in words for the person`;
     for (const wrong of [undefined, [], [" "], [1], ["Greet them", " "], "Greet them"]) {
       expect(refusal({ profile: { ...profile, purposes: wrong } })).toBe(purposes);
@@ -158,10 +158,10 @@ describe("buildPersonalCategories", () => {
     }
     for (const wrong of [undefined, null, [], "none"]) {
       expect(refusal({ profile }, wrong)).toBe(
-        "app/personal-data.ts must export automatedDecisions as an object, {} when the app decides nothing about a person by automated means alone",
+        "bounda.personal-data.ts must export automatedDecisions as an object, {} when the app decides nothing about a person by automated means alone",
       );
     }
-    const decision = 'app/personal-data.ts: automated decision "scoring"';
+    const decision = 'bounda.personal-data.ts: automated decision "scoring"';
     for (const wrong of [undefined, [], ["credit"], [1], "profile"]) {
       expect(refusal({ profile }, { scoring: { ...scoring, categories: wrong } })).toBe(
         `${decision} must name the categories it decides on, at least one, each declared or "default"`,
@@ -230,7 +230,7 @@ describe("buildPersonalCategories", () => {
       criminal: { authority: "official-authority" },
     });
     expect(built.of("kept")?.special?.condition).toBe("employment-and-social-protection");
-    const at = 'app/personal-data.ts: category "care"';
+    const at = 'bounda.personal-data.ts: category "care"';
     const kinds = `${at} must name the special categories of data it holds, at least one of "racial-or-ethnic-origin", "political-opinions", "religious-or-philosophical-beliefs", "trade-union-membership", "genetic", "biometric", "health", "sex-life-or-sexual-orientation"`;
     for (const wrong of [
       null,
@@ -311,7 +311,7 @@ describe("buildPersonalCategories", () => {
     ]);
     expect(built.of("archive")?.processedFor).toEqual(["archiving-in-the-public-interest"]);
     expect(built.of("plain")?.processedFor).toEqual([]);
-    const at = 'app/personal-data.ts: category "news"';
+    const at = 'bounda.personal-data.ts: category "news"';
     for (const wrong of [null, [], ["whim"], "direct-marketing", ["direct-marketing", 1]]) {
       expect(refusal({ news: { basis: "consent", ...said, processedFor: wrong } })).toBe(
         `${at} must name in processedFor at least one of "direct-marketing", "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics"`,
@@ -389,7 +389,7 @@ describe("buildPersonalCategories", () => {
       everything: ["legal-obligation", "public-health", "archiving-research-or-statistics"],
       litigated: ["public-task", "legal-claims"],
     });
-    const at = 'app/personal-data.ts: category "care"';
+    const at = 'bounda.personal-data.ts: category "care"';
     for (const wrong of [null, "whim", "legal-obligation", "public-task", "legal-claims"]) {
       expect(refusal({ care: { basis: "contract", ...said, erasureExemption: wrong } })).toBe(
         `${at} must name as its erasureExemption one of "public-health", "archiving-research-or-statistics"`,
@@ -441,7 +441,7 @@ describe("buildPersonalCategories", () => {
 
   it("refuses a category kept past a forgetting whose special data rests on explicit consent, or that is processed for direct marketing", () => {
     const said = { retention: "1d", purposes: ["Write to them"], sources: ["data-subject"] };
-    const at = 'app/personal-data.ts: category "news"';
+    const at = 'bounda.personal-data.ts: category "news"';
     const consented = { kinds: ["health"], condition: "explicit-consent" };
     expect(refusal({ news: { basis: "public-task", ...said, special: consented } })).toBe(
       `${at} is kept past a forgetting (public-task), and cannot rest its special categories of data on explicit-consent, which a withdrawal ends`,
@@ -547,7 +547,7 @@ describe("buildPersonalCategories", () => {
       { name: "greet", ...decision, categories: ["profile"], measures },
     ]);
     expect(built.decisions[1]).not.toHaveProperty("measures");
-    const at = 'app/personal-data.ts: automated decision "cover"';
+    const at = 'bounda.personal-data.ts: automated decision "cover"';
     expect(
       refusal(categories, { cover: { ...decision, categories: ["consented", "care"], measures } }),
     ).toBe(
@@ -566,9 +566,11 @@ describe("buildPersonalCategories", () => {
   });
 
   it("refuses what the types would have refused, naming the category and the rule", () => {
-    expect(refusal(null)).toBe("app/personal-data.ts must export categories as an object");
-    expect(refusal(["profile"])).toBe("app/personal-data.ts must export categories as an object");
-    expect(refusal("profile")).toBe("app/personal-data.ts must export categories as an object");
+    expect(refusal(null)).toBe("bounda.personal-data.ts must export categories as an object");
+    expect(refusal(["profile"])).toBe(
+      "bounda.personal-data.ts must export categories as an object",
+    );
+    expect(refusal("profile")).toBe("bounda.personal-data.ts must export categories as an object");
     expect(
       refusal({
         default: {
@@ -579,7 +581,7 @@ describe("buildPersonalCategories", () => {
         },
       }),
     ).toBe(
-      'app/personal-data.ts: category "default" is the category of fields marked without one, and cannot be declared',
+      'bounda.personal-data.ts: category "default" is the category of fields marked without one, and cannot be declared',
     );
     for (const name of ["1st", "with space", "-dash", ""]) {
       expect(
@@ -592,7 +594,7 @@ describe("buildPersonalCategories", () => {
           },
         }),
       ).toBe(
-        `app/personal-data.ts: category "${name}" must start with a letter and hold only letters, digits, "-" and "_"`,
+        `bounda.personal-data.ts: category "${name}" must start with a letter and hold only letters, digits, "-" and "_"`,
       );
     }
     expect(
@@ -605,7 +607,7 @@ describe("buildPersonalCategories", () => {
         },
       }),
     ).toBe(
-      'app/personal-data.ts: category "a_b" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
+      'bounda.personal-data.ts: category "a_b" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
     );
     expect(refusal({ "a-1": null })).toContain("must name its basis");
     expect(
@@ -613,14 +615,14 @@ describe("buildPersonalCategories", () => {
         profile: { retention: "1d", purposes: ["Serve the person"], sources: ["data-subject"] },
       }),
     ).toBe(
-      'app/personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
+      'bounda.personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
     );
     expect(
       refusal({
         profile: { basis: "consent", purposes: ["Serve the person"], sources: ["data-subject"] },
       }),
     ).toBe(
-      'app/personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
+      'bounda.personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
     );
     expect(
       refusal({
@@ -632,7 +634,7 @@ describe("buildPersonalCategories", () => {
         },
       }),
     ).toBe(
-      'app/personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
+      'bounda.personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
     );
     expect(
       refusal({
@@ -643,7 +645,7 @@ describe("buildPersonalCategories", () => {
           sources: ["data-subject"],
         },
       }),
-    ).toBe('app/personal-data.ts: category "profile" must keep its data for more than no time');
+    ).toBe('bounda.personal-data.ts: category "profile" must keep its data for more than no time');
     expect(
       buildPersonalCategories({
         module: module({
@@ -717,7 +719,7 @@ describe("checkMarkedCategories", () => {
       throw new Error("expected a refusal");
     };
     const unknown =
-      'is marked personal in the category "billing", which app/personal-data.ts does not declare';
+      'is marked personal in the category "billing", which bounda.personal-data.ts does not declare';
     expect(
       refused({
         aggregates: {
@@ -768,7 +770,7 @@ describe("formatRetention", () => {
   });
 });
 
-describe("an app whose app/personal-data.ts leaves out a category's basis or retention", () => {
+describe("an app whose bounda.personal-data.ts leaves out a category's basis or retention", () => {
   const registryWith = (profile: object): Registry =>
     ({
       aggregates: {},
@@ -782,14 +784,14 @@ describe("an app whose app/personal-data.ts leaves out a category's basis or ret
       createTestApp({ registry: registryWith({ retention: "1d", ...said }) }),
     ).rejects.toThrow(
       new ConfigurationError(
-        'app/personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
+        'bounda.personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
       ),
     );
     await expect(
       createTestApp({ registry: registryWith({ basis: "consent", ...said }) }),
     ).rejects.toThrow(
       new ConfigurationError(
-        'app/personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
+        'bounda.personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
       ),
     );
   });

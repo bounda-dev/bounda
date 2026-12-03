@@ -111,7 +111,7 @@ describe("expectForgotten", () => {
       readonly places?: Readonly<Record<string, unknown>>;
       readonly categories?: readonly ("default" | "delivery" | "invoices" | "dietary")[];
     }>();
-    // @ts-expect-error a category app/personal-data.ts does not declare
+    // @ts-expect-error a category bounda.personal-data.ts does not declare
     const misspelled: ExpectForgottenOptions = { categories: ["deliveries"] };
     void misspelled;
     // @ts-expect-error before is an export, not a list of values

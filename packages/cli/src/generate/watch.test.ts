@@ -55,8 +55,9 @@ interface WatchOptions {
 
 interface FakeWatcher {
   readonly watch: typeof watchDirectory;
-  readonly emit: (filename: string | null) => void;
-  readonly end: (error?: Error) => void;
+  // To the watcher of the app directory, the first, unless another is named.
+  readonly emit: (filename: string | null, at?: number) => void;
+  readonly end: (error?: Error, at?: number) => void;
   readonly hearCookie: () => Promise<string>;
   readonly calls: { path: string; options: WatchOptions }[];
 }
@@ -68,43 +69,49 @@ const abortError = (): Error => {
 };
 
 const fakeWatcher = (): FakeWatcher => {
-  const queue: (WatchEvent | { readonly error: Error | undefined })[] = [];
-  let wake: (() => void) | undefined;
-  const push = (item: (typeof queue)[number]) => {
-    queue.push(item);
-    wake?.();
-  };
   const calls: FakeWatcher["calls"] = [];
-  async function* events(): AsyncGenerator<WatchEvent> {
-    for (;;) {
-      const next = queue.shift();
-      if (next === undefined) {
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-        });
-        continue;
-      }
-      if ("error" in next) {
-        if (next.error === undefined) return;
-        throw next.error;
-      }
-      yield next;
-    }
-  }
-  const emit = (filename: string | null) => push({ filename });
+  const pushes: ((item: WatchEvent | { readonly error: Error | undefined }) => void)[] = [];
+  const pushTo = (at: number) => {
+    const push = pushes[at];
+    if (push === undefined) throw new Error(`no watcher ${at}`);
+    return push;
+  };
   return {
     watch: ((path: string, options: WatchOptions) => {
       calls.push({ path, options });
+      const queue: (WatchEvent | { readonly error: Error | undefined })[] = [];
+      let wake: (() => void) | undefined;
+      const push = (item: (typeof queue)[number]) => {
+        queue.push(item);
+        wake?.();
+      };
+      pushes.push(push);
       options.signal?.addEventListener("abort", () => push({ error: abortError() }), {
         once: true,
       });
+      async function* events(): AsyncGenerator<WatchEvent> {
+        for (;;) {
+          const next = queue.shift();
+          if (next === undefined) {
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+            continue;
+          }
+          if ("error" in next) {
+            if (next.error === undefined) return;
+            throw next.error;
+          }
+          yield next;
+        }
+      }
       return events();
     }) as unknown as typeof watchDirectory,
-    emit,
-    end: (error) => push({ error }),
+    emit: (filename, at = 0) => pushTo(at)({ filename }),
+    end: (error, at = 0) => pushTo(at)({ error }),
     hearCookie: async () => {
       const cookie = await cookieIn(calls[0]?.path ?? "");
-      emit(cookie);
+      for (const push of pushes) push({ filename: cookie });
       return cookie;
     },
     calls,
@@ -164,15 +171,17 @@ const harness = async (
 };
 
 describe("watchProject", testOnDisk, () => {
-  it("watches <root>/<appDir> recursively until the signal aborts, app/ by default", async () => {
+  it("watches <root>/<appDir> recursively and the root itself alone until the signal aborts, app/ by default", async () => {
     const watcher = fakeWatcher();
     const { root, watching, controller } = await start(watcher);
-    expect(watcher.calls[0]?.path).toBe(join(root, "app"));
-    expect(watcher.calls[0]?.options.recursive).toBe(true);
-    expect(watcher.calls[0]?.options.signal?.aborted).toBe(false);
+    expect(watcher.calls.map(({ path, options }) => [path, options.recursive])).toEqual([
+      [join(root, "app"), true],
+      [root, false],
+    ]);
+    expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([false, false]);
     controller.abort();
     await expect(watching).resolves.toBeUndefined();
-    expect(watcher.calls[0]?.options.signal?.aborted).toBe(true);
+    expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([true, true]);
 
     const custom = fakeWatcher();
     const other = await project();
@@ -184,7 +193,7 @@ describe("watchProject", testOnDisk, () => {
       watch: custom.watch,
       onChange: async () => undefined,
     });
-    expect(custom.calls[0]?.path).toBe(join(other, "src"));
+    expect(custom.calls.map(({ path }) => path)).toEqual([join(other, "src"), other]);
     await custom.hearCookie();
     custom.end(abortError());
     await watchingCustom;
@@ -203,17 +212,40 @@ describe("watchProject", testOnDisk, () => {
     expect(await cookies(app)).toEqual([]);
     clock.advance(1);
     await vi.waitFor(() => stat(join(app, cookie)), onDisk);
+    expect(await cookies(root)).toEqual([cookie]);
     expect(listened()).toBe(0);
 
     watcher.emit(cookie);
+    await drained();
+    expect(listened()).toBe(0);
+    watcher.emit(cookie, 1);
     await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
     expect(await cookies(app)).toEqual([]);
+    expect(await cookies(root)).toEqual([]);
     expect(clock.pending()).toBe(0);
     watcher.emit(cookie);
     await drained();
     expect(clock.pending()).toBe(0);
     expect(listened()).toBe(1);
     expect(runs()).toBe(0);
+    controller.abort();
+    await watching;
+  });
+
+  it("writes the cookie again only where its watch has not heard it yet", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock, listened } = await start(watcher);
+    const app = join(root, "app");
+    const cookie = await cookieIn(app);
+    watcher.emit(cookie);
+    await vi.waitFor(() => expect(clock.pending()).toBe(1), onDisk);
+    await rm(join(app, cookie));
+    await rm(join(root, cookie));
+    clock.advance(50);
+    await vi.waitFor(() => stat(join(root, cookie)), onDisk);
+    expect(await cookies(app)).toEqual([]);
+    watcher.emit(cookie, 1);
+    await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
     controller.abort();
     await watching;
   });
@@ -294,6 +326,7 @@ describe("watchProject", testOnDisk, () => {
     const cookie = await cookieIn(app);
     await rm(join(app, cookie));
     watcher.emit(cookie);
+    watcher.emit(cookie, 1);
     await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
     controller.abort();
     await expect(watching).resolves.toBeUndefined();
@@ -351,6 +384,29 @@ describe("watchProject", testOnDisk, () => {
     expect(clock.pending()).toBe(0);
 
     watcher.emit("domain\\order\\c.ts");
+    await drained();
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(2));
+    watcher.end(abortError());
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("regenerates when a file the generator reads at the root changes, and for nothing else there", async () => {
+    const watcher = fakeWatcher();
+    const { watching, runs, clock } = await harness(watcher);
+    watcher.emit("bounda.personal-data.ts", 1);
+    await drained();
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+
+    watcher.emit("package.json", 1);
+    watcher.emit("app", 1);
+    watcher.emit(".bounda", 1);
+    watcher.emit(null, 1);
+    await drained();
+    expect(clock.pending()).toBe(0);
+
+    watcher.emit("bounda.audit.ts", 1);
     await drained();
     clock.advance(10);
     await vi.waitFor(() => expect(runs()).toBe(2));
@@ -421,13 +477,27 @@ describe("watchProject", testOnDisk, () => {
     expect(timeline).toEqual(["started", "finished", "ended"]);
   });
 
-  it("rethrows a failure of the watcher itself", async () => {
-    const watcher = fakeWatcher();
-    const { root, watching } = await start(watcher);
-    await cookieIn(join(root, "app"));
-    watcher.end(new Error("disk gone"));
-    await expect(watching).rejects.toThrow("disk gone");
-    expect(await cookies(join(root, "app"))).toEqual([]);
+  it("rethrows a failure of either watcher, ending the other, and removes every cookie", async () => {
+    for (const at of [0, 1]) {
+      const watcher = fakeWatcher();
+      const { root, watching } = await start(watcher);
+      await cookieIn(join(root, "app"));
+      watcher.end(new Error("disk gone"), at);
+      await expect(watching).rejects.toMatchObject({ message: "disk gone" });
+      expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([true, true]);
+      expect(await cookies(join(root, "app"))).toEqual([]);
+      expect(await cookies(root)).toEqual([]);
+    }
+  });
+
+  it("ends when either watcher ends, ending the other", async () => {
+    for (const at of [0, 1]) {
+      const watcher = fakeWatcher();
+      const { watching } = await harness(watcher);
+      watcher.end(undefined, at);
+      await expect(watching).resolves.toBeUndefined();
+      expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([true, true]);
+    }
   });
 
   it("sees a change made right after it says it is listening, on the real file system", async () => {
@@ -446,8 +516,12 @@ describe("watchProject", testOnDisk, () => {
     });
     await listening.promise;
     expect(await cookies(join(root, "app"))).toEqual([]);
+    expect(await cookies(root)).toEqual([]);
     await writeFile(join(root, "app/domain/order/a.ts"), "export {};\n");
     await vi.waitFor(() => expect(runs).toBeGreaterThanOrEqual(1), onDisk);
+    const seen = runs;
+    await writeFile(join(root, "bounda.audit.ts"), "export {};\n");
+    await vi.waitFor(() => expect(runs).toBeGreaterThan(seen), onDisk);
     controller.abort();
     await expect(watching).resolves.toBeUndefined();
   });
@@ -546,7 +620,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     const run = await begin(watcher, async () => {
       throw new Error("boom");
     });
-    const rejected = expect(run.done).rejects.toThrow("boom");
+    const rejected = expect(run.done).rejects.toMatchObject({ message: "boom" });
     await listening(watcher, run);
     await rejected;
     expect(run.announced()).toBe(0);
@@ -561,7 +635,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     watcher.end(new Error("disk gone"));
     await drained();
     first.resolve(true);
-    await expect(run.done).rejects.toThrow("disk gone");
+    await expect(run.done).rejects.toMatchObject({ message: "disk gone" });
     expect(run.announced()).toBe(0);
   });
 
@@ -594,7 +668,7 @@ describe("watchFromFirstRun", testOnDisk, () => {
     const run = await begin(watcher, async () => true);
     await cookieIn(watcher.calls[0]?.path ?? "");
     watcher.end(new Error("disk gone"));
-    await expect(run.done).rejects.toThrow("disk gone");
+    await expect(run.done).rejects.toMatchObject({ message: "disk gone" });
     expect(run.firstRuns()).toBe(1);
     expect(run.announced()).toBe(0);
   });

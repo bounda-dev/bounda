@@ -287,8 +287,8 @@ export interface EmitRegistryFunction {
 
 /**
  * `.bounda/registry.ts`: one namespace import per module, a type import per port, and the
- * structured registry `createApp` consumes, with `app/audit.ts` and `app/personal-data.ts` when
- * the project has them.
+ * structured registry `createApp` consumes, with `bounda.audit.ts` and `bounda.personal-data.ts`
+ * when the project has them.
  */
 export const emitRegistry: EmitRegistryFunction = ({ model, path, fingerprints = {} }) => {
   const aliases = resolveAliases(model, path);

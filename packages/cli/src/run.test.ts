@@ -257,9 +257,15 @@ describe("bounda generate", () => {
       stdout: capture(),
       stderr,
     });
-    await vi.waitFor(() => expect(stderr.text()).toContain("watching app/ for changes"), {
-      timeout: 5_000,
-    });
+    await vi.waitFor(
+      () =>
+        expect(stderr.text()).toContain(
+          "watching app/, bounda.personal-data.ts and bounda.audit.ts for changes",
+        ),
+      {
+        timeout: 5_000,
+      },
+    );
     expect(process.listenerCount("SIGINT")).toBe((before[0] ?? 0) + 1);
     process.emit("SIGINT", "SIGINT");
     expect(await running).toBe(EXIT_OK);
@@ -278,9 +284,15 @@ describe("bounda generate", () => {
       stderr,
       signal: controller.signal,
     });
-    await vi.waitFor(() => expect(stderr.text()).toContain("watching app/ for changes"), {
-      timeout: 5_000,
-    });
+    await vi.waitFor(
+      () =>
+        expect(stderr.text()).toContain(
+          "watching app/, bounda.personal-data.ts and bounda.audit.ts for changes",
+        ),
+      {
+        timeout: 5_000,
+      },
+    );
     const registry = join(root, ".bounda/registry.ts");
     await chmod(registry, 0o444);
     try {
@@ -2685,8 +2697,8 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
         }),
       ]);
 
-      // The registry's app/audit.ts takes the records: one that throws fails the command once every
-      // copy is judged, while reading the stores needs no registry at all.
+      // The registry's bounda.audit.ts takes the records: one that throws fails the command once
+      // every copy is judged, while reading the stores needs no registry at all.
       process.env.BOUNDA_TEST_ACCESS_LOG_DOWN = "1";
       try {
         const unaudited = await cli(

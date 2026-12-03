@@ -27,6 +27,8 @@ const PACKAGE_PATTERN = /^@bounda-dev\/react-router(\/|$)/;
 const APP_DIRECTORY = "app";
 const CONFIG_FILE = "bounda.config.ts";
 const WATCHED = ["domain", "read"];
+// What the generator reads at the root, beside the configuration.
+const ROOT_FILES = ["bounda.personal-data.ts", "bounda.audit.ts"];
 const ENTRY_SERVER = /^entry\.server\.[cm]?[jt]sx?$/;
 const EXPORTS_HANDLE_ERROR =
   /export\s+(?:async\s+)?(?:function\*?|const|let|var)\s+handleError\b|export\s*\{[^}]*\bhandleError\b[^}]*\}/;
@@ -140,9 +142,11 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
   const isWatched = (root: string, file: string): boolean => {
     const path = normalizePath(file);
     return (
-      WATCHED.some((directory) =>
+      ROOT_FILES.some((name) => path === normalizePath(join(root, name))) ||
+      (WATCHED.some((directory) =>
         path.startsWith(`${normalizePath(join(root, APP_DIRECTORY, directory))}/`),
-      ) && !path.split("/").includes("+types")
+      ) &&
+        !path.split("/").includes("+types"))
     );
   };
 

@@ -338,24 +338,10 @@ const portFiles = (owner: AggregateModel | ReadModelModel, typesPath: string): G
   );
 
 /**
- * One `+types/<name>.ts` next to every user module, instantiating the generic argument types of
- * core with the maps from `.bounda/types.ts`. The same template always renders the same way:
- * these files are canonical output, not subject to the project's formatter.
+ * One `+types/<name>.ts` next to every module under the app directory, instantiating the generic
+ * argument types of core with the maps from `.bounda/types.ts`. The same template always renders
+ * the same way: these files are canonical output, not subject to the project's formatter.
  */
-const personalDataFiles = (model: ProjectModel, typesPath: string): GeneratedFile[] =>
-  model.personalData === undefined
-    ? []
-    : [
-        render(plusTypesPath(model.personalData.path), typesPath, {
-          imports: { generated: false, module: null },
-          namespace: "PersonalData",
-          members: [
-            ["Categories", "core.PersonalDataCategories"],
-            ["AutomatedDecisions", "core.AutomatedDecisions"],
-          ],
-        }),
-      ];
-
 export const emitPlusTypes: EmitPlusTypesFunction = ({ model, typesPath }) => [
   ...model.aggregates.flatMap((aggregate) => [
     ...eventFiles(aggregate, typesPath),
@@ -368,5 +354,4 @@ export const emitPlusTypes: EmitPlusTypesFunction = ({ model, typesPath }) => [
     ...readModelFiles(model, readModel, typesPath),
     ...portFiles(readModel, typesPath),
   ]),
-  ...personalDataFiles(model, typesPath),
 ];

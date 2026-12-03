@@ -170,9 +170,9 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
    */
   readonly despiteForgetting?: boolean;
   /**
-   * The project's registry: its `app/audit.ts` receives a record of each copy judged, with the
-   * copy's tenant, as an app's access log does. Left out, or without `app/audit.ts`, the records go
-   * to `logger` at `info`.
+   * The project's registry: its `bounda.audit.ts` receives a record of each copy judged, with the
+   * copy's tenant, as an app's access log does. Left out, or without `bounda.audit.ts`, the records
+   * go to `logger` at `info`.
    */
   readonly registry?: Registry | undefined;
   readonly logger: Logger;
@@ -837,8 +837,8 @@ const removeFrom = async (
  * nothing, `failed` when its move or removal itself failed or it was moved and left; a call that
  * rejects is recorded `refused` for the starting tenant. Rejects when the starting tenant's stores
  * cannot be listed, with `ValidationError` an `actor` `as` would refuse, with `ConfigurationError`
- * when the registry's `app/audit.ts` does not export `onPersonalDataAccess`, and with what the hook
- * throws on a copy's record once every copy is judged; any other failure is in `refused` or
+ * when the registry's `bounda.audit.ts` does not export `onPersonalDataAccess`, and with what the
+ * hook throws on a copy's record once every copy is judged; any other failure is in `refused` or
  * `unreached`.
  */
 export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({

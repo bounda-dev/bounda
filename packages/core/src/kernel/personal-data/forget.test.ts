@@ -468,7 +468,7 @@ describe("forgetPersonalData", () => {
       new ValidationError('forget names categories the app does not have: "orders", 3, "bills"', [
         {
           path: ["categories"],
-          message: 'Expected categories app/personal-data.ts declares, or "default"',
+          message: 'Expected categories bounda.personal-data.ts declares, or "default"',
         },
       ]),
     );
@@ -476,7 +476,7 @@ describe("forgetPersonalData", () => {
       issues: [
         {
           path: ["categories"],
-          message: 'Expected categories app/personal-data.ts declares, or "default"',
+          message: 'Expected categories bounda.personal-data.ts declares, or "default"',
         },
       ],
     });

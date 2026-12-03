@@ -480,7 +480,7 @@ export interface PruneTenantForgetLedgerArgs {
    */
   readonly now?: Date;
   /**
-   * Where the access log's record of the prune goes when the registry has no `app/audit.ts`, at
+   * Where the access log's record of the prune goes when the registry has no `bounda.audit.ts`, at
    * `info`, and where a record its hook fails to take goes, at `error`.
    */
   readonly logger: Logger;
@@ -861,8 +861,8 @@ export const withTenantStorage: WithTenantStorageFunction = ({ config, env, tena
 
 export interface ForgetLedgerPruneLogOfArgs {
   /**
-   * The project's registry, whose `app/audit.ts` receives each record; without it, the records go
-   * to `logger` at `info`.
+   * The project's registry, whose `bounda.audit.ts` receives each record; without it, the records
+   * go to `logger` at `info`.
    */
   readonly registry: Registry;
   readonly logger: Logger;
@@ -901,7 +901,8 @@ export interface ForgetLedgerPruneLogOfFunction {
  * keeper of `@bounda-dev/cloudflare` does on its alarm: each prune that removed an entry is
  * recorded as `pruneForgetLedger`, `actor` `null`, and one that removed none is not. The function
  * it returns never rejects: a record the hook fails to take goes to `logger` at `error`. Throws
- * `ConfigurationError` when the registry's `app/audit.ts` does not export `onPersonalDataAccess`.
+ * `ConfigurationError` when the registry's `bounda.audit.ts` does not export
+ * `onPersonalDataAccess`.
  */
 export const forgetLedgerPruneLogOf: ForgetLedgerPruneLogOfFunction = ({
   registry,

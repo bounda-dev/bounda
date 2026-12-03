@@ -49,9 +49,9 @@ export type NotPersonalSchema<Schema extends z.ZodType> = Schema & {
  */
 export interface PersonalOptions {
   /**
-   * One of the categories `app/personal-data.ts` declares: the field is sealed under the person's
-   * key of that category, kept for that category's retention and forgotten with it. Without it,
-   * the field is in the default category, `DEFAULT_PERSONAL_CATEGORY`.
+   * One of the categories `bounda.personal-data.ts` declares: the field is sealed under the
+   * person's key of that category, kept for that category's retention and forgotten with it.
+   * Without it, the field is in the default category, `DEFAULT_PERSONAL_CATEGORY`.
    */
   readonly category?: AppPersonalCategory;
 }

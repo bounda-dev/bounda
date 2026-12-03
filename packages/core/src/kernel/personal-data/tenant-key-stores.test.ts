@@ -659,7 +659,7 @@ describe("removeStaleTenantKeys", () => {
     ).toBe("audit sink down");
   });
 
-  it("refuses a registry whose app/audit.ts does not export onPersonalDataAccess, removing nothing", async () => {
+  it("refuses a registry whose bounda.audit.ts does not export onPersonalDataAccess, removing nothing", async () => {
     const { old, config } = await moved();
     await expect(
       removeStaleTenantKeys({
@@ -675,7 +675,7 @@ describe("removeStaleTenantKeys", () => {
       }),
     ).rejects.toThrow(
       new ConfigurationError(
-        "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+        "bounda.audit.ts does not export onPersonalDataAccess, the function the access log goes to",
       ),
     );
     expect((await old.list({ cursor: null, limit: 10 })).tenants).toHaveLength(5);

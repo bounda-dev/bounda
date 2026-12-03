@@ -170,7 +170,7 @@ tenant](/guides/personal-data/#forgetting-a-tenant) reaches every point-in-time 
 storage too. `durableObjectTenantKeys({ storage })` keeps each tenant's key, wrapped under the master
 key, in a keeper: a Durable Object of its own, the class `createBoundaKeeper({ registry, config })`
 returns, one per tenant, in the [jurisdiction](#data-location) `storage` names. Its `registry` is
-the app's, whose `app/audit.ts` receives the record of each prune the keeper's alarm makes of a
+the app's, whose `bounda.audit.ts` receives the record of each prune the keeper's alarm makes of a
 forget ledger kept there:
 
 ```ts
@@ -251,7 +251,7 @@ history ages out.
 
 Cloudflare restores a Durable Object's storage to a point in time, which brings back the keys of
 everyone forgotten after it. So an app that declares personal data, a field marked `personal()` or
-`person()` or a category in `app/personal-data.ts`, names a forget ledger in its keeper: its object
+`person()` or a category in `bounda.personal-data.ts`, names a forget ledger in its keeper: its object
 does not start without one, with a `ConfigurationError`.
 `durableObjectForgetLedger({ storage })` keeps the record of every
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
@@ -504,7 +504,7 @@ no tenant, an `actorOf` that throws or names an actor `as` refuses. It names the
 actor once they are known, which is why `tenantOf` and `actorOf` run before the body is read, and
 must leave it unread, and
 `commands/<name>` or `queries/<name>`, never the path. The records go to `onHostRejection` in the
-`app/audit.ts` of the `registry` it takes, the one its objects run, and to its `logger` without
+`bounda.audit.ts` of the `registry` it takes, the one its objects run, and to its `logger` without
 one. What an object refuses, a command or query it does not know, an actor `as` refuses over RPC,
 a call its forgotten or frozen tenant refuses, the object records itself, and the Worker does not
 record it again.

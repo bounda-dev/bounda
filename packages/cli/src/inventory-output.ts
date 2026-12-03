@@ -89,12 +89,12 @@ const RECORDS: Readonly<Record<InventoryRecordName, { holds: string; kept: strin
     kept: "until the tenant is forgotten and every recipient of its data told",
   },
   "access-log": {
-    holds: "every access to personal data, by ids, handed to app/audit.ts",
+    holds: "every access to personal data, by ids, handed to bounda.audit.ts",
     kept: "as the app keeps it",
   },
   "host-log": {
     holds:
-      "every request refused before the app served it, by tenant, reason and actor id, handed to app/audit.ts",
+      "every request refused before the app served it, by tenant, reason and actor id, handed to bounda.audit.ts",
     kept: "as the app keeps it",
   },
 };

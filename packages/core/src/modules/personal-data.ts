@@ -203,7 +203,7 @@ export const ERASURE_EXEMPTIONS: readonly ErasureExemption[] = [
 export type DeclaredErasureExemption = "public-health" | "archiving-research-or-statistics";
 
 /**
- * A category of personal data as `app/personal-data.ts` declares it: on which basis it is
+ * A category of personal data as `bounda.personal-data.ts` declares it: on which basis it is
  * processed, and for how long after the person's last activity it is kept, after which the
  * runtime forgets it, as `forget(person, { categories })` does, with `reason: "retention"`: a
  * duration string or milliseconds, as the configuration's durations, or whole calendar months or
@@ -283,7 +283,7 @@ export interface AutomatedDecision<Category extends string = PersonalCategoryNam
 }
 
 /**
- * What `app/personal-data.ts` exports as `automatedDecisions`: each decision by a name of the
+ * What `bounda.personal-data.ts` exports as `automatedDecisions`: each decision by a name of the
  * app's, `{}` for an app that makes none.
  */
 export type AutomatedDecisions<Category extends string = PersonalCategoryName> = Readonly<
@@ -291,14 +291,14 @@ export type AutomatedDecisions<Category extends string = PersonalCategoryName> =
 >;
 
 /**
- * What `app/personal-data.ts` exports as `categories`: each category by its name, which
+ * What `bounda.personal-data.ts` exports as `categories`: each category by its name, which
  * `personal(schema, { category })` and `.personal({ category })` take. `default` is the category
  * of a field marked without one, and cannot be declared.
  */
 export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory>>;
 
 /**
- * `app/personal-data.ts`.
+ * `bounda.personal-data.ts`.
  */
 export interface PersonalDataModule {
   readonly categories: PersonalDataCategories;
@@ -306,7 +306,7 @@ export interface PersonalDataModule {
 }
 
 /**
- * A category of personal data `forget` takes and a forgetting names: one `app/personal-data.ts`
+ * A category of personal data `forget` takes and a forgetting names: one `bounda.personal-data.ts`
  * declares, or `"default"`, that of the fields marked without one.
  */
 export type PersonalCategoryName = AppPersonalCategory | typeof DEFAULT_PERSONAL_CATEGORY;
@@ -461,7 +461,7 @@ type Breaks<Category, Rule> = Rule extends "kept-on-consent"
         : false;
 
 /**
- * The names of the categories an `app/personal-data.ts` module declares, which the generator
+ * The names of the categories a `bounda.personal-data.ts` module declares, which the generator
  * registers so `personal({ category })` and `forget` take only those.
  */
 export type PersonalCategoriesOf<Module> = Extract<keyof CategoriesOf<Module>, string>;
@@ -472,13 +472,13 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
     ? [BreakingIn<Module, "kept-on-consent">] extends [never]
       ? [BreakingIn<Module, "kept-marketing">] extends [never]
         ? true
-        : "app/personal-data.ts declares a category for direct-marketing that an exemption of article 17(3) keeps past a forgetting, while an objection must stop it (article 21(3))"
-      : "app/personal-data.ts declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends"
-    : "app/personal-data.ts declares an erasureExemption that does not apply: never on consent, public-health only on special data on health-or-social-care or public-health, archiving-research-or-statistics only for a purpose of article 89(1)"
-  : "app/personal-data.ts declares special data on archiving-research-or-statistics without naming in processedFor the purpose of article 89(1) it serves";
+        : "bounda.personal-data.ts declares a category for direct-marketing that an exemption of article 17(3) keeps past a forgetting, while an objection must stop it (article 21(3))"
+      : "bounda.personal-data.ts declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends"
+    : "bounda.personal-data.ts declares an erasureExemption that does not apply: never on consent, public-health only on special data on health-or-social-care or public-health, archiving-research-or-statistics only for a purpose of article 89(1)"
+  : "bounda.personal-data.ts declares special data on archiving-research-or-statistics without naming in processedFor the purpose of article 89(1) it serves";
 
 /**
- * `true` when an `app/personal-data.ts` module exports `categories` and `automatedDecisions` as
+ * `true` when a `bounda.personal-data.ts` module exports `categories` and `automatedDecisions` as
  * Bounda reads them, declares no category `default`, gives special data on
  * `archiving-research-or-statistics` its purpose of article 89(1), claims an `erasureExemption`
  * only where it applies, keeps past a forgetting neither special data on `explicit-consent` nor a
@@ -487,24 +487,24 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
  * saying what to change, which the generator's `.bounda/types.ts` fails to compile on.
  */
 export type DeclaresPersonalData<Module> = [CategoriesOf<Module>] extends [never]
-  ? "app/personal-data.ts must export categories, each with its basis, retention, purposes and sources"
+  ? "bounda.personal-data.ts must export categories, each with its basis, retention, purposes and sources"
   : CategoriesOf<Module> extends PersonalDataCategories
     ? typeof DEFAULT_PERSONAL_CATEGORY extends PersonalCategoriesOf<Module>
-      ? 'app/personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
+      ? 'bounda.personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
       : CategoryRules<Module> extends true
         ? [DecisionsOf<Module>] extends [never]
-          ? "app/personal-data.ts must export automatedDecisions, {} when the app decides nothing about a person by automated means alone"
+          ? "bounda.personal-data.ts must export automatedDecisions, {} when the app decides nothing about a person by automated means alone"
           : DecisionsOf<Module> extends AutomatedDecisions<string>
             ? [UndeclaredIn<Module>] extends [never]
               ? [UnallowedIn<Module>] extends [never]
                 ? [UnmeasuredIn<Module>] extends [never]
                   ? true
-                  : "app/personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
-                : "app/personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
-              : "app/personal-data.ts has an automated decision on a category it does not declare"
-            : "app/personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
+                  : "bounda.personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
+                : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
+              : "bounda.personal-data.ts has an automated decision on a category it does not declare"
+            : "bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
         : CategoryRules<Module>
-    : "app/personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an erasureExemption Bounda does not know";
+    : "bounda.personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an erasureExemption Bounda does not know";
 
 /**
  * Why a person's processing is restricted, as article 18(1) of the GDPR names the cases:
@@ -581,7 +581,7 @@ type WeighedIn<Module> = {
 }[keyof CategoriesOf<Module>];
 
 /**
- * The names of the categories an `app/personal-data.ts` module declares that an objection under
+ * The names of the categories a `bounda.personal-data.ts` module declares that an objection under
  * article 21(1) reaches and is weighed for: on `public-task` or `legitimate-interests`, and not for
  * `direct-marketing`.
  */
@@ -589,7 +589,7 @@ export type ObjectionPendingCategoriesOf<Module> = Extract<WeighedIn<Module>, st
 
 /**
  * A category `restrict` holds with `objection-pending`, while an objection under article 21(1) is
- * weighed (article 18(1)(d)): one `app/personal-data.ts` declares on `public-task` or
+ * weighed (article 18(1)(d)): one `bounda.personal-data.ts` declares on `public-task` or
  * `legitimate-interests`, and not for `direct-marketing`, or `"default"`, which declares no basis.
  */
 export type ObjectionPendingCategory = string extends AppPersonalCategory
