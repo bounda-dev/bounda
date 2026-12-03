@@ -16,6 +16,7 @@ import type {
   TenantKeyStore,
   VersionedTenantKeyRecord,
 } from "../../adapter/storage/tenant-key-store.ts";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError, PROCESSING_RESTRICTED } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -45,7 +46,7 @@ import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
 import { RESTORE_MARK } from "../shared/restores.ts";
 import type { RecipientStatus } from "../status.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
-import { readPart } from "../test-support.ts";
+import { type Race, type RacedRead, racedAdapter, readPart } from "../test-support.ts";
 import {
   DECLARATION_LEASE_MS,
   DECLARATION_RETRY_MS,
@@ -2964,4 +2965,251 @@ describe("a disclosure that races the tenant's forgetting on another instance", 
       expect((await other.getLag()).maxLag).toBe(0);
     },
   );
+});
+
+describe("what the runtime reads of a person's stream in the transactions that tell recipients", () => {
+  const AHEAD = { code: "SCHEMA_AHEAD" } as const;
+
+  // An event of the runtime's in the person's stream, as a Bounda that writes it in
+  // `schemaVersion` writes it.
+  const personEvent = (
+    schemaVersion: number,
+    person: string,
+    type: string,
+    payload: object,
+  ): Omit<StoredEvent, "position" | "version"> => ({
+    id: `${type}-${schemaVersion}`,
+    aggregateType: "bounda",
+    aggregateId: person,
+    type,
+    payload,
+    timestamp: START.toISOString(),
+    metadata: { correlationId: "c", causationId: "c", depth: 0, schemaVersion, system: true },
+    person,
+  });
+
+  const forgettingOf = (schemaVersion: number, person: string, categories: readonly string[]) =>
+    personEvent(schemaVersion, person, "PersonalDataForgotten", {
+      personId: person,
+      reason: "requested",
+      whole: false,
+      categories,
+      retained: [],
+      expired: [],
+      cancelledCommands: [],
+      removedDeadLetters: [],
+    });
+
+  // A store whose transactions race as `once` sets: the event it makes of the first read it makes
+  // one of is appended then, as another instance commits it.
+  const raced = () => {
+    const adapter = memory();
+    let race: Race = async () => undefined;
+    const append = async (event: Omit<StoredEvent, "position" | "version">): Promise<void> => {
+      const raw = await adapter.createStorage();
+      const { version } = await raw.eventStore.load({
+        aggregateType: event.aggregateType,
+        aggregateId: event.aggregateId,
+      });
+      await raw.eventStore.append({
+        aggregateType: event.aggregateType,
+        aggregateId: event.aggregateId,
+        expectedVersion: version,
+        events: [{ ...event, version: version + 1 }],
+      });
+    };
+    return {
+      adapter: racedAdapter(adapter, (read) => race(read)),
+      raw: () => adapter.createStorage(),
+      append,
+      once: (appended: (read: RacedRead) => Omit<StoredEvent, "position" | "version"> | null) => {
+        let done = false;
+        race = async (read) => {
+          const event = done ? null : appended(read);
+          if (event === null) return;
+          done = true;
+          await append(event);
+        };
+      },
+    };
+  };
+
+  const loadOf = (read: RacedRead, person: string): boolean =>
+    read.method === "load" && read.aggregateType === "bounda" && read.aggregateId === person;
+
+  // c-1, with an invoicing address, registered before the mailer and the CRM were declared, which
+  // are presumed to hold their data since.
+  const presumed = async (store: ReturnType<typeof raced>) => {
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter: store.adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main St");
+    await before.app.stop();
+    return start({ told, adapter: store.adapter });
+  };
+
+  it("tells a change of a person only what a forgetting they read did not tell the recipients presumed to hold their data", async () => {
+    const after = await presumed(raced());
+    await after.app.forget("c-1", { categories: ["contact"] });
+    await after.app.restrict("c-1", { ground: "accuracy-contested" });
+    expect(await after.notified("ProcessingRestricted")).toEqual([
+      { port: "customer.crm", categories: ["invoices"], retained: [], presumed: true },
+    ]);
+    await after.app.stop();
+  });
+
+  it("refuses, writing nothing, to forget a person whose stream took meanwhile an event a newer Bounda wrote while recipients are presumed to hold their data", async () => {
+    const store = raced();
+    const after = await presumed(store);
+    const raw = await store.raw();
+    const keys = await raw.personalKeys.list("c-1");
+    const position = await raw.eventStore.lastPosition();
+    store.once((read) => (loadOf(read, "c-1") ? forgettingOf(2, "c-1", ["contact"]) : null));
+    await expect(after.app.forget("c-1")).rejects.toMatchObject(AHEAD);
+    expect(await raw.eventStore.lastPosition()).toBe(position + 1);
+    expect(await raw.personalKeys.list("c-1")).toEqual(keys);
+    await after.app.stop();
+  });
+
+  // What a tenant export says of each port's hold on c-1.
+  const heldOf = async (app: BoundaApp) => {
+    await app.freezeTenant("default");
+    const held: unknown[] = [];
+    for await (const part of await app.exportTenant("default")) {
+      if (part.kind !== "person" || part.person.personId !== "c-1") continue;
+      for (const { port, status, categories } of part.person.recipients) {
+        held.push([port, status, categories.map(({ name }) => name)]);
+      }
+    }
+    return held;
+  };
+
+  it("hands a tenant back with each recipient presumed to hold only what the forgettings it reads of each person did not tell it", async () => {
+    const after = await presumed(raced());
+    await after.app.forget("c-1", { categories: ["contact"] });
+    await after.register("c-1");
+    expect(await heldOf(after.app)).toEqual([
+      ["customer.crm", "presumed", ["invoices"]],
+      ["customer.crm", "declared", ["contact"]],
+      ["customer.mailer", "disclosed", ["contact"]],
+      ["customers.audience", "declared", ["contact"]],
+    ]);
+    await after.app.stop();
+  });
+
+  it("aborts a tenant's export, handing out no person, at a person's stream that holds an event a newer Bounda wrote while recipients are presumed to hold their data", async () => {
+    const store = raced();
+    const after = await presumed(store);
+    await store.append(forgettingOf(2, "c-1", ["contact"]));
+    await after.app.freezeTenant("default");
+    const kinds: string[] = [];
+    const reading = (async () => {
+      for await (const part of await after.app.exportTenant("default")) kinds.push(part.kind);
+    })();
+    await expect(reading).rejects.toMatchObject(AHEAD);
+    expect(kinds).not.toContain("person");
+    await after.app.stop();
+  });
+
+  // A disclosure to the mailer of c-9's contact the store lost, before a forgetting of it.
+  const lostDisclosure: ForgetLedgerEntry = {
+    personId: "c-9",
+    categories: null,
+    eventId: "lost-disclosure",
+    forgottenAt: new Date(START.getTime() - FORGET_LEDGER_GRACE_MS - 60_000).toISOString(),
+    reason: "requested",
+    disclosure: {
+      port: "customer.mailer",
+      recipient: "Mailchimp",
+      kind: "processor",
+      country: "US",
+      transfer: {
+        safeguard: "standard-contractual-clauses",
+        article: "46(2)(c)",
+        regime: "US",
+        partialAdequacy: null,
+      },
+      category: "contact",
+    },
+  };
+
+  it("records again no disclosure the store lost that a forgetting another instance committed meanwhile told its recipient to erase", async () => {
+    const store = raced();
+    const { app } = await start({ adapter: store.adapter });
+    store.once((read) => (loadOf(read, "c-9") ? forgettingOf(1, "c-9", ["contact"]) : null));
+    expect(await app.applyAgain([lostDisclosure])).toMatchObject([
+      { personId: "c-9", kind: "disclosure", outcome: "inapplicable" },
+    ]);
+    expect(await (await store.raw()).recipients.disclosures("c-9")).toEqual([]);
+    await app.stop();
+  });
+
+  it("refuses, recording nothing, a disclosure the store lost once the person's stream took meanwhile an event a newer Bounda wrote", async () => {
+    const store = raced();
+    const { app } = await start({ adapter: store.adapter });
+    store.once((read) => (loadOf(read, "c-9") ? forgettingOf(2, "c-9", ["contact"]) : null));
+    await expect(app.applyAgain([lostDisclosure])).rejects.toMatchObject(AHEAD);
+    expect(await (await store.raw()).recipients.disclosures("c-9")).toEqual([]);
+    await app.stop();
+  });
+
+  it("hands a recipient nothing once the person's stream took an event after their data was read, until it is read again", async () => {
+    const store = raced();
+    const told: Notice[] = [];
+    const registry = registryWith({ told });
+    const customer = registry.aggregates.customer as unknown as {
+      policies: Record<string, { module: { handler: (args: never) => unknown } }>;
+    };
+    let runs = 0;
+    customer.policies.welcomeOnCustomerRegistered = {
+      module: {
+        handler: async ({
+          event,
+          mailer,
+        }: {
+          event: { payload: { email: string | null } };
+          mailer: Sender;
+        }) => {
+          runs += 1;
+          await mailer.send({ to: event.payload.email });
+        },
+      },
+    };
+    const { app, clock, commands, mailed } = await start({
+      told,
+      registry,
+      adapter: store.adapter,
+    });
+    store.once((read) => (loadOf(read, "c-1") ? forgettingOf(1, "c-1", ["invoices"]) : null));
+    await commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
+    await app.runUntilIdle();
+    expect(runs).toBe(1);
+    expect(mailed).toEqual([]);
+    clock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await app.runUntilIdle();
+    expect(runs).toBe(2);
+    expect(mailed).toEqual(["c-1@example.com"]);
+    await app.stop();
+  });
+
+  it("hands a recipient nothing, recording no disclosure and giving up nothing, once the person's stream took an event a newer Bounda wrote after their data was read", async () => {
+    const store = raced();
+    const { app, clock, commands, mailed } = await start({ adapter: store.adapter });
+    store.once((read) =>
+      loadOf(read, "c-1")
+        ? personEvent(2, "c-1", "ProcessingRestricted", { personId: "c-1", grounds: [] })
+        : null,
+    );
+    await commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
+    await app.runUntilIdle();
+    clock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await app.runUntilIdle();
+    expect(mailed).toEqual([]);
+    expect(await (await store.raw()).recipients.disclosures("c-1")).toEqual([]);
+    expect(await app.deadLetters.list()).toEqual([]);
+    await app.stop();
+  });
 });

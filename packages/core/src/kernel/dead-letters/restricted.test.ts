@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import {
   DeadLetterNotRetriableError,
   DeadLetterSettledError,
   ProcessingRestrictedError,
 } from "../../contracts/errors.ts";
+import { memory } from "../../memory/index.ts";
 import type { RestrictionNotice } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { createTestApp } from "../../testing/index.ts";
+import { RETRY_RESTRICTED_COMMAND } from "../command/pipeline.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import { unrestrictProcessing } from "../personal-data/restriction.ts";
@@ -552,5 +556,96 @@ describe("the retry of a restricted person's dead letters", () => {
       ...refused("one", "TouchOrder", "o-1", "c-1", "2026-01-01T00:00:00Z"),
       status: "failed",
     });
+  });
+
+  it("defers the retry whose letter meets an event newer code wrote by the dispatcher's base delay, counting no attempt, and retries the letter once that code runs", async () => {
+    const adapter = memory();
+    const ports = { order: { notifier: "silent" } } as const;
+    // The entry retries nothing, so one failure counted would drop it.
+    const config = { runtime: { policies: { retry: { strategy: "none" as const } } } };
+    const { logger, entries } = createRecordingLogger("omit");
+    const { app, clock } = await createTestApp({ registry, adapter, ports, config, logger });
+    const raw = await adapter.createStorage();
+    const held = refused("held", "ArchiveOrder", "o-1", "c-1", "2026-01-01T00:00:00Z");
+    await app.restrict("c-1", { ground: "accuracy-contested" });
+    await raw.deadLetterStore.add(held);
+    // Newer code, running beside this one, places the order in a shape this code does not read.
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        {
+          id: "placed-ahead",
+          aggregateType: "order",
+          aggregateId: "o-1",
+          version: 1,
+          type: "OrderPlaced",
+          payload: { total: 5 },
+          timestamp: clock.now().toISOString(),
+          metadata: {
+            correlationId: "c",
+            causationId: "c",
+            depth: 0,
+            schemaVersion: 2,
+            system: false,
+          },
+          person: null,
+        },
+      ],
+    });
+    await app.unrestrict("c-1", { notice: "given" });
+    const head = await raw.eventStore.lastPosition();
+    const due = clock.now().getTime();
+    await app.runUntilIdle();
+
+    // The letter's archive met the order: the entry waits the dispatcher's first back-off, its
+    // attempts untouched, the letter as it was, with nothing written and nothing given up.
+    const executeAt = new Date(due + DEFAULT_BACKOFF_BASE_DELAY_MS).toISOString();
+    expect(await raw.scheduler.list()).toMatchObject([
+      { dedupeKey: "retry-restricted:c-1", attempts: 0, executeAt },
+    ]);
+    expect(await raw.deadLetterStore.list()).toEqual([{ ...held, status: "failed" }]);
+    expect(await raw.eventStore.lastPosition()).toBe(head);
+    expect(entries).toContainEqual({
+      level: "warn",
+      message: "scheduled command waits for code that reads an event newer code wrote",
+      fields: expect.objectContaining({
+        command: RETRY_RESTRICTED_COMMAND,
+        dedupeKey: "retry-restricted:c-1",
+        executeAt,
+        errorName: "SchemaAheadError",
+        errorCode: "SCHEMA_AHEAD",
+      }),
+    });
+    await app.stop();
+
+    // The code that reads it retries the letter.
+    const newer = {
+      ...registry,
+      aggregates: {
+        order: {
+          ...registry.aggregates.order,
+          upcasts: { orderPlaced: { upcasts: [(payload: unknown) => payload] } },
+        },
+      },
+    } as unknown as Registry;
+    const deployed = await createTestApp({
+      registry: newer,
+      adapter,
+      ports,
+      config,
+      now: clock.now(),
+    });
+    deployed.clock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await deployed.app.runUntilIdle();
+    expect(await raw.deadLetterStore.get("held")).toMatchObject({ status: "retried" });
+    expect(
+      (await raw.eventStore.load({ aggregateType: "order", aggregateId: "o-1" })).events.map(
+        ({ type }) => type,
+      ),
+    ).toEqual(["OrderPlaced", "OrderArchived"]);
+    expect(await raw.scheduler.list()).toEqual([]);
+    await deployed.app.stop();
   });
 });

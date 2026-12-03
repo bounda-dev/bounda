@@ -741,3 +741,53 @@ export const ledgerFor = (adapter: Adapter): Adapter => {
   ledgers.set(adapter, created);
   return created;
 };
+
+/**
+ * A read of a stream in a transaction, as `racedAdapter` hands it to its race.
+ */
+export interface RacedRead {
+  readonly method: "readOne" | "load";
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly eventId?: string;
+}
+
+export interface Race {
+  (read: RacedRead): Promise<void>;
+}
+
+export interface RacedAdapterFunction {
+  (adapter: Adapter, race: Race): Adapter;
+}
+
+/**
+ * The adapter, whose every transaction, those of its forgotten storage included, runs `race`
+ * before each read of a stream: what the race writes to the store then lands between whatever was
+ * read before the transaction and the read, as another instance's commit would.
+ */
+export const racedAdapter: RacedAdapterFunction = (adapter, race) => {
+  const raced = (storage: Storage): Storage => ({
+    ...storage,
+    forgotten: () => raced(storage.forgotten()),
+    transact: (work) =>
+      storage.transact((transaction) => {
+        const { eventStore } = transaction;
+        return work({
+          ...transaction,
+          eventStore: {
+            ...eventStore,
+            readOne: async (args) => {
+              await race({ method: "readOne", ...args });
+              return eventStore.readOne(args);
+            },
+            load: async (args) => {
+              const { aggregateType, aggregateId } = args;
+              await race({ method: "load", aggregateType, aggregateId });
+              return eventStore.load(args);
+            },
+          },
+        });
+      }),
+  });
+  return { ...adapter, createStorage: async () => raced(await adapter.createStorage()) };
+};
