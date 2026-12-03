@@ -1121,9 +1121,9 @@ const checkProjectionEvents = async (
   }
 };
 
-const AUDIT_FILE = "audit.ts";
+export const AUDIT_FILE = "bounda.audit.ts";
 
-const PERSONAL_DATA_FILE = "personal-data.ts";
+export const PERSONAL_DATA_FILE = "bounda.personal-data.ts";
 
 // No module is imported: the only text read is what the modules at an aggregate's or a read
 // model's root export, whether a policy or a projection exports `on`, and the interface a port
@@ -1167,8 +1167,8 @@ export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = 
   checkUniqueNames(context, aggregates, readModels);
   problems.throwIfAny();
   await checkProjectionEvents(context, aggregates, readModels);
-  const audit = join(app, AUDIT_FILE);
-  const personalData = join(app, PERSONAL_DATA_FILE);
+  const audit = join(root, AUDIT_FILE);
+  const personalData = join(root, PERSONAL_DATA_FILE);
   return {
     root,
     appDir,

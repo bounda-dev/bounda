@@ -6,7 +6,8 @@ sidebar:
 ---
 
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
-`app/audit.ts`; it imports no module. This page is the contract in one place. [Project layout](/guides/project-layout/) and
+`bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
+imports no module. This page is the contract in one place. [Project layout](/guides/project-layout/) and
 [Read models](/guides/read-models/) explain each kind of module with an example, and
 [Names](/guides/project-layout/#names) how a file name becomes the key and the type your code sees.
 
@@ -28,8 +29,8 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/<other-aggregate>/on-<event>.ts` | `handler`, for that aggregate's event |
-| `app/audit.ts` | optional: `onPersonalDataAccess`, typed as `OnPersonalDataAccess`, where the [access log](/guides/personal-data/#who-opened-what) goes, and `onHostRejection`, typed as `OnHostRejection`, where the [host log](/guides/personal-data/#refused-requests) goes; without it, the host's logger |
-| `app/personal-data.ts` | optional: `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without it, every personal field is in the default category |
+| `bounda.audit.ts`, at the project root | optional: `onPersonalDataAccess`, typed as `Audit.OnPersonalDataAccess`, where the [access log](/guides/personal-data/#who-opened-what) goes, and `onHostRejection`, typed as `Audit.OnHostRejection`, where the [host log](/guides/personal-data/#refused-requests) goes; without it, the host's logger |
+| `bounda.personal-data.ts`, at the project root | optional: `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without it, every personal field is in the default category |
 | `app/read/<read-model>/view.ts` | `fields`; `.person()` on at most one field, `.personal()` on those that hold that person's data, `.notPersonal()` on those that hold none; `holdsPersonalData = false` (optional) to state it keeps nothing of anyone's data though it projects events with personal fields |
 | `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional |
 | `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`, required once its view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()` |
@@ -89,8 +90,8 @@ object or keeps keys it does not declare, naming each
 not export `returnsPersonalData`, or exports one that does not fit the port
 ([personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)).
 The app refuses to start on the same rules, with `ConfigurationError`. The generated registry is checked against
-`Registry`, so an `app/audit.ts` whose `onPersonalDataAccess` is not an `OnPersonalDataAccess`,
-or whose `onHostRejection` is not an `OnHostRejection`, fails to compile there. `PersonalDataDeclaration` fails to compile while `app/personal-data.ts`
+`Registry`, so a `bounda.audit.ts` whose `onPersonalDataAccess` is not an `OnPersonalDataAccess`,
+or whose `onHostRejection` is not an `OnHostRejection`, fails to compile there. `PersonalDataDeclaration` fails to compile while `bounda.personal-data.ts`
 declares a category named `default`, or one without a basis Bounda knows, a retention, a purpose
 or a source, or with special or criminal data without a kind, condition or authority Bounda knows,
 or with a purpose in `processedFor` or an `erasureExemption` Bounda does not know; special data on
@@ -130,7 +131,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   `.person()`, or keeps a field in the clear with `.personal({ clear: true })` and does not project
   `PersonalDataForgotten`; one that seals its primary key, or names a field like the columns the
   runtime keeps beside personal ones, ending in `__key` or `__index`;
-- an `app/audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;
+- a `bounda.audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;
 - a port that declares a `recipient` without a name, a kind the GDPR names, an ISO 3166-1 country,
   the safeguard a transfer out of the European Economic Area rests on (and none within it) or
   categories the app has, or without one of its six handlers; one that has no implementation; a
@@ -139,7 +140,7 @@ Some rules need the modules themselves, so the app checks them when it is create
 - a port whose `returnsPersonalData` is neither `false` nor an object, declares a call without a
   `persons` function, with a `personsOnError` that is no function, or with categories the app does
   not have, or that has no implementation;
-- an `app/personal-data.ts` whose `categories` is not an object, declares `default`, names a
+- a `bounda.personal-data.ts` whose `categories` is not an object, declares `default`, names a
   category with anything but letters, digits, `-` and `_` after a first letter, or gives one a
   basis article 6 does not name, a retention that is not a duration longer than none, no purpose
   in words or a source Bounda does not know, `special` data without kinds of article 9(1) or a
@@ -179,10 +180,10 @@ and not failed on:
 
 | Path | Holds |
 | --- | --- |
-| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, and `app/audit.ts` as `audit` and `app/personal-data.ts` as `personalData` when there are. `boot()` imports it |
+| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
 | `.bounda/register.d.ts` | Registers the registry type, the type of the `ports` section and the names of the categories of personal data with `@bounda-dev/core/register`, so `boot()` and `BoundaApp` are typed for the project without a type argument, `defineConfig` checks the implementation names, and `personal({ category })` and `forget` check the categories |
-| `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports declare recipients, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `app/personal-data.ts` declares, and its `PersonalDataDeclaration` check |
-| `**/+types/<name>.ts` | The argument types each module imports; a port's: `Port.ReturnsPersonalData`, and, when it declares a `recipient`, `Port.Recipient` and its handlers' arguments. An implementation has none: it imports its port |
+| `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports declare recipients, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `bounda.personal-data.ts` declares, its `PersonalDataDeclaration` check, and the contracts the files at the project root import, which have no `+types`: `PersonalData` (`Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`, `OnHostRejection`), each when its file exists |
+| `app/**/+types/<name>.ts` | The argument types each module under `app/` imports; a port's: `Port.ReturnsPersonalData`, and, when it declares a `recipient`, `Port.Recipient` and its handlers' arguments. An implementation has none: it imports its port |
 
 They are derived from your code, so they are not versioned. `tsconfig.json` must include them as
 `.bounda/**/*` (TypeScript skips a bare `.bounda` entry because the directory starts with a dot);

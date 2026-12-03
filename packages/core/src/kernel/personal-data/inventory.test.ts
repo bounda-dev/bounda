@@ -383,7 +383,7 @@ describe("personalDataInventory", () => {
       },
       {
         name: "access-log",
-        where: "app/audit.ts",
+        where: "bounda.audit.ts",
         location: null,
         transfer: null,
         keptFor: null,
@@ -391,7 +391,7 @@ describe("personalDataInventory", () => {
       },
       {
         name: "host-log",
-        where: "app/audit.ts",
+        where: "bounda.audit.ts",
         location: null,
         transfer: null,
         keptFor: null,
@@ -662,7 +662,7 @@ describe("personalDataInventory", () => {
       { kind: "no-location", holder: null, field: null },
     ]);
     expect(inventory.findings[4]?.message).toBe(
-      'customer.remindCustomer: field "email" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+      'customer.remindCustomer: field "email" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one',
     );
     expect(inventory.findings[6]?.message).toBe(
       "storage declares no location, so the record cannot say where it is kept, nor whether keeping it there is a transfer out of the European Economic Area (article 30(1)(e)); declare one through the options of its memory()",
@@ -759,12 +759,12 @@ describe("personalDataInventory", () => {
       "patients: medicalNotes",
     ]);
     expect(looksSpecial.map(({ message }) => message)).toEqual([
-      'patient.PatientAdmitted: field "allergies" is named like special categories of data (article 9) ("allergies") and is in the category "contact", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "offenceDate" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "religiousConviction" is named like special categories of data (article 9) ("religious") and is in the category "record", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "healthOffence" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "sexLife" is named like special categories of data (article 9) ("sexlife") and is in the category "default", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
-      'patients: field "medicalNotes" is named like special categories of data (article 9) ("medical") and is in the category "default", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
+      'patient.PatientAdmitted: field "allergies" is named like special categories of data (article 9) ("allergies") and is in the category "contact", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
+      'patient.PatientAdmitted: field "offenceDate" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
+      'patient.PatientAdmitted: field "religiousConviction" is named like special categories of data (article 9) ("religious") and is in the category "record", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
+      'patient.PatientAdmitted: field "healthOffence" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
+      'patient.PatientAdmitted: field "sexLife" is named like special categories of data (article 9) ("sexlife") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
+      'patients: field "medicalNotes" is named like special categories of data (article 9) ("medical") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
     ]);
     const either = personalDataInventory({
       registry: {
@@ -803,7 +803,7 @@ describe("personalDataInventory", () => {
       "criminalRecord",
     ]);
     expect(flagged[0]?.message).toBe(
-      'person.Noted: field "conviction" is named like special categories of data (article 9) or criminal data (article 10) ("conviction") and is in the category "default", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category',
+      'person.Noted: field "conviction" is named like special categories of data (article 9) or criminal data (article 10) ("conviction") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
     );
   });
 
@@ -1016,7 +1016,7 @@ describe("personalDataInventory", () => {
         ["notes", "text"],
       ].map(
         ([holder, field]) =>
-          `${holder}: field "${field}" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one`,
+          `${holder}: field "${field}" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one`,
       ),
       unplaced("storage"),
       `${unplaced("runtime.personalData.keyWrapper").slice(0, -"the options of its memory()".length)}masterKey({ from, location }) or defineKeyWrapper(create, { location })`,
@@ -1394,14 +1394,14 @@ describe("personalDataInventory", () => {
         holder: "members",
         field: "name",
         message:
-          'members: field "name" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+          'members: field "name" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one',
       },
       {
         kind: "no-basis",
         holder: "members",
         field: "nickname",
         message:
-          'members: field "nickname" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one',
+          'members: field "nickname" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one',
       },
     ]);
   });

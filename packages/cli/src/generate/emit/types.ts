@@ -116,6 +116,10 @@ export const PERSONAL_CATEGORY_TYPE_NAME = "PersonalCategory";
 
 const PERSONAL_DATA_CHECK_TYPE_NAME = "PersonalDataDeclaration";
 
+// The files at the project root have no `+types` folder: they import these from `.bounda/types.ts`.
+const PERSONAL_DATA_CONTRACT_NAME = "PersonalData";
+const AUDIT_CONTRACT_NAME = "Audit";
+
 /**
  * The types `.bounda/types.ts` declares once for the whole app, next to those of each aggregate
  * and read model.
@@ -129,6 +133,8 @@ export const APP_TYPE_NAMES: readonly string[] = [
   TEST_PORTS_TYPE_NAME,
   PERSONAL_CATEGORY_TYPE_NAME,
   PERSONAL_DATA_CHECK_TYPE_NAME,
+  PERSONAL_DATA_CONTRACT_NAME,
+  AUDIT_CONTRACT_NAME,
 ];
 
 const typeofImport = (from: string, to: string): string =>
@@ -357,8 +363,15 @@ const emitForgetting = (model: ProjectModel, readModel: ReadModelModel, path: st
   ].join("\n");
 };
 
+const contract = (name: string, members: readonly (readonly [string, string])[]): string =>
+  [
+    `export declare namespace ${name} {`,
+    ...members.map(([member, type]) => `  type ${member} = ${type};`),
+    "}",
+  ].join("\n");
+
 /**
- * The categories `app/personal-data.ts` declares, `never` without it, and a type that fails to
+ * The categories `bounda.personal-data.ts` declares, `never` without it, and a type that fails to
  * compile while it declares `default` or a category that is not one.
  */
 const emitPersonalData = (model: ProjectModel, path: string): string =>
@@ -368,6 +381,26 @@ const emitPersonalData = (model: ProjectModel, path: string): string =>
         `export type ${PERSONAL_CATEGORY_TYPE_NAME} = core.PersonalCategoriesOf<${typeofImport(path, model.personalData.path)}>;`,
         `export type ${PERSONAL_DATA_CHECK_TYPE_NAME} = ${EXPECT_TYPE_NAME}<core.DeclaresPersonalData<${typeofImport(path, model.personalData.path)}>>;`,
       ].join("\n");
+
+// The contracts the files at the project root import, for those the project has.
+const emitRootContracts = (model: ProjectModel): readonly string[] => [
+  ...(model.personalData === undefined
+    ? []
+    : [
+        contract(PERSONAL_DATA_CONTRACT_NAME, [
+          ["Categories", "core.PersonalDataCategories"],
+          ["AutomatedDecisions", "core.AutomatedDecisions"],
+        ]),
+      ]),
+  ...(model.audit === undefined
+    ? []
+    : [
+        contract(AUDIT_CONTRACT_NAME, [
+          ["OnPersonalDataAccess", "core.OnPersonalDataAccess"],
+          ["OnHostRejection", "core.OnHostRejection"],
+        ]),
+      ]),
+];
 
 const emitMap = (
   name: string,
@@ -385,8 +418,9 @@ const emitMap = (
 /**
  * Renders `.bounda/types.ts`: each aggregate's `State`, `Events` and `Ports`, the app's
  * `Events`, the types of the `ports` of the configuration and of `createTestApp`, each
- * read model's `Row` and `Ports`, and the `Commands` and `Queries` facade types. Modules are referenced only
- * through `import(...)` types, so the file never imports the registry.
+ * read model's `Row` and `Ports`, the `Commands` and `Queries` facade types, and the contracts the
+ * files at the project root import. Modules are referenced only through `import(...)` types, so
+ * the file never imports the registry.
  */
 export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} }) => {
   const sections: string[] = ['import type * as core from "@bounda-dev/core";'];
@@ -428,6 +462,7 @@ export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} 
     sections.push(`type ${EXPECT_TYPE_NAME}<Check extends true> = Check;`);
   }
   sections.push(emitPersonalData(model, path));
+  sections.push(...emitRootContracts(model));
   for (const readModel of model.readModels) {
     sections.push(
       [

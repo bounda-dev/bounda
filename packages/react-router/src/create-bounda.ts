@@ -62,7 +62,7 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
    */
   readonly actor?: ActorFunction;
   /**
-   * Where `handleError` logs, and the host log goes without `app/audit.ts`. Defaults to
+   * Where `handleError` logs, and the host log goes without `bounda.audit.ts`. Defaults to
    * `createConsoleLogger()` from `@bounda-dev/core/node`, the logger `boot()` defaults to.
    */
   readonly logger?: Logger;
@@ -86,10 +86,10 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
    */
   readonly tenantApps?: TenantAppsOptions | undefined;
   /**
-   * The registry `boot` runs, whose `app/audit.ts` receives the host log: each request refused
+   * The registry `boot` runs, whose `bounda.audit.ts` receives the host log: each request refused
    * before the app serves it, for a tenant `tenant` does not name or an actor `actor` does not.
-   * Left out, or without `app/audit.ts`, the records go to `logger` at `info`. The `bounda()` Vite
-   * plugin passes the project's.
+   * Left out, or without `bounda.audit.ts`, the records go to `logger` at `info`. The `bounda()`
+   * Vite plugin passes the project's.
    */
   readonly registry?: Registry | undefined;
   /**

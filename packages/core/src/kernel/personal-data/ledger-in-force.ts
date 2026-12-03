@@ -27,7 +27,7 @@ export const declaresPersonalData: DeclaresPersonalDataFunction = ({ marks, forg
   if (forgets) return "A read model projects PersonalDataForgotten";
   const categories: unknown = module?.categories;
   return typeof categories === "object" && categories !== null && Object.keys(categories).length > 0
-    ? "app/personal-data.ts declares categories"
+    ? "bounda.personal-data.ts declares categories"
     : null;
 };
 

@@ -177,10 +177,10 @@ const registryWith = (audit?: Pick<AuditModule, "onPersonalDataAccess">) =>
 const setUp = async () => {
   const records: OnPersonalDataAccessArgs[] = [];
   const sink = { failing: false };
-  // The project's app/audit.ts, which a test app leaves alone.
+  // The project's bounda.audit.ts, which a test app leaves alone.
   const registry = registryWith({
     onPersonalDataAccess: () => {
-      throw new Error("app/audit.ts called from a test app");
+      throw new Error("bounda.audit.ts called from a test app");
     },
   });
   const test = await createTestApp({
@@ -1011,7 +1011,7 @@ describe("the access log", () => {
     );
   });
 
-  it("goes to app/audit.ts in an app that is not a test's", async () => {
+  it("goes to bounda.audit.ts in an app that is not a test's", async () => {
     const records: OnPersonalDataAccessArgs[] = [];
     const app = await createApp({
       registry: registryWith({
@@ -1029,7 +1029,7 @@ describe("the access log", () => {
     await app.stop();
   });
 
-  it("hands app/audit.ts the tenant the app serves, DEFAULT_TENANT for one that names none", async () => {
+  it("hands bounda.audit.ts the tenant the app serves, DEFAULT_TENANT for one that names none", async () => {
     const tenants: string[] = [];
     for (const tenant of [undefined, DEFAULT_TENANT, "acme"]) {
       const app = await createApp({
@@ -1054,12 +1054,12 @@ describe("the access log", () => {
     ]);
   });
 
-  it("goes to the app's logger at info without app/audit.ts, and in a test app without a hook of the test's", async () => {
+  it("goes to the app's logger at info without bounda.audit.ts, and in a test app without a hook of the test's", async () => {
     const { logger, entries } = createRecordingLogger();
     const { app } = await createTestApp({
       registry: registryWith({
         onPersonalDataAccess: () => {
-          throw new Error("app/audit.ts called from a test app");
+          throw new Error("bounda.audit.ts called from a test app");
         },
       }),
       config: { runtime: { policies: { retry: { strategy: "none" } } } },

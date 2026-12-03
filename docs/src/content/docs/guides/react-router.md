@@ -516,8 +516,8 @@ finished, so the two never hold the storage at the same time. Its options are `b
 create the app, `boot()` by default), `consistency`, `actor` (the function `app/actor.ts` would
 export), `tenant` (the function `app/tenant.ts` would export: one app per tenant, `boot` called
 with `{ tenant }`), `tenantApps` (as the plugin's), `key` (where the running app is kept on `globalThis`, one app per key), `registry` (whose
-`app/audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
-the project's), and for `handleError` and the host log without `app/audit.ts` a `logger`
+`bounda.audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
+the project's), and for `handleError` and the host log without `bounda.audit.ts` a `logger`
 (`createConsoleLogger()` by default), and the `errorText` `handleError` follows before an app has
 booted (`"omit"` by default). `dispose()` stops the running app and forgets it, and resolves
 once every app booted under that key has stopped. Export `handleError` from

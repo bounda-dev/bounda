@@ -252,7 +252,7 @@ describe("what does not compile", () => {
     void marks;
   });
 
-  it("a category app/personal-data.ts does not declare, or a declaration Bounda cannot read", () => {
+  it("a category bounda.personal-data.ts does not declare, or a declaration Bounda cannot read", () => {
     const marks = ({ z, personal }: EventPayloadArgs) =>
       z.object({
         note: personal(z.string(), { category: "delivery" }),
@@ -577,7 +577,7 @@ describe("what does not compile", () => {
       erasureExemption: "legal-obligation",
     };
     void [news, study, whim, none, claimed];
-    // Declared with `satisfies`, as app/personal-data.ts does: the literals the checks read stay.
+    // With `satisfies`, as in bounda.personal-data.ts: the literals the checks read stay.
     const categories = {
       news: { basis: "consent", ...said, processedFor: ["direct-marketing"] },
       offers: { basis: "legitimate-interests", ...said, processedFor: ["direct-marketing"] },
@@ -729,13 +729,13 @@ describe("what does not compile", () => {
       ObjectionPendingCategoriesOf<{ readonly categories: typeof categories }>
     >().toEqualTypeOf<"census">();
     const unserved =
-      "app/personal-data.ts declares special data on archiving-research-or-statistics without naming in processedFor the purpose of article 89(1) it serves" as const;
+      "bounda.personal-data.ts declares special data on archiving-research-or-statistics without naming in processedFor the purpose of article 89(1) it serves" as const;
     const unfounded =
-      "app/personal-data.ts declares an erasureExemption that does not apply: never on consent, public-health only on special data on health-or-social-care or public-health, archiving-research-or-statistics only for a purpose of article 89(1)" as const;
+      "bounda.personal-data.ts declares an erasureExemption that does not apply: never on consent, public-health only on special data on health-or-social-care or public-health, archiving-research-or-statistics only for a purpose of article 89(1)" as const;
     const keptConsent =
-      "app/personal-data.ts declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends" as const;
+      "bounda.personal-data.ts declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends" as const;
     const keptMarketing =
-      "app/personal-data.ts declares a category for direct-marketing that an exemption of article 17(3) keeps past a forgetting, while an objection must stop it (article 21(3))" as const;
+      "bounda.personal-data.ts declares a category for direct-marketing that an exemption of article 17(3) keeps past a forgetting, while an objection must stop it (article 21(3))" as const;
     expectTypeOf<DeclaresPersonalData<Unserved>>().toEqualTypeOf<typeof unserved>();
     expectTypeOf<DeclaresPersonalData<Marketed>>().toEqualTypeOf<typeof unserved>();
     expectTypeOf<DeclaresPersonalData<OnConsent>>().toEqualTypeOf<typeof unfounded>();

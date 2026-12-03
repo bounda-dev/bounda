@@ -23,7 +23,7 @@ const refusal: RecordHostRejectionArgs = {
 };
 
 describe("hostLogOf", () => {
-  it("hands each record to app/audit.ts with the host's env and logger, at the clock's time", async () => {
+  it("hands each record to bounda.audit.ts with the host's env and logger, at the clock's time", async () => {
     const received: OnHostRejectionArgs[] = [];
     const { logger, entries } = createRecordingLogger();
     const clock = createFixedClock(new Date("2026-03-01T10:00:00Z"));
@@ -49,7 +49,7 @@ describe("hostLogOf", () => {
     expect(entries).toEqual([]);
   });
 
-  it("goes to the logger at info without app/audit.ts, on the wall clock by default", async () => {
+  it("goes to the logger at info without bounda.audit.ts, on the wall clock by default", async () => {
     const { logger, entries } = createRecordingLogger();
     const before = Date.now();
     for (const registry of [undefined, { aggregates: {}, readModels: {} }]) {
@@ -73,7 +73,7 @@ describe("hostLogOf", () => {
     expect(HOST_REJECTED).toBe("request refused");
   });
 
-  it("rejects with what app/audit.ts throws", async () => {
+  it("rejects with what bounda.audit.ts throws", async () => {
     const record = hostLogOf({
       registry: {
         aggregates: {},
@@ -91,7 +91,7 @@ describe("hostLogOf", () => {
     await expect(record(refusal)).rejects.toThrow("audit sink down");
   });
 
-  it("refuses an app/audit.ts that does not export onHostRejection", () => {
+  it("refuses a bounda.audit.ts that does not export onHostRejection", () => {
     for (const onHostRejection of [undefined, "a sink"]) {
       expect(() =>
         hostLogOf({
@@ -105,7 +105,7 @@ describe("hostLogOf", () => {
         }),
       ).toThrow(
         new ConfigurationError(
-          "app/audit.ts does not export onHostRejection, the function the host log goes to",
+          "bounda.audit.ts does not export onHostRejection, the function the host log goes to",
         ),
       );
     }

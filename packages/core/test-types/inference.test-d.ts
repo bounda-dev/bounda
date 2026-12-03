@@ -241,6 +241,7 @@ import { describe, expectTypeOf, it } from "vitest";
 import type { input as ZodInput, output as ZodOutput, ZodString } from "zod";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
 import type {
+  Audit,
   Commands,
   CustomerDirectoryFieldTypes,
   CustomerDirectoryForgetting,
@@ -249,11 +250,10 @@ import type {
   OrderSummaryFieldTypes,
   OrderSummaryForgetting,
   PersonalCategory,
+  PersonalData,
   PersonalDataDeclaration,
   Queries,
 } from "./fixtures/order-app/.bounda/types.ts";
-import type { PersonalData } from "./fixtures/order-app/app/+types/personal-data.ts";
-import type * as audit from "./fixtures/order-app/app/audit.ts";
 import type { Event as CustomerRegistered } from "./fixtures/order-app/app/domain/customer/+types/customer-registered.ts";
 import type { Command as RegisterCustomer } from "./fixtures/order-app/app/domain/customer/commands/+types/register-customer.ts";
 import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order/+types/order-placed.ts";
@@ -278,6 +278,7 @@ import type { Projection as ProjectOrderPaid } from "./fixtures/order-app/app/re
 import type { Query as CustomerOverview } from "./fixtures/order-app/app/read/order-summary/queries/+types/customer-overview.ts";
 import type { Query as GetOrder } from "./fixtures/order-app/app/read/order-summary/queries/+types/get-order.ts";
 import type { Query as ListUnpaidOrders } from "./fixtures/order-app/app/read/order-summary/queries/+types/list-unpaid-orders.ts";
+import type * as audit from "./fixtures/order-app/bounda.audit.ts";
 import type { registry as inferredRegistry } from "./fixtures/order-app-inferred/.bounda/registry.ts";
 
 type Registry = typeof registry;
@@ -833,6 +834,8 @@ describe("personal data", () => {
   it("types the access log's hook and the records it receives", () => {
     expectTypeOf<Registry["audit"]>().toEqualTypeOf<typeof audit>();
     expectTypeOf<typeof audit.onPersonalDataAccess>().toEqualTypeOf<OnPersonalDataAccess>();
+    expectTypeOf<Audit.OnPersonalDataAccess>().toEqualTypeOf<OnPersonalDataAccess>();
+    expectTypeOf<Audit.OnHostRejection>().toEqualTypeOf<OnHostRejection>();
     expectTypeOf<OnPersonalDataAccessArgs["access"]>().toEqualTypeOf<PersonalDataAccess>();
     expectTypeOf<OnPersonalDataAccessArgs["tenant"]>().toEqualTypeOf<string>();
     expectTypeOf<OnPersonalDataAccessArgs["logger"]>().toEqualTypeOf<Logger>();
@@ -862,7 +865,7 @@ describe("personal data", () => {
     expectTypeOf<AuditModule>().toHaveProperty("onHostRejection");
     expectTypeOf<RecordHostRejection>().returns.toEqualTypeOf<Promise<void>>();
     expectTypeOf<HostLogOfArgs["registry"]>().toEqualTypeOf<AnyRegistry | undefined>();
-    // A generated registry without app/audit.ts is a registry like any other: each call compiles.
+    // A generated registry without bounda.audit.ts is a registry like any other: all compile.
     const withoutAudit = {} as typeof inferredRegistry;
     const logger = {} as Logger;
     expectTypeOf(() => hostLogOf({ registry: withoutAudit, env: {}, logger })).toBeFunction();
@@ -1232,10 +1235,11 @@ describe("personal data", () => {
     }>();
   });
 
-  it("names the categories app/personal-data.ts declares, and checks the declaration", () => {
+  it("names the categories bounda.personal-data.ts declares, and checks the declaration", () => {
     expectTypeOf<PersonalCategory>().toEqualTypeOf<"delivery" | "invoices" | "dietary">();
     expectTypeOf<PersonalDataDeclaration>().toEqualTypeOf<true>();
     expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
     expectTypeOf<PersonalDataCategory>().toEqualTypeOf<{
       readonly basis: LegalBasis;
       readonly retention: RetentionInput;
@@ -1318,7 +1322,7 @@ describe("personal data", () => {
       readonly ["profile", ..."profile"[]]
     >();
     expectTypeOf<
-      typeof import("./fixtures/order-app/app/personal-data.ts")["automatedDecisions"]["substitution"]["categories"]
+      typeof import("./fixtures/order-app/bounda.personal-data.ts")["automatedDecisions"]["substitution"]["categories"]
     >().toEqualTypeOf<["dietary", "delivery"]>();
     expectTypeOf<AutomatedDecisionGround>().toEqualTypeOf<
       "contract" | "law" | "explicit-consent"

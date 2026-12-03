@@ -241,7 +241,7 @@ export const recordedChange: RecordedChangeFunction = async (record, run) => {
 };
 
 export interface AccessLogOfArgs {
-  // Left out, or without `app/audit.ts`, the records go to `logger` at `info`.
+  // Left out, or without `bounda.audit.ts`, the records go to `logger` at `info`.
   readonly registry: Pick<Registry, "audit"> | undefined;
   readonly logger: Logger;
   readonly clock?: Clock | undefined;
@@ -252,14 +252,15 @@ export interface AccessLogOfFunction {
 }
 
 // The access log of work that runs with no app, as an app's own records: throws
-// `ConfigurationError` when the registry's `app/audit.ts` does not export `onPersonalDataAccess`.
+// `ConfigurationError` when the registry's `bounda.audit.ts` does not export
+// `onPersonalDataAccess`.
 export const accessLogOf: AccessLogOfFunction = ({ registry, logger, clock = systemClock }) => {
   const audit = registry?.audit;
   const hook: unknown =
     audit === undefined ? undefined : Reflect.get(audit, "onPersonalDataAccess");
   if (audit !== undefined && typeof hook !== "function") {
     throw new ConfigurationError(
-      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+      "bounda.audit.ts does not export onPersonalDataAccess, the function the access log goes to",
     );
   }
   return (env, tenant) =>

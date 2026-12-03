@@ -293,7 +293,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   years such as `"6y"`, a person may go without an event of the
   app's aggregates naming them before the runtime forgets them, as `forget` does, with `reason:
   "retention"`, every category but those an [erasure exemption](/guides/personal-data/#categories) keeps: the retention of the default
-  category. Each category `app/personal-data.ts` declares has its own retention besides, see
+  category. Each category `bounda.personal-data.ts` declares has its own retention besides, see
   [categories](/guides/personal-data/#categories). Without either, nobody is forgotten for
   inactivity and nothing is recorded for it. A
   person with any restriction is left alone until it is lifted; one active again after
@@ -337,7 +337,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
 - **`personalData.forgetLedger`**, required when the app declares personal data, except over
   `memory()`: when the registry marks a field `personal()` or `person()`, in an event's or a
   command's payload, a process's state or a read model, a read model projects bounda's
-  `PersonalDataForgotten`, or `app/personal-data.ts` declares a category. Where every forgetting, restriction, redaction and disclosure is recorded outside the
+  `PersonalDataForgotten`, or `bounda.personal-data.ts` declares a category. Where every forgetting, restriction, redaction and disclosure is recorded outside the
   database, before it commits, by person's id, event id, time, reason and the fingerprints of the
   keys it destroys, and how the app reconciles with it, since a restored backup would otherwise
   bring back everyone forgotten after it was taken. Such an app without it does not start, with a

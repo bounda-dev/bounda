@@ -2253,7 +2253,7 @@ describe("the host log of a forgotten or frozen tenant", () => {
     ]);
   });
 
-  it("goes to app/audit.ts in an app that is not a test's", async () => {
+  it("goes to bounda.audit.ts in an app that is not a test's", async () => {
     const refused: OnHostRejectionArgs[] = [];
     const env = { BOUNDA_MASTER_KEY: randomKey() };
     const app = await createApp({

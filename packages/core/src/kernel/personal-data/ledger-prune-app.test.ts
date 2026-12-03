@@ -291,10 +291,10 @@ describe("pruning a tenant's forget ledger with no app running", () => {
         registry: { ...registry, audit: {} } as unknown as Registry,
         logger: silentLogger,
       }),
-    ).toThrow("app/audit.ts does not export onPersonalDataAccess");
+    ).toThrow("bounda.audit.ts does not export onPersonalDataAccess");
   });
 
-  it("refuses a registry whose app/audit.ts does not export onPersonalDataAccess, pruning nothing", async () => {
+  it("refuses a registry whose bounda.audit.ts does not export onPersonalDataAccess, pruning nothing", async () => {
     const ledgerAdapter = memory();
     const config = configOf(memory(), ledgerAdapter, "30d");
     const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
@@ -307,7 +307,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
         now: LATER,
       }),
     ).rejects.toThrow(
-      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+      "bounda.audit.ts does not export onPersonalDataAccess, the function the access log goes to",
     );
     expect(await entriesOf(ledger)).toEqual(["bo"]);
   });

@@ -1,5 +1,4 @@
 import type { ImplementationModule, Registry } from "@bounda-dev/core";
-import * as audit from "../app/audit.ts";
 import * as registerCustomer from "../app/domain/customer/commands/register-customer.ts";
 import * as customerRegistered from "../app/domain/customer/customer-registered.ts";
 import * as customerState from "../app/domain/customer/state.ts";
@@ -33,7 +32,6 @@ import * as orderPayment from "../app/domain/order/processes/order-payment/index
 import * as orderPaymentOnOrderPaid from "../app/domain/order/processes/order-payment/on-order-paid.ts";
 import type * as orderReminders from "../app/domain/order/reminders.ts";
 import * as orderState from "../app/domain/order/state.ts";
-import * as personalData from "../app/personal-data.ts";
 import * as customerDirectoryOnBoundaPersonalDataForgotten from "../app/read/customer-directory/projections/bounda/personal-data-forgotten.ts";
 import * as customerDirectoryOnCustomerCustomerRegistered from "../app/read/customer-directory/projections/customer/customer-registered.ts";
 import * as getCustomer from "../app/read/customer-directory/queries/get-customer.ts";
@@ -48,6 +46,8 @@ import * as getOrder from "../app/read/order-summary/queries/get-order.ts";
 import * as listUnpaidOrders from "../app/read/order-summary/queries/list-unpaid-orders.ts";
 import type * as orderSummaryRates from "../app/read/order-summary/rates.ts";
 import * as orderSummaryView from "../app/read/order-summary/view.ts";
+import * as audit from "../bounda.audit.ts";
+import * as personalData from "../bounda.personal-data.ts";
 
 export const registry = {
   aggregates: {

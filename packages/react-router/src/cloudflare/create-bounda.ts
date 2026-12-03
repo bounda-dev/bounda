@@ -33,14 +33,14 @@ export interface CreateBoundaArgs {
    */
   readonly actor?: ActorFunction;
   /**
-   * Where `handleError` logs, and the host log goes without `app/audit.ts`. Defaults to
+   * Where `handleError` logs, and the host log goes without `bounda.audit.ts`. Defaults to
    * `workersLogger` from `@bounda-dev/cloudflare`, one JSON line per entry.
    */
   readonly logger?: Logger;
   /**
-   * The registry the Durable Objects run, whose `app/audit.ts` receives the host log: each
+   * The registry the Durable Objects run, whose `bounda.audit.ts` receives the host log: each
    * request refused before an object serves it, for a tenant `tenant` does not name or an actor
-   * `actor` does not. Left out, or without `app/audit.ts`, the records go to `logger` at `info`.
+   * `actor` does not. Left out, or without `bounda.audit.ts`, the records go to `logger` at `info`.
    */
   readonly registry?: Registry | undefined;
 }

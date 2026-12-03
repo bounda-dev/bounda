@@ -112,8 +112,8 @@ export interface ProjectModel {
   readonly appDir: string;
   readonly aggregates: readonly AggregateModel[];
   readonly readModels: readonly ReadModelModel[];
-  // `app/audit.ts`, when the project has one.
+  // `bounda.audit.ts` at the project root, when the project has one.
   readonly audit?: ModuleRef;
-  // `app/personal-data.ts`, when the project has one.
+  // `bounda.personal-data.ts` at the project root, when the project has one.
   readonly personalData?: ModuleRef;
 }

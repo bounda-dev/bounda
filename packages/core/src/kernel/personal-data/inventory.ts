@@ -195,8 +195,8 @@ export interface InventoryRecipient {
  * (`subscriber-failures`), what went to each recipient (`disclosures`), the master key that
  * wraps every tenant's key (`master-key`), the tenant's key that every personal key is wrapped
  * under, kept apart (`tenant-keys`), the forgettings recorded
- * outside the database (`forget-ledger`), the accesses handed to `app/audit.ts` (`access-log`) and
- * the requests refused before the app served them, handed there too (`host-log`).
+ * outside the database (`forget-ledger`), the accesses handed to `bounda.audit.ts` (`access-log`)
+ * and the requests refused before the app served them, handed there too (`host-log`).
  */
 export type InventoryRecordName =
   | "personal-keys"
@@ -218,7 +218,7 @@ export interface InventoryRecord {
    * The name of the adapter of the database that keeps it, `"key-wrapper"` for the master key,
    * `"tenant-keys"` for the tenant key store, `"former-tenant-keys"` for each of
    * `formerTenantKeys`, `"forget-ledger"` for the ledger, `"former-forget-ledgers"` for each of
-   * `formerForgetLedgers` and `"app/audit.ts"` for the access log and the host log.
+   * `formerForgetLedgers` and `"bounda.audit.ts"` for the access log and the host log.
    */
   readonly where: string;
   /**
@@ -310,7 +310,7 @@ export interface PersonalDataInventory {
   readonly version: typeof PERSONAL_DATA_INVENTORY_VERSION;
   readonly categories: readonly InventoryCategory[];
   /**
-   * The decisions `app/personal-data.ts` says the app makes about a person by automated means
+   * The decisions `bounda.personal-data.ts` says the app makes about a person by automated means
    * alone, by name.
    */
   readonly automatedDecisions: readonly InventoryAutomatedDecision[];
@@ -657,7 +657,7 @@ const recordsOf = (
       : [
           {
             name: "access-log" as const,
-            where: "app/audit.ts",
+            where: "bounda.audit.ts",
             location: null,
             transfer: null,
             keptFor: null,
@@ -665,7 +665,7 @@ const recordsOf = (
           },
           {
             name: "host-log" as const,
-            where: "app/audit.ts",
+            where: "bounda.audit.ts",
             location: null,
             transfer: null,
             keptFor: null,
@@ -796,7 +796,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         kind: "looks-special",
         holder: holder.name,
         field: field.name,
-        message: `${holder.name}: field "${field.name}" is named like ${data} ("${said.word}") and is in the category "${field.category}", which does not declare them; declare them in a category of app/personal-data.ts and give the field that category`,
+        message: `${holder.name}: field "${field.name}" is named like ${data} ("${said.word}") and is in the category "${field.category}", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category`,
       });
     }
   }
@@ -807,7 +807,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         kind: "no-basis",
         holder: holder.name,
         field: field.name,
-        message: `${holder.name}: field "${field.name}" is in the default category, which declares no legal basis, purpose or source; declare categories in app/personal-data.ts and give the field one`,
+        message: `${holder.name}: field "${field.name}" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one`,
       });
     }
   }

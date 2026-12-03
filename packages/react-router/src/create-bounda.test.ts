@@ -970,7 +970,7 @@ describe("createBounda's host log", () => {
     return user;
   };
 
-  it("records each request refused for its tenant or its actor in app/audit.ts, before it rejects", async () => {
+  it("records each request refused for its tenant or its actor in bounda.audit.ts, before it rejects", async () => {
     const { records, registry } = auditing();
     const { boundaMiddleware, dispose } = createBounda({
       consistency: "eventual",
@@ -1034,7 +1034,7 @@ describe("createBounda's host log", () => {
     await dispose();
   });
 
-  it("goes to the logger at info without app/audit.ts, and rejects with what app/audit.ts throws", async () => {
+  it("goes to the logger at info without bounda.audit.ts, and rejects with what bounda.audit.ts throws", async () => {
     const entries: unknown[][] = [];
     const logger = {
       ...silentLogger,

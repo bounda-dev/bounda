@@ -188,7 +188,7 @@ describe("createBounda on Cloudflare: the host log", () => {
     };
   };
 
-  it("records each request refused for its actor or its tenant in app/audit.ts, with the Worker's env", async () => {
+  it("records each request refused for its actor or its tenant in bounda.audit.ts, with the Worker's env", async () => {
     env.STORE = storeNamespace().namespace;
     const records: OnHostRejectionArgs[] = [];
     const { bounda, boundaMiddleware } = createBounda({
@@ -238,7 +238,7 @@ describe("createBounda on Cloudflare: the host log", () => {
     ]);
   });
 
-  it("goes to the logger at info without app/audit.ts", async () => {
+  it("goes to the logger at info without bounda.audit.ts", async () => {
     env.STORE = storeNamespace().namespace;
     const entries: unknown[][] = [];
     const bounda = createBounda({

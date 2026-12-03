@@ -44,7 +44,7 @@ export interface PersonalDataReturned<
    */
   personsOnError?(call: FailedPortCall<Args>): ReturnedPersons;
   /**
-   * The categories of the data returned, as `app/personal-data.ts` declares them; `default` when
+   * The categories of the data returned, as `bounda.personal-data.ts` declares them; `default` when
    * left out.
    */
   readonly categories?: readonly [Category, ...Category[]];

@@ -99,12 +99,13 @@ activities](#the-record-of-processing-activities) lists every decision.
 
 Not all of a person's data goes at the same time. A profile is kept while they are a customer; an
 invoice, for the years the law asks, even if they ask to be forgotten; a newsletter address, until
-they withdraw their consent. Each kind is a category, declared in `app/personal-data.ts` with its
-legal basis, as article 6 of the GDPR names it, its retention, its purposes and its sources:
+they withdraw their consent. Each kind is a category, declared in `bounda.personal-data.ts`, at the
+project root beside `bounda.config.ts`, with its legal basis, as article 6 of the GDPR names it, its
+retention, its purposes and its sources:
 
 ```ts
-// app/personal-data.ts
-import type { PersonalData } from "./+types/personal-data";
+// bounda.personal-data.ts
+import type { PersonalData } from "./.bounda/types";
 
 export const categories = {
   profile: {
@@ -188,7 +189,7 @@ what it must say, names a category the file does not declare, or decides on spec
 22(4) does not allow; the app refuses to start on the same, for a project that skipped the type
 check. A field marked without a category is in the default category, `default`, whose retention is
 [`runtime.personalData.retention`](#inactivity) and which declares no basis: an app without
-`app/personal-data.ts` has that category alone, and behaves as if categories did not exist.
+`bounda.personal-data.ts` has that category alone, and behaves as if categories did not exist.
 
 Each person has a key per category, created when a field of that category is first sealed for
 them, so an event or a command that holds fields of several categories seals each under its own
@@ -877,7 +878,7 @@ processed for `scientific-or-historical-research` or `statistics` on any basis b
 withdrawal of consent for those on `consent` or whose special data rests on `explicit-consent`
 (article 7(3)), and human intervention for the categories of an automated decision on a `contract`
 or `explicit-consent` (article 22(3)), each only when it reaches one. `automatedDecisions` are the
-decisions [`app/personal-data.ts` declares](#categories) on a category they hold data of, with their
+decisions [`bounda.personal-data.ts` declares](#categories) on a category they hold data of, with their
 `measures` when they declare them.
 
 `restrictions` are the [restrictions](#restricting-processing) the person asked for and has not had
@@ -1452,13 +1453,14 @@ the log does not see is in [Limitations](/reference/limitations/#the-access-log)
 
 Without anything more, each record goes to the app's logger at `info`, with the message
 `personal data accessed` and the record as its fields. Where it should go instead, a log pipeline
-kept apart, a SIEM, a table in another database, is `app/audit.ts`:
+kept apart, a SIEM, a table in another database, is `bounda.audit.ts`, at the project root beside
+`bounda.config.ts`:
 
 ```ts
-// app/audit.ts
-import type { OnPersonalDataAccess } from "@bounda-dev/core";
+// bounda.audit.ts
+import type { Audit } from "./.bounda/types";
 
-export const onPersonalDataAccess: OnPersonalDataAccess = async ({ access, env }) => {
+export const onPersonalDataAccess: Audit.OnPersonalDataAccess = async ({ access, env }) => {
   await fetch(env.AUDIT_URL, { method: "POST", body: JSON.stringify(access) });
 };
 ```
@@ -1536,10 +1538,10 @@ for an alert to catch. A call then
 rejects with the hook's error, the change made, as a dead letter's `retry` does; work of the runtime goes on, since an erasure that waited on an audit sink would keep data
 past its time. A refused call changed nothing: its record failing only rejects it.
 `removeStaleTenantKeys` and `pruneTenantForgetLedger`, which run outside an app, take the
-`registry` whose `app/audit.ts` receives their records, `logger` and `actor`, and the `errorText`
+`registry` whose `bounda.audit.ts` receives their records, `logger` and `actor`, and the `errorText`
 their host resolves; `bounda tenant-key remove-stale` and `bounda forget-ledger prune` pass them,
 `--actor` among them. So does `createBoundaKeeper`, whose alarm prunes a ledger kept in a keeper:
-it takes the `registry`, and the `logger` the records go to without `app/audit.ts`. A host of its
+it takes the `registry`, and the `logger` the records go to without `bounda.audit.ts`. A host of its
 own whose store prunes itself records each prune through `forgetLedgerPruneLogOf`. What a process
 that dies between a change and its record leaves is in
 [Limitations](/reference/limitations/#the-access-log).
@@ -1594,18 +1596,18 @@ refuses may be what must not be kept, such as an email. Ids and names alone: nev
 body, a header or the error's message.
 
 Without anything more, each record goes to the host's logger at `info`, with the message
-`request refused` and the record as its fields. With `app/audit.ts`, it goes to `onHostRejection`,
+`request refused` and the record as its fields. With `bounda.audit.ts`, it goes to `onHostRejection`,
 which the module exports beside `onPersonalDataAccess`: the app refuses to start without both.
 
 ```ts
-// app/audit.ts
-import type { OnHostRejection, OnPersonalDataAccess } from "@bounda-dev/core";
+// bounda.audit.ts
+import type { Audit } from "./.bounda/types";
 
-export const onPersonalDataAccess: OnPersonalDataAccess = async ({ access, env }) => {
+export const onPersonalDataAccess: Audit.OnPersonalDataAccess = async ({ access, env }) => {
   await fetch(env.AUDIT_URL, { method: "POST", body: JSON.stringify(access) });
 };
 
-export const onHostRejection: OnHostRejection = async ({ rejection, env }) => {
+export const onHostRejection: Audit.OnHostRejection = async ({ rejection, env }) => {
   await fetch(env.AUDIT_URL, { method: "POST", body: JSON.stringify(rejection) });
 };
 ```
@@ -2247,7 +2249,7 @@ basis in a finding of its own. The record lists:
   `keepFor` and no longer than until its tenant is [forgotten](#forgetting-a-tenant) and every
   recipient told, and each [former one](#moving-the-ledger), as `former-forget-ledgers`, the same,
   and the [access log](#who-opened-what) and the [host
-  log](#refused-requests) when `app/audit.ts` exists, each with where it is kept and, out of
+  log](#refused-requests) when `bounda.audit.ts` exists, each with where it is kept and, out of
   `storage`'s jurisdiction, the transfer, its regime, safeguard and article;
 - whether a [master key](#a-master-key), a [tenant key store](#the-tenant-key-store) and a forget
   ledger are configured;
@@ -3011,7 +3013,7 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`9`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `app/personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`9`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
@@ -3064,7 +3066,7 @@ What it leaves out is not data of the tenant's: snapshots, the state of aggregat
 holds rebuild; the subscribers' checkpoints, the inbox and the tables' versions, which say how far
 the runtime got; and the keys, its own and the tenant key store's. The [access log](#who-opened-what)
 and the [host log](#refused-requests) are not the runtime's to hand back: they went to
-`app/audit.ts`, which is already the controller's, and the access log records the export itself,
+`bounda.audit.ts`, which is already the controller's, and the access log records the export itself,
 `started` before its header is handed out and again when it ends.
 
 `tenantExportJsonLines(parts)` writes it as [JSON Lines](https://jsonlines.org/), one part per line,
@@ -3223,7 +3225,7 @@ nothing needs its skeleton, the tenant's Durable Object with `deleteAll()`, its 
 its SQLite file, once its recipients are told, its ledger cleared and its files' keys destroyed:
 nothing else does that for a tenant whose app never starts again, and a file deleted while the
 record still keeps its keys leaves every copy of it open to the master key. Nor does the runtime
-reach `app/audit.ts`: the [access log](#who-opened-what)'s records of the tenant, which its
+reach `bounda.audit.ts`: the [access log](#who-opened-what)'s records of the tenant, which its
 `onPersonalDataAccess` received with the tenant's name, and the [host log](#refused-requests)'s,
 which name it in `tenant`, are kept or deleted there, as the sink's retention says.
 `app.status().forgottenTenant` says it, as `{ recipientsTold, forgetLedgerCleared,
@@ -3308,7 +3310,7 @@ the keeper below.
 
 An app that declares personal data, a field marked `personal()` or `person()` anywhere in the
 registry, a read model that projects bounda's `PersonalDataForgotten`, or a category in
-`app/personal-data.ts`, does not start without a ledger: `createApp`,
+`bounda.personal-data.ts`, does not start without a ledger: `createApp`,
 and so `boot`, the CLI, the [React Router host](/guides/react-router/) and a Durable Object, fails
 with a `ConfigurationError` that names what declares it and what to set, and with the generated
 `.bounda/register.d.ts`, `defineConfig` makes it a type error. `memory()`, and SQLite in memory

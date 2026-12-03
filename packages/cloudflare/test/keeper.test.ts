@@ -364,14 +364,14 @@ describe("the forget ledger in keeper objects", () => {
     expect(await tables("directory")).toContain("bounda_keeper_tenants");
   });
 
-  it("refuses, as it is created, a registry whose app/audit.ts does not export onPersonalDataAccess", () => {
+  it("refuses, as it is created, a registry whose bounda.audit.ts does not export onPersonalDataAccess", () => {
     expect(() =>
       createBoundaKeeper({
         config: { storage: cloudflare() },
         registry: { ...quietRegistry, audit: { onHostRejection: () => undefined } } as never,
       }),
     ).toThrow(
-      "app/audit.ts does not export onPersonalDataAccess, the function the access log goes to",
+      "bounda.audit.ts does not export onPersonalDataAccess, the function the access log goes to",
     );
     expect(() =>
       createBoundaKeeper({ config: { storage: cloudflare() }, registry: quietRegistry }),

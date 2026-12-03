@@ -60,15 +60,15 @@ export interface PersonalCategory {
 }
 
 /**
- * An automated decision `app/personal-data.ts` declares, by its name.
+ * An automated decision `bounda.personal-data.ts` declares, by its name.
  */
 export interface DeclaredDecision extends AutomatedDecision<string> {
   readonly name: string;
 }
 
 /**
- * Every category of the app, the default one first, then those `app/personal-data.ts` declares in
- * the order it declares them.
+ * Every category of the app, the default one first, then those `bounda.personal-data.ts` declares
+ * in the order it declares them.
  */
 export interface PersonalCategories {
   readonly all: readonly PersonalCategory[];
@@ -82,7 +82,7 @@ export interface PersonalCategories {
   readonly default: PersonalCategory;
   of(name: string): PersonalCategory | undefined;
   /**
-   * The automated decisions `app/personal-data.ts` declares, in its order.
+   * The automated decisions `bounda.personal-data.ts` declares, in its order.
    */
   readonly decisions: readonly DeclaredDecision[];
 }
@@ -239,10 +239,10 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
   if (module === undefined) return [];
   const { categories } = module;
   if (typeof categories !== "object" || categories === null || Array.isArray(categories)) {
-    throw new ConfigurationError("app/personal-data.ts must export categories as an object");
+    throw new ConfigurationError("bounda.personal-data.ts must export categories as an object");
   }
   return Object.entries(categories).map(([name, category]) => {
-    const at = `app/personal-data.ts: category "${name}"`;
+    const at = `bounda.personal-data.ts: category "${name}"`;
     if (name === DEFAULT_PERSONAL_CATEGORY) {
       throw new ConfigurationError(
         `${at} is the category of fields marked without one, and cannot be declared`,
@@ -337,11 +337,11 @@ const decisionsIn = (
     Array.isArray(automatedDecisions)
   ) {
     throw new ConfigurationError(
-      "app/personal-data.ts must export automatedDecisions as an object, {} when the app decides nothing about a person by automated means alone",
+      "bounda.personal-data.ts must export automatedDecisions as an object, {} when the app decides nothing about a person by automated means alone",
     );
   }
   return Object.entries(automatedDecisions).map(([name, decision]) => {
-    const at = `app/personal-data.ts: automated decision "${name}"`;
+    const at = `bounda.personal-data.ts: automated decision "${name}"`;
     const [first, ...rest] =
       listOf(decision?.categories, (category): category is string =>
         known.has(category as string),
@@ -466,7 +466,7 @@ export interface CheckCategoryFunction {
 export const checkCategory: CheckCategoryFunction = ({ categories, category, at }) => {
   if (categories.of(category) !== undefined) return;
   throw new ConfigurationError(
-    `${at} is marked personal in the category "${category}", which app/personal-data.ts does not declare`,
+    `${at} is marked personal in the category "${category}", which bounda.personal-data.ts does not declare`,
   );
 };
 
@@ -511,7 +511,7 @@ export const checkCategoryNames: CheckCategoryNamesFunction = ({
       [
         {
           path: ["categories"],
-          message: 'Expected categories app/personal-data.ts declares, or "default"',
+          message: 'Expected categories bounda.personal-data.ts declares, or "default"',
         },
       ],
     );

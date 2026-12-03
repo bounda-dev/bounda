@@ -185,7 +185,7 @@ export interface ExportedRight {
 }
 
 /**
- * An automated decision `app/personal-data.ts` declares on a category of theirs, as article
+ * An automated decision `bounda.personal-data.ts` declares on a category of theirs, as article
  * 15(1)(h) asks: the logic involved, its significance and the envisaged consequences for them, and,
  * on special categories of data, the measures that safeguard them (article 22(4)).
  */

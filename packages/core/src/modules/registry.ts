@@ -65,11 +65,11 @@ export interface Registry {
   readonly aggregates: Readonly<Record<string, AggregateEntry>>;
   readonly readModels: Readonly<Record<string, ReadModelEntry>>;
   /**
-   * `app/audit.ts`, when the project has one.
+   * `bounda.audit.ts`, when the project has one.
    */
   readonly audit?: AuditModule;
   /**
-   * `app/personal-data.ts`, when the project has one.
+   * `bounda.personal-data.ts`, when the project has one.
    */
   readonly personalData?: PersonalDataModule;
 }
