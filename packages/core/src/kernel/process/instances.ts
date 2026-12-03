@@ -5,6 +5,7 @@ import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
+import { RUNTIME_SCHEMA_VERSION } from "../system-events.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import { loadedState } from "./handlers.ts";
 import {
@@ -114,7 +115,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
         type: entry.type,
         payload: entry.payload,
         timestamp: clock.now().toISOString(),
-        metadata: { ...entry.context, schemaVersion: 1, system: true },
+        metadata: { ...entry.context, schemaVersion: RUNTIME_SCHEMA_VERSION, system: true },
         person: null,
       })),
     });

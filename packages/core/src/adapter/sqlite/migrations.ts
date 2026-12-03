@@ -3,6 +3,7 @@ import type { SchemaScopeName } from "../adapter.ts";
 import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
+import { eventTypesTableStatement, fillEventTypesStatement } from "../sql/event-types.ts";
 import {
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
@@ -274,6 +275,22 @@ const keyDisclosuresByTransfer = async (
   await tx.run(`ALTER TABLE ${next} RENAME TO ${disclosures}`, []);
 };
 
+/**
+ * The fifteenth migration: the catalogue of event types, filled with every kind of event the
+ * store already holds.
+ */
+const catalogueEventTypes = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  await tx.run(eventTypesTableStatement({ dialect: sqliteDialect, table: tables.eventTypes }), []);
+  await tx.run(
+    fillEventTypesStatement({
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `json_extract("metadata", '$.schemaVersion')`,
+    }),
+    [],
+  );
+};
+
 export interface SqliteStorageScopeFunction {
   (tables: StorageTables): SchemaScope;
 }
@@ -299,6 +316,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       tables.forgottenRecipients,
       tables.tenancy,
       tables.supersededKeys,
+      tables.eventTypes,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -307,6 +325,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       forgottenRecipientsTableStatement(tables.forgottenRecipients),
       tenancyTableStatement(tables.tenancy),
       ...supersededKeysTableStatements(tables.supersededKeys),
+      eventTypesTableStatement({ dialect: sqliteDialect, table: tables.eventTypes }),
     ],
   },
   migrations: [
@@ -390,6 +409,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     },
     { version: 13, migrate: (tx) => keepTransfers(tx, tables) },
     { version: 14, migrate: (tx) => keyDisclosuresByTransfer(tx, tables) },
+    { version: 15, migrate: (tx) => catalogueEventTypes(tx, tables) },
   ],
 });
 

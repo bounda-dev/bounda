@@ -7,6 +7,7 @@ import {
   ProcessingRestrictedError,
   type RejectFunction,
   type Rejection,
+  SchemaAheadError,
   TenantForgottenError,
   TenantFrozenError,
   ValidationError,
@@ -123,6 +124,23 @@ describe("failure", () => {
     expect(answer.init).toEqual({ status: 423 });
     const plain = failure(Object.assign(new Error("frozen"), { code: "TENANT_FROZEN" }));
     expect(plain.init).toEqual({ status: 423 });
+  });
+
+  it("answers an event newer code wrote with a 503, whether the error comes as a class or a code", () => {
+    const error = new SchemaAheadError({
+      eventId: "e-1",
+      aggregateType: "order",
+      aggregateId: "o-1",
+      type: "OrderPlaced",
+      position: 7,
+      schemaVersion: 3,
+      known: 2,
+    });
+    const answer = failure(error);
+    expect(answer.data).toEqual({ error: error.message, issues: [] });
+    expect(answer.init).toEqual({ status: 503 });
+    const plain = failure(Object.assign(new Error("ahead"), { code: "SCHEMA_AHEAD" }));
+    expect(plain.init).toEqual({ status: 503 });
   });
 
   it("answers the refusals a Durable Object sends back, which arrive as plain errors with their code", () => {

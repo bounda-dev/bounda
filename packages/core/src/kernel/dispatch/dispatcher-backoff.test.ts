@@ -5,7 +5,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { tracer } from "../telemetry.ts";
-import { advanceUntilWaiting, eventually } from "../test-support.ts";
+import { advanceUntilWaiting, eventually, readingAll } from "../test-support.ts";
 import type { CheckpointedSubscriber, Delivery, DeliveryFailure } from "./delivery.ts";
 import { createDispatcher, type Subscriber } from "./dispatcher.ts";
 
@@ -61,7 +61,7 @@ const setUp = async (subscribers: readonly (Subscriber | CheckpointedSubscriber)
   const dispatcher = createDispatcher({
     tracer,
     clock,
-    eventStore,
+    eventStore: readingAll(eventStore),
     checkpointStore,
     subscribers,
     batchSize: 10,
@@ -112,7 +112,7 @@ describe("the dispatcher's backoff", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [recovering],
       batchSize: 10,
@@ -226,7 +226,7 @@ describe("the dispatcher's backoff", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [poisoned],
       batchSize: 10,
@@ -277,7 +277,7 @@ describe("the dispatcher's backoff", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [flaky],
       batchSize: 10,

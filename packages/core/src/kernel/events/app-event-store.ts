@@ -1,6 +1,7 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { withUpcasting } from "../aggregate/upcasting.ts";
+import type { StoredTypes } from "../aggregate/stored-types.ts";
+import { type GuardedEventStore, withUpcasting } from "../aggregate/upcasting.ts";
 import { sealedSnapshots } from "../personal-data/at-rest.ts";
 import type { DatabaseSealer } from "../personal-data/blind-index.ts";
 import { withPersonalData } from "../personal-data/event-store.ts";
@@ -11,6 +12,10 @@ export interface AppStorageArgs {
   readonly storage: Storage;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  /**
+   * The kinds of event the store's catalogue held when the app started.
+   */
+  readonly stored: StoredTypes;
   readonly wrapping: PersonalKeyWrapping;
   /**
    * Whether the app's ports tell recipients, whose disclosures need each read's fence.
@@ -23,12 +28,15 @@ export interface AppStorageArgs {
   readonly atRest?: DatabaseSealer | null;
 }
 
-export interface AppStorageTransaction extends Omit<StorageTransaction, "personalKeys"> {
+export interface AppStorageTransaction
+  extends Omit<StorageTransaction, "personalKeys" | "eventStore"> {
   readonly personalKeys: PersonalKeys;
+  readonly eventStore: GuardedEventStore;
 }
 
-export interface AppStorage extends Omit<Storage, "personalKeys" | "transact"> {
+export interface AppStorage extends Omit<Storage, "personalKeys" | "transact" | "eventStore"> {
   readonly personalKeys: PersonalKeys;
+  readonly eventStore: GuardedEventStore;
   /**
    * What remembered answers that name nobody are sealed under, `null` in an app without keys.
    */
@@ -43,14 +51,15 @@ export interface AppStorageFunction {
 /**
  * The storage as the kernel uses it: its personal keys, and those of every transaction, also come
  * out ready to seal and open with; its event store, and the one of every transaction, seal and open
- * personal fields and upcast what they read, so handlers only ever see current, readable
- * payloads; its snapshots, and those of every transaction, are sealed at rest. The adapter's own
- * `eventStore` stays as written, for the global stream.
+ * personal fields and upcast what they read, refusing what newer code wrote, so handlers only ever
+ * see current, readable payloads; its snapshots, and those of every transaction, are sealed at
+ * rest. The adapter's own `eventStore` stays as written, for the global stream.
  */
 export const appStorage: AppStorageFunction = ({
   storage,
   aggregates,
   processes,
+  stored,
   wrapping,
   fenced = false,
   atRest = null,
@@ -76,6 +85,7 @@ export const appStorage: AppStorageFunction = ({
         fenced,
       }),
       aggregates,
+      stored,
     }),
     // A key removed is dropped again once the removal commits: a read made before the commit, as
     // a projection's, may have unwrapped it again meanwhile.
@@ -95,11 +105,15 @@ export const appStorage: AppStorageFunction = ({
           ...transaction,
           ...sealed(transaction),
           personalKeys: keys,
-          eventStore: withPersonalData({
-            eventStore: transaction.eventStore,
+          eventStore: withUpcasting({
+            eventStore: withPersonalData({
+              eventStore: transaction.eventStore,
+              aggregates,
+              processes,
+              keys,
+            }),
             aggregates,
-            processes,
-            keys,
+            stored,
           }),
         });
       });

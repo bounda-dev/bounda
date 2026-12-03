@@ -9,6 +9,7 @@ import { createMemoryTenantFence, FENCED_WRITES } from "./tenant-fence.ts";
 const READS: Readonly<Record<string, readonly string[]>> = {
   eventStore: [
     "firstPositions",
+    "kindRows",
     "lastPosition",
     "load",
     "loadMany",
@@ -16,6 +17,7 @@ const READS: Readonly<Record<string, readonly string[]>> = {
     "readByPerson",
     "readOne",
     "rows",
+    "types",
   ],
   inboxLedger: ["get"],
   deadLetterStore: [

@@ -6,10 +6,20 @@ import { checkSqlAppend } from "../sql/append-checks.ts";
 import type { SqlDatabase } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
 import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts";
+import {
+  eventTypeOfRow,
+  recordEventTypesStatements,
+  recordResealedTypeStatement,
+  selectEventTypesStatement,
+} from "../sql/event-types.ts";
 
 export interface CreateSqliteEventStoreArgs {
   readonly db: SqlDatabase;
   readonly table: string;
+  /**
+   * The catalogue of event types, which every append and reseal records in.
+   */
+  readonly eventTypes: string;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -53,6 +63,7 @@ const placeholders = (chunk: readonly string[]): string => chunk.map(() => "?").
 export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   db,
   table,
+  eventTypes,
   personalKeys,
   restrictions,
 }) => {
@@ -95,6 +106,13 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
           encodeJson: (value) => JSON.stringify(value),
         })) {
           rows.push(...(await tx.all(sql, params)));
+        }
+        for (const { sql, params } of recordEventTypesStatements({
+          dialect: sqliteDialect,
+          table: eventTypes,
+          events,
+        })) {
+          await tx.run(sql, params);
         }
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
@@ -181,6 +199,8 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       );
       return Number(row?.position ?? 0);
     },
+    types: async () =>
+      (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
     reseal: (events) =>
       db.write(async (tx) => {
         for (const { position, payload, person, schemaVersion } of events) {
@@ -194,6 +214,15 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
               position,
             ],
           );
+          if (schemaVersion === undefined) continue;
+          const { sql, params } = recordResealedTypeStatement({
+            dialect: sqliteDialect,
+            table: eventTypes,
+            events: table,
+            position,
+            schemaVersion,
+          });
+          await tx.run(sql, params);
         }
       }),
   };

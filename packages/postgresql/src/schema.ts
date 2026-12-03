@@ -8,6 +8,7 @@ import type { PostgresqlDatabase } from "./database.ts";
 
 export interface StorageTables {
   readonly events: string;
+  readonly eventTypes: string;
   readonly checkpoints: string;
   readonly inbox: string;
   readonly deadLetters: string;
@@ -78,6 +79,7 @@ export const storageTablesFor: StorageTablesForFunction = ({ prefix, schema }) =
   }
   return {
     events: quoteIdentifier(events),
+    eventTypes: quoteIdentifier(storageTableNameFor({ prefix, table: "eventTypes" })),
     checkpoints: quoteIdentifier(checkpoints),
     inbox: quoteIdentifier(storageTableNameFor({ prefix, table: "inbox" })),
     deadLetters: quoteIdentifier(storageTableNameFor({ prefix, table: "deadLetters" })),

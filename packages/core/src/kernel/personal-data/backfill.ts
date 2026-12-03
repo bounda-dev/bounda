@@ -1,11 +1,12 @@
-import type { Storage } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS } from "../shared/lease.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
@@ -101,10 +102,11 @@ export interface PersonalDataBackfill {
 
 export interface CreatePersonalDataBackfillArgs {
   /**
-   * The store as written: the walk reads and reseals what the store holds.
+   * The store as written: the walk reads and reseals what the store holds, and never an event
+   * newer code wrote.
    */
   readonly storage: Pick<
-    Storage,
+    GuardedStorage,
     | "transact"
     | "checkpointStore"
     | "eventStore"
@@ -336,10 +338,18 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // Resolves to how many events it walked past, `moved` when another instance moved the position
   // first. An event left in an older shape, since `rewrite` is off, is noted to walk again from.
+  // An event newer code wrote is never rewritten: the walk stops before it and rejects, so it never
+  // catches up past it.
   const walk = async (position: number, rewrite: boolean): Promise<number | "moved"> => {
-    const events = await storage.eventStore.readAll({ afterPosition: position, limit: batchSize });
+    const { events, unreadable } = await storage.eventStore.readReadable({
+      afterPosition: position,
+      limit: batchSize,
+    });
     const last = events.at(-1)?.position;
-    if (last === undefined) return 0;
+    if (last === undefined) {
+      if (unreadable !== undefined) throw unreadable.error;
+      return 0;
+    }
     const left = rewrite
       ? undefined
       : events.find((event) => needsUpcastRewrite({ event, aggregates }));
@@ -377,6 +387,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       // stored commands and letters in the clear too.
       if ((await checkpointStore.get(rows.stores)) > 0) await checkpointStore.remove(rows.stores);
     }
+    if (unreadable !== undefined) throw unreadable.error;
     return events.length;
   };
 
@@ -495,9 +506,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         pause.resume();
         return done;
       } catch (error) {
-        logger.error("personal data written before its marks could not be sealed", {
-          error,
-        });
+        if (error instanceof SchemaAheadError) {
+          logger.warn("personal data backfill waits at an event newer code wrote", { error });
+        } else {
+          logger.error("personal data written before its marks could not be sealed", { error });
+        }
         await hold(at).catch((holdError: unknown) => {
           pause.pause(at);
           logger.error("personal data backfill could not be held", { error: holdError });

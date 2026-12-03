@@ -75,6 +75,7 @@ export type {
   ReadByPersonArgs,
   ReadOneArgs,
   ResealedEvent,
+  StoredEventType,
 } from "./storage/event-store.ts";
 export type {
   AppendForgetLedgerOptions,

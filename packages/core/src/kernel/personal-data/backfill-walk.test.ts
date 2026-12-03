@@ -9,7 +9,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { ATTRIBUTES, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
-import { newStoredKey, openedKey, testWrapping } from "../test-support.ts";
+import { newStoredKey, openedKey, readingAll, testWrapping } from "../test-support.ts";
 import {
   BACKFILL_EXPIRY_MS,
   BACKFILL_FOLLOW_INTERVAL_MS,
@@ -109,7 +109,7 @@ const walker = ({ storage, marks = "m1", batchSize = 10, logger = silentLogger }
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
     tracer,
-    storage,
+    storage: { ...storage, eventStore: readingAll(storage.eventStore) },
     reading: storage.eventStore,
     atRest: null,
     aggregates,

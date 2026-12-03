@@ -96,6 +96,16 @@ export interface ResealedEvent {
   readonly schemaVersion?: number;
 }
 
+/**
+ * One kind of event a store holds: its aggregate type, its type and the schema version it was
+ * written in.
+ */
+export interface StoredEventType {
+  readonly aggregateType: string;
+  readonly type: string;
+  readonly schemaVersion: number;
+}
+
 export interface LoadManyArgs {
   readonly aggregateType: string;
   readonly aggregateIds: readonly string[];
@@ -135,6 +145,14 @@ export interface EventStore {
    */
   loadMany(args: LoadManyArgs): Promise<ReadonlyMap<string, readonly StoredEvent[]>>;
   lastPosition(): Promise<number>;
+  /**
+   * The store's catalogue of event types: every kind of event it holds, each once, in no order,
+   * and a kind no event has any more after a `reseal` took its events to another schema version.
+   * `append` records the kinds of its events in its own transaction, so a kind is there once an
+   * event of it commits and never before, and `reseal` records the kind it gives an event. Read
+   * from the store every time, never from a copy in memory.
+   */
+  types(): Promise<readonly StoredEventType[]>;
   /**
    * Replaces the payload and `person` of the event at each position given, and its
    * `metadata.schemaVersion` when given, and nothing else of it; a position the store does not

@@ -92,6 +92,9 @@ const open = (namespace: DurableObjectNamespace<InstanceType<typeof QuietStore>>
 // The rows inserting one event writes in this app: the row, its primary key and its indexes.
 const EVENT_ROWS = 5;
 const alone: Bill = { written: EVENT_ROWS, alarmsArmed: 0, requests: 1 };
+// The row the first event of a kind adds to the catalogue of event types.
+const KIND_ROWS = 1;
+const firstOfItsKind: Bill = { ...alone, written: EVENT_ROWS + KIND_ROWS };
 
 describe("what a command costs a Durable Object", () => {
   it("bills placing an order its event, its read-model row and the projection's checkpoint", async () => {
@@ -107,7 +110,7 @@ describe("what a command costs a Durable Object", () => {
     }
   });
 
-  it("bills an event no read model projects for the event alone, with no alarm", async () => {
+  it("bills an event no read model projects for the event alone, with no alarm, the first of its kind one row more", async () => {
     const { stub, store } = open(env.QUIET_STORE);
     await store.commands.placeOrder({ orderId: "o", total: 1, customer: "ada" });
     await settle(stub);
@@ -116,7 +119,7 @@ describe("what a command costs a Durable Object", () => {
     for (let i = 0; i < 3; i += 1) {
       await store.commands.remarkOrder({ orderId: "o", remark: `r${i}` });
       await settle(stub);
-      expect(bill(1)).toEqual(alone);
+      expect(bill(1)).toEqual(i === 0 ? firstOfItsKind : alone);
     }
   });
 
@@ -126,6 +129,7 @@ describe("what a command costs a Durable Object", () => {
     await settle(stub);
     await instrument(stub);
     bill(0);
+    let remarked = false;
     // How many commands until the alarm runs: the one that fills the dispatcher's batch.
     const untilAlarm = async (): Promise<number> => {
       for (let count = 1; count <= 1_000; count += 1) {
@@ -133,7 +137,8 @@ describe("what a command costs a Durable Object", () => {
         await settle(stub);
         const paid = bill(1);
         if (paid.alarmsArmed === 0) {
-          expect(paid).toEqual(alone);
+          expect(paid).toEqual(remarked ? alone : firstOfItsKind);
+          remarked = true;
           continue;
         }
         // The checkpoint at rest of the read model, and the forget ledger's copy's when its own
@@ -175,7 +180,9 @@ describe("what a command costs a Durable Object", () => {
       requests: 2,
     });
     expect(bills).toEqual(
-      bills.map((_, i) => ((i + 2) % SNAPSHOT_EVERY === 0 ? snapshot(i + 2) : alone)),
+      bills.map((_, i) =>
+        (i + 2) % SNAPSHOT_EVERY === 0 ? snapshot(i + 2) : i === 0 ? firstOfItsKind : alone,
+      ),
     );
   });
 });

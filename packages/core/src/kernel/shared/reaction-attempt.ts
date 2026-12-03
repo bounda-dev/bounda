@@ -3,16 +3,22 @@ import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-stor
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
 import type { ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ClaimLostError } from "../../contracts/errors.ts";
+import { ClaimLostError, SchemaAheadError } from "../../contracts/errors.ts";
+import type { DispatcherBackoff } from "../dispatch/dispatcher.ts";
 import { CommitFailed, commitAttempt, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ReactionOutcome } from "./in-order.ts";
 import type { PendingRetries } from "./pending-retries.ts";
-import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "./retry.ts";
+import { classifyFailure, errorIdentity, errorLabel, retryDelayMs, thrownValue } from "./retry.ts";
 
 export interface RunAttemptArgs {
   readonly storage: Storage;
   readonly key: ClaimKey;
   readonly retry: ResolvedRetryConfig;
+  /**
+   * What the reaction waits with, whatever `retry` says, once it meets an event newer code wrote:
+   * it is never given up for that, since the code that reads the event will run it.
+   */
+  readonly backoff: DispatcherBackoff;
   readonly leaseMs: number;
   /**
    * How many times the attempt runs again, on a fresh unit, when its commit finds a stream moved.
@@ -60,10 +66,14 @@ export interface RunAttemptFunction {
  * commit or a renewal that fails for any other reason is thrown as it is: the claim stays pending
  * until its lease expires.
  */
+// What the inbox keeps as the last error of an attempt that met an event newer code wrote.
+const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_AHEAD" });
+
 export const runAttempt: RunAttemptFunction = async ({
   storage,
   key,
   retry,
+  backoff,
   leaseMs,
   concurrencyRetries,
   clock,
@@ -75,7 +85,13 @@ export const runAttempt: RunAttemptFunction = async ({
 }) => {
   const spent = (attempts: number): boolean =>
     attempts >= retry.maxAttempts || retry.strategy === "none";
+  const ahead = (error: unknown): boolean => thrownValue(error) instanceof SchemaAheadError;
+  const delayMs = (attempts: number, aheadOf: boolean): number =>
+    aheadOf
+      ? Math.min(backoff.maxDelayMs, backoff.baseDelayMs * 2 ** (attempts - 1))
+      : retryDelayMs({ retry, attempt: attempts });
   const gaveUpOn = (error: unknown, attempts: number): DeadLetterErrorType | undefined => {
+    if (ahead(error)) return undefined;
     if (classifyFailure(error) === "terminal") return "terminal";
     if (spent(attempts)) return "retriable_exhausted";
     return undefined;
@@ -84,11 +100,13 @@ export const runAttempt: RunAttemptFunction = async ({
   const existing = await storage.inboxLedger.get(key);
   if (existing?.status === "succeeded") return "done";
   if (existing?.status === "failed") {
+    // A wait for newer code is not one a test's clock can skip past: nothing here ends it.
+    const aheadOf = existing.lastError === AHEAD;
     const dueAt = new Date(
-      new Date(existing.claimedAt).getTime() + retryDelayMs({ retry, attempt: existing.attempts }),
+      new Date(existing.claimedAt).getTime() + delayMs(existing.attempts, aheadOf),
     );
     if (now < dueAt) {
-      pendingRetries.waiting(dueAt);
+      if (!aheadOf) pendingRetries.waiting(dueAt);
       return "hold";
     }
   }
@@ -127,9 +145,9 @@ export const runAttempt: RunAttemptFunction = async ({
     try {
       if (gaveUp === undefined) {
         await storage.inboxLedger.fail({ ...claim, error: label });
-        pendingRetries.waiting(
-          new Date(now.getTime() + retryDelayMs({ retry, attempt: attempts })),
-        );
+        if (!ahead(error)) {
+          pendingRetries.waiting(new Date(now.getTime() + delayMs(attempts, false)));
+        }
         willRetry(attempts, error);
         return "hold";
       }

@@ -3,6 +3,7 @@ import { quoteIdentifier, storageTableNameFor } from "../sql/index.ts";
 // Every name is already quoted.
 export interface StorageTables {
   readonly events: string;
+  readonly eventTypes: string;
   readonly checkpoints: string;
   readonly inbox: string;
   readonly deadLetters: string;
@@ -31,6 +32,7 @@ export interface StorageTablesForFunction {
 
 export const storageTablesFor: StorageTablesForFunction = (prefix) => ({
   events: quoteIdentifier(storageTableNameFor({ prefix, table: "events" })),
+  eventTypes: quoteIdentifier(storageTableNameFor({ prefix, table: "eventTypes" })),
   checkpoints: quoteIdentifier(storageTableNameFor({ prefix, table: "checkpoints" })),
   inbox: quoteIdentifier(storageTableNameFor({ prefix, table: "inbox" })),
   deadLetters: quoteIdentifier(storageTableNameFor({ prefix, table: "deadLetters" })),

@@ -1882,6 +1882,57 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    // The kinds of event the storage's catalogue holds, each as `aggregateType.type@schemaVersion`.
+    const catalogueOf = async (storage: Adapter): Promise<readonly string[]> => {
+      const stores = await storage.createStorage();
+      try {
+        return (await stores.eventStore.types())
+          .map(
+            ({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`,
+          )
+          .sort();
+      } finally {
+        await stores.close();
+      }
+    };
+
+    it(
+      "restores the catalogue of event types with the copy, and records again a kind an append writes after it",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        await target.backUp();
+        const opened = openedAs(first.app.config.storage);
+        const copied = await catalogueOf(opened);
+        expect(copied).toContain("customer.CustomerRegistered@1");
+        expect(copied).not.toContain("customer.CustomerNoted@1");
+        // ana's note falls due after the copy, and completes her onboarding: kinds the copy does
+        // not hold.
+        clock.advance(NOTE_DELAY_MS);
+        await first.app.runUntilIdle();
+        const written = await catalogueOf(opened);
+        expect(written).toContain("customer.CustomerNoted@1");
+        expect(written.length).toBeGreaterThan(copied.length);
+        await first.app.stop();
+
+        // Read through the adapter an app opened, which holds the key of a file the tenant's key
+        // encrypts.
+        const restored = await start(
+          await target.restore(),
+          target.forgetLedger,
+          BEFORE_ROTATION,
+          clock,
+        );
+        const reopened = openedAs(restored.app.config.storage);
+        expect(await catalogueOf(reopened)).toEqual(copied);
+        await restored.app.runUntilIdle();
+        expect(await catalogueOf(reopened)).toEqual(written);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     it.skipIf(!hot)(
       "files answers under the database's key a copy from before a reseal holds, once a restore of it is found",
       async () => {

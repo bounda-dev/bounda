@@ -101,6 +101,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       for (const { name } of tables) expect(name.startsWith("bounda_")).toBe(true);
       for (const [name, store] of [
         ["bounda_events", "events"],
+        ["bounda_event_types", "eventTypes"],
         ["bounda_checkpoints", "checkpoints"],
         ["bounda_inbox", "inbox"],
         ["bounda_scheduled_commands", "scheduledCommands"],

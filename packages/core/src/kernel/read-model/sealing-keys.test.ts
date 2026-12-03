@@ -4,6 +4,7 @@ import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import type { CategoryKey } from "../personal-data/wrapped-keys.ts";
@@ -111,6 +112,7 @@ describe("the key an event opened under", () => {
 
   it("writes a value of the event's person under the key the event was opened under, even with a key in force, and another person's under theirs", async () => {
     const storage = appStorage({
+      stored: storedTypesOf([]),
       storage: await memory().createStorage(),
       aggregates: buildAggregates({ registry, ports: {} }),
       processes: { byName: {} },

@@ -217,6 +217,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           eventStore: createSqliteEventStore({
             db: database,
             table: tables.events,
+            eventTypes: tables.eventTypes,
             personalKeys: tables.personalKeys,
             restrictions: tables.restrictions,
           }),

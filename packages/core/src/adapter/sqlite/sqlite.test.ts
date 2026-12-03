@@ -61,8 +61,8 @@ import { createSqliteAdapter } from "./index.ts";
 import { createNodeSqliteAdapter } from "./node-sqlite.ts";
 import { storageTablesFor } from "./schema.ts";
 
-const { events: table, personalKeys, restrictions } = storageTablesFor("bounda_");
-const eventTables = { table, personalKeys, restrictions };
+const { events: table, eventTypes, personalKeys, restrictions } = storageTablesFor("bounda_");
+const eventTables = { table, eventTypes, personalKeys, restrictions };
 
 const bind = (params: readonly unknown[]): SQLInputValue[] =>
   params.map((value) => (typeof value === "boolean" ? Number(value) : value)) as SQLInputValue[];
@@ -653,6 +653,7 @@ describe("createSqliteAdapter", () => {
       "app_checkpoints",
       "app_dead_letters",
       "app_disclosures",
+      "app_event_types",
       "app_events",
       "app_forgotten_recipients",
       "app_idempotency_keys",

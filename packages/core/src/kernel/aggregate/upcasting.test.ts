@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { PendingEvent } from "../../adapter/storage/event-store.ts";
+import type { EventStore, PendingEvent } from "../../adapter/storage/event-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Upcasts } from "../../modules/upcast.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
+import { SCHEDULED_COMMAND_FAILED_EVENT } from "../system-events.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { upcastEvent, withUpcasting } from "./upcasting.ts";
+import { storedTypesOf } from "./stored-types.ts";
+import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;
@@ -106,58 +109,24 @@ const stored = (
   person: overrides.person ?? null,
 });
 
-describe("upcastEvent", () => {
-  const event = (args: Parameters<typeof stored>[0]) => ({ ...stored(args), position: 1 });
-
-  it("runs the upcasts from the stored version on and stamps the current one", () => {
-    expect(
-      upcastEvent({ event: event({ payload: { total: 10 }, schemaVersion: 1 }), aggregates }),
-    ).toMatchObject({
-      payload: { money: { amount: 10, currency: "EUR" } },
-      metadata: { schemaVersion: 3 },
+describe("upcastPayload", () => {
+  it("runs the upcasts from the stored version on", () => {
+    expect(upcastPayload(placedUpcasts, 1, { total: 10 })).toEqual({
+      money: { amount: 10, currency: "EUR" },
     });
-    expect(
-      upcastEvent({ event: event({ payload: { amount: 7 }, schemaVersion: 2 }), aggregates }),
-    ).toMatchObject({
-      payload: { money: { amount: 7, currency: "EUR" } },
-      metadata: { schemaVersion: 3 },
+    expect(upcastPayload(placedUpcasts, 2, { amount: 7 })).toEqual({
+      money: { amount: 7, currency: "EUR" },
     });
-  });
-
-  it("returns current events, system events and events it does not know untouched", () => {
-    const current = event({ payload: { money: { amount: 1, currency: "EUR" } }, schemaVersion: 3 });
-    expect(upcastEvent({ event: current, aggregates })).toBe(current);
-    const system = event({ payload: { total: 1 }, system: true });
-    expect(upcastEvent({ event: system, aggregates })).toBe(system);
-    const foreign = event({
-      aggregateType: "customer",
-      type: "CustomerRegistered",
-      payload: { total: 1 },
+    expect(upcastPayload(placedUpcasts, 3, { money: { amount: 1, currency: "EUR" } })).toEqual({
+      money: { amount: 1, currency: "EUR" },
     });
-    expect(upcastEvent({ event: foreign, aggregates })).toBe(foreign);
-    const unknownType = event({ type: "OrderShipped", payload: { total: 1 } });
-    expect(upcastEvent({ event: unknownType, aggregates })).toBe(unknownType);
-    const neverChanged = event({
-      type: "OrderPaid",
-      payload: { method: "card" },
-      schemaVersion: 1,
-    });
-    expect(upcastEvent({ event: neverChanged, aggregates })).toBe(neverChanged);
-  });
-
-  it("refuses an event written by code that knows a newer version", () => {
-    expect(() => upcastEvent({ event: event({ id: "e9", schemaVersion: 4 }), aggregates })).toThrow(
-      new ConfigurationError(
-        "Event e9 (OrderPlaced of order:o-1) was written with schema version 4, but this code knows 3. Deploy the code that wrote it",
-      ),
-    );
   });
 });
 
 describe("withUpcasting", () => {
   it("upcasts what load, loadMany, readOne, readAll and readByPerson return and leaves writes and positions alone", async () => {
     const raw = (await memory().createStorage()).eventStore;
-    const store = withUpcasting({ eventStore: raw, aggregates });
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: storedTypesOf([]) });
     const appended = await store.append({
       aggregateType: "order",
       aggregateId: "o-1",
@@ -204,6 +173,249 @@ describe("withUpcasting", () => {
     expect(await store.lastPosition()).toBe(2);
     await store.reseal([{ position: 2, payload: { method: "cash" }, person: "c-2" }]);
     expect((await raw.readOne({ ...stream, eventId: "e2" }))?.payload).toEqual({ method: "cash" });
+  });
+
+  const opened = async (held: readonly Parameters<typeof stored>[0][] = []) => {
+    const raw = (await memory().createStorage()).eventStore;
+    for (const [index, event] of held.entries()) {
+      await raw.append({
+        aggregateType: event.aggregateType ?? "order",
+        aggregateId: event.aggregateId ?? `o-${index}`,
+        expectedVersion: 0,
+        events: [stored({ id: `held-${index}`, aggregateId: `o-${index}`, ...event })],
+      });
+    }
+    return { raw, start: storedTypesOf(await raw.types()) };
+  };
+
+  const everyRead = (store: EventStore, aggregateId: string) => [
+    () => store.load({ aggregateType: "order", aggregateId }),
+    () => store.readOne({ aggregateType: "order", aggregateId, eventId: "ahead" }),
+    () => store.readAll({ afterPosition: 0, limit: 10 }),
+    () => store.readByPerson({ person: "c-1", afterPosition: 0, limit: 10 }),
+    () => store.loadMany({ aggregateType: "order", aggregateIds: [aggregateId] }),
+  ];
+
+  it("rejects every read of an event written in a schema version past the one this code reads with SCHEMA_AHEAD", async () => {
+    const { raw, start } = await opened();
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({ id: "ahead", aggregateId: "o-9", schemaVersion: 4, person: "c-1", payload: {} }),
+      ],
+    });
+    for (const read of everyRead(store, "o-9")) {
+      const error = await read().then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(SchemaAheadError);
+      expect(error).toMatchObject({
+        code: "SCHEMA_AHEAD",
+        eventId: "ahead",
+        aggregateType: "order",
+        aggregateId: "o-9",
+        type: "OrderPlaced",
+        position: 1,
+        schemaVersion: 4,
+        known: 3,
+      });
+    }
+    expect(await store.firstPositions(["c-1"])).toEqual(new Map([["c-1", 1]]));
+    expect(await store.lastPosition()).toBe(1);
+  });
+
+  it("rejects an event of a version past the one this code reads even when the start saw its kind", async () => {
+    const { raw, start } = await opened([{ schemaVersion: 4, payload: {} }]);
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await expect(store.readAll({ afterPosition: 0, limit: 10 })).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      schemaVersion: 4,
+      known: 3,
+    });
+  });
+
+  it("rejects an event of a kind this code has no module for, written after the start, with SCHEMA_AHEAD", async () => {
+    const { raw, start } = await opened();
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [stored({ id: "ahead", aggregateId: "o-9", type: "OrderShipped", person: "c-1" })],
+    });
+    for (const read of everyRead(store, "o-9")) {
+      await expect(read()).rejects.toMatchObject({
+        code: "SCHEMA_AHEAD",
+        type: "OrderShipped",
+        schemaVersion: 1,
+        known: null,
+      });
+    }
+  });
+
+  it("reads an event of a kind the catalogue held at the start that no module reads as stored", async () => {
+    const { raw, start } = await opened([
+      { type: "OrderShipped", payload: { carrier: "post" } },
+      { aggregateType: "customer", type: "CustomerRegistered", payload: { name: "Ada" } },
+    ]);
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    expect(
+      (await store.readAll({ afterPosition: 0, limit: 10 })).map((event) => [
+        event.type,
+        event.payload,
+      ]),
+    ).toEqual([
+      ["OrderShipped", { carrier: "post" }],
+      ["CustomerRegistered", { name: "Ada" }],
+    ]);
+  });
+
+  it("rejects with a configuration error an event this code cannot read whose kind no Bounda writer recorded", async () => {
+    const { raw, start } = await opened();
+    const foreign: EventStore = { ...raw, types: async () => [] };
+    const store = withUpcasting({ eventStore: foreign, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [stored({ id: "foreign", aggregateId: "o-9", schemaVersion: 4, payload: {} })],
+    });
+    const error = await store.readAll({ afterPosition: 0, limit: 10 }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(ConfigurationError);
+    expect((error as Error).message).toBe(
+      "Event foreign (order.OrderPlaced of order:o-9, position 1) was written with schema version 4, which this code does not read, and the store's catalogue of event types does not hold its kind: no Bounda writer wrote it. Find what wrote it outside Bounda",
+    );
+  });
+
+  it("reads the readable events before the first one it cannot read, and tells which one and why", async () => {
+    const { raw, start } = await opened([{ payload: { total: 1 } }]);
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({ id: "ahead", aggregateId: "o-9", schemaVersion: 4, payload: { cents: 1 } }),
+        stored({ id: "after", aggregateId: "o-9", version: 2, type: "OrderPaid", payload: {} }),
+      ],
+    });
+    const read = await store.readReadable({ afterPosition: 0, limit: 10 });
+    expect(read.events.map((event) => [event.id, event.payload])).toEqual([
+      ["held-0", { money: { amount: 1, currency: "EUR" } }],
+    ]);
+    expect(read.unreadable?.event).toMatchObject({
+      id: "ahead",
+      payload: { cents: 1 },
+      metadata: { schemaVersion: 4 },
+    });
+    expect(read.unreadable?.error).toMatchObject({ code: "SCHEMA_AHEAD", position: 2 });
+    expect(await store.readReadable({ afterPosition: 1, limit: 10 })).toMatchObject({
+      events: [],
+      unreadable: { event: { id: "ahead" } },
+    });
+    expect(await store.readReadable({ afterPosition: 2, limit: 10 })).toEqual({
+      events: [expect.objectContaining({ id: "after" })],
+    });
+    await expect(store.readAll({ afterPosition: 0, limit: 10 })).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+    });
+  });
+
+  it("refuses the runtime's own events, and those of a process, in a version past the runtime's", async () => {
+    const { raw, start } = await opened();
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    const system = { system: true, payload: {} };
+    await raw.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        stored({
+          ...system,
+          id: "forgotten",
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          type: PERSONAL_DATA_FORGOTTEN_EVENT,
+          schemaVersion: 2,
+        }),
+      ],
+    });
+    await expect(
+      store.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: "c-1" }),
+    ).rejects.toMatchObject({ code: "SCHEMA_AHEAD", known: 1, schemaVersion: 2 });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({
+          ...system,
+          id: "failed",
+          aggregateId: "o-9",
+          type: SCHEDULED_COMMAND_FAILED_EVENT,
+          schemaVersion: 2,
+        }),
+      ],
+    });
+    await expect(store.load({ aggregateType: "order", aggregateId: "o-9" })).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      known: 1,
+    });
+  });
+
+  it("reads the runtime's own events, and a scheduled command's failure, in the runtime's version", async () => {
+    const { raw, start } = await opened();
+    const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({
+          system: true,
+          id: "failed",
+          aggregateId: "o-9",
+          type: SCHEDULED_COMMAND_FAILED_EVENT,
+          payload: { total: 1 },
+        }),
+      ],
+    });
+    expect(
+      (await store.load({ aggregateType: "order", aggregateId: "o-9" })).events[0]?.payload,
+    ).toEqual({ total: 1 });
+  });
+});
+
+describe("withReadGuard", () => {
+  it("returns every event as stored, never upcast, and refuses the same events as withUpcasting", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    const store = withReadGuard({ eventStore: raw, aggregates, stored: storedTypesOf([]) });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [stored({ id: "old", payload: { total: 10 } })],
+    });
+    expect((await store.readAll({ afterPosition: 0, limit: 10 }))[0]).toMatchObject({
+      payload: { total: 10 },
+      metadata: { schemaVersion: 1 },
+    });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-2",
+      expectedVersion: 0,
+      events: [stored({ id: "ahead", aggregateId: "o-2", schemaVersion: 4 })],
+    });
+    await expect(store.load({ aggregateType: "order", aggregateId: "o-2" })).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+    });
   });
 });
 
@@ -303,6 +515,10 @@ describe("an app over events stored with an older shape", () => {
       expectedVersion: 0,
       events: [stored({ id: "old", payload: { total: 42 }, schemaVersion: 1 })],
     });
+    const app = await createApp({
+      registry,
+      config: { storage: adapter, ports: defaultPorts(registry) },
+    });
     await raw.eventStore.append({
       aggregateType: "order",
       aggregateId: "o-3",
@@ -310,10 +526,6 @@ describe("an app over events stored with an older shape", () => {
       events: [
         stored({ id: "newer", aggregateId: "o-3", payload: { cents: 1 }, schemaVersion: 4 }),
       ],
-    });
-    const app = await createApp({
-      registry,
-      config: { storage: adapter, ports: defaultPorts(registry) },
     });
     await app.commands.placeOrder({ orderId: "o-2", amount: 5 });
 

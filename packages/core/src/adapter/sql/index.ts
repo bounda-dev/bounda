@@ -23,6 +23,26 @@ export { postgresqlDialect } from "./dialect.ts";
 export type { InsertEventsArgs, InsertEventsFunction, InsertStatement } from "./event-rows.ts";
 export { EVENTS_PER_INSERT, insertEventsStatements, positionsByVersion } from "./event-rows.ts";
 export type {
+  EventTypeOfRowFunction,
+  EventTypesTableStatementArgs,
+  EventTypesTableStatementFunction,
+  FillEventTypesStatementArgs,
+  FillEventTypesStatementFunction,
+  RecordEventTypesArgs,
+  RecordEventTypesFunction,
+  RecordResealedTypeArgs,
+  RecordResealedTypeFunction,
+  SelectEventTypesFunction,
+} from "./event-types.ts";
+export {
+  eventTypeOfRow,
+  eventTypesTableStatement,
+  fillEventTypesStatement,
+  recordEventTypesStatements,
+  recordResealedTypeStatement,
+  selectEventTypesStatement,
+} from "./event-types.ts";
+export type {
   CreateSqlForgetLedgerArgs,
   CreateSqlForgetLedgerFunction,
   ForgetLedgerLatestSchemaFunction,

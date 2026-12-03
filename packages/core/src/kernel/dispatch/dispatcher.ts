@@ -1,6 +1,5 @@
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventNotifier, Unsubscribe } from "../../adapter/storage/event-notifier.ts";
-import type { EventStore } from "../../adapter/storage/event-store.ts";
 import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import {
   DEFAULT_BACKOFF_BASE_DELAY_MS,
@@ -10,8 +9,8 @@ import {
 } from "../../config/defaults.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { GuardedEventStore, ReadableEvents } from "../aggregate/upcasting.ts";
 import { createMutex } from "../shared/mutex.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import type { UnreadableStatus } from "../shared/retention-status.ts";
@@ -152,7 +151,7 @@ interface FailingState {
 }
 
 export interface CreateDispatcherArgs {
-  readonly eventStore: EventStore;
+  readonly eventStore: GuardedEventStore;
   readonly checkpointStore: CheckpointStore;
   readonly subscribers: readonly (Subscriber | CheckpointedSubscriber)[];
   readonly batchSize: number;
@@ -240,7 +239,8 @@ export const createDispatcher: CreateDispatcherFunction = ({
       ? subscriber
       : checkpointedByStore({ subscriber, checkpointStore, logger, errorText, tracer }),
   );
-  const read = (afterPosition: number) => eventStore.readAll({ afterPosition, limit: batchSize });
+  const read = (afterPosition: number) =>
+    eventStore.readReadable({ afterPosition, limit: batchSize });
   const moving = new Set<DeliveryOutcome>(["advanced", "moved"]);
   const failing = new Map<string, FailingState>();
   const now = (): number => clock.now().getTime();
@@ -292,23 +292,25 @@ export const createDispatcher: CreateDispatcherFunction = ({
   const beyond = async (
     subscriber: CheckpointedSubscriber,
     position: number,
-    reads: Map<number, Promise<readonly StoredEvent[]>>,
+    reads: Map<number, Promise<ReadableEvents>>,
     head: number,
   ): Promise<number> => {
     if (subscriber.handles === undefined || position >= head) return position;
-    let events = reads.get(position);
-    if (events === undefined) {
-      events = read(position);
-      reads.set(position, events);
+    let shared = reads.get(position);
+    if (shared === undefined) {
+      shared = read(position);
+      reads.set(position, shared);
     }
-    const pending = await events;
-    if (!restsOn({ handles: subscriber.handles, events: pending, batchSize })) return position;
-    return pending[pending.length - 1]?.position ?? position;
+    const { events, unreadable } = await shared;
+    if (unreadable !== undefined || !restsOn({ handles: subscriber.handles, events, batchSize })) {
+      return position;
+    }
+    return events[events.length - 1]?.position ?? position;
   };
 
   const standing = async (
     subscriber: CheckpointedSubscriber,
-    reads: Map<number, Promise<readonly StoredEvent[]>>,
+    reads: Map<number, Promise<ReadableEvents>>,
     head = Number.POSITIVE_INFINITY,
   ): Promise<number> => beyond(subscriber, await subscriber.position(), reads, head);
 
@@ -334,7 +336,7 @@ export const createDispatcher: CreateDispatcherFunction = ({
     readonly maxLag: number;
   }> => {
     const lastPosition = await eventStore.lastPosition();
-    const reads = new Map<number, Promise<readonly StoredEvent[]>>();
+    const reads = new Map<number, Promise<ReadableEvents>>();
     const subscribers = await Promise.all(
       delivering.map(async (subscriber): Promise<SubscriberLag | T> => {
         // Only the checkpoint is the subscriber's own: the events past it are the stream's, whose

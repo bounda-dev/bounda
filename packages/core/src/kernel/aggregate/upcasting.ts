@@ -1,27 +1,10 @@
-import type { EventStore } from "../../adapter/storage/event-store.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
+import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Upcast } from "../../modules/upcast.ts";
 import { carryOpening, retainedHidden } from "../personal-data/event-store.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
-
-export interface WithUpcastingArgs {
-  readonly eventStore: EventStore;
-  readonly aggregates: AggregatesRuntime;
-}
-
-export interface WithUpcastingFunction {
-  (args: WithUpcastingArgs): EventStore;
-}
-
-export interface UpcastEventArgs {
-  readonly event: StoredEvent;
-  readonly aggregates: AggregatesRuntime;
-}
-
-export interface UpcastEventFunction {
-  (args: UpcastEventArgs): StoredEvent;
-}
+import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
 
 export interface UpcastPayloadFunction {
   (upcasts: readonly Upcast<never, unknown>[], from: number, payload: unknown): unknown;
@@ -38,52 +21,171 @@ export const upcastPayload: UpcastPayloadFunction = (upcasts, from, payload) => 
 };
 
 /**
- * An event written with a version this code does not know is refused: newer code wrote it, and
- * this process must not fold a payload it cannot read.
+ * Why an event could not be read: `SchemaAheadError` when the store's catalogue holds its kind, so
+ * a Bounda writer wrote it, `ConfigurationError` when nothing that records the kinds it writes did.
  */
-export const upcastEvent: UpcastEventFunction = ({ event, aggregates }) => {
-  const runtime = aggregates.byName[event.aggregateType]?.eventsByType[event.type];
-  if (runtime === undefined || event.metadata.system) return event;
-  const from = event.metadata.schemaVersion;
-  if (from > runtime.schemaVersion) {
-    throw new ConfigurationError(
-      `Event ${event.id} (${event.type} of ${event.aggregateType}:${event.aggregateId}) was written with schema version ${from}, but this code knows ${runtime.schemaVersion}. Deploy the code that wrote it`,
-    );
-  }
-  if (from === runtime.schemaVersion) return event;
-  const current = (stored: StoredEvent): StoredEvent => ({
-    ...stored,
-    payload: upcastPayload(runtime.upcasts, from, stored.payload),
-    metadata: { ...stored.metadata, schemaVersion: runtime.schemaVersion },
-  });
-  const hidden = retainedHidden(event);
-  return carryOpening(event, current(event), hidden === null ? undefined : current(hidden));
-};
+export type UnreadableError = SchemaAheadError | ConfigurationError;
 
 /**
- * So `evolve`, policies, processes and projections only ever see current payloads. Writes pass
- * through untouched, since the pipeline stamps them with the current version.
+ * The first event a read could not read, and why.
  */
-export const withUpcasting: WithUpcastingFunction = ({ eventStore, aggregates }) => {
-  const current = (event: StoredEvent): StoredEvent => upcastEvent({ event, aggregates });
+export interface UnreadableEvent {
+  readonly event: StoredEvent;
+  readonly error: UnreadableError;
+}
+
+/**
+ * What `readReadable` read: every event before the first one this code cannot read, and that one
+ * when the read met it.
+ */
+export interface ReadableEvents {
+  readonly events: readonly StoredEvent[];
+  readonly unreadable?: UnreadableEvent;
+}
+
+/**
+ * An event store that refuses every event newer code wrote, as `withUpcasting` and
+ * `withReadGuard` describe, and can read the global stream up to the first of them.
+ */
+export interface GuardedEventStore extends EventStore {
+  /**
+   * `readAll`, but an event this code cannot read ends the read instead of rejecting it, so a
+   * subscriber behind it still reaches it: for the dispatcher alone, since any other reader that
+   * pages would take the short read for the end of the stream.
+   */
+  readReadable(args: ReadAllArgs): Promise<ReadableEvents>;
+}
+
+export interface WithUpcastingArgs {
+  readonly eventStore: EventStore;
+  readonly aggregates: AggregatesRuntime;
+  /**
+   * The kinds of event the catalogue held when the app started.
+   */
+  readonly stored: StoredTypes;
+}
+
+export interface WithUpcastingFunction {
+  (args: WithUpcastingArgs): GuardedEventStore;
+}
+
+type Reading =
+  | { readonly event: StoredEvent }
+  | { readonly unreadable: StoredEvent; readonly known: number | null };
+
+interface GuardArgs extends WithUpcastingArgs {
+  // Whether an event this code reads comes out in its current shape, or as stored.
+  readonly current: boolean;
+}
+
+const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): GuardedEventStore => {
+  const reading = (event: StoredEvent): Reading => {
+    const { aggregateType, type, metadata } = event;
+    const system = metadata.system === true;
+    const known = knownVersionOf({ aggregates, aggregateType, type, system });
+    const from = metadata.schemaVersion;
+    // A kind the catalogue held at the start that no module reads any more is read as stored.
+    if (known === null && stored.has({ aggregateType, type, schemaVersion: from })) {
+      return { event };
+    }
+    if (known === null || from > known) return { unreadable: event, known };
+    if (!current || system || from === known) return { event };
+    const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
+    if (runtime === undefined) return { event };
+    const upcast = (held: StoredEvent): StoredEvent => ({
+      ...held,
+      payload: upcastPayload(runtime.upcasts, from, held.payload),
+      metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
+    });
+    const hidden = retainedHidden(event);
+    return {
+      event: carryOpening(event, upcast(event), hidden === null ? undefined : upcast(hidden)),
+    };
+  };
+  // Asked of the catalogue only once an event cannot be read, through the store that read it, so a
+  // transaction sees the kinds it recorded itself.
+  const errorOf = async (event: StoredEvent, known: number | null): Promise<UnreadableError> => {
+    const { id, aggregateType, aggregateId, type, position, metadata } = event;
+    const recorded = (await eventStore.types()).some(
+      (kind) =>
+        kind.aggregateType === aggregateType &&
+        kind.type === type &&
+        kind.schemaVersion === metadata.schemaVersion,
+    );
+    if (recorded) {
+      return new SchemaAheadError({
+        eventId: id,
+        aggregateType,
+        aggregateId,
+        type,
+        position,
+        schemaVersion: metadata.schemaVersion,
+        known,
+      });
+    }
+    return new ConfigurationError(
+      `Event ${id} (${aggregateType}.${type} of ${aggregateType}:${aggregateId}, position ${position}) was written with schema version ${metadata.schemaVersion}, which this code does not read, and the store's catalogue of event types does not hold its kind: no Bounda writer wrote it. Find what wrote it outside Bounda`,
+    );
+  };
+  const readable = async (event: StoredEvent): Promise<StoredEvent> => {
+    const read = reading(event);
+    if ("event" in read) return read.event;
+    throw await errorOf(read.unreadable, read.known);
+  };
+  const everyReadable = async (events: readonly StoredEvent[]): Promise<StoredEvent[]> => {
+    const read: StoredEvent[] = [];
+    for (const event of events) read.push(await readable(event));
+    return read;
+  };
   return {
     append: (args) => eventStore.append(args),
     load: async (args) => {
       const loaded = await eventStore.load(args);
-      return { ...loaded, events: loaded.events.map(current) };
+      return { ...loaded, events: await everyReadable(loaded.events) };
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
-      return event === null ? null : current(event);
+      return event === null ? null : readable(event);
     },
-    readAll: async (args) => (await eventStore.readAll(args)).map(current),
-    readByPerson: async (args) => (await eventStore.readByPerson(args)).map(current),
+    readAll: async (args) => everyReadable(await eventStore.readAll(args)),
+    readByPerson: async (args) => everyReadable(await eventStore.readByPerson(args)),
     firstPositions: (persons) => eventStore.firstPositions(persons),
-    loadMany: async (args) =>
-      new Map(
-        [...(await eventStore.loadMany(args))].map(([id, events]) => [id, events.map(current)]),
-      ),
+    loadMany: async (args) => {
+      const loaded = new Map<string, readonly StoredEvent[]>();
+      for (const [id, events] of await eventStore.loadMany(args)) {
+        loaded.set(id, await everyReadable(events));
+      }
+      return loaded;
+    },
     lastPosition: () => eventStore.lastPosition(),
+    types: () => eventStore.types(),
     reseal: (events) => eventStore.reseal(events),
+    readReadable: async (args) => {
+      const events: StoredEvent[] = [];
+      for (const event of await eventStore.readAll(args)) {
+        const read = reading(event);
+        if ("unreadable" in read) {
+          return { events, unreadable: { event, error: await errorOf(event, read.known) } };
+        }
+        events.push(read.event);
+      }
+      return { events };
+    },
   };
 };
+
+/**
+ * So `evolve`, policies, processes, projections and everything else that reads only ever see
+ * current payloads. An event newer code wrote after the app started, a schema version past the one
+ * this code reads or a kind it has no module for, rejects every read that meets it with
+ * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
+ * catalogue held at the start is read as stored. Writes pass through untouched, since the pipeline
+ * stamps them with the current version.
+ */
+export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });
+
+/**
+ * As `withUpcasting`, but every event comes out as stored, never upcast: for what writes events
+ * again in place, which must never rewrite one newer code wrote.
+ */
+export const withReadGuard: WithUpcastingFunction = (args) => guarded({ ...args, current: false });

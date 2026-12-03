@@ -6,7 +6,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
-import { advanceUntilWaiting, createRecordingLogger } from "../test-support.ts";
+import { advanceUntilWaiting, createRecordingLogger, readingAll } from "../test-support.ts";
 import {
   type CheckpointClaim,
   type ClaimFunction,
@@ -28,7 +28,9 @@ const setup = async (count: number) => {
       pendingEvent({ aggregateId: "1", version: index + 1 }),
     ),
   });
-  const read = (afterPosition: number) => eventStore.readAll({ afterPosition, limit: 10 });
+  const read = async (afterPosition: number) => ({
+    events: await eventStore.readAll({ afterPosition, limit: 10 }),
+  });
   return { eventStore, checkpointStore, read };
 };
 
@@ -494,7 +496,7 @@ describe("the dispatcher with a subscriber at rest", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [
         {
@@ -559,13 +561,13 @@ describe("the dispatcher with a subscriber at rest", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore: {
+      eventStore: readingAll({
         ...eventStore,
         readAll: (args) => {
           reads.push(args.afterPosition);
           return eventStore.readAll(args);
         },
-      },
+      }),
       checkpointStore,
       subscribers: [
         subscriber("first"),
@@ -611,7 +613,7 @@ describe("the dispatcher with a checkpointed subscriber", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [
         {

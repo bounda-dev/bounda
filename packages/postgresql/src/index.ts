@@ -146,6 +146,7 @@ export const postgresql: PostgresqlFunction = (options) => {
           eventStore: createPostgresqlEventStore({
             db: database,
             table: tables.events,
+            eventTypes: tables.eventTypes,
             lockKey: tables.appendLockKey,
             channel: tables.channel,
             personalKeys: tables.personalKeys,

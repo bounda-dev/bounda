@@ -93,7 +93,7 @@ describe("the checkpoint of a database's copy of who is restricted", () => {
         ...(marked ? { marked } : {}),
       });
       await subscriber.deliver({
-        read: async (after) => (after < 1 ? [restricted] : []),
+        read: async (after) => ({ events: after < 1 ? [restricted] : [] }),
         batchSize: 10,
         wait: true,
       });

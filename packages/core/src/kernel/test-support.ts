@@ -1,5 +1,6 @@
 import { expect, vi } from "vitest";
 import type { Adapter, Storage } from "../adapter/adapter.ts";
+import type { EventStore } from "../adapter/storage/event-store.ts";
 import type { ForgetLedger } from "../adapter/storage/forget-ledger.ts";
 import type { PersonalKeyStore, StoredPersonalKey } from "../adapter/storage/personal-key-store.ts";
 import type { TenancyStore } from "../adapter/storage/tenancy-store.ts";
@@ -20,6 +21,7 @@ import type { Registry } from "../modules/registry.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
+import type { GuardedEventStore } from "./aggregate/upcasting.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
 import type { RecordAccess } from "./personal-data/access.ts";
@@ -580,6 +582,18 @@ export interface KeysOverFunction {
 export const keysOver: KeysOverFunction = (keys, clock = createFixedClock()) =>
   testWrapping(clock).over(keys);
 
+export interface ReadingAllFunction {
+  (eventStore: EventStore): GuardedEventStore;
+}
+
+/**
+ * The event store with `readReadable` reading every event, as a store no newer code wrote to reads.
+ */
+export const readingAll: ReadingAllFunction = (eventStore) => ({
+  ...eventStore,
+  readReadable: async (args) => ({ events: await eventStore.readAll(args) }),
+});
+
 export interface WithPersonalKeysFunction {
   (storage: Storage, clock?: Clock): AppStorage;
 }
@@ -592,11 +606,16 @@ export const withPersonalKeys: WithPersonalKeysFunction = (storage, clock = crea
   const wrapping = testWrapping(clock);
   return {
     ...storage,
+    eventStore: readingAll(storage.eventStore),
     personalKeys: wrapping.over(storage.personalKeys),
     atRest: null,
     transact: (work) =>
       storage.transact((transaction) =>
-        work({ ...transaction, personalKeys: wrapping.over(transaction.personalKeys) }),
+        work({
+          ...transaction,
+          eventStore: readingAll(transaction.eventStore),
+          personalKeys: wrapping.over(transaction.personalKeys),
+        }),
       ),
   };
 };

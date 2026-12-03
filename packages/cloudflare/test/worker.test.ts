@@ -590,6 +590,36 @@ describe("createWorker", () => {
     },
   );
 
+  it("answers a command that met an event newer code wrote as a 503, which an instance running that code passes", async () => {
+    const { stub } = recordingStub();
+    const worker = createWorker({
+      config: { storage: cloudflare({ binding: "SPY" }) },
+      tenantOf: () => "acme",
+    });
+    const message = "Event e-1 was written with schema version 3 by newer code";
+    const response = await worker.fetch?.(
+      new Request("https://bounda.test/commands/placeOrder", {
+        method: "POST",
+        body: JSON.stringify({ orderId: "o-1" }),
+      }) as Request<unknown, IncomingRequestCfProperties>,
+      {
+        SPY: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            ...stub,
+            command: async () => ({
+              ok: false,
+              refusal: { name: "SchemaAheadError", code: "SCHEMA_AHEAD", message },
+            }),
+          }),
+        },
+      } as unknown as Cloudflare.Env,
+      createExecutionContext(),
+    );
+    expect(response?.status).toBe(503);
+    expect(await response?.json()).toEqual({ error: { code: "SCHEMA_AHEAD", message } });
+  });
+
   it("knows no command or query that is not the app's own, whatever the prototype offers", async () => {
     for (const path of [
       "/commands/constructor",

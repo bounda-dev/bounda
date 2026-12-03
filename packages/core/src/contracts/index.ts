@@ -52,6 +52,8 @@ export {
   type Rejection,
   RestoreUnreconciledError,
   ScheduledClaimLostError,
+  SchemaAheadError,
+  type SchemaAheadErrorArgs,
   SnapshotError,
   StorageSchemaTooNewError,
   type StorageSchemaTooNewErrorArgs,

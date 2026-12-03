@@ -3,6 +3,7 @@ import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts"
 import type { ErrorText } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { ReadableEvents, UnreadableEvent } from "../aggregate/upcasting.ts";
 import { type ErrorFields, errorFields } from "../shared/error-fields.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 
@@ -85,9 +86,9 @@ export class PartialBatchError extends Error {
 
 export interface DeliverArgs {
   /**
-   * Reads at most `batchSize` events.
+   * Reads at most `batchSize` events, up to the first one this code cannot read.
    */
-  readonly read: (afterPosition: number) => Promise<readonly StoredEvent[]>;
+  readonly read: (afterPosition: number) => Promise<ReadableEvents>;
   readonly batchSize: number;
   readonly wait: boolean;
 }
@@ -279,6 +280,28 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
     }
   };
 
+  // The subscriber stops before an event this code cannot read, whether or not it handles it: what
+  // reads it is the code that wrote it.
+  const stopped = (afterPosition: number, { event, error }: UnreadableEvent): Delivery => {
+    logger.warn("subscriber waits at an event this code cannot read", {
+      subscriber: name,
+      afterPosition,
+      failedPosition: event.position,
+      error,
+    });
+    return {
+      outcome: "failed",
+      failure: {
+        position: event.position,
+        eventId: event.id,
+        eventType: event.type,
+        ...withoutStack(errorFields({ error, errorText })),
+      },
+      event,
+      error,
+    };
+  };
+
   return {
     name,
     kind,
@@ -286,10 +309,14 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
     position,
     deliver: async ({ read, batchSize, wait }) => {
       const afterPosition = await position();
-      const events = await read(afterPosition);
+      const { events, unreadable } = await read(afterPosition);
       const [first] = events;
-      if (first === undefined || restsOn({ handles, events, batchSize }))
+      if (first === undefined) {
+        return unreadable === undefined ? { outcome: "idle" } : stopped(afterPosition, unreadable);
+      }
+      if (unreadable === undefined && restsOn({ handles, events, batchSize })) {
         return { outcome: "idle" };
+      }
       return traced({
         tracer,
         name: `bounda.subscriber ${name}`,

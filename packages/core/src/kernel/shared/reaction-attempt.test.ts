@@ -44,6 +44,7 @@ const setUp = async () => {
       storage,
       key,
       retry,
+      backoff: { baseDelayMs: 1_000, maxDelayMs: 60_000 },
       leaseMs: 60_000,
       concurrencyRetries,
       clock,

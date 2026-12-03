@@ -517,6 +517,52 @@ describe("recipients of personal data", () => {
     ]);
   });
 
+  it("holds what it tells a recipient presumed to hold a person's data while the person's stream holds an event a newer Bounda wrote, giving up nothing", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1");
+    await before.app.stop();
+    const after = await start({ told, adapter });
+    await after.app.runUntilIdle();
+    await after.app.restrict("c-1", { ground: "accuracy-contested" });
+    const raw = await adapter.createStorage();
+    const { version } = await raw.eventStore.load({ aggregateType: "bounda", aggregateId: "c-1" });
+    await raw.eventStore.append({
+      aggregateType: "bounda",
+      aggregateId: "c-1",
+      expectedVersion: version,
+      events: [
+        {
+          id: "restricted-ahead",
+          aggregateType: "bounda",
+          aggregateId: "c-1",
+          version: version + 1,
+          type: "ProcessingRestricted",
+          payload: { personId: "c-1", grounds: ["accuracy-contested"] },
+          timestamp: START.toISOString(),
+          metadata: {
+            correlationId: "c",
+            causationId: "c",
+            depth: 0,
+            schemaVersion: 2,
+            system: true,
+          },
+          person: "c-1",
+        },
+      ],
+    });
+    await after.app.runUntilIdle();
+    // What the recipients are presumed to hold is read from the stream, which this code cannot.
+    expect(told).toEqual([]);
+    expect(await after.app.deadLetters.list()).toEqual([]);
+    await after.app.stop();
+  });
+
   it("records nothing for a call that hands out nothing anyone's, and tells nobody it did not reach", async () => {
     const { app, commands, register, notified, mailed, synced, accesses } = await start();
     await register("c-1");

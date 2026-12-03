@@ -3,10 +3,36 @@ import type { Clock } from "../contracts/clock.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import type { IdGenerator } from "../contracts/ids.ts";
 import type { CausationContext } from "../contracts/metadata.ts";
+import {
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+  TENANT_FORGOTTEN_EVENT,
+} from "../modules/bounda-events.ts";
 import type { ErrorIdentity } from "./shared/retry.ts";
 
 // Policies may react to it as to any other event.
 export const SCHEDULED_COMMAND_FAILED_EVENT: "ScheduledCommandFailed" = "ScheduledCommandFailed";
+
+// Every event `appendSystemEvent` writes: those of the `bounda` aggregate, and
+// `ScheduledCommandFailed`, on the stream of the scheduled command's aggregate. What the store
+// holds of the runtime beyond them, or past `RUNTIME_SCHEMA_VERSION`, newer Bounda wrote.
+export const RUNTIME_EVENT_TYPES = [
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+  TENANT_FORGOTTEN_EVENT,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+] as const;
+
+export type RuntimeEventType = (typeof RUNTIME_EVENT_TYPES)[number];
+
+// The schema version of every event the runtime writes itself, process lifecycle events included.
+export const RUNTIME_SCHEMA_VERSION = 1;
 
 /**
  * Names the error without its text, which may quote personal data: that stays with the dead
@@ -23,7 +49,7 @@ export interface AppendSystemEventArgs {
   readonly clock: Clock;
   readonly aggregateType: string;
   readonly aggregateId: string;
-  readonly type: string;
+  readonly type: RuntimeEventType;
   readonly payload: unknown;
   readonly context: CausationContext;
   /**
@@ -76,7 +102,7 @@ export const appendSystemEvent: AppendSystemEventFunction = async ({
         type,
         payload,
         timestamp: identity?.timestamp ?? clock.now().toISOString(),
-        metadata: { ...context, schemaVersion: 1, system: true },
+        metadata: { ...context, schemaVersion: RUNTIME_SCHEMA_VERSION, system: true },
         person,
       },
     ],

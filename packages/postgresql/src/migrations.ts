@@ -1,6 +1,8 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
+  eventTypesTableStatement,
+  fillEventTypesStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
@@ -296,6 +298,25 @@ const keyDisclosuresByTransfer = async (
   for (const statement of statements) await tx.run(statement, []);
 };
 
+/**
+ * The sixteenth migration: the catalogue of event types, filled with every kind of event the
+ * store already holds.
+ */
+const catalogueEventTypes = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  await tx.run(
+    eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
+    [],
+  );
+  await tx.run(
+    fillEventTypesStatement({
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `("metadata"->>'schemaVersion')::integer`,
+    }),
+    [],
+  );
+};
+
 export interface PostgresqlStorageScopeArgs {
   readonly schema: string;
   readonly tables: StorageTables;
@@ -325,6 +346,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.forgottenRecipients,
       tables.tenancy,
       tables.supersededKeys,
+      tables.eventTypes,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -333,6 +355,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       forgottenRecipientsTableStatement(tables.forgottenRecipients),
       tenancyTableStatement(tables.tenancy),
       ...supersededKeysTableStatements(tables.supersededKeys),
+      eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
     ],
   },
   migrations: [
@@ -422,6 +445,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     },
     { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
     { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
+    { version: 16, migrate: (tx) => catalogueEventTypes(tx, tables) },
   ],
 });
 

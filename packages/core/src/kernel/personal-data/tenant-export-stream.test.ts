@@ -12,6 +12,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
@@ -159,6 +160,8 @@ const setup = async () => {
   });
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
+    // The kinds of event the store held when the app started, one whose module it no longer has.
+    stored: storedTypesOf([{ aggregateType: "order", type: "OrderShipped", schemaVersion: 1 }]),
     storage: written,
     aggregates,
     processes: { byName: {} },

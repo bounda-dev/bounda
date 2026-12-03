@@ -6,6 +6,7 @@ import { isHiddenField } from "./sealed-fields.ts";
  */
 export type InspectedStore =
   | "events"
+  | "eventTypes"
   | "checkpoints"
   | "inbox"
   | "deadLetters"
@@ -38,6 +39,7 @@ export type InspectedStore =
  */
 export const STORAGE_STORES: readonly Exclude<InspectedStore, "readModel">[] = [
   "events",
+  "eventTypes",
   "checkpoints",
   "inbox",
   "deadLetters",

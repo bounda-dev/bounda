@@ -56,6 +56,8 @@ import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
+import { checkStoredTypes } from "./aggregate/stored-types.ts";
+import { withReadGuard } from "./aggregate/upcasting.ts";
 import { createCommandsFacade } from "./command/facade.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
 import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
@@ -77,6 +79,7 @@ import {
 } from "./dispatch/subscriber-failures.ts";
 import { appStorage } from "./events/app-event-store.ts";
 import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts";
+import { withEventGuard } from "./events/guarded-storage.ts";
 import { createForgottenRunner, type ForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { createHostLog, recordedRejections } from "./host-log.ts";
 import {
@@ -1082,6 +1085,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           );
     const adapted = await config.storage.createStorage();
     opened.unshift(() => adapted.close());
+    // Before anything reads an event: a start refuses what newer code wrote, and every read after
+    // tells what it wrote since from what no module reads any more.
+    const stored = checkStoredTypes({ types: await adapted.eventStore.types(), aggregates });
     const ledgerConfig = config.runtime.personalData.forgetLedger;
     const keepForMs = ledgerConfig?.keepForMs ?? null;
     let forgetLedger: {
@@ -1224,16 +1230,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // The declarations of recipients the starts on a frozen tenant could not write, as every read
     // sees them until they are: the tenant key record's once the key hierarchy is open.
     let pendingDeclarations: PendingRecipients = localPendingRecipients();
-    const written = withPendingDeclarations(
+    const writtenRaw = withPendingDeclarations(
       withCommittedEvents({ storage: adapted, committed }),
       () => pendingDeclarations.held(),
     );
+    // What the runtime's own work reads events through, which never takes in what newer code wrote.
+    const written = withEventGuard({ storage: writtenRaw, aggregates, stored });
     // What settles the tenant's forgetting, and tells its recipients after it, writes through the
     // fence of a forgotten tenant.
-    const writtenForgotten = withPendingDeclarations(
+    const writtenForgottenRaw = withPendingDeclarations(
       withCommittedEvents({ storage: adapted.forgotten(), committed }),
       () => pendingDeclarations.held(),
     );
+    const writtenForgotten = withEventGuard({ storage: writtenForgottenRaw, aggregates, stored });
     // An app whose ports tell recipients reads the head of the stream before each read that opens
     // personal data, so a disclosure can tell whether the person's stream moved since.
     const fenced = [
@@ -1320,9 +1329,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         ? null
         : await openDatabaseKey({ store: written.indexKeys, wrapping, clock });
     const storage = appStorage({
-      storage: written,
+      storage: writtenRaw,
       aggregates,
       processes: processDefinitions,
+      stored,
       wrapping,
       fenced,
       atRest: databaseKey?.atRest ?? null,
@@ -1463,16 +1473,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     ): ForgottenRunner => {
       const told = {
         ...appStorage({
-          storage: writtenForgotten,
+          storage: writtenForgottenRaw,
           aggregates,
           processes: processDefinitions,
+          stored,
           wrapping,
           fenced,
           atRest: null,
         }),
         // Its events as stored: the notices read no personal field, and a copy restored under the
         // app holds keys whose tenant's key is gone, which opening would refuse.
-        eventStore: writtenForgotten.eventStore,
+        eventStore: withReadGuard({
+          eventStore: writtenForgottenRaw.eventStore,
+          aggregates,
+          stored,
+        }),
       };
       const toldNotices = createRecipientNotices({
         tracer: appTracer,
@@ -2124,7 +2139,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         storage: config.storage,
         logger,
       }),
-      events: written.eventStore,
+      events: writtenRaw.eventStore,
       reached: written.checkpointStore,
       logger,
     });
@@ -2413,7 +2428,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       readModels: Object.keys(readModels.byName),
     });
 
-    const events = createGlobalStream({ eventStore: written.eventStore });
+    const events = createGlobalStream({ eventStore: writtenRaw.eventStore });
     // What this instance knows of its own, beside what the dispatcher reads.
     const known = (): Pick<AppLag, "waitingDeadlines" | "forgetLedger"> => ({
       waitingDeadlines: worker.waitingDeadlines(),
@@ -2581,6 +2596,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         name,
         logger,
         wrapping,
+        stored,
         ...options,
       });
     const keysFor = (operation: string): NonNullable<typeof hierarchy> => {

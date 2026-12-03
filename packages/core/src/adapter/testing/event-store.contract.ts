@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import type { Storage } from "../adapter.ts";
 import { ForgottenSinceLoadError } from "../storage/append-checks.ts";
-import type { AppendArgs, EventStore } from "../storage/event-store.ts";
+import type { AppendArgs, EventStore, PendingEvent } from "../storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY as D } from "../storage/personal-key-store.ts";
 import { pendingEvent, testPersonalKey } from "./fixtures.ts";
 
@@ -851,6 +851,156 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
     it("starts the global stream at position 0", async () => {
       expect(await store.lastPosition()).toBe(0);
       expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual([]);
+    });
+
+    const kindsIn = async () =>
+      [...(await store.types())].sort(
+        (a, b) =>
+          a.aggregateType.localeCompare(b.aggregateType) ||
+          a.type.localeCompare(b.type) ||
+          a.schemaVersion - b.schemaVersion,
+      );
+
+    const inVersion = (event: PendingEvent, schemaVersion: number): PendingEvent => ({
+      ...event,
+      metadata: { ...event.metadata, schemaVersion },
+    });
+
+    it("holds no kind of event in a new store", async () => {
+      expect(await store.types()).toEqual([]);
+    });
+
+    it("records each kind of event an append writes once, by aggregate type, type and schema version", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2 }),
+          inVersion(pendingEvent({ aggregateId: "1", version: 3 }), 2),
+          pendingEvent({ aggregateId: "1", version: 4, type: "OrderPaid" }),
+        ],
+      });
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "2", version: 1 })],
+      });
+      await store.append({
+        aggregateType: "customer",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateType: "customer", aggregateId: "1", version: 1 })],
+      });
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+      ]);
+    });
+
+    it("records more kinds in one append than one statement carries", async () => {
+      const count = 120;
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: Array.from({ length: count }, (_, index) =>
+          pendingEvent({ aggregateId: "1", version: index + 1, type: `Happened${index}` }),
+        ),
+      });
+      expect(await store.types()).toHaveLength(count);
+    });
+
+    it("records no kind for an append that fails", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+      });
+      await expect(
+        store.append({
+          aggregateType: "order",
+          aggregateId: "1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1, type: "OrderPaid" })],
+        }),
+      ).rejects.toBeInstanceOf(ConcurrencyError);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("records the kinds a transaction appends when it commits, and none when it rolls back", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.append({
+            aggregateType: "order",
+            aggregateId: "1",
+            expectedVersion: 0,
+            events: [pendingEvent({ aggregateId: "1", version: 1, type: "OrderPaid" })],
+          });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await store.types()).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1 })],
+        }),
+      );
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("lets two writers of the same new kind both append, recording it once", async () => {
+      const appended = await Promise.all(
+        ["1", "2"].map((aggregateId) =>
+          store.append({
+            aggregateType: "order",
+            aggregateId,
+            expectedVersion: 0,
+            events: [
+              inVersion(pendingEvent({ aggregateId, version: 1 }), 2),
+              pendingEvent({ aggregateId, version: 2, type: "OrderPaid" }),
+            ],
+          }),
+        ),
+      );
+      expect(appended.map(({ version }) => version)).toEqual([2, 2]);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+      ]);
+    });
+
+    it("records the kind a reseal gives an event by rewriting its schema version, and keeps the one it had", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" }),
+        ],
+      });
+      await store.reseal([
+        { position: 1, payload: {}, person: null, schemaVersion: 3 },
+        { position: 2, payload: {}, person: null },
+      ]);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+      ]);
     });
   });
 };

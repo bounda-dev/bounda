@@ -32,6 +32,7 @@ const appendingTo = (
   firstPositions: (persons) => eventStore.firstPositions(persons),
   loadMany: (args) => eventStore.loadMany(args),
   lastPosition: () => eventStore.lastPosition(),
+  types: () => eventStore.types(),
   reseal: (events) => eventStore.reseal(events),
 });
 

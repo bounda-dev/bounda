@@ -103,14 +103,10 @@ export const presumedOf: PresumedOfFunction = async (transaction, personId) => {
     ({ presumedThrough }) => presumedThrough > 0,
   );
   if (declared.length === 0) return presumed;
-  const [first] = await transaction.eventStore.readByPerson({
-    person: personId,
-    afterPosition: 0,
-    limit: 1,
-  });
+  const first = (await transaction.eventStore.firstPositions([personId])).get(personId);
   if (first === undefined) return presumed;
   for (const { port, categories, presumedThrough } of declared) {
-    if (first.position <= presumedThrough) presumed.set(port, new Set(categories));
+    if (first <= presumedThrough) presumed.set(port, new Set(categories));
   }
   if (presumed.size > 0) {
     const { events } = await transaction.eventStore.load({

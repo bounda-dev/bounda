@@ -268,6 +268,25 @@ column, or an index for a field newly `unique()` or `index()`; one that loses a 
 type, moves its primary key or drops `unique()` needs the rebuild below
 ([evolving a read model](/adapters/#evolving-a-read-model)).
 
+## Deploying a change to events
+
+A deploy that adds an upcaster, a new event type or a new version of Bounda's own events can roll
+across instances while they run, unlike one that migrates the tables: the store's catalogue of
+event types tells each instance which events it can read
+([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)).
+
+- An instance of the previous code that meets an event the new code wrote never reads it in a
+  shape it does not know. A command that meets it fails with
+  [`SCHEMA_AHEAD`](/reference/errors/#codes), which the hosts answer with a 503, so a load
+  balancer sends it again elsewhere; reactions and scheduled work wait with the dispatcher's
+  back-off; a projection stops before the event, and its lag in `bounda status` and
+  `app.status()` grows until an instance of the new code projects it.
+- An instance of the previous code that starts once the store holds such an event is refused,
+  with a `ConfigurationError` naming each kind it cannot read.
+- Roll forward, never back: once the new code wrote an event, only code that reads it can serve.
+  To take the change back, deploy code that still reads the events, with the upcaster or the type
+  kept, rather than the code before it.
+
 ## Rebuilding a read model
 
 A read model is derived data: when its projection had a bug, or its view lost a field or changed a

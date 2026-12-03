@@ -3,6 +3,7 @@
 // `documented-tables.test.ts` holds the page to them.
 export const DOCUMENTED_TABLES: readonly string[] = [
   "events",
+  "event_types",
   "checkpoints",
   "inbox",
   "scheduled_commands",

@@ -5,7 +5,7 @@ import type {
 import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ScheduledClaimLostError } from "../../contracts/errors.ts";
+import { ScheduledClaimLostError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -45,7 +45,13 @@ import { PROCESSES_SUBSCRIBER } from "../process/runner.ts";
 import type { RecipientCatchUp } from "../recipients/notices.ts";
 import { createMutex } from "../shared/mutex.ts";
 import type { Restored, RestoreWatch } from "../shared/restores.ts";
-import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "../shared/retry.ts";
+import {
+  classifyFailure,
+  errorIdentity,
+  errorLabel,
+  retryDelayMs,
+  thrownValue,
+} from "../shared/retry.ts";
 import {
   appendSystemEvent,
   SCHEDULED_COMMAND_FAILED_EVENT,
@@ -644,6 +650,21 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       if (error instanceof ScheduledClaimLostError || error instanceof RenewFailed) throw error;
       if (isDeadline(entry) && processes.lostRace(deadlineOf(entry), error)) {
         await deferToItsTime(entry, storage);
+        return;
+      }
+      // It met an event newer code wrote: that code runs it, so it waits without counting an
+      // attempt and is never given up for it.
+      if (thrownValue(error) instanceof SchemaAheadError) {
+        const executeAt = new Date(
+          clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
+        );
+        await storage.scheduler.defer({ claim: entry, executeAt });
+        logger.warn("scheduled command waits for code that reads an event newer code wrote", {
+          command: entry.command.type,
+          dedupeKey: entry.dedupeKey,
+          executeAt: executeAt.toISOString(),
+          error,
+        });
         return;
       }
       const attempts = entry.attempts + 1;

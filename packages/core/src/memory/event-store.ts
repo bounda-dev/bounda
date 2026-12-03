@@ -1,5 +1,10 @@
 import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
-import type { AppendArgs, AppendResult, EventStore } from "../adapter/storage/event-store.ts";
+import type {
+  AppendArgs,
+  AppendResult,
+  EventStore,
+  StoredEventType,
+} from "../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { streamId } from "../contracts/event.ts";
@@ -43,6 +48,10 @@ export interface MemoryEventStore extends EventStore {
    * Every event as kept, payload and metadata as JSON text, in position order.
    */
   rows(): readonly object[];
+  /**
+   * The catalogue of event types, each kind a row named as the SQL stores name its columns.
+   */
+  kindRows(): readonly object[];
 }
 
 export interface CreateMemoryEventStoreFunction {
@@ -77,6 +86,15 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   // The positions of each person's events, in the order they were written.
   const persons = new Map<string, number[]>();
   const gaps = new Set<number>();
+  // The catalogue of event types, keyed by all three fields, written with the events of each kind.
+  const kinds = new Map<string, StoredEventType>();
+  const record = (aggregateType: string, type: string, schemaVersion: number): void => {
+    kinds.set(JSON.stringify([aggregateType, type, schemaVersion]), {
+      aggregateType,
+      type,
+      schemaVersion,
+    });
+  };
   let reserved = 0;
   // Every position up to here is written or a gap: what readers see.
   let watermark = 0;
@@ -123,6 +141,9 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         position: positions?.[index] || reserve(),
       }));
       streams.set(key, [...(streams.get(key) ?? []), ...written]);
+      for (const event of events) {
+        record(event.aggregateType, event.type, event.metadata.schemaVersion);
+      }
       for (const event of written) {
         log.set(event.position, event);
         if (event.person !== null) {
@@ -144,6 +165,12 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   return {
     appendAll,
     rows: () => [...log.values()].sort((a, b) => a.position - b.position),
+    kindRows: () =>
+      [...kinds.values()].map(({ aggregateType, type, schemaVersion }) => ({
+        aggregate_type: aggregateType,
+        type,
+        schema_version: schemaVersion,
+      })),
     append: async (args) => (await appendAll([args]))[0] as AppendResult,
     reserve,
     release: (positions) => {
@@ -205,6 +232,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       return loaded;
     },
     lastPosition: async () => watermark,
+    types: async () => [...kinds.values()],
     reseal: async (events) => {
       const kept = events.map(({ position, payload, person, schemaVersion }) => ({
         position,
@@ -219,6 +247,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
           schemaVersion === undefined
             ? event.metadata
             : toJson({ ...(JSON.parse(event.metadata) as object), schemaVersion });
+        if (schemaVersion !== undefined) record(event.aggregateType, event.type, schemaVersion);
         const written: Kept = { ...event, payload, person, metadata };
         log.set(position, written);
         const key = streamId(event);

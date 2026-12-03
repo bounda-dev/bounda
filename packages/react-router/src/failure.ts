@@ -22,9 +22,11 @@ export interface FailureFunction {
  * it touches is restricted, a 409 as well, an `IdempotencyKeyConflictError`, a key the request
  * reuses for another command, a 422, an `IdempotentAnswerErasedError`, a key whose command's answer
  * was erased with a person's data, a 410, a `TenantForgottenError`, the request's tenant
- * forgotten, a 410 too, and a `TenantFrozenError`, the request's tenant frozen, a 423, which the
- * same request gets past once the freeze is lifted. It goes by the error's `code`, so the same refusals that come back
- * from a Durable Object count too. Anything else is rethrown, for the route's `ErrorBoundary`.
+ * forgotten, a 410 too, a `TenantFrozenError`, the request's tenant frozen, a 423, which the
+ * same request gets past once the freeze is lifted, and a `SchemaAheadError`, an event written by
+ * newer code than this instance runs, a 503, which the same request gets past on an instance that
+ * runs that code. It goes by the error's `code`, so the same refusals that come back from a
+ * Durable Object count too. Anything else is rethrown, for the route's `ErrorBoundary`.
  *
  * ```ts
  * try {
@@ -56,6 +58,9 @@ export const failure: FailureFunction = (error) => {
   }
   if (code === "TENANT_FROZEN") {
     return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 423 });
+  }
+  if (code === "SCHEMA_AHEAD") {
+    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 503 });
   }
   throw error;
 };

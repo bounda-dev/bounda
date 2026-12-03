@@ -162,6 +162,17 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
     },
   ]);
   expect(events[0]?.metadata).toEqual(testMetadata);
+  // Recorded by the migration that creates the catalogue, from the events it finds.
+  expect(
+    (await storage.eventStore.types())
+      .map(({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`)
+      .sort(),
+  ).toEqual([
+    "bounda.PersonalDataForgotten@1",
+    "order.OrderPlaced@1",
+    "order.ScheduledCommandFailed@1",
+    "process:order.payment.ProcessFailed@1",
+  ]);
   expect(await storage.deadLetterStore.get("dl-process")).toMatchObject({
     status: "failed",
     person: null,
