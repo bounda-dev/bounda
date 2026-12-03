@@ -403,7 +403,7 @@ describe("scaffoldProject", () => {
 
   it("gives React Router on Cloudflare the shared root.tsx, but for the tenant its middleware names", async () => {
     const root = (layer: string) => readFile(join(templateRoot, layer, "app/root.tsx"), "utf8");
-    const middleware = /\n(?:\/\/.*\n)*export const middleware[^;]*;\n/;
+    const middleware = /\n(?:\/\/.*\n)*export const middleware[\s\S]*?\];\n/;
     const [shared, cloudflare] = await Promise.all([
       root("react-router"),
       root("cloudflare-react-router"),

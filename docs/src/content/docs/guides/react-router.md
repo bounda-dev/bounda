@@ -57,7 +57,8 @@ export const middleware: Route.MiddlewareFunction[] = [boundaMiddleware()];
 
 React Router keeps `middleware` out of the client bundle, along with what only it imports, so
 both functions can read server-only modules such as your sessions. Mounting `boundaMiddleware`
-itself, without calling it, fails the first request with a `ConfigurationError` saying so.
+itself, without calling it, does not type-check, and fails the first request with a
+`ConfigurationError` saying so.
 
 ## Actions dispatch, loaders query
 

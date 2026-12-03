@@ -13,8 +13,8 @@ import {
 } from "@bounda-dev/core";
 import { memory } from "@bounda-dev/core/memory";
 import { createWitness, expectForgotten, type NotForgottenError } from "@bounda-dev/core/testing";
-import { RouterContextProvider } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { type MiddlewareFunction, RouterContextProvider } from "react-router";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createBounda, DEFAULT_TENANT_APPS, DEFAULT_TENANT_IDLE_MS } from "./create-bounda.ts";
 
 interface FakeApp {
@@ -87,6 +87,13 @@ const actingApp = (): { readonly app: BoundaApp; readonly calls: unknown[][] } =
 };
 
 describe("createBounda", () => {
+  it("makes a middleware React Router mounts, and is not one itself", () => {
+    const { boundaMiddleware } = createBounda({ key: uniqueKey() });
+    expectTypeOf(boundaMiddleware()).toExtend<MiddlewareFunction>();
+    expectTypeOf(boundaMiddleware({ actor: () => "user-1" })).toExtend<MiddlewareFunction>();
+    expectTypeOf(boundaMiddleware).not.toExtend<MiddlewareFunction>();
+  });
+
   it("acts as who makes each request, keeping the request's key and its own writes when bound again", async () => {
     const acting = actingApp();
     const { bounda, boundaMiddleware, dispose } = createBounda({
