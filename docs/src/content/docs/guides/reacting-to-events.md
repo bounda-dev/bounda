@@ -82,8 +82,8 @@ always what the type says: a field added to the schema since the state was store
 default, one taken out of it is gone, and a process with no `state` gets `{}`. A stored state the
 schema refuses, such as a field whose type changed, fails every step that would hand it to a
 handler or write it again with `VALIDATION_FAILED`, which holds the instance as any failure does
-([a failed process](/guides/dead-letters/#a-failed-process)); an event that only completes the
-instance still completes it. Since the state goes through `state` at every load and every step, a
+([a failed process](/guides/dead-letters/#a-failed-process)); an event that only completes a
+running instance still completes it. Since the state goes through `state` at every load and every step, a
 `.transform()` in it must take what it returns and return it unchanged.
 
 A state that holds personal data marks its fields with `personal()` and names whose they are with

@@ -161,6 +161,14 @@ const stateOf = (event: StoredEvent | undefined): unknown =>
 
 type AppOf = Awaited<ReturnType<typeof deploy>>["app"];
 
+const commandsOf = (app: AppOf) =>
+  app.commands as unknown as Record<string, (payload: { orderId: string }) => Promise<unknown>>;
+
+const send = async (app: AppOf, type: string): Promise<void> => {
+  await commandsOf(app)[type]?.({ orderId: "o-1" });
+  await app.runUntilIdle();
+};
+
 interface Written {
   readonly adapter: Adapter;
   readonly handedOut: number;
@@ -174,8 +182,7 @@ const writtenUnder = async (
 ): Promise<Written> => {
   const adapter = memory();
   const { app, ids } = await deploy(adapter, version);
-  await app.commands.placeOrder({ orderId: "o-1" });
-  await app.runUntilIdle();
+  await send(app, "placeOrder");
   await run?.(app);
   await app.stop();
   return { adapter, handedOut: Number(ids.next().replace("id-", "")) };
@@ -187,14 +194,6 @@ const redeploy = async ({ adapter, handedOut }: Written, version: Version) => {
   const deployed = await deploy(adapter, version);
   for (let skipped = 0; skipped < handedOut; skipped += 1) deployed.ids.next();
   return deployed;
-};
-
-const commandsOf = (app: AppOf) =>
-  app.commands as unknown as Record<string, (payload: { orderId: string }) => Promise<unknown>>;
-
-const send = async (app: AppOf, type: string): Promise<void> => {
-  await commandsOf(app)[type]?.({ orderId: "o-1" });
-  await app.runUntilIdle();
 };
 
 describe("a process state an earlier schema stored", () => {

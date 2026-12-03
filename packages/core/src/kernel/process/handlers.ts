@@ -260,7 +260,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     return { returned, decided: await reaction.decided() };
   };
 
-  const runEventHandler = async ({
+  const runEventHandler = ({
     process,
     event: delivered,
     instanceId,
@@ -270,7 +270,6 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     actor,
     within,
   }: RunEventHandlerArgs): Promise<object> => {
-    const state = carriedState(instance);
     // What a forgetting kept reads as `null` to a process that declares no basis for it.
     const event = process.restricted === null ? withoutRetained(delivered) : delivered;
     within.read(openedUnder(event));
@@ -295,6 +294,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
         },
         within,
         async (letThrough) => {
+          const state = carriedState(instance);
           const { returned } = await traced({
             tracer,
             errorText: config.runtime.telemetry.errorText,
@@ -350,7 +350,6 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     retryId,
     within,
   }: RunDeadlineHandlerArgs): Promise<DeadlineRun> => {
-    const state = carriedState(instance);
     within.read(instance.persons);
     const statePerson = instancePersonOf(process, instanceId, instance);
     const reads = {
@@ -360,7 +359,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     const handler = process.deadlineHandlers[due.field];
     if (handler === undefined) {
       return restrictedStep(process, context.actor, reads, within, async () => ({
-        state: validState(process, state, instanceId),
+        state: validState(process, carriedState(instance), instanceId),
         decided: [],
       }));
     }
@@ -378,6 +377,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     );
     return runOf(reaction, () =>
       restrictedStep(process, context.actor, reads, within, async (letThrough) => {
+        const state = carriedState(instance);
         const { returned, decided } = await traced({
           tracer,
           errorText: config.runtime.telemetry.errorText,
