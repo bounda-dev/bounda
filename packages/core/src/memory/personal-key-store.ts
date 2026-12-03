@@ -33,8 +33,9 @@ export interface KeptPersonalKeyStore extends WithEntries<PersonalKeyStore, stri
    */
   categoryRows(): readonly Readonly<Record<string, unknown>>[];
   /**
-   * Takes the category out of the catalogue: what a transaction that recorded it puts back when
-   * it fails.
+   * Takes back one add of a key of the category: what a transaction puts back for each add when it
+   * fails. The category leaves the catalogue once no add of it is left, as a rolled-back insert
+   * leaves a database's.
    */
   unrecord(category: string): void;
   /**
@@ -126,7 +127,8 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
 }) => {
   const keys = new Map<string, KeptPersonalKey>();
   const superseded = new Map<string, KeptSupersededKey>();
-  const recorded = new Set<string>();
+  // Every add of a key of the category so far, which a failed transaction takes back.
+  const recorded = new Map<string, number>();
   const supersededBy = (person: string, fingerprint: string): KeptSupersededKey[] =>
     [...superseded.values()].filter(
       (old) => old.person === person && old.successor === fingerprint,
@@ -207,7 +209,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
           page,
         ),
       add: async (person, category, key) => {
-        recorded.add(category);
+        recorded.set(category, (recorded.get(category) ?? 0) + 1);
         const existing = inForce(person, category);
         if (existing !== undefined) return stored(existing);
         const kept: KeptPersonalKey = {
@@ -234,7 +236,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         [...new Set([...keys.values()].map(({ category }) => category))].sort((a, b) =>
           a < b ? -1 : a > b ? 1 : 0,
         ),
-      recordedCategories: async () => [...recorded].sort(),
+      recordedCategories: async () => [...recorded.keys()].sort(),
       clear: async () => {
         const removed = keys.size;
         keys.clear();
@@ -401,9 +403,11 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
     },
     keyRows: () => [...keys.values()].map((kept) => ({ ...kept })),
     supersededRows: () => [...superseded.values()].map((old) => ({ ...old })),
-    categoryRows: () => [...recorded].map((category) => ({ category })),
+    categoryRows: () => [...recorded.keys()].map((category) => ({ category })),
     unrecord: (category) => {
-      recorded.delete(category);
+      const left = (recorded.get(category) ?? 0) - 1;
+      if (left > 0) recorded.set(category, left);
+      else recorded.delete(category);
     },
   };
 };

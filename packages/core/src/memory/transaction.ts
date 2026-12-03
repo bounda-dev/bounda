@@ -169,12 +169,11 @@ const trackedPersonalKeys = (
     listMany: (persons) => personalKeys.listMany(persons),
     persons: (args) => personalKeys.persons(args),
     add: async (person, category, key) => {
-      if (!(await personalKeys.recordedCategories()).includes(category)) {
-        undos.push(() => unrecord(category));
-      }
-      return tracked(entries, id(person, key.fingerprint), () =>
+      const added = await tracked(entries, id(person, key.fingerprint), () =>
         personalKeys.add(person, category, key),
       );
+      undos.push(() => unrecord(category));
+      return added;
     },
     remove: async (person, fingerprint) => {
       removed.add(id(person, fingerprint));

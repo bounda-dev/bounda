@@ -23,6 +23,11 @@ const resolvedAt = new Date("2026-01-03T00:00:00.000Z");
 
 export interface StorageTransactionContractArgs {
   readonly create: () => Promise<Storage>;
+  /**
+   * `false` skips the cases where a write outside a transaction waits on one the test holds open,
+   * for a storage whose calls cannot wait on one another, as a Durable Object's called from outside.
+   */
+  readonly concurrent?: boolean;
 }
 
 export interface StorageTransactionContractFunction {
@@ -43,7 +48,10 @@ const record = {
  * The behaviour every `Storage.transact` must exhibit. Call it inside a `describe` of the
  * adapter's test file with a factory that returns fresh, empty storage.
  */
-export const storageTransactionContract: StorageTransactionContractFunction = ({ create }) => {
+export const storageTransactionContract: StorageTransactionContractFunction = ({
+  create,
+  concurrent = true,
+}) => {
   describe("storage transaction contract", () => {
     let storage: Storage;
     let claimId: string;
@@ -278,10 +286,11 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       ]);
     });
 
-    it("records the category of a key it adds with the rest, or not at all", async () => {
+    it("records the category of the keys it adds with the rest, or not at all", async () => {
       await expect(
         storage.transact(async (transaction) => {
           await transaction.personalKeys.add("c-1", "invoices", stored("i"));
+          await transaction.personalKeys.add("c-2", "invoices", stored("j"));
           expect(await transaction.personalKeys.recordedCategories()).toEqual(["invoices"]);
           throw new Error("boom");
         }),
@@ -299,6 +308,26 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       ).rejects.toThrow("boom");
       expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
     });
+
+    it.skipIf(!concurrent)(
+      "keeps the category a write outside it recorded meanwhile when it rolls back",
+      async () => {
+        let outside: Promise<unknown> = Promise.resolve();
+        await expect(
+          storage.transact(async (transaction) => {
+            await transaction.personalKeys.add("c-1", "invoices", stored("i"));
+            outside = storage.personalKeys.add("c-2", "invoices", stored("j"));
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+        await outside;
+        expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
+        expect((await storage.personalKeys.list("c-2")).map(({ category }) => category)).toEqual([
+          "invoices",
+        ]);
+        expect(await storage.personalKeys.list("c-1")).toEqual([]);
+      },
+    );
 
     it("releases a claim with the rest, or not at all", async () => {
       await expect(
