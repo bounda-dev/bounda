@@ -148,6 +148,8 @@ export {
   recipientTablesStatements,
   safeguardTransfers,
 } from "./recipient-store.ts";
+export type { HoldsResealedFromFunction } from "./resealed-from.ts";
+export { holdsResealedFrom } from "./resealed-from.ts";
 export type {
   CreateSqlRestrictedPersonsStoreArgs,
   CreateSqlRestrictedPersonsStoreFunction,

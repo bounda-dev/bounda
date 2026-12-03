@@ -751,11 +751,13 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         limit: 10,
       });
       const sealed = { $personal: { person: "c-1", key: "k", iv: "iv", data: "data" } };
-      await store.reseal([
-        { position: 1, payload: { email: sealed }, person: "c-1" },
-        { position: 2, payload: { city: "Bilbao" }, person: null },
-        { position: 99, payload: { lost: true }, person: "c-1" },
-      ]);
+      expect(
+        await store.reseal([
+          { position: 1, payload: { email: sealed }, person: "c-1" },
+          { position: 2, payload: { city: "Bilbao" }, person: null },
+          { position: 99, payload: { lost: true }, person: "c-1" },
+        ]),
+      ).toEqual([99]);
 
       const written = await store.readAll({ afterPosition: 0, limit: 10 });
       expect(written).toEqual([
@@ -849,9 +851,109 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
     it("reseals nothing for an empty list", async () => {
       await naming(1, {});
       const before = await store.readAll({ afterPosition: 0, limit: 10 });
-      await store.reseal([]);
+      expect(await store.reseal([])).toEqual([]);
       expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual(before);
     });
+
+    it("writes an event given what it was read as only while it still holds that, in that schema version, and answers the positions it left", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1, payload: { a: 1, b: { c: [1, 2] } } }),
+          pendingEvent({ aggregateId: "1", version: 2, payload: { note: "x" } }),
+        ],
+      });
+      const [first, second] = await store.readAll({ afterPosition: 0, limit: 10 });
+      expect(
+        await store.reseal([
+          {
+            position: 1,
+            payload: { a: "sealed" },
+            person: "c-1",
+            from: { payload: { b: { c: [1, 2] }, a: 1 }, schemaVersion: 1 },
+          },
+          {
+            position: 2,
+            payload: { note: "y" },
+            person: null,
+            from: { payload: { note: "other" }, schemaVersion: 1 },
+          },
+          { position: 3, payload: {}, person: null, from: { payload: {}, schemaVersion: 1 } },
+        ]),
+      ).toEqual([2, 3]);
+      expect(
+        await store.reseal([
+          {
+            position: 1,
+            payload: { a: "again" },
+            person: null,
+            from: { payload: first?.payload, schemaVersion: 1 },
+          },
+          {
+            position: 2,
+            payload: { note: "y" },
+            person: "c-2",
+            schemaVersion: 2,
+            from: { payload: second?.payload, schemaVersion: 2 },
+          },
+        ]),
+      ).toEqual([1, 2]);
+      expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual([
+        { ...first, payload: { a: "sealed" }, person: "c-1" },
+        second,
+      ]);
+      expect((await store.types()).map(({ schemaVersion }) => schemaVersion)).toEqual([1]);
+    });
+
+    it("leaves, inside a transaction, an event written again since it was read", async () => {
+      await naming(1, {});
+      const [read] = await store.readAll({ afterPosition: 0, limit: 10 });
+      const from = { payload: read?.payload, schemaVersion: 1 };
+      await store.reseal([{ position: 1, payload: { other: true }, person: null }]);
+      expect(
+        await storage.transact((transaction) =>
+          transaction.eventStore.reseal([
+            { position: 1, payload: { mine: true }, person: null, from },
+          ]),
+        ),
+      ).toEqual([1]);
+      const [written] = await store.readAll({ afterPosition: 0, limit: 10 });
+      expect(written?.payload).toEqual({ other: true });
+    });
+
+    it.skipIf(!concurrent)(
+      "leaves an event a transaction holds written again from what both read, once it commits",
+      async () => {
+        await naming(1, {});
+        const [read] = await store.readAll({ afterPosition: 0, limit: 10 });
+        const from = { payload: read?.payload, schemaVersion: 1 };
+        const { held, release } = holding();
+        let resealed = (): void => {};
+        const resealing = new Promise<void>((resolve) => {
+          resealed = resolve;
+        });
+        const first = storage.transact(async (transaction) => {
+          const left = await transaction.eventStore.reseal([
+            { position: 1, payload: { by: "first" }, person: null, from },
+          ]);
+          resealed();
+          await held;
+          return left;
+        });
+        await resealing;
+        const second = store.reseal([
+          { position: 1, payload: { by: "second" }, person: null, from },
+          { position: 9, payload: {}, person: null },
+        ]);
+        release();
+        expect(await first).toEqual([]);
+        expect(await second).toEqual([1, 9]);
+        const [written] = await store.readAll({ afterPosition: 0, limit: 10 });
+        expect(written?.payload).toEqual({ by: "first" });
+      },
+    );
 
     it("starts the global stream at position 0", async () => {
       expect(await store.lastPosition()).toBe(0);

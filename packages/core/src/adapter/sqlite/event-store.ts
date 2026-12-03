@@ -12,6 +12,7 @@ import {
   recordEventTypesStatements,
   selectEventTypesStatement,
 } from "../sql/event-types.ts";
+import { holdsResealedFrom } from "../sql/resealed-from.ts";
 
 export interface CreateSqliteEventStoreArgs {
   readonly db: SqlDatabase;
@@ -204,7 +205,18 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
     reseal: (events) =>
       db.write(async (tx) => {
         const kinds: StoredEventType[] = [];
-        for (const { position, payload, person, schemaVersion } of events) {
+        const left: number[] = [];
+        for (const resealed of events) {
+          const { position, payload, person, schemaVersion } = resealed;
+          if (resealed.from !== undefined) {
+            const [row] = await tx.all(`SELECT ${COLUMNS} FROM ${table} WHERE "position" = ?`, [
+              position,
+            ]);
+            if (row === undefined || !holdsResealedFrom(toStoredEvent(row), resealed)) {
+              left.push(position);
+              continue;
+            }
+          }
           const rows = await tx.all(
             `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ? RETURNING "aggregate_type", "type"`,
             [
@@ -215,12 +227,14 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
               position,
             ],
           );
+          if (rows.length === 0) left.push(position);
           if (schemaVersion === undefined) continue;
           kinds.push(
             ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
           );
         }
         await record(tx, kinds);
+        return left;
       }),
   };
 };

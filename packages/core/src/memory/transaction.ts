@@ -47,6 +47,12 @@ export interface CreateMemoryStorageTransactionArgs {
    * Takes a category out of the key store's catalogue, for a failed transaction that recorded it.
    */
   readonly unrecordCategory: (category: string) => void;
+  /**
+   * What a transaction holds from its work to its commit: a reseal made on the event store itself
+   * that checks what it writes over waits for it, as a database's check waits on the rows a
+   * transaction locked.
+   */
+  readonly writers: MemoryLocks;
 }
 
 export interface CreateMemoryStorageTransactionFunction {
@@ -55,7 +61,13 @@ export interface CreateMemoryStorageTransactionFunction {
 
 type CreateUndoLogArgs = Omit<
   CreateMemoryStorageTransactionArgs,
-  "eventStore" | "personalKeys" | "persons" | "snapshotStore" | "recipients" | "unrecordCategory"
+  | "eventStore"
+  | "personalKeys"
+  | "persons"
+  | "snapshotStore"
+  | "recipients"
+  | "unrecordCategory"
+  | "writers"
 >;
 
 interface UndoLog {
@@ -440,10 +452,10 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   snapshotStore,
   recipients,
   unrecordCategory,
+  writers,
   ...live
 }) => {
   const commits = createMemoryLocks();
-  const writers = createMemoryLocks();
   return async (work) => {
     const reserved: number[] = [];
     const staged = createStagedEventStore(eventStore, {

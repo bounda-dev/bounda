@@ -1,6 +1,6 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
-import type { EventStore, ResealedEvent } from "../../adapter/storage/event-store.ts";
+import type { EventStore, ResealedEvent, ResealedFrom } from "../../adapter/storage/event-store.ts";
 import type { IdempotencyRecord } from "../../adapter/storage/idempotency-store.ts";
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
@@ -36,6 +36,8 @@ export interface Sealed {
   readonly resealed: number;
   readonly discarded: number;
   readonly unsealable: number;
+  // Events written again by another since they were read, left as that wrote them.
+  readonly left: number;
   readonly discardedTypes: ReadonlySet<string>;
   readonly unsealableTypes: ReadonlySet<string>;
 }
@@ -44,6 +46,7 @@ export const NOTHING_SEALED: Sealed = {
   resealed: 0,
   discarded: 0,
   unsealable: 0,
+  left: 0,
   discardedTypes: new Set(),
   unsealableTypes: new Set(),
 };
@@ -56,6 +59,7 @@ export const addSealed: AddSealedFunction = (a, b) => ({
   resealed: a.resealed + b.resealed,
   discarded: a.discarded + b.discarded,
   unsealable: a.unsealable + b.unsealable,
+  left: a.left + b.left,
   discardedTypes: new Set([...a.discardedTypes, ...b.discardedTypes]),
   unsealableTypes: new Set([...a.unsealableTypes, ...b.unsealableTypes]),
 });
@@ -64,7 +68,7 @@ export interface ResealBatches {
   /**
    * Seals in place what the events, as the store holds them, keep in the clear of fields marked
    * now; with `rewrite`, first writes in its current shape, sealed, each event of a marked type
-   * stored in an older one.
+   * stored in an older one. An event written again since it was read is left as it is now.
    */
   events(events: readonly StoredEvent[], rewrite: boolean): Promise<Sealed>;
   /**
@@ -206,6 +210,12 @@ const personsAfter = (
   );
 };
 
+// What the event held as read: the store writes it again only while it still holds it.
+const fromOf = (event: StoredEvent): ResealedFrom => ({
+  payload: event.payload,
+  schemaVersion: event.metadata.schemaVersion,
+});
+
 const unsealable = (count: number, types: Iterable<string>): Sealed => ({
   ...NOTHING_SEALED,
   unsealable: count,
@@ -280,40 +290,54 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           payload: plan.bare,
           person: null,
           schemaVersion: plan.schemaVersion,
+          from: fromOf(event),
         });
       } else if (plan !== null) owned.push({ person: plan.person, item: { event, plan } });
     }
-    // Nobody is named: no forgetting can reach them, so no transaction of a person's is needed.
-    if (bare.length > 0) await storage.eventStore.reseal(bare);
+    // Nobody is named: no forgetting can reach them, so no person's key is read first.
+    const bareLeft =
+      bare.length === 0
+        ? []
+        : await storage.transact((transaction) => transaction.eventStore.reseal(bare));
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       const discardedTypes = new Set<string>();
       const resealed = [];
-      const streams = new Map<string, StoredEvent>();
       for (const { event, plan } of items) {
         const opened = await plan.opened(keys.open);
         if (opened === null) continue;
         const chosen = await chosenFor(opened.categories, (category) =>
           keys.event(plan.person, category, event.position),
         );
-        if (chosen.discarded) discardedTypes.add(qualified(event));
         resealed.push({
-          position: event.position,
-          payload: await opened.seal(keyOfChosen(chosen)),
+          event,
           person: plan.person,
-          ...(plan.schemaVersion === undefined ? {} : { schemaVersion: plan.schemaVersion }),
+          written: {
+            position: event.position,
+            payload: await opened.seal(keyOfChosen(chosen)),
+            person: plan.person,
+            ...(plan.schemaVersion === undefined ? {} : { schemaVersion: plan.schemaVersion }),
+            from: fromOf(event),
+          },
           discarded: chosen.discarded,
         });
+      }
+      const left = new Set(
+        await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
+      );
+      const done = resealed.filter(({ event }) => !left.has(event.position));
+      const streams = new Map<string, StoredEvent>();
+      for (const { event, person, discarded } of done) {
+        if (discarded) discardedTypes.add(qualified(event));
         streams.set(`${event.aggregateType}:${event.aggregateId}`, event);
         if (recordsActivity && event.person === null) {
           await transaction.persons.record({
-            person: plan.person,
+            person,
             position: event.position,
             lastActiveAt: event.timestamp,
             forgottenAt: null,
           });
         }
       }
-      await transaction.eventStore.reseal(resealed.map(({ discarded: _, ...event }) => event));
       // A snapshot folded from what was in the clear names nobody a forget would remove it for.
       for (const { aggregateType, aggregateId } of streams.values()) {
         if ((aggregates.byName[aggregateType]?.snapshot ?? null) === null) continue;
@@ -321,13 +345,18 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
       return {
         ...NOTHING_SEALED,
-        resealed: resealed.length,
-        discarded: resealed.filter((event) => event.discarded).length,
+        resealed: done.length,
+        discarded: done.filter(({ discarded }) => discarded).length,
+        left: left.size,
         discardedTypes,
       };
     });
     return addSealed(
-      { ...sealed, resealed: sealed.resealed + bare.length },
+      {
+        ...sealed,
+        resealed: sealed.resealed + bare.length - bareLeft.length,
+        left: sealed.left + bareLeft.length,
+      },
       unsealable(nameless.length, nameless.map(qualified)),
     );
   };

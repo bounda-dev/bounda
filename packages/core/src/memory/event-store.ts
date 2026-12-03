@@ -1,3 +1,4 @@
+import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
 import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
 import type {
   AppendArgs,
@@ -234,15 +235,15 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     lastPosition: async () => watermark,
     types: async () => [...kinds.values()],
     reseal: async (events) => {
-      const kept = events.map(({ position, payload, person, schemaVersion }) => ({
-        position,
-        payload: toJson(payload),
-        person,
-        schemaVersion,
-      }));
-      for (const { position, payload, person, schemaVersion } of kept) {
+      const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));
+      const left: number[] = [];
+      for (const { resealed, payload } of kept) {
+        const { position, person, schemaVersion } = resealed;
         const event = log.get(position);
-        if (event === undefined) continue;
+        if (event === undefined || !holdsResealedFrom(restore(event), resealed)) {
+          left.push(position);
+          continue;
+        }
         const metadata =
           schemaVersion === undefined
             ? event.metadata
@@ -263,6 +264,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         }
         if (person !== null) persons.set(person, [...(persons.get(person) ?? []), position]);
       }
+      return left;
     },
   };
 };

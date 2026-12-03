@@ -75,6 +75,7 @@ export type {
   ReadByPersonArgs,
   ReadOneArgs,
   ResealedEvent,
+  ResealedFrom,
   StoredEventType,
 } from "./storage/event-store.ts";
 export type {

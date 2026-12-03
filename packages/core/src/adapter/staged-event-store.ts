@@ -2,6 +2,7 @@ import { ConcurrencyError } from "../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../contracts/event.ts";
 import type { RestrictionBasis } from "../modules/personal-data.ts";
 import { kindsOfEvents, pendingEventTypes } from "./sql/event-types.ts";
+import { holdsResealedFrom } from "./sql/resealed-from.ts";
 import type { AppendArgs, EventStore, ResealedEvent } from "./storage/event-store.ts";
 import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts";
 
@@ -172,8 +173,21 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       }
       return kinds.held();
     },
+    // An event given `from` is checked against the base store as it holds it now, and checked
+    // again as it is written at commit.
     reseal: async (events) => {
-      resealed.push(...events);
+      const left: number[] = [];
+      for (const event of events) {
+        if (event.from !== undefined) {
+          const [held] = await base.readAll({ afterPosition: event.position - 1, limit: 1 });
+          if (held?.position !== event.position || !holdsResealedFrom(held, event)) {
+            left.push(event.position);
+            continue;
+          }
+        }
+        resealed.push(event);
+      }
+      return left;
     },
     reseals: () => resealed,
     batches: () =>

@@ -94,6 +94,19 @@ export interface ResealedEvent {
    * event keeps the one it has when left out.
    */
   readonly schemaVersion?: number;
+  /**
+   * The event as the caller read it, which it was rewritten from: given, the store leaves the
+   * event if it holds anything else by the time it writes.
+   */
+  readonly from?: ResealedFrom;
+}
+
+/**
+ * What an event held when it was read: its payload and the schema version it was written in.
+ */
+export interface ResealedFrom {
+  readonly payload: unknown;
+  readonly schemaVersion: number;
 }
 
 /**
@@ -155,10 +168,13 @@ export interface EventStore {
   types(): Promise<readonly StoredEventType[]>;
   /**
    * Replaces the payload and `person` of the event at each position given, and its
-   * `metadata.schemaVersion` when given, and nothing else of it; a position the store does not
-   * hold is skipped. Every read after it, `readByPerson` included, sees the event as written
-   * again. Only the runtime calls it, to seal in place the personal fields of events written before
-   * their schema marked them, or in an older shape.
+   * `metadata.schemaVersion` when given, and nothing else of it. An event given `from` is written
+   * only while it still holds that payload, keys in any order alike, in that schema version,
+   * checked and written with no other write between. Resolves to the positions it left: those the
+   * store does not hold, and those no longer as their `from` says. Every read after it,
+   * `readByPerson` included, sees the event as written again. Only the runtime calls it, to seal in
+   * place the personal fields of events written before their schema marked them, or in an older
+   * shape.
    */
-  reseal(events: readonly ResealedEvent[]): Promise<void>;
+  reseal(events: readonly ResealedEvent[]): Promise<readonly number[]>;
 }

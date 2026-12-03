@@ -3,6 +3,7 @@ import type { EventStore, StoredEventType } from "@bounda-dev/core/adapter";
 import {
   checkSqlAppend,
   eventTypeOfRow,
+  holdsResealedFrom,
   insertEventsStatements,
   kindsOfEvents,
   type PendingEventTypes,
@@ -244,18 +245,43 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
     },
     reseal: (events) =>
       db.write(async (tx) => {
+        // Every event checked is locked, in position order, before any is written: no write comes
+        // between a check and its write, and two reseals of the same events wait on each other.
+        const held = new Map<number, StoredEvent>();
+        const checked = events.flatMap(({ position, from }) =>
+          from === undefined ? [] : [position],
+        );
+        for (const position of checked.sort((a, b) => a - b)) {
+          const [row] = await tx.all(
+            `SELECT ${COLUMNS} FROM ${table} WHERE "position" = $1 FOR UPDATE`,
+            [position],
+          );
+          if (row !== undefined) held.set(position, toStoredEvent(row));
+        }
         const kinds: StoredEventType[] = [];
-        for (const { position, payload, person, schemaVersion } of events) {
+        const left: number[] = [];
+        for (const resealed of events) {
+          const { position, payload, person, schemaVersion } = resealed;
+          const event = held.get(position);
+          if (
+            resealed.from !== undefined &&
+            (event === undefined || !holdsResealedFrom(event, resealed))
+          ) {
+            left.push(position);
+            continue;
+          }
           const rows = await tx.all(
             `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type"`,
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
+          if (rows.length === 0) left.push(position);
           if (schemaVersion === undefined) continue;
           kinds.push(
             ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
           );
         }
         await record(tx, kinds);
+        return left;
       }),
   };
 };

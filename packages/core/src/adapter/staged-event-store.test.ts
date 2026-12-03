@@ -59,6 +59,22 @@ describe("createStagedEventStore", () => {
     expect(await kinds(base)).toEqual(["customer.CustomerRegistered@1", "order.OrderPlaced@1"]);
   });
 
+  it("stages a reseal given what it read only while the base holds the event as read, answering the positions it left", async () => {
+    const { base, staged } = await setUp();
+    const [placed, registered] = await base.readAll({ afterPosition: 0, limit: 10 });
+    const as = (payload: unknown, schemaVersion = 1) => ({ payload, schemaVersion });
+    expect(
+      await staged.reseal([
+        { position: 1, payload: { sealed: 1 }, person: null, from: as(placed?.payload) },
+        { position: 2, payload: { sealed: 2 }, person: null, from: as(registered?.payload, 2) },
+        { position: 1, payload: { sealed: 3 }, person: null, from: as({ other: true }) },
+        { position: 3, payload: { sealed: 4 }, person: null, from: as({}) },
+        { position: 9, payload: { sealed: 5 }, person: null },
+      ]),
+    ).toEqual([2, 1, 3]);
+    expect(staged.reseals().map(({ payload }) => payload)).toEqual([{ sealed: 1 }, { sealed: 5 }]);
+  });
+
   it("reads a person's events, their first position and many streams from the base store alone, as it reads the global stream", async () => {
     const { base, staged } = await setUp();
     await base.append({

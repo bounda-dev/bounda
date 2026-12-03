@@ -978,6 +978,103 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     ).toEqual(["A@1", "A@2", "B@1", "B@2"]);
   });
 
+  it("leaves an event a transaction wrote again from what both read, once the reseal waiting on its row sees it commit", async () => {
+    const storage = await openStorage();
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [pendingEvent({ aggregateId: "1", version: 1 })],
+    });
+    const [read] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    const from = { payload: read?.payload, schemaVersion: 1 };
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const first = storage.transact(async (tx) => {
+      const left = await tx.eventStore.reseal([
+        { position: 1, payload: { by: "first" }, person: null, from },
+      ]);
+      wrote();
+      await held;
+      return left;
+    });
+    await writing;
+    const second = storage.eventStore.reseal([
+      { position: 1, payload: { by: "second" }, person: null, from },
+    ]);
+    // Checked before the row was locked, the reseal would write over the transaction once it commits.
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    expect(await first).toEqual([]);
+    expect(await second).toEqual([1]);
+    const [written] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    expect(written?.payload).toEqual({ by: "first" });
+  });
+
+  it("locks the events a reseal checks in position order, so it never deadlocks with a transaction that reseals them in turn", async () => {
+    const storage = await openStorage();
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "1", version: 1 }),
+        pendingEvent({ aggregateId: "1", version: 2 }),
+      ],
+    });
+    const read = await storage.eventStore.readAll({ afterPosition: 0, limit: 2 });
+    const again = (position: number, by: string) => ({
+      position,
+      payload: { by },
+      person: null,
+      from: { payload: read[position - 1]?.payload, schemaVersion: 1 },
+    });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const transaction = storage.transact(async (tx) => {
+      const first = await tx.eventStore.reseal([again(1, "transaction")]);
+      wrote();
+      await held;
+      return [...first, ...(await tx.eventStore.reseal([again(2, "transaction")]))];
+    });
+    await writing;
+    // Given the second event first, it would hold it while it waits for the first.
+    const reseal = storage.eventStore.reseal([again(2, "reseal"), again(1, "reseal")]);
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    expect(await transaction).toEqual([]);
+    expect(await reseal).toEqual([2, 1]);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 2 })).map(
+        ({ payload }) => payload,
+      ),
+    ).toEqual([{ by: "transaction" }, { by: "transaction" }]);
+  });
+
   it("never reports a version past the events a load from a later version returns", async () => {
     const adapter = fresh();
     const storage = await openStorage(adapter);

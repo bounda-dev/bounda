@@ -538,6 +538,8 @@ running the previous code in a rolling deploy, which may not know the current ve
 left in their stored shape and sealed as their marks say, and the walk goes back to the first it
 left once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
 previous code refuses those events, as it refuses the events a newer deploy writes: roll forward.
+An event another instance wrote again while a walk read it, in its current shape or sealed, is
+never written over: the walk stops before it and reads it again on its next pass.
 
 An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) is sealed under the
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks

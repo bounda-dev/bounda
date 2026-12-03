@@ -369,6 +369,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       },
       run: () => reseal.events(events, rewrite),
     });
+    // An event another wrote again since this pass read it is read again from here next pass.
+    if (sealed.left > 0) return "moved";
     if (!(await checkpointStore.compareAndSet(rows.position, position, last))) return "moved";
     warnOf(sealed, position, last);
     tally = {
