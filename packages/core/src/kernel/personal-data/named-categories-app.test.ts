@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import type { Config } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -126,7 +127,7 @@ afterEach(async () => {
 
 let starts = 0;
 
-const configOf = (adapter: Adapter) => ({
+const configOf = (adapter: Adapter): Config => ({
   storage: adapter,
   runtime: { personalData: { retention: "1y", forgetLedger: { store: ledgerFor(adapter) } } },
 });
