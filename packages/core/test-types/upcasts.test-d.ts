@@ -1,4 +1,4 @@
-import type { Upcast, UpcastContext, Upcasts } from "@bounda-dev/core";
+import type { Upcast, UpcastContext, Upcasts, UpcastsCheck } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
 import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order/+types/order-placed.ts";
 import { upcasts } from "./fixtures/order-app/app/domain/order/order-placed.upcast.ts";
@@ -63,5 +63,77 @@ describe("Event.Upcasts", () => {
       }),
     ] satisfies OrderPlaced.Upcasts;
     void withContext;
+  });
+});
+
+interface Current {
+  readonly customerId: string;
+  readonly total: number;
+}
+interface Mid {
+  readonly total: number;
+}
+
+const v1 = (payload: { readonly amount: number }): Mid => ({ total: payload.amount });
+const v2 = (payload: Mid, context: UpcastContext): Current => ({
+  customerId: context.aggregateId,
+  total: payload.total,
+});
+const v3 = (payload: Current): Current => payload;
+const toNumber = (payload: Mid): number => payload.total;
+
+describe("UpcastsCheck", () => {
+  it("accepts one-, two- and three-link chains, as const or satisfies", () => {
+    const one = { upcasts: [(payload: Mid): Current => ({ customerId: "", ...payload })] } as const;
+    const two = { upcasts: [v1, v2] as const };
+    const three = { upcasts: [v1, v2, v3] satisfies Upcasts<Current> };
+    expectTypeOf<UpcastsCheck<Current, typeof one>>().toEqualTypeOf<typeof one>();
+    expectTypeOf<UpcastsCheck<Current, typeof two>>().toEqualTypeOf<typeof two>();
+    expectTypeOf<UpcastsCheck<Current, typeof three>>().toEqualTypeOf<typeof three>();
+  });
+
+  it("leaves the first link's input free and accepts a link that ignores the context", () => {
+    const first = { upcasts: [(payload: unknown): Current => payload as Current] as const };
+    expectTypeOf<UpcastsCheck<Current, typeof first>>().toEqualTypeOf<typeof first>();
+  });
+
+  it("refuses a link that does not accept what the previous one returns", () => {
+    const broken = { upcasts: [v2, v1] as const };
+    // @ts-expect-error the second link wants `{ amount }` but the first returns the current payload
+    type Broken = UpcastsCheck<Current, typeof broken>;
+    const middle = { upcasts: [v1, toNumber, v3] as const };
+    // @ts-expect-error the last link cannot accept the number the middle one returns
+    type Middle = UpcastsCheck<Current, typeof middle>;
+    expectTypeOf<[Broken, Middle]>().not.toBeAny();
+  });
+
+  it("refuses a link that is not a function, a chain that is not an array, and a link without a payload parameter", () => {
+    const notFunction = { upcasts: [1] as const };
+    // @ts-expect-error every link is a function
+    type NotFunction = UpcastsCheck<Current, typeof notFunction>;
+    const notArray = { upcasts: 1 };
+    // @ts-expect-error `upcasts` is an array
+    type NotArray = UpcastsCheck<Current, typeof notArray>;
+    const noParameter = { upcasts: [v1, (): Current => ({ customerId: "", total: 0 })] as const };
+    // @ts-expect-error the second link declares no payload parameter
+    type NoParameter = UpcastsCheck<Current, typeof noParameter>;
+    expectTypeOf<[NotFunction, NotArray, NoParameter]>().not.toBeAny();
+  });
+
+  it("refuses a last link that does not return the current payload", () => {
+    const wrong = { upcasts: [v1] as const };
+    // @ts-expect-error `Mid` lacks `customerId`
+    type Wrong = UpcastsCheck<Current, typeof wrong>;
+    expectTypeOf<Wrong>().not.toBeAny();
+  });
+
+  it("refuses a plain array and an empty chain", () => {
+    const plain = { upcasts: [v1, v2] };
+    // @ts-expect-error a plain array is not a tuple: use `satisfies Event.Upcasts` or `as const`
+    type Plain = UpcastsCheck<Current, typeof plain>;
+    const empty = { upcasts: [] as const };
+    // @ts-expect-error an event that never changed has no upcast module
+    type Empty = UpcastsCheck<Current, typeof empty>;
+    expectTypeOf<[Plain, Empty]>().not.toBeAny();
   });
 });

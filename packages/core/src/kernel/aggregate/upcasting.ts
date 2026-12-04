@@ -15,9 +15,7 @@ export interface UpcastPayloadFunction {
   ): unknown;
 }
 
-/**
- * What an upcast may know of the event it reads: never its metadata, person or retained data.
- */
+// An upcast never sees the event's metadata, person or retained data.
 export const contextOf = (event: StoredEvent): UpcastContext => ({
   aggregateId: event.aggregateId,
   timestamp: event.timestamp,

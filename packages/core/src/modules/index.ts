@@ -293,7 +293,7 @@ export type {
   ReactionCommandsFacadeOf,
   Registry,
 } from "./registry.ts";
-export type { Upcast, UpcastContext, Upcasts } from "./upcast.ts";
+export type { Upcast, UpcastContext, Upcasts, UpcastsCheck } from "./upcast.ts";
 export type {
   Field,
   FieldAccess,
