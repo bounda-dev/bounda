@@ -59,6 +59,26 @@ describe("bounda personal-data inventory", () => {
     expect(inventory.findings).toEqual([]);
   });
 
+  it("says a retired category is retired, as JSON and as text", async () => {
+    const retired = [".bounda/retired-registry.ts"];
+    const json = await cli(["personal-data", "inventory", "--json", "--registry", ...retired]);
+    expect(json.code).toBe(EXIT_OK);
+    const inventory = JSON.parse(json.stdout) as PersonalDataInventory;
+    expect(
+      inventory.categories.map(({ name, retired: isRetired }) => ({ name, retired: isRetired })),
+    ).toEqual(
+      expect.arrayContaining([
+        { name: "contact", retired: false },
+        { name: "loyalty", retired: true },
+      ]),
+    );
+    const text = await cli(["personal-data", "inventory", "--registry", ...retired]);
+    expect(text.code).toBe(EXIT_OK);
+    expect(text.stdout).toContain(
+      "  loyalty (retired)  contract  forgotten 2y after last activity  0 fields",
+    );
+  });
+
   it("prints it as a Markdown document", async () => {
     const { code, stdout } = await cli(["personal-data", "inventory", "--markdown"]);
     expect(code).toBe(EXIT_OK);
