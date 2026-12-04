@@ -666,7 +666,7 @@ describe("retiring a type that opened streams of an aggregate whose state begin 
     const refused = createApp({ registry: ticketRegistry(true), config: { storage: adapter } });
     await expect(refused).rejects.toThrow(ConfigurationError);
     await expect(refused).rejects.toThrow(
-      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep its module instead of retiring it',
+      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
     );
     const kept = await createApp({ registry: ticketRegistry(false), config: { storage: adapter } });
     await kept.stop();

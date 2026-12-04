@@ -487,6 +487,17 @@ describe("discoverProject and retired event types", () => {
     expect(model.warnings).toEqual([]);
   });
 
+  it("names a retired Timeout event, not the renamed timeout handler, for on-timeout.ts", async () => {
+    const root = await project([
+      ["app/domain/order/timeout.ts", RETIRED],
+      "app/domain/order/processes/payment/index.ts",
+      "app/domain/order/processes/payment/on-timeout.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/processes/payment/on-timeout.ts: "timeout" is a retired event of this aggregate, which nothing reacts to; delete the handler',
+    ]);
+  });
+
   it("rejects a retired event that exports anything else, a misnamed one, and the upcasts of one", async () => {
     const root = await project([
       "app/domain/order/order-placed.ts",

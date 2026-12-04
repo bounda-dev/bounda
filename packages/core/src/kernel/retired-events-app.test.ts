@@ -299,7 +299,7 @@ describe("an app whose store holds events of a type no module names", () => {
     await expect(refused).rejects.toThrow(ConfigurationError);
     await expect(start(adapter, dropped)).rejects.toThrow(
       [
-        "The store holds events this code cannot read:",
+        "The store holds events this code does not account for:",
         '- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`',
         '- payment.PaymentCaptured: no module of the aggregate "payment" names it. Retire it: add payment-captured.ts to the aggregate, exporting only `export const retired = true`',
       ].join("\n"),

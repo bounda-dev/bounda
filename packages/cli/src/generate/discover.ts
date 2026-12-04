@@ -335,7 +335,11 @@ const discoverProcess = async (
     if (module === INDEX) continue;
     const path = join(directory, `${module}.ts`);
     if (rejectPortFile(context, path, module)) continue;
-    if (module === RENAMED_TIMEOUT_HANDLER && !eventKeys.has("timeout")) {
+    if (
+      module === RENAMED_TIMEOUT_HANDLER &&
+      !eventKeys.has("timeout") &&
+      !retiredKeys.has("timeout")
+    ) {
       context.problems.add(path, "the timeout handler is at-timeout.ts now; rename the file");
       continue;
     }

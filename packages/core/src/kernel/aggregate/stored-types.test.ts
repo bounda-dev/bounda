@@ -144,7 +144,7 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(ConfigurationError);
     expect(check).toThrow(
       [
-        "The store holds events this code cannot read:",
+        "The store holds events this code does not account for:",
         '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`',
         '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`',
       ].join("\n"),
@@ -170,7 +170,7 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(ConfigurationError);
     expect(check).toThrow(
       [
-        "The store holds events this code cannot read:",
+        "The store holds events this code does not account for:",
         "- bounda.PersonalDataForgotten was written in schema version 2, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
         "- bounda.Zed is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it",
         "- bounda.apple is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it",
@@ -194,8 +194,8 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(ConfigurationError);
     expect(check).toThrow(
       [
-        "The store holds events this code cannot read:",
-        '- order.OrderOpened is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep its module instead of retiring it',
+        "The store holds events this code does not account for:",
+        '- order.OrderOpened is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
       ].join("\n"),
     );
   });

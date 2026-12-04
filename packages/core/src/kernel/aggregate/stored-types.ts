@@ -111,7 +111,7 @@ const problemOf = (
   // opened a stream leaves the state without what `begin` put there.
   if (aggregate?.retired.has(type) === true) {
     return opened && aggregate.opensWithBegin
-      ? `${qualified} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep its module instead of retiring it`
+      ? `${qualified} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
       : null;
   }
   const known = knownVersionOf({ aggregates, aggregateType, type });
@@ -147,7 +147,7 @@ export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates }
     .filter((problem) => problem !== null);
   if (problems.length > 0) {
     throw new ConfigurationError(
-      `The store holds events this code cannot read:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+      `The store holds events this code does not account for:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
     );
   }
   return storedTypesOf(types);
