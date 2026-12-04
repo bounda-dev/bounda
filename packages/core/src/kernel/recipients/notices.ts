@@ -10,7 +10,6 @@ import {
   type PersonalDataForgottenPayload,
   TENANT_FORGOTTEN_EVENT,
 } from "../../modules/bounda-events.ts";
-import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import {
   type NotifiedRecipient,
   RECIPIENT_HANDLERS,
@@ -19,6 +18,7 @@ import {
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
+import type { StoredCategoryName } from "../personal-data/categories.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { keyedReturned } from "../personal-data/returned.ts";
 import { bindReturns, type PortReturns } from "../ports/returns.ts";
@@ -83,8 +83,8 @@ export const presumedNotice: PresumedNoticeFunction = (recipient, event) => {
   if (categories.length === 0 && retained.length === 0) return undefined;
   return {
     port: recipient.port,
-    categories: categories as PersonalCategoryName[],
-    retained: retained as PersonalCategoryName[],
+    categories: categories as StoredCategoryName[],
+    retained: retained as StoredCategoryName[],
     presumed: true,
   };
 };

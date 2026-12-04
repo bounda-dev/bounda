@@ -5,14 +5,13 @@ import type {
 } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
 import { transferText } from "../../adapter/storage/recipient-transfer.ts";
-import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import type {
   CountryCode,
   PersonRecipient,
   RecipientKind,
   RecipientTransfer,
 } from "../../modules/recipient.ts";
-import type { PersonalCategories } from "../personal-data/categories.ts";
+import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
 import type { RecipientsRuntime } from "./build.ts";
@@ -151,7 +150,7 @@ const recipientsFrom = ({
     transfer: identity.transfer,
     status,
     categories: [...new Set(names)].sort().map((name) => ({
-      name: name as PersonalCategoryName,
+      name: name as StoredCategoryName,
       basis: categories.of(name)?.basis ?? null,
     })),
     firstDisclosedAt: times.first,

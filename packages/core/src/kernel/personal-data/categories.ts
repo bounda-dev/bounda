@@ -13,8 +13,10 @@ import {
   type ErasureExemption,
   LEGAL_BASES,
   type LegalBasis,
+  type PersonalCategoryName,
   type PersonalDataModule,
   type PersonalDataSource,
+  type RetiredPersonalCategoryName,
   SPECIAL_CATEGORY_CONDITIONS,
   SPECIAL_CATEGORY_KINDS,
   SPECIFIC_PURPOSES,
@@ -25,6 +27,11 @@ import {
 } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+
+/**
+ * A category as the store names it: one the app declares, or one it retired.
+ */
+export type StoredCategoryName = PersonalCategoryName | RetiredPersonalCategoryName;
 
 /**
  * A category as the runtime uses it: its basis, `null` for the default category, which declares

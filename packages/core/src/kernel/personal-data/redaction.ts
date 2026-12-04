@@ -18,7 +18,6 @@ import {
   type RedactedEvent,
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
-import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -35,6 +34,7 @@ import {
   sameValueText,
 } from "../shared/value-search.ts";
 import { appendSystemEvent } from "../system-events.ts";
+import type { StoredCategoryName } from "./categories.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
 import {
   categoryOf,
@@ -627,9 +627,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const payload: PersonalDataRedactedPayload = {
     personId,
     events,
-    categories: [
-      ...new Set(values.map(({ category }) => category)),
-    ].sort() as PersonalCategoryName[],
+    categories: [...new Set(values.map(({ category }) => category))].sort() as StoredCategoryName[],
     cancelledCommands,
     removedDeadLetters,
   };

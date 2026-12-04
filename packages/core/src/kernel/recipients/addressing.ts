@@ -14,8 +14,8 @@ import {
   type ProcessingRestrictionLiftAnnouncedPayload,
   type ProcessingRestrictionLiftedPayload,
 } from "../../modules/bounda-events.ts";
-import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import type { NotifiedRecipient } from "../../modules/recipient.ts";
+import type { StoredCategoryName } from "../personal-data/categories.ts";
 
 /**
  * One of the runtime's events recipients are told of, with its payload as it would be appended.
@@ -197,8 +197,8 @@ export const addressed: AddressedFunction = async (transaction, event) => {
     if (categories.length === 0 && retained.length === 0) continue;
     recipients.push({
       port,
-      categories: categories as PersonalCategoryName[],
-      retained: retained as PersonalCategoryName[],
+      categories: categories as StoredCategoryName[],
+      retained: retained as StoredCategoryName[],
       presumed: ![...categories, ...retained].some((category) => known.has(category)),
     });
   }

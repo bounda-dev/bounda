@@ -13,7 +13,6 @@ import {
   TENANT_FORGOTTEN_EVENT,
   type TenantForgottenPayload,
 } from "../../modules/bounda-events.ts";
-import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import type { NotifiedRecipient } from "../../modules/recipient.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import { projectionSubscriberName } from "../projection/runner.ts";
@@ -21,6 +20,7 @@ import { discloseAgain } from "../recipients/again.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
+import type { StoredCategoryName } from "./categories.ts";
 import { landedCursorOf } from "./landing.ts";
 import { discloseLeftAgain, type LedgersLeft } from "./ledgers-left.ts";
 import { landedSince, type ReadLedger } from "./reconciled-reads.ts";
@@ -90,7 +90,7 @@ export const addressedTenant: AddressedTenantFunction = async (transaction, pres
       port,
       categories: [
         ...new Set([...known, ...(presumed.get(port) ?? [])]),
-      ].sort() as PersonalCategoryName[],
+      ].sort() as StoredCategoryName[],
       retained: [],
       // Presumed to hold data no disclosure recorded: it may hold others' than `persons()` lists.
       presumed: presumed.has(port),
@@ -287,7 +287,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
       const recipients = await addressedTenant(transaction, presumeAll ? ports : []);
       const payload: TenantForgottenPayload = {
         tenant,
-        categories: (await transaction.personalKeys.categories()) as PersonalCategoryName[],
+        categories: (await transaction.personalKeys.categories()) as StoredCategoryName[],
         ...(recipients.length === 0 ? {} : { recipients }),
       };
       await appendSystemEvent({
