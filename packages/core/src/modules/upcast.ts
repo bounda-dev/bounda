@@ -26,6 +26,9 @@ export type Upcast<From, To> = (payload: From, context: UpcastContext) => To;
  * upcasts is written with `schemaVersion` `n + 1`, and a stored event with version `v` is passed
  * through the upcasts from index `v - 1` on when it is read.
  *
+ * Declare the export with `satisfies Event.Upcasts` or `as const`: annotating it with this type
+ * hides the individual links, so the generated check refuses it.
+ *
  * This type alone checks only the last step against the current payload type; the generated types
  * check every link (each must accept what the one before returns) through `UpcastsCheck`.
  */
@@ -69,7 +72,9 @@ type ChainCheck<Links, Payload> = Links extends readonly []
   ? UpcastsError<"upcasts is empty: an event that never changed has no upcast module">
   : Links extends readonly unknown[]
     ? number extends Links["length"]
-      ? UpcastsError<"upcasts is a plain array, not a tuple: declare it with `satisfies Event.Upcasts` or `as const`">
+      ? Links extends readonly [...unknown[], unknown]
+        ? UpcastsError<"upcasts is annotated with a type that hides its links: declare it with `satisfies Event.Upcasts` or `as const`, without an annotation">
+        : UpcastsError<"upcasts is a plain array, not a tuple: declare it with `satisfies Event.Upcasts` or `as const`">
       : LinkCheck<Links, Payload, never, true, []> extends infer Outcome
         ? Outcome extends true
           ? Links
@@ -86,7 +91,8 @@ type ExpectedModule<Payload, Module> = {
 /**
  * Checks an `<event>.upcast.ts` module link by link: each upcast must accept what the one before
  * returns, the last must return the event's current `Payload`, and `upcasts` must be a tuple
- * (declare it with `satisfies Event.Upcasts` or `as const`, not as a plain array). The first
+ * (declare it with `satisfies Event.Upcasts` or `as const`; a plain array, or a declaration
+ * annotated with the `Upcasts` type, is refused). The first
  * upcast's input is free. A broken chain fails to compile at the use of this type; the generated
  * `+types` file already uses it for every event with an upcast module.
  */

@@ -96,10 +96,15 @@ chain built so far.
 
 The check needs `upcasts` to be a tuple, which `satisfies Event.Upcasts` and `as const` both make
 it. A plain array, `export const upcasts = [...]`, forgets how many upcasters there are and which
-comes where, so it fails typecheck. `satisfies Event.Upcasts` also types a parameter you leave
-unannotated, such as the context below. Annotating each step's parameter and return type, as above,
-still helps whoever reads the module. The last one returns plain, mutable arrays, as the event's
-payload does: copy a `readonly` array (`[...payload.lines]`) rather than passing it on.
+comes where, so it fails typecheck, and so does an annotation (`export const upcasts:
+Event.Upcasts = [...]`), which hides the links the same way.
+
+`satisfies Event.Upcasts` types only the context: every upcaster after the first must annotate its
+payload, since an unannotated one is `never` and fails the check. `as const` keeps the tuple but
+widens a literal an upcaster returns (`currency: "EUR"` becomes `string`), where `satisfies` keeps
+it. Annotating each step's parameter and return type, as above, also helps whoever reads the
+module. The last one returns plain, mutable arrays, as the event's payload does: copy a `readonly`
+array (`[...payload.lines]`) rather than passing it on.
 
 ## What an upcaster knows about the event
 

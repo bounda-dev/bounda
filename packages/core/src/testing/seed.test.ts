@@ -221,6 +221,68 @@ describe("createTestApp events", () => {
     await app.stop();
   });
 
+  it("numbers the seeds of a later app from what the adapter already holds", async () => {
+    const adapter = memory();
+    const placed = (aggregateId: string) => ({
+      aggregateType: "order",
+      aggregateId,
+      type: "OrderPlaced",
+      payload: { amount: 1 },
+    });
+    const first = await createTestApp({
+      registry: appWith([]),
+      adapter,
+      ports,
+      events: [placed("o-1")],
+    });
+    await first.app.stop();
+    const second = await createTestApp({
+      registry: appWith([]),
+      adapter,
+      ports,
+      events: [placed("o-2")],
+    });
+    const stored = await (await adapter.createStorage()).eventStore.readAll({
+      afterPosition: 0,
+      limit: 10,
+    });
+    expect(stored.map(({ id, aggregateId }) => [id, aggregateId])).toEqual([
+      ["seed-1", "o-1"],
+      ["seed-2", "o-2"],
+    ]);
+    await second.app.stop();
+  });
+
+  it("defaults each metadata key on its own", async () => {
+    const adapter = memory();
+    const { app } = await createTestApp({
+      registry: appWith([]),
+      adapter,
+      ports,
+      events: [
+        {
+          aggregateType: "order",
+          aggregateId: "o-1",
+          type: "OrderPlaced",
+          payload: { amount: 1 },
+          metadata: { correlationId: "c-9" },
+        },
+      ],
+    });
+    const [event] = await (await adapter.createStorage()).eventStore.readAll({
+      afterPosition: 0,
+      limit: 10,
+    });
+    expect(event?.metadata).toMatchObject({
+      correlationId: "c-9",
+      causationId: "seed-1",
+      depth: 0,
+      system: false,
+      schemaVersion: 1,
+    });
+    await app.stop();
+  });
+
   it("seeds the storage the app opens through its encrypted file", async () => {
     const opened = memory();
     const adapter: Adapter = {

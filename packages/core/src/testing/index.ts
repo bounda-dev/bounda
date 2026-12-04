@@ -53,8 +53,9 @@ export type CreateTestAppArgs<R extends Registry> = {
    * stored them, to test its upcasters against. They go in below upcasting and personal data, so
    * the app upcasts them as it would what it stored long ago, and the boot check sees them: a
    * `schemaVersion` above what the code reads refuses to boot. Personal fields are stored as
-   * given, unsealed. Seeds get the ids `seed-1`, `seed-2` and so on; the app's own still start at
-   * `id-1`.
+   * given, unsealed. Seeds get the ids `seed-1`, `seed-2` and so on, numbered from what the adapter
+   * already holds; the app's own still start at `id-1`. They are appended on every boot, so an
+   * adapter that outlives the app holds them again after the next `createTestApp`.
    */
   readonly events?: readonly SeededEvent[];
   readonly logger?: Logger;

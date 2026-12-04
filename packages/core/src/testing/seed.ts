@@ -1,6 +1,5 @@
 import type { Storage } from "../adapter/adapter.ts";
 import type { Clock } from "../contracts/clock.ts";
-import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import type { EventMetadata } from "../contracts/metadata.ts";
 
 /**
@@ -47,9 +46,11 @@ export interface SeedEventsFunction {
 
 // Written below upcasting and personal data, straight into the event store the app reads, one
 // stream version after the other in the order given, so a stream the storage already holds goes on.
-// Ids come from a sequence of their own, so seeding never shifts the ids the app hands out.
+// Ids come from a sequence of their own, so seeding never shifts the ids the app hands out; it
+// goes on from the store's last position and a seed's number never exceeds its own position, so
+// seeds appended on a later boot over the same storage never repeat an id.
 export const seedEvents: SeedEventsFunction = async ({ storage, events, clock }) => {
-  const ids = createSequentialIdGenerator({ prefix: "seed" });
+  let number = await storage.eventStore.lastPosition();
   const versions = new Map<string, number>();
   for (const seeded of events) {
     const { aggregateType, aggregateId } = seeded;
@@ -57,7 +58,8 @@ export const seedEvents: SeedEventsFunction = async ({ storage, events, clock })
     const known =
       versions.get(stream) ??
       (await storage.eventStore.load({ aggregateType, aggregateId })).version;
-    const id = ids.next();
+    number += 1;
+    const id = `seed-${number}`;
     const { version } = await storage.eventStore.append({
       aggregateType,
       aggregateId,
@@ -72,11 +74,11 @@ export const seedEvents: SeedEventsFunction = async ({ storage, events, clock })
           payload: seeded.payload,
           timestamp: (seeded.timestamp ?? clock.now()).toISOString(),
           metadata: {
-            correlationId: id,
-            causationId: id,
-            depth: 0,
-            system: false,
             ...seeded.metadata,
+            correlationId: seeded.metadata?.correlationId ?? id,
+            causationId: seeded.metadata?.causationId ?? id,
+            depth: seeded.metadata?.depth ?? 0,
+            system: seeded.metadata?.system ?? false,
             schemaVersion: seeded.schemaVersion ?? 1,
           },
           person: null,

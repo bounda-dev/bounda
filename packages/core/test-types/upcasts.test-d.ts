@@ -149,4 +149,11 @@ describe("UpcastsCheck", () => {
     type Empty = UpcastsCheck<Current, typeof empty>;
     expectTypeOf<[Plain, Empty]>().not.toBeAny();
   });
+
+  it("refuses an upcasts export annotated with Upcasts, which hides its links", () => {
+    const annotated: Upcasts<Current> = [v1, v2];
+    // @ts-expect-error the annotation hides the links: use `satisfies Event.Upcasts` or `as const`
+    type Annotated = UpcastsCheck<Current, { readonly upcasts: typeof annotated }>;
+    expectTypeOf<Annotated>().not.toBeAny();
+  });
 });
