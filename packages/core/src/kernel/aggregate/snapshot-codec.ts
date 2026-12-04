@@ -25,11 +25,18 @@ export const deserializeFold: DeserializeFoldFunction = (text) => {
     !isRecord(value) ||
     !isRecord(value.state) ||
     typeof value.created !== "boolean" ||
+    (value.opened !== undefined && typeof value.opened !== "boolean") ||
     (value.openedWithout !== null && typeof value.openedWithout !== "string")
   ) {
     throw new TypeError("not a serialized fold");
   }
-  return { state: value.state, created: value.created, openedWithout: value.openedWithout };
+  // A fold written before `opened` met no retired event, so it opened when it created.
+  return {
+    state: value.state,
+    created: value.created,
+    opened: value.opened ?? value.created,
+    openedWithout: value.openedWithout,
+  };
 };
 
 const sameEntries = (left: Map<unknown, unknown>, right: Map<unknown, unknown>): boolean =>
@@ -81,5 +88,6 @@ export interface FoldsEqualFunction {
  */
 export const foldsEqual: FoldsEqualFunction = (left, right) =>
   left.created === right.created &&
+  left.opened === right.opened &&
   left.openedWithout === right.openedWithout &&
   equal(left.state, right.state);

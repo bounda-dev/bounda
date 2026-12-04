@@ -6,7 +6,7 @@ import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { EventStore, StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
-import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError, TenantForgottenError } from "../../contracts/errors.ts";
@@ -1407,6 +1407,58 @@ describe("retiring a type that opened streams of an aggregate whose state begin 
       'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
     );
     await send(later, "importTicket", { ticketId: "t-2" });
+    await later.stop();
+    await earlier.stop();
+  });
+
+  it("refuses it too from a snapshot this instance took while the stream held only the runtime's own events", async () => {
+    const adapter = memory();
+    const snapshotted = (registry: Registry): Registry => ({
+      ...registry,
+      aggregates: {
+        ticket: { ...registry.aggregates.ticket, stateFingerprint: "fp" },
+      } as Registry["aggregates"],
+    });
+    const earlier = await createApp({
+      registry: snapshotted(ticketRegistry(false)),
+      config: { storage: adapter },
+    });
+    const later = await createApp({
+      registry: snapshotted(ticketRegistry(true)),
+      config: {
+        storage: adapter,
+        runtime: { overrides: { ticket: { snapshot: { every: 1 } } } },
+      },
+    });
+    const storage = await storageOf(adapter);
+    await storage.eventStore.append({
+      aggregateType: "ticket",
+      aggregateId: "t-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...pendingEvent({
+            aggregateType: "ticket",
+            aggregateId: "t-1",
+            version: 1,
+            type: "ScheduledCommandFailed",
+            payload: { commandType: "CloseTicket", error: "boom", attempts: 3 },
+          }),
+          metadata: { ...testMetadata, system: true },
+        },
+      ],
+    });
+    await later.runUntilIdle();
+    expect(
+      await storage.snapshotStore.get({ aggregateType: "ticket", aggregateId: "t-1" }),
+    ).toMatchObject({ version: 1 });
+    await send(earlier, "openTicket", { ticketId: "t-1" });
+    await expect(send(later, "importTicket", { ticketId: "t-1" })).rejects.toThrow(
+      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
+    );
+    expect(
+      (await storage.eventStore.load({ aggregateType: "ticket", aggregateId: "t-1" })).version,
+    ).toBe(2);
     await later.stop();
     await earlier.stop();
   });

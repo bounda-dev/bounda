@@ -301,9 +301,10 @@ event types tells each instance which events it can read
 
 0.6.0 migrates the storage tables, so stop every instance of the previous version first, as for
 any release that migrates ([schema](#schema)). The migration adds `bounda_event_marks`, says in
-`bounda_event_types` which kinds of event opened a stream, from the first event of each stream the
-runtime did not write, and names in each process's dead letter the instance it failed in, from the `ProcessFailed`
-that names the letter. Then, before the first deploy that retires anything:
+`bounda_event_types` which kinds of event opened a stream, from each event at version 1 of its
+stream and each first one there the runtime did not write after only its own, and names in each
+process's dead letter the instance it failed in, from the `ProcessFailed` that names the letter.
+Then, before the first deploy that retires anything:
 
 - **Start once with every module.** Since a retired type is sealed by the marks a start recorded,
   deploy 0.6.0 with every event module the store holds events of, start it on every tenant that is

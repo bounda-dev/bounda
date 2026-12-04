@@ -973,7 +973,8 @@ they hold none; and, for a category an exemption kept past a forgetting, when wh
 for the restriction to be lifted, as `restrictions` shows, so either date is when it goes at the
 soonest. Every record lists the category of each field of its `data` in `categories`. An event's
 record holds the fields its type marks now and every other field the store holds sealed for the
-person, each under the category its envelope names: an event of a [retired
+person, a field held sealed under the category its envelope names and one in the clear under the
+one its marks give: an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type), or a field its type no longer marks, still
 holds their data.
 
@@ -3156,7 +3157,7 @@ then hands out, in this order:
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
-| `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each field marked `personal`, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
+| `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each personal field, the one its envelope names for a value the store holds sealed and else the one its marks give, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names in that category, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
 | `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names |
 | `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened |
 | `subscriberFailure` | every subscriber's last failure, its text opened |

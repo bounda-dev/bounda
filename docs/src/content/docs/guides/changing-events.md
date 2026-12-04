@@ -205,13 +205,16 @@ leaves its state without what it began with:
 ```
 
 The aggregate's state is set up by `begin` when an event of it exports `begin` now, or when a start
-recorded that the retired type's module exported it: every start records, with each type's marks,
-whether its module exports `begin`, so retiring the one type whose `begin` opened the state is
-refused too. An event opened its stream when it was the first one there the runtime did not write,
-a `ScheduledCommandFailed` at its head included. During a rolling deploy, an instance of the
-earlier code may open a stream with the type after the instance that retires it started: a command
-on that stream fails with the same `ConfigurationError`, instead of letting another event open the
-stream again.
+recorded that the retired type's module exported it: every start on a tenant open to writes
+records, with each type's marks, whether its module exports `begin`, so retiring the one type whose
+`begin` opened the state is refused too. A start on a frozen or forgotten tenant records nothing, so
+start once on a tenant open to writes before retiring. An event opened its stream when it was the
+first one there the runtime did not write, a `ScheduledCommandFailed` at its head included. During
+a rolling deploy, an instance of the earlier code may open a stream with the type after the
+instance that retires it started: a command on that stream fails with the same
+`ConfigurationError`, whether it folds the stream from its first event or from a
+[snapshot](/concepts/long-streams/#snapshots), instead of letting another event open the stream
+again.
 
 A retired type whose events the store holds is then checked against the marks the store recorded:
 

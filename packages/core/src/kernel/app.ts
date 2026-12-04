@@ -1087,17 +1087,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
-    const stored = checkStoredTypes({
-      types: storedTypes,
-      aggregates: withStoredMarks(registered, await adapted.eventStore.marksOf()),
-    });
+    const markedBefore = withStoredMarks(registered, await adapted.eventStore.marksOf());
+    const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore });
     // The walk's lease is taken first, on a tenant open to writes, so a walk of other code that
     // read none running records no set sealed after the marks below are read: what this start
     // checks a retired type against holds while the lease does.
-    const walked = walkFingerprint({
-      aggregates: withStoredMarks(registered, await adapted.eventStore.marksOf()),
-      processes: processDefinitions,
-    });
+    const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
     const backfillLease =
       walked === null
         ? null

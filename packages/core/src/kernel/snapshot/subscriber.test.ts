@@ -107,6 +107,7 @@ describe("createSnapshotSubscriber", () => {
     expect(deserializeFold(snapshot?.state ?? "")).toEqual({
       state: { status: "paid", total: 10 },
       created: true,
+      opened: true,
       openedWithout: null,
     });
     expect(entries).toEqual([
@@ -180,7 +181,7 @@ describe("createSnapshotSubscriber", () => {
       aggregateId: "1",
       version: 4,
       fingerprint: "fp:2",
-      state: serializeFold({ state: {}, created: true, openedWithout: null }),
+      state: serializeFold({ state: {}, created: true, opened: true, openedWithout: null }),
     });
     await append("order", "1", [5, "OrderArchived", {}]);
     await deliver(7);
@@ -296,6 +297,7 @@ describe("createSnapshotSubscriber", () => {
       state: serializeFold({
         state: { status: "paid", total: 99 },
         created: true,
+        opened: true,
         openedWithout: null,
       }),
     });

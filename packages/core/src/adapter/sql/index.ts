@@ -51,6 +51,8 @@ export type {
   FillOpenedEventTypesFunction,
   KindsOfEventsFunction,
   OpenedColumnFunction,
+  OpenedEventStatementArgs,
+  OpenedEventStatementFunction,
   PendingEventTypes,
   PendingEventTypesFunction,
   RecordEventTypesArgs,

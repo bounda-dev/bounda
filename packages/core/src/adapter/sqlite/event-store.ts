@@ -104,9 +104,14 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
     append: (args) =>
       db.write(async (tx) => {
         const { aggregateType, aggregateId, expectedVersion, events } = args;
+        // Whether the stream already holds an event the runtime did not write matters only to an
+        // append of one.
+        const owned = events.some(({ metadata }) => !metadata.system);
         const [head] = await tx.all(
-          streamHeadStatement({ dialect: sqliteDialect, events: table }),
-          [aggregateType, aggregateId, aggregateType, aggregateId],
+          streamHeadStatement({ dialect: sqliteDialect, events: table, held: owned }),
+          owned
+            ? [aggregateType, aggregateId, aggregateType, aggregateId]
+            : [aggregateType, aggregateId],
         );
         const actualVersion = Number(head?.version ?? 0);
         if (actualVersion !== expectedVersion) {

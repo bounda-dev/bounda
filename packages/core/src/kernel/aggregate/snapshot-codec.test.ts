@@ -5,6 +5,7 @@ import { deserializeFold, foldsEqual, serializeFold } from "./snapshot-codec.ts"
 const fold = (state: object, rest: Partial<FoldedState> = {}): FoldedState => ({
   state,
   created: true,
+  opened: true,
   openedWithout: null,
   ...rest,
 });
@@ -21,7 +22,7 @@ describe("serializeFold and deserializeFold", () => {
         gaps: [1, undefined, Number.NaN, Number.POSITIVE_INFINITY],
         pattern: /^ord-/u,
       },
-      { created: false, openedWithout: "OrderPlaced" },
+      { created: false, opened: false, openedWithout: "OrderPlaced" },
     );
     const restored = deserializeFold(serializeFold(folded));
     expect(restored).toEqual(folded);
@@ -52,6 +53,27 @@ describe("serializeFold and deserializeFold", () => {
     expect(() =>
       deserializeFold(JSON.stringify([{ state: 1, created: 2, openedWithout: 3 }, {}, true, 4])),
     ).toThrow("not a serialized fold");
+    expect(() =>
+      deserializeFold(
+        JSON.stringify([
+          { state: 1, created: 2, opened: 3, openedWithout: 4 },
+          {},
+          true,
+          "yes",
+          null,
+        ]),
+      ),
+    ).toThrow("not a serialized fold");
+  });
+
+  it("reads a fold written before it kept whether it opened as opened once it created", () => {
+    for (const created of [true, false]) {
+      expect(
+        deserializeFold(
+          JSON.stringify([{ state: 1, created: 2, openedWithout: 3 }, {}, created, null]),
+        ),
+      ).toEqual({ state: {}, created, opened: created, openedWithout: null });
+    }
   });
 });
 
@@ -155,6 +177,7 @@ describe("foldsEqual", () => {
 
   it("tells folds apart by whether and how the aggregate opened", () => {
     expect(foldsEqual(fold({}), fold({}, { created: false }))).toBe(false);
+    expect(foldsEqual(fold({}), fold({}, { opened: false }))).toBe(false);
     expect(foldsEqual(fold({}), fold({}, { openedWithout: "OrderPlaced" }))).toBe(false);
   });
 });

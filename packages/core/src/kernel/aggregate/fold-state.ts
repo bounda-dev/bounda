@@ -23,6 +23,9 @@ export interface FoldedState {
   readonly state: object;
   // A system event never opens the aggregate.
   readonly created: boolean;
+  // Whether the fold met the stream's opening, the first event the runtime did not write: a
+  // retired one it skipped included, which leaves `created` as it was.
+  readonly opened: boolean;
   // The opening event, when it has no `begin` but another event of the aggregate does: a stream
   // written before `begin` moved.
   readonly openedWithout: string | null;
@@ -69,11 +72,11 @@ export const foldState: FoldStateFunction = ({ aggregate, storedMarks, events, f
   let state = from?.state ?? aggregate.initialState;
   let created = from?.created ?? false;
   let openedWithout: string | null = from?.openedWithout ?? null;
-  let opening = from === undefined;
+  let opened = from?.opened ?? false;
   for (const event of events) {
     if (event.metadata.system) continue;
-    const first = opening;
-    opening = false;
+    const first = !opened;
+    opened = true;
     if (aggregate.retired.has(event.type)) {
       const problem = first
         ? retiredOpenerProblem({
@@ -95,5 +98,5 @@ export const foldState: FoldStateFunction = ({ aggregate, storedMarks, events, f
     state = merged(aggregate, event, state, fold);
     created = true;
   }
-  return { state, created, openedWithout };
+  return { state, created, opened, openedWithout };
 };

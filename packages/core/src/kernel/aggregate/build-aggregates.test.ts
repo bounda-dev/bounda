@@ -173,6 +173,7 @@ describe("foldState", () => {
     expect(foldState({ storedMarks: NO_STORED_MARKS, aggregate: order, events: [] })).toEqual({
       state: { status: "new", total: 0 },
       created: false,
+      opened: false,
       openedWithout: null,
     });
   });
@@ -240,6 +241,7 @@ describe("foldState", () => {
     ).toEqual({
       state: { status: "closed", title: "Broken login", tags: ["auth"], note: "tagged auth" },
       created: true,
+      opened: true,
       openedWithout: null,
     });
   });
@@ -250,6 +252,7 @@ describe("foldState", () => {
     ).toEqual({
       state: {},
       created: false,
+      opened: false,
       openedWithout: null,
     });
     expect(
@@ -258,7 +261,12 @@ describe("foldState", () => {
         aggregate: ticket,
         events: [system(1), stored("TicketOpened", { title: "A" }, 2)],
       }),
-    ).toMatchObject({ state: { status: "open", title: "A" }, created: true, openedWithout: null });
+    ).toMatchObject({
+      state: { status: "open", title: "A" },
+      created: true,
+      opened: true,
+      openedWithout: null,
+    });
   });
 
   it("applies an opening event without begin, and names it, for a stream older than begin", () => {
@@ -271,6 +279,7 @@ describe("foldState", () => {
     ).toEqual({
       state: { status: "closed" },
       created: true,
+      opened: true,
       openedWithout: "TicketClosed",
     });
   });

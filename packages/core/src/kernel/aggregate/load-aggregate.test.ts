@@ -110,7 +110,7 @@ const setUp = async ({
     ...stream,
     version: 2,
     fingerprint: "fp:1",
-    state: serializeFold({ state: paid, created: true, openedWithout: null }),
+    state: serializeFold({ state: paid, created: true, opened: true, openedWithout: null }),
     persons: [],
     ...overrides,
   });
@@ -153,7 +153,7 @@ describe("createAggregateLoader", () => {
   it("folds an aggregate without snapshots from its first event, asking no store", async () => {
     const { snapshotStore, load, outcomes, folds } = await setUp({ snapshots: false });
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 2,
       persons: [],
       snapshot: null,
@@ -196,7 +196,7 @@ describe("createAggregateLoader", () => {
     await storage.snapshotStore.put(snapshot());
     await append([3, "OrderArchived", {}]);
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 3,
       persons: [],
       snapshot: { outcome: "used", version: 2 },
@@ -338,7 +338,7 @@ describe("createAggregateLoader", () => {
       },
     };
     expect(await load(moving)).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 2,
       persons: [],
       snapshot: { outcome: "verified", version: 2 },
@@ -353,12 +353,17 @@ describe("createAggregateLoader", () => {
     });
     await storage.snapshotStore.put(
       snapshot({
-        state: serializeFold({ state: { ...paid, total: 99 }, created: true, openedWithout: null }),
+        state: serializeFold({
+          state: { ...paid, total: 99 },
+          created: true,
+          opened: true,
+          openedWithout: null,
+        }),
       }),
     );
     await append([3, "OrderArchived", {}]);
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 3,
       persons: [],
       snapshot: { outcome: "mismatch", version: null },
@@ -381,7 +386,12 @@ describe("createAggregateLoader", () => {
     const { storage, snapshot, load, outcomes, entries } = await setUp({ strict: true });
     await storage.snapshotStore.put(
       snapshot({
-        state: serializeFold({ state: paid, created: true, openedWithout: "OrderPlaced" }),
+        state: serializeFold({
+          state: paid,
+          created: true,
+          opened: true,
+          openedWithout: "OrderPlaced",
+        }),
       }),
     );
     await expect(load()).rejects.toThrow(

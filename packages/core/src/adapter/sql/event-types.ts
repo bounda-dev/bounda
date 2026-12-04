@@ -104,7 +104,7 @@ const openingCondition = (
 ): string =>
   `(${alias}."version" = 1 OR (${appEventCondition(dialect, alias)} AND NOT EXISTS (SELECT 1 FROM ${events} AS "earlier" WHERE "earlier"."aggregate_type" = ${alias}."aggregate_type" AND "earlier"."aggregate_id" = ${alias}."aggregate_id" AND "earlier"."version" < ${alias}."version" AND ${appEventCondition(dialect, '"earlier"')})))`;
 
-export interface StreamHeadStatementArgs {
+export interface OpenedEventStatementArgs {
   readonly dialect: Pick<SqlDialect, "name" | "placeholder">;
   /**
    * The events table, already quoted.
@@ -112,24 +112,41 @@ export interface StreamHeadStatementArgs {
   readonly events: string;
 }
 
+export interface StreamHeadStatementArgs extends OpenedEventStatementArgs {
+  /**
+   * Whether to read `"held"`, which only an append holding an event the runtime did not write
+   * needs: `kindsOfEvents` marks the runtime's own opened at version 1 alone. Without it, `"held"`
+   * is false and the stream is not searched.
+   */
+  readonly held: boolean;
+}
+
 export interface StreamHeadStatementFunction {
   (args: StreamHeadStatementArgs): string;
+}
+
+export interface OpenedEventStatementFunction {
+  (args: OpenedEventStatementArgs): string;
 }
 
 /**
  * The statement that reads a stream's version, `"version"`, 0 for none, and whether it holds an
  * event the runtime did not write, `"held"`, as an append takes them for `kindsOfEvents`: its
- * parameters are the aggregate type and id, then both again.
+ * parameters are the aggregate type and id, then, with `held`, both again.
  */
-export const streamHeadStatement: StreamHeadStatementFunction = ({ dialect, events }) =>
-  `SELECT COALESCE(MAX("version"), 0) AS "version", EXISTS (SELECT 1 FROM ${events} AS "held" WHERE "held"."aggregate_type" = ${dialect.placeholder(1)} AND "held"."aggregate_id" = ${dialect.placeholder(2)} AND ${appEventCondition(dialect, '"held"')}) AS "held" FROM ${events} WHERE "aggregate_type" = ${dialect.placeholder(3)} AND "aggregate_id" = ${dialect.placeholder(4)}`;
+export const streamHeadStatement: StreamHeadStatementFunction = ({ dialect, events, held }) => {
+  const reads = held
+    ? `EXISTS (SELECT 1 FROM ${events} AS "held" WHERE "held"."aggregate_type" = ${dialect.placeholder(3)} AND "held"."aggregate_id" = ${dialect.placeholder(4)} AND ${appEventCondition(dialect, '"held"')})`
+    : "FALSE";
+  return `SELECT COALESCE(MAX("version"), 0) AS "version", ${reads} AS "held" FROM ${events} WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "aggregate_id" = ${dialect.placeholder(2)}`;
+};
 
 /**
  * The statement that reads whether the event at a global position opened its stream, `"opened"`,
  * by the rule `kindsOfEvents` follows: what a reseal that rewrites its schema version records.
  * Its one parameter is the position.
  */
-export const openedEventStatement: StreamHeadStatementFunction = ({ dialect, events }) =>
+export const openedEventStatement: OpenedEventStatementFunction = ({ dialect, events }) =>
   `SELECT ${openingCondition(dialect, events, '"event"')} AS "opened" FROM ${events} AS "event" WHERE "event"."position" = ${dialect.placeholder(1)}`;
 
 // Each kind once, in one order every writer shares, so two that record the same new kinds wait on

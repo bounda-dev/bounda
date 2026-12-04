@@ -9,6 +9,7 @@ import {
   kindsOfEvents,
   pendingEventTypes,
   recordEventTypesStatements,
+  streamHeadStatement,
 } from "./event-types.ts";
 
 const ofKind = (aggregateType: string, type: string, schemaVersion: number, opened = false) => ({
@@ -75,6 +76,20 @@ describe("kindsOfEvents", () => {
       ofKind("order", "A", 1),
       ofKind("order", "B", 1),
     ]);
+  });
+});
+
+describe("streamHeadStatement", () => {
+  it("searches the stream for an event the runtime did not write only when asked to", () => {
+    expect(streamHeadStatement({ dialect: postgresqlDialect, events: '"e"', held: false })).toBe(
+      'SELECT COALESCE(MAX("version"), 0) AS "version", FALSE AS "held" FROM "e" WHERE "aggregate_type" = $1 AND "aggregate_id" = $2',
+    );
+    expect(streamHeadStatement({ dialect: postgresqlDialect, events: '"e"', held: true })).toBe(
+      `SELECT COALESCE(MAX("version"), 0) AS "version", EXISTS (SELECT 1 FROM "e" AS "held" WHERE "held"."aggregate_type" = $3 AND "held"."aggregate_id" = $4 AND ("held"."metadata"->>'system')::boolean IS NOT TRUE) AS "held" FROM "e" WHERE "aggregate_type" = $1 AND "aggregate_id" = $2`,
+    );
+    expect(streamHeadStatement({ dialect: sqliteDialect, events: '"e"', held: true })).toContain(
+      `EXISTS (SELECT 1 FROM "e" AS "held" WHERE "held"."aggregate_type" = ? AND "held"."aggregate_id" = ? AND COALESCE(json_extract("held"."metadata", '$.system'), 0) = 0) AS "held"`,
+    );
   });
 });
 
