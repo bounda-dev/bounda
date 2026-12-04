@@ -73,6 +73,7 @@ describe("personalDataInformation", () => {
       criminal: null,
       purposes: [],
       processedFor: [],
+      retired: false,
       erasureExemptions: [],
       sources: [],
       retention: "20d",
@@ -86,6 +87,7 @@ describe("personalDataInformation", () => {
       criminal: null,
       ...said,
       processedFor: [],
+      retired: false,
       erasureExemptions: [],
       retention: "30d",
       held: true,
@@ -311,10 +313,12 @@ describe("personalDataInformation", () => {
     const told = personalDataInformation({ categories: purposed, keys: [], person: null });
     expect(told.categories.news).toMatchObject({
       processedFor: ["direct-marketing"],
+      retired: false,
       erasureExemptions: [],
     });
     expect(told.categories.study).toMatchObject({
       processedFor: ["scientific-or-historical-research"],
+      retired: false,
       erasureExemptions: [{ exemption: "archiving-research-or-statistics", article: "17(3)(d)" }],
     });
     expect(told.categories.census?.erasureExemptions).toEqual([

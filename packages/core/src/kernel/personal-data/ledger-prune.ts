@@ -28,7 +28,11 @@ import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { accessLogOf, ledgerPruneRecorder, recordedChange } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
-import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
+import {
+  buildPersonalCategories,
+  checkRecordedCategories,
+  type PersonalCategories,
+} from "./categories.ts";
 import { withEncryptedFiles } from "./encrypted-files.ts";
 import {
   type ForgetLedgerSource,
@@ -78,6 +82,10 @@ export interface ReconciliationRules {
 export interface ReconciliationRulesOfArgs {
   readonly registry: Registry;
   readonly config: ResolvedConfig;
+  /**
+   * The categories the database recorded, as `buildPersonalCategories` takes them.
+   */
+  readonly recorded: readonly string[];
 }
 
 export interface ReconciliationRulesOfFunction {
@@ -87,13 +95,18 @@ export interface ReconciliationRulesOfFunction {
 // Built from the registry and the configuration as an app builds them at its start, refused as it
 // refuses them; no port is needed, since what an event marks is all a redaction reads of its
 // aggregate.
-export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry, config }) => {
+export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
+  registry,
+  config,
+  recorded,
+}) => {
   validateRegistry(registry);
   const aggregates = buildAggregates({ registry, ports: {} });
   return {
     categories: buildPersonalCategories({
       module: registry.personalData,
       retention: config.runtime.personalData.retention,
+      recorded,
     }),
     aggregates,
     processes: buildProcesses({ registry, aggregates, config }),
@@ -104,6 +117,23 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry,
 export interface WithRecordedMarksFunction {
   (rules: ReconciliationRules, marks: readonly StoredEventTypeMarks[]): ReconciliationRules;
 }
+
+export interface DatabaseRulesOfArgs extends Omit<ReconciliationRulesOfArgs, "recorded"> {
+  readonly recorded: RecordedByDatabase;
+}
+
+export interface DatabaseRulesOfFunction {
+  (args: DatabaseRulesOfArgs): ReconciliationRules;
+}
+
+// The rules of one database, built from what it recorded: the categories it holds keys in, of which
+// a category recorded since is one only newer code declares, and the marks a redaction of a
+// retired type reads.
+export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, recorded }) =>
+  withRecordedMarks(
+    reconciliationRulesOf({ registry, config, recorded: recorded.categories }),
+    recorded.marks,
+  );
 
 // The rules with the marks the database recorded, which a redaction of a retired type reads.
 export const withRecordedMarks: WithRecordedMarksFunction = (rules, marks) => ({
@@ -805,8 +835,10 @@ const pruneOpened = async ({
       followed,
       named: async (work) => work(await namedLedger()),
       former: namedFormer,
+      // Built once the database is open, as `withStorage` builds them; one without Bounda's
+      // tables, which has recorded nothing, asks for none.
       rules: () => {
-        rules ??= reconciliationRulesOf({ registry, config: resolved });
+        rules ??= reconciliationRulesOf({ registry, config: resolved, recorded: [] });
         return rules;
       },
       forgotten: async () => {
@@ -827,12 +859,9 @@ const pruneOpened = async ({
           config,
           env,
           tenant,
-          aggregates: (marks) => {
-            rules = withRecordedMarks(
-              rules ?? reconciliationRulesOf({ registry, config: resolved }),
-              marks,
-            );
-            return rules.aggregates;
+          rules: (recorded) => {
+            rules = databaseRulesOf({ registry, config: resolved, recorded });
+            return rules;
           },
           work,
         }),
@@ -854,13 +883,18 @@ const pruneOpened = async ({
   }
 };
 
+export interface RecordedByDatabase {
+  readonly marks: readonly StoredEventTypeMarks[];
+  readonly categories: readonly string[];
+}
+
 export interface WithTenantStorageArgs<T> {
   readonly config: Config;
   readonly env: AppEnv;
   readonly tenant: string;
-  // Asked once the database is open, with the marks it recorded, to check what its catalogue holds
-  // as an app's start does.
-  readonly aggregates: (marks: readonly StoredEventTypeMarks[]) => AggregatesRuntime;
+  // Asked once the database is open, with what it recorded, to check what it holds as an app's
+  // start does.
+  readonly rules: (recorded: RecordedByDatabase) => ReconciliationRules;
   // `null` for a database that holds no table yet.
   readonly work: (storage: AppliedStorage | null) => Promise<T>;
 }
@@ -875,7 +909,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
   config,
   env,
   tenant,
-  aggregates,
+  rules,
   work,
 }) =>
   withEncryptedFiles({
@@ -890,13 +924,18 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       }
       const created = await adapter.createStorage();
       try {
-        const built = aggregates(await created.eventStore.marksOf());
+        const recorded = await created.personalKeys.recordedCategories();
+        const { aggregates: built, categories } = rules({
+          marks: await created.eventStore.marksOf(),
+          categories: recorded,
+        });
         const types = await created.eventStore.types();
         const stored = checkStoredTypes({ types, aggregates: built });
         // A forgotten tenant's start records no marks: nothing of it is sealed again.
         if ((await created.fence.read()).state !== "forgotten") {
           checkRetiredMarks({ types, aggregates: built });
         }
+        checkRecordedCategories({ categories, recorded });
         return await work(withEventGuard({ storage: created, aggregates: built, stored }));
       } finally {
         await created.close();

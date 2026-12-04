@@ -102,7 +102,11 @@ import {
 import { appliedTally } from "./personal-data/applied-tally.ts";
 import { createBackfillLease, createPersonalDataBackfill } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
-import { buildPersonalCategories, checkMarkedCategories } from "./personal-data/categories.ts";
+import {
+  buildPersonalCategories,
+  checkMarkedCategories,
+  checkRecordedCategories,
+} from "./personal-data/categories.ts";
 import { checkClassification } from "./personal-data/classification.ts";
 import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
@@ -1361,17 +1365,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         deferred.shift();
       }
     };
-    // What every type of this code marks, so a type retired later is sealed as it was marked; a
-    // forgotten tenant's start writes nothing, nor does it seal its events again.
-    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      checkRetiredMarks({ types: storedTypes, aggregates });
-      await unlessFrozen(() =>
-        adapted.eventStore.recordMarks({
-          marks: currentMarkSets(aggregates),
-          at: clock.now().toISOString(),
-        }),
-      );
-    }
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
     const wrapping = watching === undefined ? keyed : witnessedWrapping(keyed, watching);
     // Opened at once, never inside a transaction: none of a forgotten tenant, whose key is gone.
@@ -1411,6 +1404,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       processes: processDefinitions,
       readModels: readModels.byName,
     });
+    // What every type of this code marks, so a type retired later is sealed as it was marked, once
+    // no mark names a category the app does not mark in; a forgotten tenant's start writes nothing,
+    // nor does it seal its events again.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      checkRetiredMarks({ types: storedTypes, aggregates });
+    }
+    // Before anything forgets: what a dropped category recorded would go at once.
+    checkRecordedCategories({ categories: personalCategories, recorded: recordedCategories });
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await unlessFrozen(() =>
+        adapted.eventStore.recordMarks({
+          marks: currentMarkSets(aggregates),
+          at: clock.now().toISOString(),
+        }),
+      );
+    }
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
     const recordRejection = createHostLog({

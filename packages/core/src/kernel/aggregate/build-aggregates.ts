@@ -6,6 +6,7 @@ import { capitalize } from "../../modules/naming.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import { notPersonal, person, personal } from "../../modules/personal.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
+import { categoryNamesOf } from "../personal-data/categories.ts";
 import { personalMarksOf } from "../personal-data/marks.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import type { ModulePorts } from "../ports/ports.ts";
@@ -154,5 +155,10 @@ export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, conf
       commandsByType[command.type] = { aggregate, command };
     }
   }
-  return { byName, commandsByType, storedMarks: NO_STORED_MARKS };
+  return {
+    byName,
+    commandsByType,
+    storedMarks: NO_STORED_MARKS,
+    categories: new Set(categoryNamesOf(registry)),
+  };
 };

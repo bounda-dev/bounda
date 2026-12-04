@@ -1249,6 +1249,7 @@ describe("personal data", () => {
       readonly criminal?: CriminalOffenceData;
       readonly processedFor?: readonly [SpecificPurpose, ...SpecificPurpose[]];
       readonly erasureExemption?: DeclaredErasureExemption;
+      readonly retired?: true;
     }>();
     expectTypeOf<SpecificPurpose>().toEqualTypeOf<
       | "direct-marketing"
@@ -1368,9 +1369,9 @@ describe("personal data", () => {
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
-    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<2>();
-    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<2>();
-    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<2>();
+    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<3>();
+    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<3>();
+    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<3>();
     expectTypeOf<PersonalDataInventory["unmarked"]>().toEqualTypeOf<
       readonly {
         readonly kind: "event" | "command" | "process-state" | "read-model";
@@ -1386,7 +1387,7 @@ describe("personal data", () => {
       }[]
     >();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
-      readonly version: 2;
+      readonly version: 3;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1414,7 +1415,7 @@ describe("personal data", () => {
       BoundaClient["streamPersonalData"]
     >();
     expectTypeOf<PersonalDataExportHeader>().toEqualTypeOf<{
-      readonly version: 2;
+      readonly version: 3;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1443,6 +1444,7 @@ describe("personal data", () => {
       (parts: AsyncIterable<PersonalDataExportPart>) => ReadableStream<Uint8Array>
     >();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
+      readonly retired: boolean;
       readonly basis: LegalBasis | null;
       readonly special: SpecialCategoryData | null;
       readonly criminal: CriminalOffenceData | null;

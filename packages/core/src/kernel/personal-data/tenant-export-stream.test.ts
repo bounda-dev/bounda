@@ -330,7 +330,7 @@ describe("streamTenantExport", () => {
       kind: "header",
       header: {
         format: "bounda.tenant-export",
-        version: 9,
+        version: 10,
         tenant: "acme",
         exportId: "x-1",
         exportedAt: "2026-01-01T00:00:00.000Z",
@@ -344,6 +344,7 @@ describe("streamTenantExport", () => {
             criminal: null,
             purposes: [],
             processedFor: [],
+            retired: false,
             erasureExemptions: [],
             sources: [],
             retention: "30d",
@@ -355,6 +356,7 @@ describe("streamTenantExport", () => {
             criminal: null,
             purposes: ["Serve the person"],
             processedFor: [],
+            retired: false,
             erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
             sources: ["data-subject"],
             retention: "60d",
@@ -1359,7 +1361,7 @@ describe("recordedTenantExport", () => {
   ): StreamedTenantExport => ({
     header: {
       format: "bounda.tenant-export",
-      version: 9,
+      version: 10,
       tenant: "acme",
       exportId: "x-1",
       exportedAt: "2026-01-01T00:00:00.000Z",

@@ -96,6 +96,7 @@ const RULES: ReconciliationRules = {
     },
     commandsByType: {},
     storedMarks: NO_STORED_MARKS,
+    categories: new Set(["default"]),
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,

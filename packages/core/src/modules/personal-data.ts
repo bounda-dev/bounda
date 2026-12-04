@@ -240,6 +240,13 @@ export interface PersonalDataCategory {
    * `archiving-research-or-statistics` with a purpose of article 89(1). Never on `consent`.
    */
   readonly erasureExemption?: DeclaredErasureExemption;
+  /**
+   * Retires the category: no field, call or decision names it any more, while what was marked in
+   * it before stays under its retention and exemptions, never forgotten at once, and the exports
+   * say it is retired. A category the store recorded keys in is never dropped from
+   * `bounda.personal-data.ts`, which refuses the start: it is retired instead, and stays so.
+   */
+  readonly retired?: true;
 }
 
 /**
@@ -347,7 +354,17 @@ type DecidedOn<Decision> = Decision extends { readonly categories: readonly (inf
 type UndeclaredIn<Module> = {
   [Name in keyof DecisionsOf<Module>]: Exclude<
     DecidedOn<DecisionsOf<Module>[Name]>,
-    PersonalCategoriesOf<Module> | typeof DEFAULT_PERSONAL_CATEGORY
+    | PersonalCategoriesOf<Module>
+    | RetiredPersonalCategoriesOf<Module>
+    | typeof DEFAULT_PERSONAL_CATEGORY
+  >;
+}[keyof DecisionsOf<Module>];
+
+// The categories the module's decisions name that it retired, `never` when none.
+type RetiredIn<Module> = {
+  [Name in keyof DecisionsOf<Module>]: Extract<
+    DecidedOn<DecisionsOf<Module>[Name]>,
+    RetiredPersonalCategoriesOf<Module>
   >;
 }[keyof DecisionsOf<Module>];
 
@@ -460,11 +477,29 @@ type Breaks<Category, Rule> = Rule extends "kept-on-consent"
               : true
         : false;
 
+// Whether a category's declaration retires it.
+type IsRetired<Category> = Category extends { readonly retired: true } ? true : false;
+
 /**
- * The names of the categories a `bounda.personal-data.ts` module declares, which the generator
- * registers so `personal({ category })` and `forget` take only those.
+ * The names of the categories a `bounda.personal-data.ts` module declares and has not retired,
+ * which the generator registers so `personal({ category })` and `forget` take only those.
  */
-export type PersonalCategoriesOf<Module> = Extract<keyof CategoriesOf<Module>, string>;
+export type PersonalCategoriesOf<Module> = {
+  [Name in keyof CategoriesOf<Module>]: IsRetired<CategoriesOf<Module>[Name]> extends true
+    ? never
+    : Name;
+}[keyof CategoriesOf<Module>] &
+  string;
+
+/**
+ * The names of the categories a `bounda.personal-data.ts` module retired.
+ */
+export type RetiredPersonalCategoriesOf<Module> = {
+  [Name in keyof CategoriesOf<Module>]: IsRetired<CategoriesOf<Module>[Name]> extends true
+    ? Name
+    : never;
+}[keyof CategoriesOf<Module>] &
+  string;
 
 // What the module's categories break, as its message says it, `true` when nothing.
 type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
@@ -489,18 +524,20 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
 export type DeclaresPersonalData<Module> = [CategoriesOf<Module>] extends [never]
   ? "bounda.personal-data.ts must export categories, each with its basis, retention, purposes and sources"
   : CategoriesOf<Module> extends PersonalDataCategories
-    ? typeof DEFAULT_PERSONAL_CATEGORY extends PersonalCategoriesOf<Module>
+    ? typeof DEFAULT_PERSONAL_CATEGORY extends Extract<keyof CategoriesOf<Module>, string>
       ? 'bounda.personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
       : CategoryRules<Module> extends true
         ? [DecisionsOf<Module>] extends [never]
           ? "bounda.personal-data.ts must export automatedDecisions, {} when the app decides nothing about a person by automated means alone"
           : DecisionsOf<Module> extends AutomatedDecisions<string>
             ? [UndeclaredIn<Module>] extends [never]
-              ? [UnallowedIn<Module>] extends [never]
-                ? [UnmeasuredIn<Module>] extends [never]
-                  ? true
-                  : "bounda.personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
-                : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
+              ? [RetiredIn<Module>] extends [never]
+                ? [UnallowedIn<Module>] extends [never]
+                  ? [UnmeasuredIn<Module>] extends [never]
+                    ? true
+                    : "bounda.personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
+                  : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
+                : "bounda.personal-data.ts has an automated decision on a category it retired"
               : "bounda.personal-data.ts has an automated decision on a category it does not declare"
             : "bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
         : CategoryRules<Module>

@@ -624,7 +624,7 @@ const createWorld = (
     const store = left.store();
     return store === 0 ? 0 : rowOf(db, landedRowOf(store));
   };
-  const rules = reconciliationRulesOf({ registry, config: resolveConfig(config) });
+  const rules = reconciliationRulesOf({ registry, config: resolveConfig(config), recorded: [] });
   const instances: (Live | null)[] = [null, null];
   const backups = new Map<number, Copy>();
   let backed = 0;

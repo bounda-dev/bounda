@@ -57,6 +57,11 @@ export interface PersonalCategory {
    * for the default category and any on `consent`.
    */
   readonly exemptions: readonly ErasureExemption[];
+  /**
+   * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
+   * marked in it before stays under its retention and exemptions.
+   */
+  readonly retired: boolean;
 }
 
 /**
@@ -73,7 +78,7 @@ export interface DeclaredDecision extends AutomatedDecision<string> {
 export interface PersonalCategories {
   readonly all: readonly PersonalCategory[];
   /**
-   * The declared ones alone, whose retention a sweep of their keys applies.
+   * The declared ones alone, retired ones included, whose retention a sweep of their keys applies.
    */
   readonly declared: readonly PersonalCategory[];
   /**
@@ -82,9 +87,9 @@ export interface PersonalCategories {
   readonly default: PersonalCategory;
   of(name: string): PersonalCategory | undefined;
   /**
-   * Whether keys of the category were given by newer code: the app does not declare it, and the
-   * store had recorded none of it when the app started. Forgetting them as a category the app
-   * stopped declaring would forget what that code keeps.
+   * Whether keys of the category were given by newer code: the app neither declares nor retires
+   * it, and the store had recorded none of it when the app started. Forgetting them as a category
+   * the app stopped declaring would forget what that code keeps.
    */
   ahead(name: string): boolean;
   /**
@@ -100,7 +105,8 @@ export interface BuildPersonalCategoriesArgs {
    */
   readonly retention: Retention | null;
   /**
-   * The categories the store recorded when the app started; without them, none is ahead.
+   * The categories the store recorded when the app started, each of which the app must declare or
+   * retire; without them, none is ahead.
    */
   readonly recorded?: readonly string[];
 }
@@ -311,6 +317,10 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
       at,
     });
     const exemptions = exemptionsOf({ basis, special }, declared);
+    const { retired } = category;
+    if (retired !== undefined && retired !== true) {
+      throw new ConfigurationError(`${at} must give retired as true, or leave it out`);
+    }
     if (exemptions.length > 0 && special?.condition === "explicit-consent") {
       throw new ConfigurationError(
         `${at} is kept past a forgetting (${exemptions.join(", ")}), and cannot rest its special categories of data on explicit-consent, which a withdrawal ends`,
@@ -331,6 +341,7 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
       criminal,
       processedFor,
       exemptions,
+      retired: retired === true,
     };
   });
 };
@@ -359,6 +370,12 @@ const decisionsIn = (
     if (first === undefined) {
       throw new ConfigurationError(
         `${at} must name the categories it decides on, at least one, each declared or "default"`,
+      );
+    }
+    const retired = [first, ...rest].find((category) => known.get(category)?.retired === true);
+    if (retired !== undefined) {
+      throw new ConfigurationError(
+        `${at} decides on "${retired}", which bounda.personal-data.ts retired: no decision is made on a retired category`,
       );
     }
     for (const field of ["logic", "significance", "consequences"] as const) {
@@ -426,6 +443,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
     criminal: null,
     processedFor: [],
     exemptions: [],
+    retired: false,
   };
   const all = [fallback, ...declared];
   const byName = new Map(all.map((category) => [category.name, category]));
@@ -480,10 +498,17 @@ export interface CheckCategoryFunction {
 }
 
 export const checkCategory: CheckCategoryFunction = ({ categories, category, at }) => {
-  if (categories.of(category) !== undefined) return;
-  throw new ConfigurationError(
-    `${at} is marked personal in the category "${category}", which bounda.personal-data.ts does not declare`,
-  );
+  const declared = categories.of(category);
+  if (declared === undefined) {
+    throw new ConfigurationError(
+      `${at} is marked personal in the category "${category}", which bounda.personal-data.ts does not declare`,
+    );
+  }
+  if (declared.retired) {
+    throw new ConfigurationError(
+      `${at} is marked personal in the category "${category}", which bounda.personal-data.ts retired: mark it in a category in use`,
+    );
+  }
 };
 
 /**
@@ -589,7 +614,7 @@ export interface CheckMarkedCategoriesFunction {
 
 /**
  * Throws `ConfigurationError` for a field marked personal in a category the app does not declare,
- * which the types refuse, for a project that skipped the type check.
+ * or retired, which the types refuse, for a project that skipped the type check.
  */
 export const checkMarkedCategories: CheckMarkedCategoriesFunction = ({
   categories,
@@ -628,3 +653,32 @@ export const categoryNamesOf: CategoryNamesOfFunction = (registry) => [
   DEFAULT_PERSONAL_CATEGORY,
   ...Object.keys(registry.personalData?.categories ?? {}),
 ];
+
+export interface CheckRecordedCategoriesArgs {
+  readonly categories: CategoryNames;
+  /**
+   * What the store's catalogue of categories held when read.
+   */
+  readonly recorded: readonly string[];
+}
+
+export interface CheckRecordedCategoriesFunction {
+  (args: CheckRecordedCategoriesArgs): void;
+}
+
+/**
+ * Throws `ConfigurationError` naming every category the store recorded keys in that the app
+ * neither declares nor retires: this code cannot tell one it dropped, whose keys forgetting it at
+ * once would destroy past their retention and exemptions, from one newer code declares, which
+ * keeps them.
+ */
+export const checkRecordedCategories: CheckRecordedCategoriesFunction = ({
+  categories,
+  recorded,
+}) => {
+  const unknown = recorded.filter((name) => categories.of(name) === undefined);
+  if (unknown.length === 0) return;
+  throw new ConfigurationError(
+    `bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: ${unknown.map((name) => `"${name}"`).join(", ")}. Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions`,
+  );
+};

@@ -59,6 +59,19 @@ const beginning = buildAggregates({
       },
     },
     readModels: {},
+    // Retired, its whole declaration kept: a retired type's recorded marks may still seal in it.
+    personalData: {
+      automatedDecisions: {},
+      categories: {
+        invoices: {
+          basis: "legal-obligation",
+          retention: "6y",
+          purposes: ["Bill the person"],
+          sources: ["data-subject"],
+          retired: true,
+        },
+      },
+    },
   } as unknown as Registry,
   ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
 });
@@ -283,6 +296,51 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: { ...beginning, storedMarks: NO_STORED_MARKS },
         types: [kind("order", "OrderPlaced", 1)],
+      }),
+    ).not.toThrow();
+  });
+
+  it("refuses a retired type whose recorded marks seal in a category bounda.personal-data.ts neither declares nor retires, naming the type and each category", () => {
+    const sealedIn = (
+      categories: Readonly<Record<string, string>>,
+      sealedThrough: number | null,
+    ) => ({
+      ...marks("order", "OrderNoteAdded", Object.keys(categories)),
+      fingerprint: JSON.stringify(categories),
+      sealedThrough,
+      marks: { person: null, fields: Object.keys(categories), categories },
+    });
+    const check = () =>
+      checkRetiredMarks({
+        aggregates: {
+          ...aggregates,
+          storedMarks: storedMarksOf([
+            sealedIn({ note: "invoices", phone: "default" }, 3),
+            sealedIn({ note: "billing" }, null),
+          ]),
+        },
+        types: [kind("order", "OrderNoteAdded", 1)],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        '- order.OrderNoteAdded is retired, and its recorded marks seal values in the category "billing", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true',
+        '- order.OrderNoteAdded is retired, and its recorded marks seal values in the category "invoices", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true',
+      ].join("\n"),
+    );
+    // The same sets, with the category retired and the other one declared, and a walk settling.
+    expect(() =>
+      checkRetiredMarks({
+        aggregates: {
+          ...beginning,
+          categories: new Set([...beginning.categories, "billing"]),
+          storedMarks: storedMarksOf([
+            sealedIn({ note: "invoices", phone: "default" }, 3),
+            sealedIn({ note: "billing" }, null),
+          ]),
+        },
+        types: [kind("order", "OrderNoteAdded", 1)],
       }),
     ).not.toThrow();
   });

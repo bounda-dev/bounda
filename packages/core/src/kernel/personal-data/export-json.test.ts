@@ -12,12 +12,13 @@ import { personalDataExportJson } from "./export-json.ts";
 const header = (readModels: readonly string[]): PersonalDataExportPart => ({
   kind: "header",
   header: {
-    version: 2,
+    version: 3,
     personId: "ana",
     exportedAt: "2026-01-01T00:00:00.000Z",
     position: 3,
     categories: {
       default: {
+        retired: false,
         basis: null,
         special: null,
         criminal: null,

@@ -7,6 +7,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { toKebabCase } from "../../modules/naming.ts";
+import { fieldCategory } from "../personal-data/marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
@@ -172,7 +173,9 @@ export interface CheckRetiredMarksFunction {
  * be sealed. A start records the marks of every type it has a module for, unless the tenant is
  * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
  * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
- * clear is sealed under would depend on the order instances started in.
+ * clear is sealed under would depend on the order instances started in, and one whose recorded
+ * marks name a category `bounda.personal-data.ts` neither declares nor retires, which no retention
+ * or exemption would keep what is sealed under it by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
   const problems = kindsOf(types)
@@ -185,13 +188,29 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates
           `${qualified} is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it`,
         ];
       }
-      return unsettledFields({
-        sets,
-        authority: aggregates.storedMarks.authority(aggregateType, type),
-      }).map(
-        ({ field, categories }) =>
-          `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
-      );
+      const unknown = [
+        ...new Set(
+          sets.flatMap((set) =>
+            set === null ? [] : set.fields.map((field) => fieldCategory(set, field)),
+          ),
+        ),
+      ]
+        .filter((category) => !aggregates.categories.has(category))
+        .sort(codePointOrder)
+        .map(
+          (category) =>
+            `${qualified} is retired, and its recorded marks seal values in the category "${category}", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true`,
+        );
+      return [
+        ...unknown,
+        ...unsettledFields({
+          sets,
+          authority: aggregates.storedMarks.authority(aggregateType, type),
+        }).map(
+          ({ field, categories }) =>
+            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+        ),
+      ];
     });
   if (problems.length > 0) {
     throw new ConfigurationError(

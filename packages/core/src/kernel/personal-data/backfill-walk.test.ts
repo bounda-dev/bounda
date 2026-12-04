@@ -64,6 +64,7 @@ const aggregates = {
     },
   },
   storedMarks: NO_STORED_MARKS,
+  categories: new Set(["default"]),
 } as unknown as AggregatesRuntime;
 
 const processes = { byName: {} } as unknown as Pick<ProcessesRuntime, "byName">;

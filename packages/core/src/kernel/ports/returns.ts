@@ -66,8 +66,14 @@ const checkedCall = (
     fail("categories must list the categories of the personal data returned");
   }
   for (const category of named as readonly unknown[]) {
-    if (categories.of(category as string) === undefined) {
+    const declared = categories.of(category as string);
+    if (declared === undefined) {
       fail(`categories names ${JSON.stringify(category)}, which the app does not have`);
+    }
+    if (declared?.retired === true) {
+      fail(
+        `categories names ${JSON.stringify(category)}, which bounda.personal-data.ts retired: no call returns data of a retired category`,
+      );
     }
   }
   if (new Set(named as readonly string[]).size !== (named as readonly string[]).length) {

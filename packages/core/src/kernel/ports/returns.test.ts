@@ -13,6 +13,13 @@ const categories = buildPersonalCategories({
         purposes: ["Reach the customer"],
         sources: ["data-subject"],
       },
+      leads: {
+        basis: "consent",
+        retention: "30d",
+        purposes: ["Reach the customer"],
+        sources: [{ kind: "third-party", name: "A broker" }],
+        retired: true,
+      },
     },
     automatedDecisions: {},
   } as never,
@@ -109,6 +116,10 @@ describe("buildPortReturns", () => {
     refused(
       { persons, categories: [1] },
       `${prefix}: categories names 1, which the app does not have`,
+    );
+    refused(
+      { persons, categories: ["leads"] },
+      `${prefix}: categories names "leads", which bounda.personal-data.ts retired: no call returns data of a retired category`,
     );
     refused(
       { persons, categories: ["contact", "contact"] },

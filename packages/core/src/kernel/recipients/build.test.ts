@@ -21,6 +21,13 @@ const categories = buildPersonalCategories({
         purposes: ["Serve the person"],
         sources: ["data-subject"],
       },
+      newsletter: {
+        basis: "consent",
+        retention: "1y",
+        purposes: ["Tell the person what is new"],
+        sources: ["data-subject"],
+        retired: true,
+      },
     },
   },
   retention: null,
@@ -143,6 +150,12 @@ describe("buildRecipients", () => {
     refused(
       { mailer: { ...handlers, recipient: { ...MAILCHIMP, categories: [7] } } },
       "Port customer.mailer: recipient.categories names 7, which the app does not have",
+    );
+    refused(
+      {
+        mailer: { ...handlers, recipient: { ...MAILCHIMP, categories: ["contact", "newsletter"] } },
+      },
+      'Port customer.mailer: recipient.categories names "newsletter", which bounda.personal-data.ts retired: the port sends it no data of a retired category',
     );
     refused(
       { mailer: { ...handlers, recipient: { ...MAILCHIMP, categories: "contact" } } },

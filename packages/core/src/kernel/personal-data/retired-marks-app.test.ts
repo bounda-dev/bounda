@@ -106,11 +106,29 @@ const noteTaken = (deploy: Deploy) => ({
   evolve: same,
 });
 
+// Whether `invoices` is declared, retired with its whole declaration, or dropped.
+type Invoices = "declared" | "retired" | "dropped";
+
+const personalDataOf = (invoices: Invoices) =>
+  invoices === "dropped"
+    ? {}
+    : {
+        personalData: {
+          ...personalData,
+          categories: {
+            invoices: {
+              ...personalData.categories.invoices,
+              ...(invoices === "retired" ? { retired: true } : {}),
+            },
+          },
+        },
+      };
+
 // `ReminderSent` never had a module, and is retired in every deploy: only a store written past the
 // runtime holds one.
-const registryOf = (deploy: Deploy, declared = true): Registry =>
+const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =>
   ({
-    ...(declared ? { personalData } : {}),
+    ...personalDataOf(invoices),
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -149,6 +167,7 @@ let starts = 0;
 
 interface StartOptions {
   readonly logger?: Logger;
+  readonly invoices?: Invoices;
   // What the app's storage comes from in place of `adapter`, whose forget ledger it keeps.
   readonly storage?: Adapter;
 }
@@ -157,11 +176,11 @@ const start = async (
   adapter: Adapter,
   deploy: Deploy,
   clock = createFixedClock(START),
-  { logger = silentLogger, storage = adapter }: StartOptions = {},
+  { logger = silentLogger, storage = adapter, invoices }: StartOptions = {},
 ) => {
   starts += 1;
   const app = await createApp({
-    registry: registryOf(deploy),
+    registry: registryOf(deploy, invoices),
     config: {
       storage,
       runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
@@ -486,6 +505,75 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     );
     await (await start(adapter, "default")).stop();
     await expect(prune()).resolves.toBeDefined();
+  });
+
+  it("refuses to retire a type and drop the category its recorded marks seal in, in one deploy, naming both, and starts once the category is retired", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "invoices");
+    await send(first.app, "registerCustomer", { customerId: "c-1", name: "Ana" });
+    await note(first.app, "c-1", "paid in full");
+    await first.app.runUntilIdle();
+    await first.stop();
+    const refusal =
+      'The store holds events of retired types this code cannot seal:\n- customer.NoteTaken is retired, and its recorded marks seal values in the category "invoices", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true';
+    // An intention left in the ledger, which only the database tells whether it was applied.
+    await (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "e-c-1",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+
+    await expect(start(adapter, "retired", undefined, { invoices: "dropped" })).rejects.toThrow(
+      refusal,
+    );
+    await expect(
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: registryOf("retired", "dropped"),
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: { forgetLedger: { store: ledgerFor(adapter), keepFor: "30d" } },
+          },
+        } as Config,
+        now: new Date(START.getTime() + 32 * 86_400_000),
+      }),
+    ).rejects.toThrow(refusal);
+
+    const { app } = await start(adapter, "retired", undefined, { invoices: "retired" });
+    await app.runUntilIdle();
+    expect(categoryOf(noteOf((await notes(adapter))[0]) as never)).toBe("invoices");
+    const told = await app.exportPersonalData("c-1");
+    expect(told.categories.invoices).toMatchObject({ retired: true, held: true });
+    expect(await exported(app, "c-1")).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ note: "paid in full" }) }),
+    ]);
+  });
+
+  it("refuses to retire a type whose recorded marks would seal what it left in the clear in a category dropped in the same deploy, sealing nothing", async () => {
+    const adapter = adapterOf();
+    const older = await start(adapter, "clear");
+    await send(older.app, "registerCustomer", { customerId: "c-1", name: "Ana" });
+    await note(older.app, "c-1", "call after five");
+    await older.app.runUntilIdle();
+    await older.stop();
+    // A deploy that marks the note an invoice records its marks, and stops before its walk.
+    await (await start(adapter, "invoices")).stop();
+    expect(await setsOf(adapter)).toEqual([emailOnly, asInvoice]);
+    expect(noteOf((await notes(adapter))[0])).toBe("call after five");
+
+    await expect(start(adapter, "retired", undefined, { invoices: "dropped" })).rejects.toThrow(
+      'customer.NoteTaken is retired, and its recorded marks seal values in the category "invoices", which bounda.personal-data.ts neither declares nor retires',
+    );
+    expect(noteOf((await notes(adapter))[0])).toBe("call after five");
+    expect(await (await storageOf(adapter)).personalKeys.recordedCategories()).not.toContain(
+      "invoices",
+    );
   });
 
   it("leaves a frozen tenant's store unwritten at start, recording the marks once it thaws", async () => {
@@ -918,7 +1006,7 @@ describe("an app whose only personal data is of a retired type", () => {
     };
     try {
       const app = await createApp({
-        registry: registryOf(deploy, deploy !== "retired"),
+        registry: registryOf(deploy, deploy === "retired" ? "dropped" : "declared"),
         config: {
           storage: sqlite.adapter,
           runtime: {

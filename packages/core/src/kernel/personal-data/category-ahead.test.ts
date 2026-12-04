@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import type { Config } from "../../config/types.ts";
-import { CategoryAheadError } from "../../contracts/errors.ts";
+import { CategoryAheadError, ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
@@ -153,16 +153,31 @@ describe("keys of a category only newer code declares", () => {
     ]);
   });
 
-  it("forgets at once the keys of a category the store held at the start that the app no longer declares", async () => {
+  it("refuses to start once the store recorded keys in a category the app neither declares nor retires, forgetting nothing", async () => {
     const adapter = memory();
     const storage = await adapter.createStorage();
     await storage.personalKeys.add("c-1", "legacy", testPersonalKey("legacy"));
-    const { app, run, forgotten } = await started(adapter, registry);
-    await run("touchCustomer", "c-1");
 
-    await app.forget("c-1");
-    expect(await storage.personalKeys.list("c-1")).toEqual([]);
-    expect(await forgotten()).toEqual([expect.objectContaining({ personId: "c-1", whole: true })]);
+    await expect(started(adapter, registry)).rejects.toThrow(
+      new ConfigurationError(
+        'bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: "legacy". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+      ),
+    );
+    expect(await storage.personalKeys.get("c-1", "legacy")).toEqual(testPersonalKey("legacy"));
+  });
+
+  it("refuses to start again once newer code recorded keys in a category this code does not declare, which that code then starts on", async () => {
+    const adapter = memory();
+    const storage = await adapter.createStorage();
+    const { app, run } = await started(adapter, registry);
+    await run("touchCustomer", "c-1");
+    await storage.personalKeys.add("c-1", "profile", testPersonalKey("profile"));
+    await app.stop();
+
+    await expect(started(adapter, registry)).rejects.toThrow(
+      'categories the store has recorded keys in: "profile"',
+    );
+    await expect(started(adapter, newer)).resolves.toBeDefined();
   });
 
   it("waits, spending no attempt, with a reaction that forgets their person, and forgets once that code runs", async () => {
@@ -229,12 +244,10 @@ describe("keys of a category only newer code declares", () => {
     ]);
   });
 
-  it("keeps what a forgetting retained under such a category, while one the store held at the start goes at once", async () => {
+  it("keeps what a forgetting retained under such a category", async () => {
     const adapter = memory();
     const storage = await adapter.createStorage();
     const at = new Date("2026-01-01T00:00:00.000Z").toISOString();
-    await storage.personalKeys.add("c-1", "legacy", testPersonalKey("legacy"));
-    await storage.personalKeys.retain("c-1", "f-legacy", { since: at, lastActiveAt: at });
     const { app, clock, forgotten } = await started(adapter, registry);
     // Newer code forgets the person, keeping their key of the category it declares an exemption for.
     await storage.personalKeys.add("c-2", "profile", testPersonalKey("profile"));
@@ -242,12 +255,11 @@ describe("keys of a category only newer code declares", () => {
 
     clock.set(new Date(clock.now().getTime() + DAY));
     await app.runUntilIdle();
-    expect(await storage.personalKeys.find("c-1", "f-legacy")).toBeNull();
     expect(await storage.personalKeys.find("c-2", "f-profile")).toMatchObject({
       category: "profile",
       retainedSince: at,
     });
-    expect((await forgotten()).map(({ personId }) => personId)).toEqual(["c-1"]);
+    expect(await forgotten()).toEqual([]);
   });
 
   it("refuses to forget the tenant, whatever its legal obligations, until that code runs", async () => {

@@ -147,6 +147,7 @@ const exportedCategories = {
     criminal: null,
     purposes: [],
     processedFor: [],
+    retired: false,
     erasureExemptions: [],
     sources: [],
     retention: "30d",
@@ -160,6 +161,7 @@ const exportedCategories = {
     criminal: null,
     purposes: ["Serve the person"],
     processedFor: [],
+    retired: false,
     erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
     sources: ["data-subject"],
     retention: "60d",
@@ -327,7 +329,7 @@ describe("exportPersonalData", () => {
         pendingEvent({
           aggregateType: "customer",
           aggregateId: "c-1",
-          version: 2,
+          version: 3,
           type: "CustomerRenamed",
           payload: { name: "Ana" },
         }),
@@ -353,7 +355,7 @@ describe("exportPersonalData", () => {
 
     const exported = await exportOf("c-1");
     expect(exported).toStrictEqual({
-      version: 2,
+      version: 3,
       personId: "c-1",
       exportedAt: "2026-01-01T00:00:00.000Z",
       position: 7,
@@ -968,6 +970,7 @@ describe("exportPersonalData", () => {
         criminal: null,
         purposes: [],
         processedFor: [],
+        retired: false,
         erasureExemptions: [],
         sources: [],
         retention: null,

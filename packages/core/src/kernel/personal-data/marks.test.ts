@@ -120,6 +120,7 @@ describe("marksPersonalFields", () => {
       },
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
     }) as unknown as AggregatesRuntime;
   const processes = (states: readonly (PersonalMarks | null)[]): ProcessesRuntime =>
     ({ all: states.map((personal) => ({ personal })) }) as unknown as ProcessesRuntime;

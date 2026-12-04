@@ -39,6 +39,7 @@ const runtimes = ({ events = {}, commands = {}, process = null }: Marked) => {
     },
     commandsByType: {},
     storedMarks: NO_STORED_MARKS,
+    categories: new Set(["default"]),
   } as unknown as AggregatesRuntime;
   const onboarding = { name: "signup.onboarding", personal: process };
   const processes = {
@@ -849,6 +850,7 @@ describe("planUpcastReseal", () => {
       },
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
     }) as unknown as AggregatesRuntime;
   const marked: PersonalMarks = { person: "customerId", fields: ["email"], categories: {} };
   const older = (overrides: Partial<StoredEvent>) =>
@@ -950,6 +952,7 @@ describe("planUpcastReseal", () => {
       },
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
     }) as unknown as AggregatesRuntime;
 
   const rewrittenBy = async (

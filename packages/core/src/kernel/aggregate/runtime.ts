@@ -87,4 +87,9 @@ export interface AggregatesRuntime {
    * What a retired type marks, which no schema says any more.
    */
   readonly storedMarks: StoredMarks;
+  /**
+   * The categories of personal data `bounda.personal-data.ts` declares or retired, and the default
+   * one: those a set of marks recorded for a retired type may seal its values under.
+   */
+  readonly categories: ReadonlySet<string>;
 }
