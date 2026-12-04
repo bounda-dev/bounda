@@ -1,22 +1,36 @@
 import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import type { Upcast } from "../../modules/upcast.ts";
+import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { carryOpening, retainedHidden } from "../personal-data/event-store.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
 import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
 
 export interface UpcastPayloadFunction {
-  (upcasts: readonly Upcast<never, unknown>[], from: number, payload: unknown): unknown;
+  (
+    upcasts: readonly Upcast<never, unknown>[],
+    from: number,
+    payload: unknown,
+    context: UpcastContext,
+  ): unknown;
 }
+
+/**
+ * What an upcast may know of the event it reads: never its metadata, person or retained data.
+ */
+export const contextOf = (event: StoredEvent): UpcastContext => ({
+  aggregateId: event.aggregateId,
+  timestamp: event.timestamp,
+  version: event.version,
+});
 
 /**
  * A payload stored with schema version `from`, passed through the upcasts from that version on.
  */
-export const upcastPayload: UpcastPayloadFunction = (upcasts, from, payload) => {
+export const upcastPayload: UpcastPayloadFunction = (upcasts, from, payload, context) => {
   let upcast = payload;
   for (const step of upcasts.slice(from - 1))
-    upcast = (step as (payload: unknown) => unknown)(upcast);
+    upcast = (step as (payload: unknown, context: UpcastContext) => unknown)(upcast, context);
   return upcast;
 };
 
@@ -95,7 +109,7 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
     if (!current || runtime === undefined || from === known) return { event };
     const upcast = (held: StoredEvent): StoredEvent => ({
       ...held,
-      payload: upcastPayload(runtime.upcasts, from, held.payload),
+      payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
       metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
     });
     const hidden = retainedHidden(event);

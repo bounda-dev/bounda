@@ -1,8 +1,24 @@
+import type { StoredEvent } from "../contracts/event.ts";
+
+/**
+ * What an upcast may know about the stored event it is upgrading, besides its payload: where the
+ * event sits and when it was recorded. Read-only, and it carries no metadata.
+ */
+export interface UpcastContext {
+  readonly aggregateId: StoredEvent["aggregateId"];
+  readonly timestamp: StoredEvent["timestamp"];
+  /**
+   * The event's position in its stream, not its `schemaVersion`.
+   */
+  readonly version: StoredEvent["version"];
+}
+
 /**
  * One step of an event's schema history: turns the payload as version `n` stored it into the
- * payload of version `n + 1`. Pure, synchronous, and never sees the stored event's metadata.
+ * payload of version `n + 1`, given the context of the stored event. Pure and synchronous; a step
+ * that needs no context may declare only the payload.
  */
-export type Upcast<From, To> = (payload: From) => To;
+export type Upcast<From, To> = (payload: From, context: UpcastContext) => To;
 
 /**
  * The `upcasts` export of `<event>.upcast.ts`: one function per schema version the event has had,

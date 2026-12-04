@@ -1,4 +1,4 @@
-import type { Upcasts } from "@bounda-dev/core";
+import type { Upcast, UpcastContext, Upcasts } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
 import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order/+types/order-placed.ts";
 import { upcasts } from "./fixtures/order-app/app/domain/order/order-placed.upcast.ts";
@@ -43,5 +43,25 @@ describe("Event.Upcasts", () => {
     expectTypeOf<OrderPlaced.Upcasts>().toEqualTypeOf<
       Upcasts<OrderPlaced.EvolveArgs["event"]["payload"]>
     >();
+  });
+
+  it("gives each step a read-only context typed as the stored event's fields", () => {
+    expectTypeOf<Parameters<Upcast<unknown, unknown>>[1]>().toEqualTypeOf<UpcastContext>();
+    expectTypeOf<UpcastContext>().toEqualTypeOf<{
+      readonly aggregateId: string;
+      readonly timestamp: string;
+      readonly version: number;
+    }>();
+    const withContext = [
+      (payload: { readonly total: number }, context) => ({
+        customerId: String(context.version),
+        total: payload.total,
+      }),
+      (payload: { readonly customerId: string; readonly total: number }) => ({
+        customerId: payload.customerId,
+        lines: [{ sku: "x", quantity: 1, unitPrice: payload.total }],
+      }),
+    ] satisfies OrderPlaced.Upcasts;
+    void withContext;
   });
 });
