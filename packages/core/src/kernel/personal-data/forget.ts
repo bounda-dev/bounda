@@ -17,7 +17,7 @@ import {
 import type { ErasureExemption, ForgetOptions } from "../../modules/personal-data.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { addressed } from "../recipients/addressing.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { forgottenFrom } from "../recipients/forgotten.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -281,7 +281,11 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
     type: PERSONAL_DATA_FORGOTTEN_EVENT,
-    payload: await addressed(transaction, { type: PERSONAL_DATA_FORGOTTEN_EVENT, payload }),
+    payload: await addressed(
+      transaction,
+      { type: PERSONAL_DATA_FORGOTTEN_EVENT, payload },
+      currentPort(args.recipients),
+    ),
     context,
     person: personId,
     identity: { id: intention.eventId, timestamp: intention.forgottenAt },

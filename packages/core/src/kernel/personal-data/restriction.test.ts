@@ -72,6 +72,7 @@ const setup = async (storage?: Storage, known = categories) => {
     personId,
     categories: known,
     intentions,
+    portOf: (port: string) => port,
   });
   return {
     storage: live,
@@ -557,6 +558,7 @@ describe("unrestrictProcessing", () => {
         logger,
         concurrencyRetries: 2,
         intentions,
+        portOf: (port) => port,
         personId: "c-1",
         payload: entry?.command.payload as never,
         context: {
@@ -600,6 +602,7 @@ describe("unrestrictProcessing", () => {
         logger,
         concurrencyRetries: 2,
         intentions,
+        portOf: (port) => port,
         personId: "c-1",
         payload: entry?.command.payload as never,
         context: { correlationId: "c", causationId: "c", depth: 0, actor: "officer-1" },
@@ -739,6 +742,7 @@ describe("unrestrictProcessing", () => {
           logger,
           concurrencyRetries: 2,
           intentions,
+          portOf: (port) => port,
           personId: "c-1",
           payload: entry.command.payload as never,
           context: { correlationId: "c", causationId: "c", depth: 0 },
@@ -794,6 +798,7 @@ describe("unrestrictProcessing", () => {
         logger,
         concurrencyRetries: 2,
         intentions,
+        portOf: (port) => port,
         personId: "c-1",
         payload: entry.command.payload as never,
         context: { correlationId: "c", causationId: "c", depth: 0 },
@@ -1008,6 +1013,7 @@ describe("restrictAgain", () => {
       clock: createFixedClock(),
       concurrencyRetries: 1,
       entry,
+      portOf: (port) => port,
     });
   const restrictedEntry = (eventId: string, at: string) => ({
     personId: "c-1",

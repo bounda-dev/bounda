@@ -2046,6 +2046,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
       concurrencyRetries,
+      portOf: currentPort(recipients),
       onRedacted: watching?.onRedacted,
     };
     const retentionDue = appRetentionDue({
@@ -2382,6 +2383,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       intentions,
+      portOf: currentPort(recipients),
       recordAccess,
       backfill,
       recipientCatchUp: createRecipientCatchUp({
@@ -3265,6 +3267,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   actor,
                   categories: personalCategories,
                   intentions,
+                  portOf: currentPort(recipients),
                   options,
                   report,
                 }),
@@ -3288,6 +3291,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   actor,
                   categories: personalCategories,
                   intentions,
+                  portOf: currentPort(recipients),
                   options,
                   report,
                 }),

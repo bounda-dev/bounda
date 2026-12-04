@@ -125,6 +125,8 @@ export interface CreateScheduledCommandWorkerArgs {
    * Where the lift of an announced restriction is recorded before it commits.
    */
   readonly intentions: Pick<ForgetIntentions, "record">;
+  // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
+  readonly portOf: (port: string) => string;
   /**
    * Where the lift of an announced restriction is recorded once it committed.
    */
@@ -252,6 +254,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   reseal,
   reconciliation,
   intentions,
+  portOf,
   backfill,
   recipientCatchUp,
   redactionScrubs,
@@ -594,6 +597,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             logger,
             concurrencyRetries: config.runtime.commands.concurrencyRetries,
             intentions,
+            portOf,
             personId: entry.command.aggregateId,
             payload: entry.command.payload as LiftRestrictionPayload,
             context: entry.context,

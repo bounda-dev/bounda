@@ -1066,6 +1066,44 @@ describe("recipients of personal data", () => {
     await joined.app.stop();
   });
 
+  it("presumes a renamed port holds no more what a forgetting told it to erase under its former key", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.stop();
+    const declared = await start({ told, adapter, registry: registryWith({ told, crm: null }) });
+    await declared.app.runUntilIdle();
+    await declared.app.forget("c-1", { categories: ["contact"] });
+    await declared.app.runUntilIdle();
+    await declared.app.stop();
+    const renamed = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: null,
+        crm: { ...BREVO, formerly: ["customer.mailer"] },
+      }),
+    });
+    // The contact given again goes to no recipient.
+    await renamed.register("c-1");
+    expect(await crmHolds(renamed.app, "c-1")).toEqual([
+      ["presumed", ["invoices"]],
+      ["declared", ["contact"]],
+    ]);
+    await renamed.app.forget("c-1");
+    await renamed.app.runUntilIdle();
+    expect(crmTold(told)).toEqual([["PersonalDataForgotten", "c-1", [], ["invoices"], true]]);
+    await renamed.app.stop();
+  });
+
   it("tells a port renamed to one declared already what the former was still to be told of what came before, under its former key, then joins the two", async () => {
     const adapter = memory();
     const told: Notice[] = [];
@@ -1110,7 +1148,8 @@ describe("recipients of personal data", () => {
       ["customer.crm", true],
       ["customers.audience", false],
     ]);
-    // What is told of later waits for the former port's catch-up, under either key.
+    // What is told of later waits for the former port's catch-up, told once under the key the port
+    // goes by now.
     await joined.app.restrict("c-2", { ground: "legal-claims" });
     await joined.app.runUntilIdle();
     expect(crmTold(told)).toHaveLength(1);
@@ -1119,8 +1158,7 @@ describe("recipients of personal data", () => {
     expect(crmTold(told)).toEqual([
       ["PersonalDataForgotten", "c-1", [], ["invoices"], true],
       ["PersonalDataForgotten", "c-1", ["contact"], [], true],
-      ["ProcessingRestricted", "c-2", ["invoices"], [], true],
-      ["ProcessingRestricted", "c-2", ["contact"], [], true],
+      ["ProcessingRestricted", "c-2", ["contact", "invoices"], [], true],
     ]);
     expect(
       (await (await adapter.createStorage()).recipients.declared()).map(

@@ -14,7 +14,7 @@ import type {
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
-import type { RecipientsRuntime } from "./build.ts";
+import { currentPort, type RecipientsRuntime } from "./build.ts";
 import { recipientTransferOf } from "./transfer.ts";
 
 export interface RecipientsOfArgs {
@@ -70,7 +70,7 @@ export const recipientsOf: RecipientsOfFunction = async ({
     // A category the person holds no key of now was never theirs, or was forgotten and its
     // recipients told.
     held: new Set((await storage.personalKeys.list(personId)).map(({ category }) => category)),
-    presumed: await presumedOf(storage, personId),
+    presumed: await presumedOf(storage, personId, currentPort(recipients)),
   });
 
 export interface RecipientsOfPageArgs {
@@ -103,7 +103,7 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
     storage.recipients.disclosuresOfMany(persons),
     storage.recipients.declared(),
   ]);
-  const presumed = await presumedOfMany(storage, persons, declared);
+  const presumed = await presumedOfMany(storage, persons, declared, currentPort(recipients));
   const listed = new Map<string, readonly PersonRecipient[]>();
   for (const personId of persons) {
     listed.set(
