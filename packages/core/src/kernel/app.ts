@@ -104,6 +104,7 @@ import { createBackfillLease, createPersonalDataBackfill } from "./personal-data
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import {
   buildPersonalCategories,
+  checkAppliedCategories,
   checkMarkedCategories,
   checkRecordedCategories,
 } from "./personal-data/categories.ts";
@@ -142,6 +143,7 @@ import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { type Landing, landingLedger } from "./personal-data/landing.ts";
+import { unreadLedgerCategories } from "./personal-data/ledger-categories.ts";
 import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import {
   declaresPersonalData,
@@ -1234,6 +1236,27 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             },
           });
     if (formerLedgers !== null) opened.unshift(() => formerLedgers.close());
+    // Read as the start's reconciliation reads them, and failing the start as it does.
+    const unreadLedgerCategoriesAtStart = async (): Promise<readonly string[]> => {
+      const formers = (await formerLedgers?.opened()) ?? { ledgers: [], failure: null };
+      if (formers.failure !== null) {
+        const { error } = formers.failure;
+        throw error instanceof ConfigurationError
+          ? error
+          : new ForgetLedgerUnreconciledError(error);
+      }
+      try {
+        return await unreadLedgerCategories({
+          ledgers: [
+            ...(forgetLedger === null ? [] : [forgetLedger.store]),
+            ...formers.ledgers.map(({ ledger }) => ledger),
+          ],
+          checkpoints: adapted.checkpointStore,
+        });
+      } catch (error) {
+        throw new ForgetLedgerUnreconciledError(error);
+      }
+    };
     const restores = createRestoreWatch({
       checkpoints: {
         get: (name) => watchedCheckpoints().get(name),
@@ -1415,8 +1438,27 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
       checkRetiredMarks({ types: storedTypes, aggregates });
     }
-    // Before anything forgets: what a dropped category recorded would go at once.
-    checkRecordedCategories({ categories: personalCategories, recorded: recordedCategories });
+    // Before anything forgets: what a dropped category recorded would go at once. A reconciliation
+    // records what the ledgers' entries it applies name, so those it has yet to read count too. A
+    // ledger that cannot be read here fails the start's reconciliation, which keeps its hold, or is
+    // checked again once that reads it; a frozen tenant's, before the thaw's reconciliation.
+    const unread =
+      fenceAtStart === "forgotten" || tenantForgotten()
+        ? []
+        : await unreadLedgerCategoriesAtStart().catch(() => null);
+    checkRecordedCategories({
+      categories: personalCategories,
+      recorded: recordedCategories,
+      unread: unread ?? [],
+    });
+    const checkUnreadAgain = async (): Promise<void> => {
+      if (unread !== null) return;
+      checkRecordedCategories({
+        categories: personalCategories,
+        recorded: await written.personalKeys.recordedCategories(),
+        unread: await unreadLedgerCategoriesAtStart(),
+      });
+    };
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await unlessFrozen(() =>
         adapted.eventStore.recordMarks({
@@ -2562,6 +2604,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (frozenAtStart) {
       // Run before a pass of the dispatcher, which then projects what it committed again.
       deferred.push(async () => {
+        await checkUnreadAgain();
         await startRestores();
         const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
         if (unsettled && !foundAtStart) await reconciliation?.restored(false);
@@ -2639,6 +2682,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         throw new ForgetLedgerUnreconciledError(forgotten.failed);
       }
       if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
+      await checkUnreadAgain();
       // The ledger held a committed entry the database lacks, or one written where the database
       // had gone further than it stands: a restore, whatever the mark said.
       await declareUndone();
@@ -3523,6 +3567,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           if (actor !== undefined) checkActor(actor);
           by = actor;
           for (const { personId } of entries) checkPersonId(personId, "applyAgain");
+          // What it applies, it records first: a category this code would not know at its next start.
+          checkAppliedCategories({ categories: personalCategories, entries });
           await reconcileFirst();
         });
         return recorded(record, () =>

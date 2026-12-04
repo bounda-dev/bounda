@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
@@ -13,7 +14,9 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
-import { ledgerFor } from "../test-support.ts";
+import { createRecordingLogger, ledgerFor } from "../test-support.ts";
+import { defineForgetLedger } from "./forget-ledger.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
 
@@ -158,6 +161,71 @@ const DROPPED = new ConfigurationError(
   'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
 );
 
+const UNREAD = new ConfigurationError(
+  'bounda.personal-data.ts neither declares nor retires categories the forget ledger names in entries the database has yet to read: "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+);
+
+// An intention of forgetting c-1's `marketing` as a Bounda that recorded no category wrote it,
+// young at the start's time.
+const intention: ForgetLedgerEntry = {
+  personId: "c-1",
+  categories: ["marketing"],
+  eventId: "never-committed",
+  forgottenAt: "2026-03-01T00:00:00.000Z",
+  reason: "requested",
+  committed: false,
+};
+
+const appended = async (adapter: Adapter, entry: ForgetLedgerEntry): Promise<void> =>
+  (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([entry]);
+
+// The ledger of `adapter`, whose reads of entries fail while `down` says so.
+const flakyLedgerOf = (adapter: Adapter, down: () => boolean) =>
+  defineForgetLedger(async ({ tenant }) => {
+    const inner = await ledgerFor(adapter).createForgetLedger({ tenant });
+    return {
+      append: (entries, options) => inner.append(entries, options),
+      read: (args) => inner.read(args),
+      readLanded: (args) =>
+        down() ? Promise.reject(new Error("ledger is down")) : inner.readLanded(args),
+      readMark: (name) => inner.readMark(name),
+      raiseMark: (name, mark) => inner.raiseMark(name, mark),
+      clear: () => inner.clear(),
+      fence: inner.fence,
+    };
+  });
+
+const startedOver = async (
+  adapter: Adapter,
+  deploy: Deploy,
+  ledger: ReturnType<typeof flakyLedgerOf>,
+  logger = createRecordingLogger().logger,
+) => {
+  starts += 1;
+  const app = await createApp({
+    registry: registryOf(deploy),
+    config: {
+      storage: adapter,
+      runtime: { personalData: { retention: "1y", forgetLedger: { store: ledger } } },
+    },
+    ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+    clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+    logger,
+  });
+  stops.push(() => app.stop());
+  return app;
+};
+
+const frozen = async (adapter: Adapter): Promise<void> => {
+  const storage = await adapter.createStorage();
+  await storage.fence.set({
+    state: "frozen",
+    tenant: DEFAULT_TENANT,
+    since: "2026-03-01T00:00:00.000Z",
+  });
+  await storage.close();
+};
+
 const adapters: readonly [string, () => Adapter][] = [
   ["memory", () => memory()],
   ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
@@ -205,6 +273,86 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     await app.stop();
 
     await expect(started(adapter, { marketing: false })).rejects.toThrow(DROPPED);
+  });
+
+  it("refuses the start of code that dropped it while the forget ledger, in another database, holds an intention naming it that a Bounda which recorded none wrote", async () => {
+    const adapter = adapterOf();
+    const app = await noted(adapter, { marketing: true });
+    await app.stop();
+    await appended(adapter, intention);
+    const storage = await adapter.createStorage();
+    expect(await storage.personalKeys.recordedCategories()).not.toContain("marketing");
+
+    await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
+    await expect(started(adapter, { marketing: true })).resolves.toBeDefined();
+  });
+
+  it("refuses the start of code that dropped it once the start's reconciliation reads a ledger the check before could not, which the intention left unapplied names", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    await appended(adapter, intention);
+    let failures = 1;
+
+    await expect(
+      startedOver(
+        adapter,
+        { marketing: false },
+        flakyLedgerOf(adapter, () => {
+          failures -= 1;
+          return failures >= 0;
+        }),
+      ),
+    ).rejects.toThrow(UNREAD);
+    expect(failures).toBeLessThan(-1);
+  });
+
+  it("refuses a frozen tenant's start of code that dropped it, as any start", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    await appended(adapter, intention);
+    await frozen(adapter);
+
+    await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
+  });
+
+  it("holds the thaw of a tenant whose frozen start could not read the ledger until code that declares it reads it", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    await appended(adapter, intention);
+    await frozen(adapter);
+    let down = true;
+    const { logger, entries } = createRecordingLogger();
+    const app = await startedOver(
+      adapter,
+      { marketing: false },
+      flakyLedgerOf(adapter, () => down),
+      logger,
+    );
+    down = false;
+    await app.unfreezeTenant(DEFAULT_TENANT);
+    await app.runUntilIdle();
+
+    expect(entries).toContainEqual({
+      level: "error",
+      message: "what the start left for the tenant to thaw could not be done yet",
+      fields: { errorCode: "INVALID_CONFIGURATION", errorName: "ConfigurationError" },
+    });
+  });
+
+  it("refuses to apply by hand, before applying anything, an entry that names it in code that dropped it", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    const app = await started(adapter, { marketing: false });
+    const applied = app.applyAgain([
+      { ...intention, eventId: "by-hand", forgottenAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+
+    await expect(applied).rejects.toThrow(ValidationError);
+    await expect(applied).rejects.toThrow(
+      'applyAgain names categories the app does not have: "marketing". Applying an entry records what it names',
+    );
+    const storage = await adapter.createStorage();
+    expect(await storage.personalKeys.recordedCategories()).not.toContain("marketing");
   });
 
   it("refuses the start of code that dropped it once a recipient was declared told of it", async () => {

@@ -1278,32 +1278,34 @@ describe("the forget ledger", () => {
       };
     });
     const options = { reconcileEvery: "1m" } as const;
+    // Each start reads the ledger twice: for the categories its unread entries name, and to
+    // reconcile.
     const one = await start({ storage, forgetLedger: counting, options });
     const other = await start({ storage, forgetLedger: counting, options });
     await one.register("c-1");
-    expect(reads).toBe(2);
+    expect(reads).toBe(4);
     // As if the database had been restored, while the app runs, to before c-1 was forgotten.
     await (await opened(ledgerAdapter)).append([entry("c-1", "lost-forget", LOST)]);
     expect(await one.app.nextDueAt()).toBeNull();
     one.clock.advance(59_999);
     other.clock.advance(59_999);
     await one.app.runUntilIdle();
-    expect(reads).toBe(2);
+    expect(reads).toBe(4);
     one.clock.advance(1);
     other.clock.advance(1);
     await one.app.runUntilIdle();
-    expect(reads).toBe(3);
+    expect(reads).toBe(5);
     // The forgetting the ledger held is a restore the other instance learns of: it reads the
     // ledger at once too.
     await other.app.runUntilIdle();
-    expect(reads).toBe(4);
+    expect(reads).toBe(6);
     expect(await one.forgotten()).toEqual([["c-1", "requested"]]);
     // Settled by the pass that delivered it: the read is served.
     expect(await one.customer("c-1")).toBeNull();
     other.clock.advance(60_000);
     await other.app.runUntilIdle();
     await one.app.runUntilIdle();
-    expect(reads).toBe(5);
+    expect(reads).toBe(7);
   });
 
   it("waits for another instance's failure before its periodic reconciliation", async () => {
@@ -1331,19 +1333,20 @@ describe("the forget ledger", () => {
       };
     });
     const options = { reconcileEvery: "1m" } as const;
+    // Each start reads the ledger twice, as above.
     const one = await start({ storage, forgetLedger: flaky, options });
     const other = await start({ storage, forgetLedger: flaky, options });
     // The other instance's reconciliation fails, as an application by hand reconciles first.
     other.clock.set(new Date(START.getTime() + 60_000 - HOLD_MS / 2));
     failures = 1;
     await expect(other.app.applyAgain([])).rejects.toThrow(ForgetLedgerUnavailableError);
-    expect(reads).toBe(3);
+    expect(reads).toBe(5);
     one.clock.advance(60_000);
     await one.app.runUntilIdle();
-    expect(reads).toBe(3);
+    expect(reads).toBe(5);
     one.clock.advance(HOLD_MS / 2);
     await one.app.runUntilIdle();
-    expect(reads).toBe(4);
+    expect(reads).toBe(6);
     expect(await other.app.getLag()).toMatchObject({ forgetLedger: { reconciled: false } });
   });
 

@@ -1,3 +1,4 @@
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { describeNames } from "../../config/ports.ts";
 import { parseRetention, type Retention } from "../../contracts/duration.ts";
@@ -27,6 +28,7 @@ import {
 } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { categoriesOfEntry } from "./named-categories.ts";
 
 /**
  * A category as the store names it: one the app declares, or one it retired.
@@ -667,25 +669,70 @@ export interface CheckRecordedCategoriesArgs {
    * What the store's catalogue of categories held when read.
    */
   readonly recorded: readonly string[];
+  /**
+   * What the forget ledgers' entries the database has yet to read name, which applying them
+   * records.
+   */
+  readonly unread?: readonly string[];
 }
 
 export interface CheckRecordedCategoriesFunction {
   (args: CheckRecordedCategoriesArgs): void;
 }
 
+const quoted = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(", ");
+
 /**
  * Throws `ConfigurationError` naming every category the store recorded, by a key or by a write that
- * names it, that the app neither declares nor retires: this code cannot tell one it dropped, whose
- * keys forgetting it at once would destroy past their retention and exemptions, and whose name
- * stored restrictions and forgettings still hold, from one newer code declares, which keeps them.
+ * names it, or that a forget ledger's entry the database has yet to read names, that the app
+ * neither declares nor retires: this code cannot tell one it dropped, whose keys forgetting it at
+ * once would destroy past their retention and exemptions, and whose name stored restrictions and
+ * forgettings still hold, from one newer code declares, which keeps them.
  */
 export const checkRecordedCategories: CheckRecordedCategoriesFunction = ({
   categories,
   recorded,
+  unread = [],
 }) => {
   const unknown = recorded.filter((name) => categories.of(name) === undefined);
-  if (unknown.length === 0) return;
+  const unknownUnread = unread.filter(
+    (name) => categories.of(name) === undefined && !unknown.includes(name),
+  );
+  if (unknown.length === 0 && unknownUnread.length === 0) return;
+  const named = [
+    ...(unknown.length === 0 ? [] : [`categories the store has recorded: ${quoted(unknown)}`]),
+    ...(unknownUnread.length === 0
+      ? []
+      : [
+          `categories the forget ledger names in entries the database has yet to read: ${quoted(unknownUnread)}`,
+        ]),
+  ].join(", and ");
   throw new ConfigurationError(
-    `bounda.personal-data.ts neither declares nor retires categories the store has recorded: ${unknown.map((name) => `"${name}"`).join(", ")}. Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions`,
+    `bounda.personal-data.ts neither declares nor retires ${named}. Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions`,
+  );
+};
+
+export interface CheckAppliedCategoriesArgs {
+  readonly categories: CategoryNames;
+  readonly entries: readonly ForgetLedgerEntry[];
+}
+
+export interface CheckAppliedCategoriesFunction {
+  (args: CheckAppliedCategoriesArgs): void;
+}
+
+/**
+ * Throws `ValidationError` naming every category the entries applied again by hand name that the
+ * app neither declares nor retires, before any is applied: applying one records it, and the next
+ * start would refuse it.
+ */
+export const checkAppliedCategories: CheckAppliedCategoriesFunction = ({ categories, entries }) => {
+  const unknown = [...new Set(entries.flatMap(categoriesOfEntry))].filter(
+    (name) => categories.of(name) === undefined,
+  );
+  if (unknown.length === 0) return;
+  throw new ValidationError(
+    `applyAgain names categories the app does not have: ${quoted(unknown)}. Applying an entry records what it names, which the next start of this code would refuse: deploy code that declares them, or declare each again, its whole declaration with retired: true, first`,
+    [{ path: ["entries"], message: "Expected categories the app declares or retires" }],
   );
 };

@@ -898,6 +898,24 @@ describe("checkRecordedCategories", () => {
       'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
     );
   });
+
+  it("refuses those a forget ledger's unread entries name too, apart from those the store recorded", () => {
+    const check = (recorded: readonly string[]) => () =>
+      checkRecordedCategories({
+        categories,
+        recorded,
+        unread: ["invoices", "legacy", "loyalty", "profile"],
+      });
+    expect(check(["default", "legacy"])).toThrow(
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", and categories the forget ledger names in entries the database has yet to read: "loyalty". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+    );
+    expect(check(["default"])).toThrow(
+      'bounda.personal-data.ts neither declares nor retires categories the forget ledger names in entries the database has yet to read: "legacy", "loyalty". Newer code',
+    );
+    expect(() =>
+      checkRecordedCategories({ categories, recorded: [], unread: ["profile", "invoices"] }),
+    ).not.toThrow();
+  });
 });
 
 describe("formatRetention", () => {
