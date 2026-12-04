@@ -2306,6 +2306,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ...(storage.notifier === undefined ? {} : { notifier: storage.notifier }),
       lastFailures: createLastFailures({
         store: written.subscriberFailures,
+        eventStore: storage.eventStore,
         aggregates,
         keys: storage.personalKeys,
         logger,

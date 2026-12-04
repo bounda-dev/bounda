@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand } from "../../adapter/storage/scheduler.ts";
+import { pendingEvent, testContext } from "../../adapter/testing/fixtures.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
+import { memory } from "../../memory/index.ts";
 import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
@@ -18,6 +23,9 @@ import {
   orderAggregateEntry,
   orderRegistry,
   placeOrderKeys,
+  retiredNote,
+  retiredNoteMarks,
+  retiredNoteRegistry,
   sentMessages,
   slowJob,
 } from "../test-support.ts";
@@ -1366,6 +1374,102 @@ describe("scheduled command payload", () => {
         options: { delay: "1m" },
       }),
     ).rejects.toThrow("Invalid payload for scheduled command WriteNote");
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+  });
+});
+
+describe("a delayed policy's letter on a retired type's event", () => {
+  // The memory adapter, whose storage runs what `afterRead` holds once, after the next read of the
+  // marks outside a transaction returns.
+  const withAfterRead = () => {
+    const hooks: { afterRead?: () => Promise<void> } = {};
+    const base = memory();
+    const adapter: Adapter = {
+      ...base,
+      createStorage: async () => {
+        const storage = await base.createStorage();
+        const marksOf: EventStore["marksOf"] = async (args) => {
+          const read = await storage.eventStore.marksOf(args);
+          const hook = hooks.afterRead;
+          delete hooks.afterRead;
+          await hook?.();
+          return read;
+        };
+        return {
+          ...storage,
+          eventStore: new Proxy(storage.eventStore, {
+            get: (target, property, receiver) =>
+              property === "marksOf" ? marksOf : Reflect.get(target, property, receiver),
+          }),
+        };
+      },
+    };
+    return { adapter, hooks };
+  };
+
+  // A run of a policy the registry no longer holds, on `retiredNote`, due now, which fails for good;
+  // the aggregates as a start read the marks, the agent's set sealed last.
+  const setUp = async (adapter: Adapter) => {
+    const harness = await createReactiveHarness({ registry: retiredNoteRegistry, adapter });
+    await harness.storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          type: "OrderNoted",
+          payload: retiredNote.payload,
+        }),
+      ],
+    });
+    const { started, moved } = await retiredNoteMarks(
+      harness.storage.eventStore,
+      harness.aggregates,
+    );
+    Object.assign(harness.aggregates, { storedMarks: started.storedMarks });
+    await harness.storage.scheduler.schedule({
+      dedupeKey: `policy:order.noteReminder:${retiredNote.id}`,
+      command: {
+        type: DELAYED_POLICY_COMMAND,
+        aggregateId: "o-1",
+        payload: {
+          policy: "order.noteReminder",
+          eventId: retiredNote.id,
+          eventType: "OrderNoted",
+          aggregateType: "order",
+          position: retiredNote.position,
+        },
+      },
+      executeAt: harness.clock.now(),
+      scheduledAt: harness.clock.now(),
+      context: testContext,
+    });
+    return { harness, moved };
+  };
+
+  it("names whom the sets the store holds name when it files it, not those the start read", async () => {
+    const { harness, moved } = await setUp(memory());
+    await moved();
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.deadLetterStore.list()).toMatchObject([
+      { kind: "policy", handler: "order.noteReminder", person: "o-1" },
+    ]);
+  });
+
+  it("is sealed again for whom they name once a walk of other code caught up alone between its sealing and its commit", async () => {
+    const { adapter, hooks } = withAfterRead();
+    const { harness, moved } = await setUp(adapter);
+    hooks.afterRead = moved;
+    const renew = vi.spyOn(harness.storage.scheduler, "renew");
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(hooks.afterRead).toBeUndefined();
+    // It holds its claim before it files the letter again.
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(await harness.storage.deadLetterStore.list()).toMatchObject([
+      { kind: "policy", handler: "order.noteReminder", person: "o-1" },
+    ]);
     expect(await harness.storage.scheduler.list()).toEqual([]);
   });
 });

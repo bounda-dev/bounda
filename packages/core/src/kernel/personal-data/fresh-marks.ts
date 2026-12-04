@@ -1,6 +1,8 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkRetiredMarks } from "../aggregate/stored-types.ts";
+import { personOfEvent } from "./persons.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 
 export interface WithFreshMarksArgs {
@@ -29,3 +31,31 @@ export const withFreshMarks: WithFreshMarksFunction = async ({ eventStore, aggre
   checkRetiredMarks({ types: await eventStore.types(), aggregates: fresh });
   return fresh;
 };
+
+export interface PersonOfEventNowArgs extends WithFreshMarksArgs {
+  /**
+   * As it was handed out.
+   */
+  readonly event: StoredEvent;
+}
+
+export interface PersonOfEventNowFunction {
+  (args: PersonOfEventNowArgs): Promise<string | null>;
+}
+
+/**
+ * `personOfEvent`, a retired type's by the sets the store holds now, as `withFreshMarks` reads
+ * them: what a failure is sealed for. Reads nothing for any other type.
+ */
+export const personOfEventNow: PersonOfEventNowFunction = async ({
+  eventStore,
+  aggregates,
+  event,
+}) =>
+  personOfEvent({
+    aggregates:
+      aggregates.byName[event.aggregateType]?.retired.has(event.type) === true
+        ? await withFreshMarks({ eventStore, aggregates })
+        : aggregates,
+    event,
+  });
