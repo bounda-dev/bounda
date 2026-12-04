@@ -29,11 +29,8 @@ export interface RedactedFields<
   readonly aggregateId: string;
   readonly type: Type;
   readonly id: string;
-  readonly fields: readonly FieldName<Field>[];
+  readonly fields: readonly (Field | (string & {}))[];
 }
-
-// The fields marked now, offered by name, beside any other: `string` alone where any field is.
-type FieldName<Field extends string> = string extends Field ? string : Field | (string & {});
 
 type EventTargetsOf<Aggregate extends string, Events> = {
   [Key in keyof Events & string]: RedactedFields<

@@ -1690,7 +1690,7 @@ describe("personal data", () => {
       readonly aggregateId: string;
       readonly type: string;
       readonly id: string;
-      readonly fields: readonly string[];
+      readonly fields: readonly (string | (string & {}))[];
     }>();
     expectTypeOf<ProcessStateEventType>().toEqualTypeOf<
       "ProcessStarted" | "ProcessHandled" | "ProcessDeadlineReached" | "ProcessTimedOut"
