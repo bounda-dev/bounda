@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
-import type { PendingEvent } from "../../adapter/storage/event-store.ts";
+import type { PendingEvent, RecordedPersonalMarks } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -15,7 +15,7 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import { createResealBatches } from "./reseal-batches.ts";
-import { NO_STORED_MARKS } from "./stored-marks.ts";
+import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 
 const metadata = {
   correlationId: "c",
@@ -375,6 +375,102 @@ describe("resealing a process's lifecycle events", () => {
     expect(await opened(fieldOf(fieldOf(handled?.payload, "state"), "email"))).toBe(
       "ada@example.com",
     );
+  });
+});
+
+describe("resealing a retired type's events", () => {
+  const retiring = {
+    ...aggregates,
+    byName: {
+      ...aggregates.byName,
+      customer: {
+        ...aggregates.byName.customer,
+        retired: new Set(["CustomerImported", "CustomerMerged"]),
+      },
+    },
+  } as unknown as AggregatesRuntime;
+  const byAggregate: RecordedPersonalMarks = { person: null, fields: ["email"], categories: {} };
+  const retired = async (sets: Readonly<Record<string, readonly RecordedPersonalMarks[]>>) => {
+    const { storage, append } = await setup(false);
+    await storage.eventStore.recordMarks({
+      marks: Object.entries(sets).flatMap(([type, recorded]) =>
+        recorded.map((marks) => ({
+          aggregateType: "customer",
+          type,
+          fingerprint: marksSetFingerprint(marks),
+          marks,
+        })),
+      ),
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    const reseal = createResealBatches({
+      storage,
+      reading: storage.eventStore,
+      aggregates: retiring,
+      processes,
+      wrapping: testWrapping(),
+      atRest: null,
+      marks: "m1",
+      logger: silentLogger,
+      recordsActivity: false,
+    });
+    const read = async () => storedMarksOf(await storage.eventStore.marksOf());
+    return { storage, append, reseal, read };
+  };
+
+  it("seals what its sets agree on, counting unsealable an event that holds a field they give different categories", async () => {
+    const { storage, append, reseal, read } = await retired({
+      CustomerImported: [
+        { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
+        byAggregate,
+      ],
+    });
+    await append(
+      event("customer", "c-1", 1, "CustomerImported", { email: "ada@example.com", phone: "600" }),
+    );
+    expect(await reseal.events(await all(storage), true, await read())).toEqual({
+      resealed: 1,
+      discarded: 0,
+      unsealable: 1,
+      left: 0,
+      discardedTypes: new Set(),
+      unsealableTypes: new Set(["customer.CustomerImported"]),
+    });
+    const [imported] = await all(storage);
+    expect(fieldOf(imported?.payload, "email")).toBe("ada@example.com");
+    expect(isSealed(fieldOf(imported?.payload, "phone"))).toBe(true);
+  });
+
+  it("leaves every event of a person as it is, counting them left, once the sets of any of their retired types changed since they were read", async () => {
+    const { storage, append, reseal, read } = await retired({
+      CustomerImported: [byAggregate],
+      CustomerMerged: [byAggregate],
+    });
+    await append(
+      event("customer", "c-1", 1, "CustomerImported", { email: "ada@example.com" }),
+      event("customer", "c-1", 2, "CustomerMerged", { email: "ada@example.org" }),
+    );
+    const before = await read();
+    // A walk sealed every value of the first type under its set alone since.
+    await storage.eventStore.recordSealed({
+      sets: [
+        {
+          aggregateType: "customer",
+          type: "CustomerImported",
+          fingerprint: marksSetFingerprint(byAggregate),
+        },
+      ],
+      through: 2,
+    });
+    expect(await reseal.events(await all(storage), true, before)).toMatchObject({
+      resealed: 0,
+      left: 2,
+    });
+    expect((await all(storage)).map(({ person }) => person)).toEqual([null, null]);
+    expect(await reseal.events(await all(storage), true, await read())).toMatchObject({
+      resealed: 2,
+      left: 0,
+    });
   });
 });
 
