@@ -30,6 +30,7 @@ import {
 } from "./ledger-prune.ts";
 import type { ReconciledReads } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -964,6 +965,52 @@ describe("pruning intentions nothing applies, with no app running", () => {
         await pruneIntention({ redaction, fingerprints: undefined }, { stored, keys }),
       ).toEqual(expected);
     }
+  });
+
+  it("removes a redaction's intention, with its withdrawal, once the ledger holds that its transaction refused it", async () => {
+    const intention = entry("1", 3, {
+      committed: false,
+      redaction: {
+        events: [
+          {
+            id: "c-1",
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "CustomerRegistered",
+            fields: ["email"],
+          },
+        ],
+      },
+    });
+    const registered = {
+      id: "c-1",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "CustomerRegistered",
+      person: "p-1",
+      payload: {
+        customerId: "c-1",
+        email: { $personal: { person: "p-1", key: "f-1", iv: "iv", data: "data" } },
+      },
+    } as unknown as StoredEvent;
+    const held = { stored: [registered], keys: [key("f-1")] };
+    const pruned = async (entries: readonly ForgetLedgerEntry[]) => {
+      const ledger = await landedLedgerWith([...entries, entry("2", -1)]);
+      return prune({
+        ledger,
+        forgotten: unknown,
+        withStorage: opening(database(held)).withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        rules: () => RULES,
+      });
+    };
+
+    expect(await pruned([intention])).toEqual(KEPT);
+    expect(await pruned([intention, { ...withdrawalOf(intention), committed: false }])).toEqual({
+      ...REMOVED,
+      entries: 2,
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
+import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -36,6 +37,7 @@ import {
   scrubStores,
 } from "./redaction.ts";
 import { checkRedactionTargets } from "./redaction-targets.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -73,6 +75,26 @@ export interface RedactIntendedArgs {
 export interface RedactIntendedFunction {
   (args: RedactIntendedArgs): Promise<RedactOutcome>;
 }
+
+// A redaction refused once its intention is in the ledger is withdrawn there before the refusal is
+// told: no reconciliation, run after whatever restore, applies what was refused.
+const withdrawRefused = async (
+  { intentions, logger }: Redactions,
+  intention: { readonly personId: string; readonly eventId: string; readonly forgottenAt: string },
+  refused: ValidationError,
+): Promise<never> => {
+  try {
+    await intentions.record(withdrawalOf(intention));
+  } catch (error) {
+    logger.warn("a redaction was refused but the forget ledger did not take the refusal", {
+      personId: intention.personId,
+      eventId: intention.eventId,
+      error: refused,
+    });
+    throw new ForgetLedgerUnavailableError(error, "refusal");
+  }
+  throw refused;
+};
 
 // Records the intention in the forget ledger, when there is one, then redacts in a transaction of
 // its own, with the intention's id and time: the ledger and the store name one redaction by one
@@ -129,7 +151,15 @@ export const redactIntended: RedactIntendedFunction = async ({
       });
       return held === null ? null : { held };
     },
-  });
+  }).catch((error: unknown) =>
+    strict && record && error instanceof ValidationError
+      ? withdrawRefused(
+          redactions,
+          { personId, eventId: identity.id, forgottenAt: identity.timestamp },
+          error,
+        )
+      : Promise.reject(error),
+  );
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
     redactions.onRedacted?.(

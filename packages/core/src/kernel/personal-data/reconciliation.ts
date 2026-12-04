@@ -40,6 +40,7 @@ import {
 import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
+import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -381,6 +382,9 @@ export interface ApplyEntryAgainArgs {
   readonly retentionDue: RetentionDueFunction;
   // What a redaction is committed again with; without it, a redaction's entry applies nothing.
   readonly redactions: Redactions | undefined;
+  // Where the entry was read, which holds the withdrawal of a redaction refused when it was asked;
+  // `null` for an entry read nowhere.
+  readonly ledger: Pick<ForgetLedger, "read"> | null;
   readonly entry: ForgetLedgerEntry;
   // Whether the entry is written to the ledger first, once it is found due, as it is when it comes
   // from elsewhere than the ledger.
@@ -407,13 +411,15 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   batchSize,
   retentionDue,
   redactions,
+  ledger,
   entry,
   record,
   actor,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
   if (entry.redaction !== undefined) {
-    if (redactions === undefined) return null;
+    if (redactions === undefined || isWithdrawal(entry)) return null;
+    if (ledger !== null && (await withdrawn(ledger, entry))) return null;
     const targets = entry.redaction.events;
     if (
       record &&
@@ -729,7 +735,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // Commits again what the entry records when the database lacks it and it is due, as each kind
   // says, and resolves what it committed, `null` for nothing.
-  const appliedAgain = async (entry: ForgetLedgerEntry): Promise<AppliedEntryKind | null> => {
+  const appliedAgain = async (
+    entry: ForgetLedgerEntry,
+    ledger: ForgetLedger,
+  ): Promise<AppliedEntryKind | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -742,6 +751,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       batchSize,
       retentionDue,
       redactions,
+      ledger,
       entry: appliedEntryOf(entry),
       record: false,
     });
@@ -893,7 +903,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             leftAt ??= entry.landed;
             continue;
           }
-          const kind = await appliedAgain(entry);
+          const kind = await appliedAgain(entry, store);
           if (kind !== null) tally.add(entry, kind);
           if (kind !== null && kind !== "disclosure") applied(entry);
           else if (toldLate(entry)) continue;

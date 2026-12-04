@@ -109,7 +109,10 @@ export interface ForgetLedgerEntry {
   /**
    * Present on an entry that records a redaction rather than a forgetting, whose `eventId` and
    * `forgottenAt` are its `PersonalDataRedacted`'s, `reason` `requested` and `categories` `null`:
-   * a value made unreadable has to stay so after a restore as a forgotten one does.
+   * a value made unreadable has to stay so after a restore as a forgotten one does. One that names
+   * no event withdraws the intention whose `eventId` its own ends `:refused` after, at the same
+   * `forgottenAt`: the runtime writes it when the redaction's transaction refused it, before the
+   * refusal is told, and nothing applies that intention from then on.
    */
   readonly redaction?: LedgerRedaction;
   /**

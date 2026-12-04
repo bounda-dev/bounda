@@ -12,6 +12,7 @@ import {
   type ForgetAgainEntry,
   forgetAgain,
 } from "./reconciliation.ts";
+import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
 import { checkPersonId } from "./transact.ts";
 
 /**
@@ -36,8 +37,8 @@ export interface AppliedAgain {
    * of it applies to the database as it stands, as the reconciliation decides it: the person holds
    * no key the forgetting covers and names, or the retention would not forget them now; a later
    * change of the person's restrictions is held, or the restrictions held are already what it left;
-   * no field the redaction names holds a value the person's keys open; the disclosure's category
-   * was forgotten since.
+   * no field the redaction names holds a value the person's keys open, or the redaction was
+   * refused when it was asked; the disclosure's category was forgotten since.
    */
   readonly outcome: "applied" | "held" | "reconciled" | "inapplicable";
 }
@@ -54,7 +55,7 @@ export interface ApplyEntriesAgainArgs
   extends Omit<ApplyEntryAgainArgs, "entry" | "record" | "actor" | "storage"> {
   readonly storage: ApplyEntryAgainArgs["storage"] & Pick<Storage, "checkpointStore">;
   // The ledger the configuration names, `null` without one.
-  readonly ledger: (ReadLedger & Pick<ForgetLedger, "append">) | null;
+  readonly ledger: (ReadLedger & Pick<ForgetLedger, "append" | "read">) | null;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -105,6 +106,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       told(entry, { ...of, outcome: "held" });
       continue;
     }
+    // Refused when it was asked: nothing applies it, the reconciliation no more than this.
+    if (isWithdrawal(entry) || (ledger !== null && (await withdrawn(ledger, entry)))) {
+      told(entry, { ...of, outcome: "inapplicable" });
+      continue;
+    }
     if (reads !== null && (await reads.reads(entry))) {
       told(entry, { ...of, outcome: "reconciled" });
       continue;
@@ -114,6 +120,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       intentions: records.intentions,
       redactions:
         redactions === undefined ? undefined : { ...redactions, intentions: records.intentions },
+      ledger,
       entry,
       record: true,
       actor,

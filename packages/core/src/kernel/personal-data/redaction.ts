@@ -233,7 +233,8 @@ export interface CheckReachableFunction {
 // Each field is reached sealed for the person, or held in the clear where the type marks it now
 // or, for a retired type, where a set the store recorded marks it. A store whose marks no longer
 // settle a retired type refuses it as the start does. `redactWithin`, strict, checks it all again
-// by what its transaction reads, so marks that changed in between refuse it there.
+// by what its transaction reads, so marks that changed in between refuse it there, once its
+// intention is in the ledger: `redactIntended` withdraws it there before the refusal is told.
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
   aggregates: started,

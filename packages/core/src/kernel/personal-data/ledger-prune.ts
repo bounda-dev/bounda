@@ -60,6 +60,7 @@ import {
   standsShortOf,
 } from "./reconciliation.ts";
 import { redactionSeals } from "./redaction.ts";
+import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
 import { appRetentionDue } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
@@ -204,12 +205,14 @@ export interface AppliesNowFunction {
     entry: ForgetLedgerEntry,
     rules: ReconciliationRules,
     now: Date,
+    // Where the entry was read.
+    ledger: Pick<ForgetLedger, "read">,
   ): Promise<boolean>;
 }
 
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
-export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now) => {
+export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
   const { personId, disclosure, redaction, restriction } = entry;
   if (disclosure !== undefined) {
     const { events } = await storage.eventStore.load({
@@ -219,6 +222,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
     return !forgottenSince(events, { forgottenAt: entry.forgottenAt, disclosure });
   }
   if (redaction !== undefined) {
+    if (isWithdrawal(entry) || (await withdrawn(ledger, entry))) return false;
     return redactionSeals({
       eventStore: storage.eventStore,
       keys: storage.personalKeys,
@@ -256,6 +260,7 @@ const leftAsIs = async (
   covered: () => Promise<number>,
   rules: ReconciliationRules,
   now: Date,
+  ledger: Pick<ForgetLedger, "read">,
 ): Promise<boolean> => {
   const entry = appliedEntryOf(listed);
   if (await heldEntry(storage, entry)) return true;
@@ -268,7 +273,7 @@ const leftAsIs = async (
       return false;
     }
   }
-  return !(await appliesNow(storage, entry, rules, now));
+  return !(await appliesNow(storage, entry, rules, now, ledger));
 };
 
 export interface StrandedEntriesArgs {
@@ -317,7 +322,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (storage !== null) {
         const applied = appliedEntryOf(entry);
         if (await heldEntry(storage, applied)) continue;
-        if (!(await appliesNow(storage, applied, rules(), now))) continue;
+        if (!(await appliesNow(storage, applied, rules(), now, ledger))) continue;
       }
       if (await reads.reads(appliedEntryOf(entry))) continue;
       found.push(entry);
@@ -449,7 +454,7 @@ const oldestUnapplied = async (
         if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
           continue;
         }
-        if (!(await leftAsIs(storage, entry, stand, covered, applied, now)))
+        if (!(await leftAsIs(storage, entry, stand, covered, applied, now, ledger)))
           before = entry.forgottenAt;
       }
     }
@@ -461,7 +466,7 @@ const oldestUnapplied = async (
     const stand = standAfter();
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
-      if (!(await leftAsIs(storage, entry, stand, covered, applied, now))) {
+      if (!(await leftAsIs(storage, entry, stand, covered, applied, now, ledger))) {
         return { before: entry.forgottenAt };
       }
     }
