@@ -90,10 +90,12 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
       const batches = staged.batches();
       const reseals = staged.reseals();
       const markings = staged.markings();
+      const sealings = staged.sealings();
       if (
         batches.length > 0 ||
         reseals.length > 0 ||
         markings.length > 0 ||
+        sealings.length > 0 ||
         pending() ||
         atCommit.length > 0
       ) {
@@ -102,6 +104,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
           for (const batch of batches) await transaction.eventStore.append(batch);
           if (reseals.length > 0) await transaction.eventStore.reseal(reseals);
           for (const marks of markings) await transaction.eventStore.recordMarks(marks);
+          for (const sealed of sealings) await transaction.eventStore.recordSealed(sealed);
           await flush(transaction);
           for (const write of atCommit) await write(transaction);
         });

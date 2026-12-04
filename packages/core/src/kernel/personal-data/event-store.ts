@@ -477,6 +477,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     types: () => eventStore.types(),
     recordMarks: (args) => eventStore.recordMarks(args),
     marksOf: (args) => eventStore.marksOf(args),
+    recordSealed: (args) => eventStore.recordSealed(args),
     // Written as given: whoever reseals an event has sealed its payload already.
     reseal: (events) => eventStore.reseal(events),
   };

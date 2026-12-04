@@ -136,9 +136,9 @@ export interface RecordedPersonalMarks {
 }
 
 /**
- * One set of marks an event type had, as `recordMarks` takes it.
+ * What names one set of marks an event type had, as `recordSealed` takes it.
  */
-export interface EventTypeMarks {
+export interface EventTypeMarksKey {
   readonly aggregateType: string;
   readonly type: string;
   /**
@@ -146,6 +146,12 @@ export interface EventTypeMarks {
    * equal marks give equal fingerprints.
    */
   readonly fingerprint: string;
+}
+
+/**
+ * One set of marks an event type had, as `recordMarks` takes it.
+ */
+export interface EventTypeMarks extends EventTypeMarksKey {
   /**
    * `null` for a type whose payload marks nothing.
    */
@@ -157,6 +163,20 @@ export interface EventTypeMarks {
  */
 export interface StoredEventTypeMarks extends EventTypeMarks {
   readonly firstSeenAt: string;
+  /**
+   * The global position through which a walk of the store under this set last sealed every
+   * value, as `recordSealed` raised it; `null` while none did, or once another set of the type
+   * sealed as far since.
+   */
+  readonly sealedThrough: number | null;
+}
+
+export interface RecordSealedArgs {
+  readonly sets: readonly EventTypeMarksKey[];
+  /**
+   * The global position the walk sealed every value through.
+   */
+  readonly through: number;
 }
 
 export interface RecordMarksArgs {
@@ -222,7 +242,7 @@ export interface EventStore {
   /**
    * Records, in one transaction, each set of marks its aggregate type, type and fingerprint have
    * no set for yet, and leaves a set already recorded as it is, whatever the new one holds: a set
-   * is written once, never changed or removed. Each set recorded takes the next place in the
+   * is written once, never removed, and only `recordSealed` changes it. Each set recorded takes the next place in the
    * order `marksOf` reads, never by a clock; those of one call in the code-point order of their
    * aggregate type, type and fingerprint, so two callers recording the same sets at once never
    * wait on each other in a loop. A write, refused behind the tenant's fence as `append` is.
@@ -234,6 +254,14 @@ export interface EventStore {
    * time.
    */
   marksOf(args?: MarksOfArgs): Promise<readonly StoredEventTypeMarks[]>;
+  /**
+   * Records, in one transaction, that every value of each set given is sealed through
+   * `through`: raises the set's `sealedThrough` to it, never lowers it, and clears it on the
+   * type's other sets whose `sealedThrough` is no further, so the set sealed last holds the
+   * highest. A set not recorded is left as it is. A write, refused behind the tenant's fence as
+   * `append` is.
+   */
+  recordSealed(args: RecordSealedArgs): Promise<void>;
   /**
    * Replaces the payload and `person` of the event at each position given, and its
    * `metadata.schemaVersion` when given, and nothing else of it. An event given `from` is written

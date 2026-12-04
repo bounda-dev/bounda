@@ -27,6 +27,8 @@ export type {
   MarksOfRowFunction,
   RecordMarksStatementsArgs,
   RecordMarksStatementsFunction,
+  RecordSealedStatementsArgs,
+  RecordSealedStatementsFunction,
   SelectMarksStatementArgs,
   SelectMarksStatementFunction,
 } from "./event-marks.ts";
@@ -34,6 +36,7 @@ export {
   eventMarksTableStatement,
   marksOfRow,
   recordMarksStatements,
+  recordSealedStatements,
   selectMarksStatement,
 } from "./event-marks.ts";
 export type { InsertEventsArgs, InsertEventsFunction, InsertStatement } from "./event-rows.ts";

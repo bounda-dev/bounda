@@ -1,3 +1,4 @@
+import { withSealed } from "../adapter/sql/event-marks.ts";
 import { codePointOrder } from "../adapter/sql/order.ts";
 import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
 import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
@@ -192,13 +193,14 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       })),
     markRows: () =>
       [...marks.values()].map(
-        ({ aggregateType, type, fingerprint, marks: set, firstSeenAt }, index) => ({
+        ({ aggregateType, type, fingerprint, marks: set, firstSeenAt, sealedThrough }, index) => ({
           aggregate_type: aggregateType,
           type,
           fingerprint,
           marks: set,
           seq: index + 1,
           first_seen_at: firstSeenAt,
+          sealed_through: sealedThrough,
         }),
       ),
     append: async (args) => (await appendAll([args]))[0] as AppendResult,
@@ -265,7 +267,12 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     types: async () => [...kinds.values()],
     // Atomic because nothing yields between the copies and the writes.
     recordMarks: async ({ marks: sets, at }) => {
-      const kept = sets.map((set) => ({ ...set, marks: toJson(set.marks), firstSeenAt: at }));
+      const kept = sets.map((set) => ({
+        ...set,
+        marks: toJson(set.marks),
+        firstSeenAt: at,
+        sealedThrough: null,
+      }));
       const sorted = [...kept].sort(
         (a, b) =>
           codePointOrder(a.aggregateType, b.aggregateType) ||
@@ -284,6 +291,13 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
             of === undefined || (set.aggregateType === of.aggregateType && set.type === of.type),
         )
         .map((set) => ({ ...set, marks: JSON.parse(set.marks) })),
+    recordSealed: async (args) => {
+      const sealed = withSealed(
+        [...marks.entries()].map(([key, set]) => ({ ...set, key })),
+        args,
+      );
+      for (const { key, ...set } of sealed) marks.set(key, set);
+    },
     reseal: async (events) => {
       const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));
       const left: number[] = [];

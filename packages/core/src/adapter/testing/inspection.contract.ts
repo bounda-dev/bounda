@@ -134,6 +134,10 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       const versions = tables.find(({ name }) => name === "bounda_migrations");
       if (versions !== undefined) expect(versions.store).toBe("migrations");
       expect(tables.filter(({ store }) => store === null)).toEqual([]);
+      // What a walk sealed under each set shows with it.
+      for (const row of tableOf(tables, "bounda_event_marks").rows) {
+        expect(row).toHaveProperty("sealed_through");
+      }
       const events = tableOf(tables, "bounda_events");
       expect(events.key).toEqual(["position"]);
       expect(events.rows).toHaveLength(1);

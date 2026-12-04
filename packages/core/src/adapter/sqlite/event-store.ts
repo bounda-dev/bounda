@@ -5,7 +5,12 @@ import type { EventStore, StoredEventType } from "../index.ts";
 import { checkSqlAppend } from "../sql/append-checks.ts";
 import { runInOrder, type SqlDatabase, type SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
-import { marksOfRow, recordMarksStatements, selectMarksStatement } from "../sql/event-marks.ts";
+import {
+  marksOfRow,
+  recordMarksStatements,
+  recordSealedStatements,
+  selectMarksStatement,
+} from "../sql/event-marks.ts";
 import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts";
 import {
   eventTypeOfRow,
@@ -227,6 +232,17 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       });
       return (await db.all(sql, params)).map(marksOfRow);
     },
+    recordSealed: ({ sets, through }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordSealedStatements({
+          dialect: sqliteDialect,
+          table: eventMarks,
+          sets,
+          through,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
     reseal: (events) =>
       db.write(async (tx) => {
         const kinds: StoredEventType[] = [];

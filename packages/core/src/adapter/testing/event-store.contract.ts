@@ -1296,11 +1296,11 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         at: T3,
       });
       expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
-        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
-        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T2 },
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1, sealedThrough: null },
+        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T2, sealedThrough: null },
       ]);
       expect(await store.marksOf({ aggregateType: "order", type: "OrderPaid" })).toEqual([
-        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2 },
+        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2, sealedThrough: null },
       ]);
       expect(await fingerprintsOf("OrderShipped")).toEqual([]);
     });
@@ -1310,8 +1310,8 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       await store.recordMarks({ marks: [marksOf("OrderPlaced", "b", OTHER_MARKS)], at: T2 });
       await store.recordMarks({ marks: [marksOf("OrderPlaced", "a", null)], at: T3 });
       expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
-        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1 },
-        { ...marksOf("OrderPlaced", "b", OTHER_MARKS), firstSeenAt: T2 },
+        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1, sealedThrough: null },
+        { ...marksOf("OrderPlaced", "b", OTHER_MARKS), firstSeenAt: T2, sealedThrough: null },
       ]);
     });
 
@@ -1326,9 +1326,9 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         at: T1,
       });
       expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
-        { ...marksOf("OrderPlaced", "B"), firstSeenAt: T1 },
-        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1 },
-        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "B"), firstSeenAt: T1, sealedThrough: null },
+        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1, sealedThrough: null },
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1, sealedThrough: null },
       ]);
     });
 
@@ -1372,7 +1372,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         transaction.eventStore.recordMarks({ marks: [marksOf("OrderPlaced", "b")], at: T2 }),
       );
       expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
-        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T2 },
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T2, sealedThrough: null },
       ]);
     });
 
@@ -1394,10 +1394,15 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       });
       await store.recordMarks({ marks: [marksOf("OrderPlaced", "a", OTHER_MARKS)], at: T3 });
       expect(await store.marksOf()).toEqual([
-        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
-        { ...marksOf("OrderPlaced", "c"), aggregateType: "customer", firstSeenAt: T2 },
-        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2 },
-        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3 },
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1, sealedThrough: null },
+        {
+          ...marksOf("OrderPlaced", "c"),
+          aggregateType: "customer",
+          firstSeenAt: T2,
+          sealedThrough: null,
+        },
+        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2, sealedThrough: null },
+        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3, sealedThrough: null },
       ]);
     });
 
@@ -1415,15 +1420,98 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         expect(
           await transaction.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
         ).toEqual([
-          { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
-          { ...marksOf("OrderPlaced", "c"), firstSeenAt: T2 },
-          { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3 },
+          { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1, sealedThrough: null },
+          { ...marksOf("OrderPlaced", "c"), firstSeenAt: T2, sealedThrough: null },
+          { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3, sealedThrough: null },
         ]);
         expect(
           (await transaction.eventStore.marksOf()).map(({ fingerprint }) => fingerprint),
         ).toEqual(["b", "c", "x", "a"]);
       });
       expect(await fingerprintsOf("OrderPlaced")).toEqual(["b", "c", "a"]);
+    });
+
+    const keyOf = (type: string, fingerprint: string) => ({
+      aggregateType: "order",
+      type,
+      fingerprint,
+    });
+    const sealedOf = async (target: EventStore = store) =>
+      (await target.marksOf()).map(
+        ({ type, fingerprint, sealedThrough }) => `${type}:${fingerprint}:${sealedThrough}`,
+      );
+
+    it("raises a set's sealedThrough, never lowers it, and leaves a set not recorded as it is", async () => {
+      await store.recordMarks({
+        marks: [marksOf("OrderPlaced", "a"), marksOf("OrderPaid", "x", null)],
+        at: T1,
+      });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:null", "OrderPlaced:a:null"]);
+      await store.recordSealed({
+        sets: [keyOf("OrderPlaced", "a"), keyOf("OrderPlaced", "gone")],
+        through: 5,
+      });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:null", "OrderPlaced:a:5"]);
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 3 });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:null", "OrderPlaced:a:5"]);
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 8 });
+      await store.recordSealed({ sets: [], through: 9 });
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1, sealedThrough: 8 },
+      ]);
+    });
+
+    it("clears it on the type's other sets sealed no further, so the set sealed last holds the highest", async () => {
+      await store.recordMarks({
+        marks: [
+          marksOf("OrderPlaced", "a"),
+          marksOf("OrderPlaced", "b", OTHER_MARKS),
+          marksOf("OrderPaid", "x", null),
+        ],
+        at: T1,
+      });
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 5 });
+      await store.recordSealed({ sets: [keyOf("OrderPaid", "x")], through: 5 });
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "b")], through: 5 });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:5", "OrderPlaced:a:null", "OrderPlaced:b:5"]);
+      // Recorded late, by a walk that read the store before the other sealed.
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 4 });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:5", "OrderPlaced:a:4", "OrderPlaced:b:5"]);
+      // Sets of one type given together each hold it, and clear none of the others given.
+      await store.recordSealed({
+        sets: [keyOf("OrderPlaced", "a"), keyOf("OrderPlaced", "b")],
+        through: 6,
+      });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:5", "OrderPlaced:a:6", "OrderPlaced:b:6"]);
+    });
+
+    it("records sealed what a transaction records when it commits, shown to it before, and nothing when it rolls back", async () => {
+      await store.recordMarks({
+        marks: [marksOf("OrderPlaced", "a"), marksOf("OrderPlaced", "b", OTHER_MARKS)],
+        at: T1,
+      });
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 5 });
+      await storage.transact(async (transaction) => {
+        await transaction.eventStore.recordSealed({
+          sets: [keyOf("OrderPlaced", "b")],
+          through: 7,
+        });
+        expect(await sealedOf(transaction.eventStore)).toEqual([
+          "OrderPlaced:a:null",
+          "OrderPlaced:b:7",
+        ]);
+      });
+      expect(await sealedOf()).toEqual(["OrderPlaced:a:null", "OrderPlaced:b:7"]);
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.recordSealed({
+            sets: [keyOf("OrderPlaced", "a")],
+            through: 9,
+          });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await sealedOf()).toEqual(["OrderPlaced:a:null", "OrderPlaced:b:7"]);
     });
   });
 };

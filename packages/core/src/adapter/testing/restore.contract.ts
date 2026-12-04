@@ -1934,7 +1934,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "restores with the copy the marks event types were seen with and the kinds that opened a stream, and records again a set seen after it",
+      "restores with the copy the marks event types were seen with, how far each was sealed, and the kinds that opened a stream, and records again a set seen after it",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
@@ -1971,12 +1971,37 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             await stores.close();
           }
         };
+        // A type no module of the app names, so no walk of it seals under its set.
+        const archived = { aggregateType: "archive", type: "Archived", fingerprint: "kept" };
+        const seal = async (storage: Adapter, through: number): Promise<void> => {
+          const stores = await storage.createStorage();
+          try {
+            await stores.eventStore.recordMarks({
+              marks: [{ ...archived, marks: null }],
+              at: "2026-01-01T00:00:00.000Z",
+            });
+            await stores.eventStore.recordSealed({ sets: [archived], through });
+          } finally {
+            await stores.close();
+          }
+        };
+        const sealedThrough = async (storage: Adapter): Promise<unknown> => {
+          const stores = await storage.createStorage();
+          try {
+            return (await stores.eventStore.marksOf(archived)).map((set) => set.sealedThrough);
+          } finally {
+            await stores.close();
+          }
+        };
         const opened = openedAs(first.app.config.storage);
         // The set the start recorded for the type comes first.
         const { marks: started } = (await seen(opened)) as { readonly marks: readonly string[] };
         expect(started).toHaveLength(1);
         await record(opened, "before");
+        await seal(opened, 5);
         await target.backUp();
+        await seal(opened, 9);
+        expect(await sealedThrough(opened)).toEqual([9]);
         const copied = await seen(opened);
         expect(copied).toMatchObject({
           marks: [...started, "before"],
@@ -1994,6 +2019,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         );
         const reopened = openedAs(restored.app.config.storage);
         expect(await seen(reopened)).toEqual(copied);
+        expect(await sealedThrough(reopened)).toEqual([5]);
         await record(reopened, "after");
         expect(await seen(reopened)).toMatchObject({ marks: [...started, "before", "after"] });
       },

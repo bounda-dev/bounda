@@ -13,6 +13,7 @@ import {
   postgresqlDialect,
   recordEventTypesStatements,
   recordMarksStatements,
+  recordSealedStatements,
   runInOrder,
   type SqlTransaction,
   selectEventTypesStatement,
@@ -270,6 +271,17 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       });
       return (await db.all(sql, params)).map(marksOfRow);
     },
+    recordSealed: ({ sets, through }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordSealedStatements({
+          dialect: postgresqlDialect,
+          table: eventMarks,
+          sets,
+          through,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
     reseal: (events) =>
       db.write(async (tx) => {
         // Every event checked is locked, in position order, before any is written: no write comes

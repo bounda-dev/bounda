@@ -162,6 +162,7 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
     types: () => eventStore.types(),
     recordMarks: (args) => eventStore.recordMarks(args),
     marksOf: (args) => eventStore.marksOf(args),
+    recordSealed: (args) => eventStore.recordSealed(args),
     reseal: (events) => eventStore.reseal(events),
     readReadable: async (args) => {
       const events: StoredEvent[] = [];

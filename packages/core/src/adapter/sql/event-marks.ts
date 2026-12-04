@@ -1,7 +1,9 @@
 import type {
   EventTypeMarks,
+  EventTypeMarksKey,
   MarksOfArgs,
   RecordedPersonalMarks,
+  RecordSealedArgs,
   StoredEventTypeMarks,
 } from "../storage/event-store.ts";
 import type { SqlDialect } from "./dialect.ts";
@@ -24,7 +26,7 @@ export interface EventMarksTableStatementFunction {
 /**
  * The statement that creates the table of the marks event types had, `EventStore.marksOf` reads:
  * one row per aggregate type, event type and fingerprint, numbered in the order they were first
- * recorded.
+ * recorded, with the position `recordSealed` raised it to.
  */
 export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dialect, table }) =>
   dialect.name === "sqlite"
@@ -35,6 +37,7 @@ export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dia
     "marks" TEXT,
     "seq" INTEGER PRIMARY KEY AUTOINCREMENT,
     "first_seen_at" TEXT NOT NULL,
+    "sealed_through" INTEGER,
     UNIQUE ("aggregate_type", "type", "fingerprint")
   )`
     : `CREATE TABLE IF NOT EXISTS ${table} (
@@ -44,6 +47,7 @@ export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dia
     "marks" jsonb,
     "seq" BIGSERIAL NOT NULL,
     "first_seen_at" text NOT NULL,
+    "sealed_through" bigint,
     PRIMARY KEY ("aggregate_type", "type", "fingerprint")
   )`;
 
@@ -66,7 +70,7 @@ const PARAMETERS_PER_SET = 5;
 const SETS_PER_INSERT = Math.floor(MAX_PARAMETERS_PER_STATEMENT / PARAMETERS_PER_SET);
 
 export interface MarkSetsInOrderFunction {
-  (marks: readonly EventTypeMarks[]): readonly EventTypeMarks[];
+  <Set extends EventTypeMarksKey>(marks: readonly Set[]): readonly Set[];
 }
 
 /**
@@ -74,8 +78,10 @@ export interface MarkSetsInOrderFunction {
  * the order `recordMarks` records them: one every writer shares, so two that record the same new
  * sets wait on each other instead of deadlocking.
  */
-export const markSetsInOrder: MarkSetsInOrderFunction = (marks) => {
-  const sets = new Map<string, EventTypeMarks>();
+export const markSetsInOrder: MarkSetsInOrderFunction = <Set extends EventTypeMarksKey>(
+  marks: readonly Set[],
+) => {
+  const sets = new Map<string, Set>();
   for (const set of marks) {
     const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
     if (!sets.has(key)) sets.set(key, set);
@@ -120,6 +126,103 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
   return statements;
 };
 
+export interface RecordSealedStatementsArgs {
+  readonly dialect: Pick<SqlDialect, "placeholder">;
+  /**
+   * Already quoted.
+   */
+  readonly table: string;
+  readonly sets: readonly EventTypeMarksKey[];
+  readonly through: number;
+}
+
+export interface RecordSealedStatementsFunction {
+  (args: RecordSealedStatementsArgs): readonly InsertStatement[];
+}
+
+/**
+ * The given sets of each type, the types in the order `recordMarks` writes them.
+ */
+const byType = (sets: readonly EventTypeMarksKey[]) => {
+  const types = new Map<string, { aggregateType: string; type: string; fingerprints: string[] }>();
+  for (const { aggregateType, type, fingerprint } of markSetsInOrder(sets)) {
+    const key = JSON.stringify([aggregateType, type]);
+    const held = types.get(key) ?? { aggregateType, type, fingerprints: [] };
+    types.set(key, { ...held, fingerprints: [...held.fingerprints, fingerprint] });
+  }
+  return [...types.values()];
+};
+
+/**
+ * The statements `EventStore.recordSealed` runs in one transaction, two for each type, in the
+ * order `recordMarks` writes them, so two writers lock the rows alike: the first raises the sets
+ * given, the second clears the type's other sets sealed no further, once one given is recorded.
+ */
+export const recordSealedStatements: RecordSealedStatementsFunction = ({
+  dialect,
+  table,
+  sets,
+  through,
+}) => {
+  const statements: InsertStatement[] = [];
+  for (const { aggregateType, type, fingerprints } of byType(sets)) {
+    let next = 0;
+    const take = (count: number): string[] =>
+      Array.from({ length: count }, () => {
+        next += 1;
+        return dialect.placeholder(next);
+      });
+    const [raised, raisedType, raisedKind] = take(3);
+    const raisedSets = take(fingerprints.length).join(", ");
+    const [raisedBelow] = take(1);
+    statements.push({
+      sql: `UPDATE ${table} SET "sealed_through" = ${raised} WHERE "aggregate_type" = ${raisedType} AND "type" = ${raisedKind} AND "fingerprint" IN (${raisedSets}) AND ("sealed_through" IS NULL OR "sealed_through" < ${raisedBelow})`,
+      params: [through, aggregateType, type, ...fingerprints, through],
+    });
+    next = 0;
+    const [clearedType, clearedKind] = take(2);
+    const others = take(fingerprints.length).join(", ");
+    const [cleared, ownType, ownKind] = take(3);
+    const own = take(fingerprints.length).join(", ");
+    statements.push({
+      sql: `UPDATE ${table} SET "sealed_through" = NULL WHERE "aggregate_type" = ${clearedType} AND "type" = ${clearedKind} AND "fingerprint" NOT IN (${others}) AND "sealed_through" <= ${cleared} AND EXISTS (SELECT 1 FROM ${table} AS "own" WHERE "own"."aggregate_type" = ${ownType} AND "own"."type" = ${ownKind} AND "own"."fingerprint" IN (${own}))`,
+      params: [aggregateType, type, ...fingerprints, through, aggregateType, type, ...fingerprints],
+    });
+  }
+  return statements;
+};
+
+export interface SealedSet extends EventTypeMarksKey {
+  readonly sealedThrough: number | null;
+}
+
+export interface WithSealedFunction {
+  <Set extends SealedSet>(stored: readonly Set[], args: RecordSealedArgs): readonly Set[];
+}
+
+/**
+ * The sets as `recordSealedStatements` leaves them, for a store that keeps them in memory.
+ */
+export const withSealed: WithSealedFunction = <Set extends SealedSet>(
+  stored: readonly Set[],
+  { sets, through }: RecordSealedArgs,
+) =>
+  byType(sets).reduce((held, { aggregateType, type, fingerprints }) => {
+    const ofType = (set: Set): boolean => set.aggregateType === aggregateType && set.type === type;
+    const recorded = held.some((set) => ofType(set) && fingerprints.includes(set.fingerprint));
+    return held.map((set) => {
+      if (!ofType(set) || !recorded) return set;
+      if (fingerprints.includes(set.fingerprint)) {
+        return set.sealedThrough === null || set.sealedThrough < through
+          ? { ...set, sealedThrough: through }
+          : set;
+      }
+      return set.sealedThrough !== null && set.sealedThrough <= through
+        ? { ...set, sealedThrough: null }
+        : set;
+    });
+  }, stored);
+
 export interface SelectMarksStatementArgs {
   readonly dialect: Pick<SqlDialect, "placeholder">;
   /**
@@ -141,7 +244,7 @@ export interface SelectMarksStatementFunction {
  * were first recorded, each row one `marksOfRow` decodes.
  */
 export const selectMarksStatement: SelectMarksStatementFunction = ({ dialect, table, of }) => {
-  const columns = `SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at" FROM ${table}`;
+  const columns = `SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM ${table}`;
   return of === undefined
     ? { sql: `${columns} ORDER BY "seq"`, params: [] }
     : {
@@ -168,4 +271,8 @@ export const marksOfRow: MarksOfRowFunction = (row) => ({
           ? JSON.parse(row.marks)
           : row.marks) as RecordedPersonalMarks),
   firstSeenAt: String(row.first_seen_at),
+  sealedThrough:
+    row.sealed_through === null || row.sealed_through === undefined
+      ? null
+      : Number(row.sealed_through),
 });

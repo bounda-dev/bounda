@@ -28,6 +28,7 @@ const stored = (
   fingerprint: marksSetFingerprint(marks),
   marks,
   firstSeenAt: "2026-01-01T00:00:00.000Z",
+  sealedThrough: null,
 });
 
 const sealed = (person: string) => ({

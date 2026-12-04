@@ -5,6 +5,7 @@ import {
   eventMarksTableStatement,
   marksOfRow,
   recordMarksStatements,
+  recordSealedStatements,
   selectMarksStatement,
 } from "./event-marks.ts";
 import { MAX_PARAMETERS_PER_STATEMENT } from "./event-rows.ts";
@@ -26,10 +27,12 @@ describe("eventMarksTableStatement", () => {
     expect(sqlite).toContain('"seq" INTEGER PRIMARY KEY AUTOINCREMENT');
     expect(sqlite).toContain('UNIQUE ("aggregate_type", "type", "fingerprint")');
     expect(sqlite).toContain('"marks" TEXT,');
+    expect(sqlite).toContain('"sealed_through" INTEGER,');
     const postgresql = eventMarksTableStatement({ dialect: postgresqlDialect, table: '"m"' });
     expect(postgresql).toContain('"seq" BIGSERIAL NOT NULL');
     expect(postgresql).toContain('PRIMARY KEY ("aggregate_type", "type", "fingerprint")');
     expect(postgresql).toContain('"marks" jsonb,');
+    expect(postgresql).toContain('"sealed_through" bigint,');
   });
 });
 
@@ -120,14 +123,14 @@ describe("selectMarksStatement", () => {
         of: { aggregateType: "order", type: "OrderPlaced" },
       }),
     ).toEqual({
-      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at" FROM "m" WHERE "aggregate_type" = $1 AND "type" = $2 ORDER BY "seq"',
+      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM "m" WHERE "aggregate_type" = $1 AND "type" = $2 ORDER BY "seq"',
       params: ["order", "OrderPlaced"],
     });
   });
 
   it("reads the sets of every type in the order they were first recorded when no type is given", () => {
     expect(selectMarksStatement({ dialect: postgresqlDialect, table: '"m"' })).toEqual({
-      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at" FROM "m" ORDER BY "seq"',
+      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM "m" ORDER BY "seq"',
       params: [],
     });
   });
@@ -143,6 +146,7 @@ describe("marksOfRow", () => {
       fingerprint: "a",
       marks: MARKS,
       firstSeenAt: AT,
+      sealedThrough: null,
     };
     expect(marksOfRow({ ...row, marks: JSON.stringify(MARKS) })).toEqual(expected);
     expect(marksOfRow({ ...row, marks: MARKS })).toEqual(expected);
@@ -150,5 +154,63 @@ describe("marksOfRow", () => {
 
   it("reads no marks as null", () => {
     expect(marksOfRow({ ...row, marks: null }).marks).toBeNull();
+  });
+
+  it("reads the position sealed through as a number, PostgreSQL's bigint text included", () => {
+    expect(marksOfRow({ ...row, marks: null, sealed_through: 7 }).sealedThrough).toBe(7);
+    expect(marksOfRow({ ...row, marks: null, sealed_through: "9" }).sealedThrough).toBe(9);
+  });
+});
+
+describe("recordSealedStatements", () => {
+  it("raises the sets given of each type, then clears the type's others sealed no further once one given is recorded, the types in the order recordMarks writes them", () => {
+    const statements = recordSealedStatements({
+      dialect: sqliteDialect,
+      table: '"m"',
+      sets: [
+        { aggregateType: "order", type: "OrderPlaced", fingerprint: "b" },
+        { aggregateType: "order", type: "OrderPaid", fingerprint: "x" },
+        { aggregateType: "order", type: "OrderPlaced", fingerprint: "a" },
+        { aggregateType: "order", type: "OrderPlaced", fingerprint: "b" },
+      ],
+      through: 7,
+    });
+    expect(statements).toEqual([
+      {
+        sql: 'UPDATE "m" SET "sealed_through" = ? WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" IN (?) AND ("sealed_through" IS NULL OR "sealed_through" < ?)',
+        params: [7, "order", "OrderPaid", "x", 7],
+      },
+      {
+        sql: 'UPDATE "m" SET "sealed_through" = NULL WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" NOT IN (?) AND "sealed_through" <= ? AND EXISTS (SELECT 1 FROM "m" AS "own" WHERE "own"."aggregate_type" = ? AND "own"."type" = ? AND "own"."fingerprint" IN (?))',
+        params: ["order", "OrderPaid", "x", 7, "order", "OrderPaid", "x"],
+      },
+      {
+        sql: 'UPDATE "m" SET "sealed_through" = ? WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" IN (?, ?) AND ("sealed_through" IS NULL OR "sealed_through" < ?)',
+        params: [7, "order", "OrderPlaced", "a", "b", 7],
+      },
+      {
+        sql: 'UPDATE "m" SET "sealed_through" = NULL WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" NOT IN (?, ?) AND "sealed_through" <= ? AND EXISTS (SELECT 1 FROM "m" AS "own" WHERE "own"."aggregate_type" = ? AND "own"."type" = ? AND "own"."fingerprint" IN (?, ?))',
+        params: ["order", "OrderPlaced", "a", "b", 7, "order", "OrderPlaced", "a", "b"],
+      },
+    ]);
+  });
+
+  it("numbers PostgreSQL's placeholders in the order their values are given, in each statement", () => {
+    const [raise, clear] = recordSealedStatements({
+      dialect: postgresqlDialect,
+      table: '"m"',
+      sets: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "a" }],
+      through: 7,
+    });
+    expect(raise?.sql).toContain('= $1 WHERE "aggregate_type" = $2 AND "type" = $3');
+    expect(raise?.sql).toContain('IN ($4) AND ("sealed_through" IS NULL OR "sealed_through" < $5)');
+    expect(clear?.sql).toContain('NOT IN ($3) AND "sealed_through" <= $4');
+    expect(clear?.sql).toContain('"own"."type" = $6 AND "own"."fingerprint" IN ($7)');
+  });
+
+  it("writes nothing for no sets", () => {
+    expect(
+      recordSealedStatements({ dialect: sqliteDialect, table: '"m"', sets: [], through: 7 }),
+    ).toEqual([]);
   });
 });
