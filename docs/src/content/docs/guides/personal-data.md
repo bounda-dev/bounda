@@ -181,7 +181,8 @@ export const payload = ({ z, personal, person }: Event.PayloadArgs) =>
 ```
 
 The generator registers the names, so a category the file does not declare, in `personal`,
-`.personal` or `forget`, does not compile, and `.bounda/types.ts` fails to compile while the file
+`.personal` or `forget`, does not compile, nor does one it [retired](#retiring-a-category) in
+`personal` or `.personal`, and `.bounda/types.ts` fails to compile while the file
 declares a category `default` or one without a basis Bounda knows, a retention, a purpose or a
 source, or with [special or criminal data](#special-categories-and-criminal-data) it does not
 declare as Bounda reads it, while it does not export `automatedDecisions`, or while a decision lacks
@@ -355,9 +356,10 @@ keeps past a forgetting that is processed for `direct-marketing`, which an objec
 
 A category's retention can change at any time: the sweep reads it as it runs, so a longer or a
 shorter one applies at once to every person, what a forgetting kept included. So does a basis, a
-condition or a claim, and a category removed from the file: a key a forgetting kept is destroyed by
-the next pass of the worker once no [exemption](#categories) keeps its category any more, with a
-`PersonalDataForgotten` that names it in `expired`, since nothing allows keeping it any more.
+condition or a claim: a key a forgetting kept is destroyed by the next pass of the worker once no
+[exemption](#categories) keeps its category any more, with a `PersonalDataForgotten` that names it
+in `expired`, since nothing allows keeping it any more. A category no field is marked in any more
+is [retired](#retiring-a-category), not removed from the file.
 
 A field moved to another category, or out of a category into the default one or back, is sealed
 anew under the person's key of its new category by the [backfill](#marking-a-field-later), in every
@@ -369,13 +371,16 @@ forgetting the new one does. A [remembered answer](#remembered-answers) sealed u
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
 value no key opens any more, its
 person forgotten in its old category, stays as it is: it was forgotten already. Going back to
-earlier marks walks the stream again too.
+earlier marks walks the stream again too. An event of a [retired
+type](/guides/changing-events/#retiring-an-event-type) has no marks of today to move to: what it
+holds sealed stays in the category it was sealed under.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
-category a key was ever given in, and an instance reads that record when it starts: a category
-recorded then that the app does not declare is one removed, forgotten as above, and one recorded
-after the start is the new code's. Its keys are never taken by the previous code: a forget of a
+category a key was ever given in, and every category a forgetting or a restriction named, and an
+instance reads that record when it starts: a category recorded then that the app neither declares
+nor retires refuses the start, as [below](#retiring-a-category), and one recorded after the start
+is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
 nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
@@ -383,6 +388,63 @@ nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`;
 that category; and the forget ledger's reconciliation waits for the new code to forget again what
 it forgot in that category, all spending none of their attempts. A forget of other categories goes
 ahead. Once the new code runs on every instance, the forget goes through: roll forward, never back.
+
+### Retiring a category
+
+A category the app no longer collects anything in still holds what it collected: values sealed in
+events, kept by a forgetting under an exemption, or told to recipients. Retiring it keeps its whole
+declaration, its basis, retention, purposes, sources and exemptions, with `retired: true`:
+
+```ts
+// bounda.personal-data.ts
+export const categories = {
+  loyalty: {
+    basis: "consent",
+    retention: "730d",
+    purposes: ["Run the loyalty programme"],
+    sources: ["data-subject"],
+    retired: true,
+  },
+  // …
+} satisfies PersonalData.Categories;
+```
+
+- **Nothing new goes in it.** A retired category leaves `PersonalCategoryName`: a field marked in
+  it with `personal` or `.personal`, an [automated decision](#categories) on it, a
+  [recipient](#recipients) declared for it and a port whose
+  [`returnsPersonalData`](/guides/calling-the-outside-world/#personal-data-a-port-returns) names it
+  do not compile, and
+  the app refuses to start on them, recording nothing, for a project that skipped the type check:
+  `<field> is marked personal in the category "loyalty", which bounda.personal-data.ts retired: mark
+  it in a category in use`. `retired` takes `true` or nothing.
+- **What it holds is kept as it says.** Its [retention](#each-category-for-its-own-time) forgets
+  each person's key in its time, its exemptions keep it past a forgetting, and `forget`, `restrict`
+  and `unrestrict` take its name, as [`expectForgotten`](#in-tests) does: those name a category as
+  `PersonalCategoryName | RetiredPersonalCategoryName`, both from `@bounda-dev/core`, and so does
+  every runtime event, export and record that names one. The [export](#exporting-a-persons-data)
+  and the tenant export describe it with `retired: true`, and `bounda personal-data inventory`
+  prints it as `loyalty (retired)`.
+- **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
+  [backfill](#marking-a-field-later), as for any move: once the walk catches up, what the retired
+  category holds is what a forgetting kept and what events of [retired
+  types](/guides/changing-events/#retiring-an-event-type) sealed in it.
+
+The entry stays in the file for good, as a retired event type's module does. The store records every
+category a key was given in and every category a forgetting or a restriction named, and an app, a
+`bounda forget-ledger prune` and a `bounda forget-ledger stranded` refuse to start on a database
+that recorded one the file neither declares nor retires, with a `ConfigurationError` that names
+each, forgetting nothing:
+
+```
+bounda.personal-data.ts neither declares nor retires categories the store has recorded: "loyalty". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions
+```
+
+This code cannot tell a category it dropped, whose keys forgetting at once would destroy before
+their retention and past their exemptions, from one that newer code in a rolling deploy declares and
+keeps. A category the store never recorded, which no key, forgetting or restriction ever named, may
+be deleted from the file. A [retired event type](/guides/changing-events/#what-a-start-refuses)
+whose recorded marks seal in a category the file neither declares nor retires is refused the same
+way.
 
 ## In a command's payload
 
@@ -533,7 +595,11 @@ holds sealed is opened, `null` where no key opens it any more, as the upcasters 
 upcasters run, and the fields its schema marks today are sealed under the person it was sealed for,
 or else the one its current shape names, before it is written in place with the current schema
 version. A field an upcaster renamed or computed is sealed under its name of today, and one it
-dropped is gone from the store. While an instance on other marks renews its lease, as one still
+dropped is gone from the store. Nothing sealed is written back in the clear under a key the current
+schema does not declare: a sealed value the upcasters carry there as it was stays sealed as it was,
+and a value they make there from one is sealed in the default category; when
+the upcasters cannot read an envelope where they expect a value, every such value the stored payload
+did not hold as it is counts as made from one. While an instance on other marks renews its lease, as one still
 running the previous code in a rolling deploy, which may not know the current version, events are
 left in their stored shape and sealed as their marks say, and the walk goes back to the first it
 left once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
@@ -544,6 +610,23 @@ never written over: the walk stops before it and reads it again on its next pass
 An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) is sealed under the
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks
 is [erased](#remembered-answers) by the walk, its key kept taken until it expires.
+
+An event of a [retired type](/guides/changing-events/#retiring-an-event-type) has no schema left to
+say what it marks, so the walk seals what it holds in the clear by the marks the store recorded:
+every start records, once per set, what each type it has a module for marks personal, in
+`bounda_event_marks`, and a type keeps those sets once its module is gone. A field takes the category
+every recorded set that marks it gives it; where sets disagree, the one of the set under which a
+walk last sealed the whole store with no instance on other marks running, which the store keeps as
+that set's `sealed_through`; where none settles it, the app refuses to start, as [a retired
+type](/guides/changing-events/#what-a-start-refuses) says. The value is sealed for the person the
+event names, or else the one that set's person field names, or else the one the newest set that
+names somebody does; what is sealed already keeps its envelope. An app whose schemas mark nothing
+any more, but whose store holds events of types an earlier deploy marked, still holds personal data:
+it needs the [key wrapper](#where-the-keys-live) and the [forget ledger](#the-forget-ledger) as one
+that marks fields does, and refuses to start without them, saying `The store holds events of types
+an earlier deploy marked personal() or person(), so runtime.personalData.forgetLedger is required`
+of the ledger and `The registry marks personal fields, or an earlier deploy did for events the store
+holds, so runtime.personalData.keyWrapper must wrap their keys` of the key wrapper.
 
 `app.getLag()` reports where the walk stands, `personalDataBackfill: { position, caughtUp }`, `null`
 for an app that marks nothing: `caughtUp` once the walk has sealed the stream up to its head and
@@ -739,27 +822,27 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
 
 ```ts
 {
-  version: 1,
+  version: 3,
   personId: "c-42",
   exportedAt: "2026-03-01T10:00:00.000Z",
   position: 812,
   categories: {
     default: { basis: null, special: null, criminal: null, purposes: [], processedFor: [],
-      erasureExemptions: [], sources: [], retention: "730d", held: true,
+      erasureExemptions: [], sources: [], retention: "730d", retired: false, held: true,
       keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null },
     profile: { basis: "contract", special: null, criminal: null,
       purposes: ["Run the customer's account"], processedFor: [], erasureExemptions: [],
-      sources: ["data-subject"], retention: "30d", held: true,
+      sources: ["data-subject"], retention: "30d", retired: false, held: true,
       keptUntil: "2026-03-30T10:00:00.000Z", restrictedUntil: null },
     newsletter: { basis: "consent", special: null, criminal: null,
       purposes: ["Send the newsletter they signed up for"], processedFor: ["direct-marketing"],
-      erasureExemptions: [], sources: ["data-subject"], retention: "730d", held: false,
-      keptUntil: null, restrictedUntil: null },
+      erasureExemptions: [], sources: ["data-subject"], retention: "730d", retired: false,
+      held: false, keptUntil: null, restrictedUntil: null },
     invoices: { basis: "legal-obligation", special: null, criminal: null,
       purposes: ["Keep the invoices tax law requires"], processedFor: [],
       erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
       sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y",
-      held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null },
+      retired: false, held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null },
   },
   rights: [
     { right: "access", article: "15", categories: null },
@@ -848,7 +931,8 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
 else: a release that changes what a section holds, or adds one, numbers a new version. An export
 without it was written before Bounda numbered the format. Version 2 lists each recipient disclosed
 data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), once under each
-transfer, where version 1 derived it as the export was written.
+transfer, where version 1 derived it as the export was written. Version 3 says of each category
+whether it is [`retired`](#retiring-a-category).
 
 The export says everything article 15(1) of the GDPR asks besides the data, from what the app
 declares, so nothing has to be written by hand next to it:
@@ -869,6 +953,7 @@ which declares none; its [`special`](#special-categories-and-criminal-data) cate
 their condition of article 9(2), and the authority it processes `criminal` data under, each `null`
 when it holds none; its `purposes`, those among them the GDPR has [rules
 for](#purposes-and-exemptions), `processedFor`, and its `sources`, none for the default category;
+whether the app [`retired`](#retiring-a-category) it, collecting nothing in it any more;
 the `erasureExemptions` that keep it past their erasure, each with its point of article 17(3), none
 when erasure reaches it; how long it is kept after their last activity, its `retention`, `null` when
 nothing forgets it for inactivity; whether
@@ -879,7 +964,11 @@ whole, and the category's own for one an exemption keeps past it, `null` when no
 they hold none; and, for a category an exemption kept past a forgetting, when what was kept goes,
 `restrictedUntil`. While they are [restricted](#restricting-processing), the retention waits
 for the restriction to be lifted, as `restrictions` shows, so either date is when it goes at the
-soonest. Every record lists the category of each field of its `data` in `categories`.
+soonest. Every record lists the category of each field of its `data` in `categories`. An event's
+record holds the fields its type marks now and every other field the store holds sealed for the
+person, each under the category its envelope names: an event of a [retired
+type](/guides/changing-events/#retiring-an-event-type), or a field its type no longer marks, still
+holds their data.
 
 `rights` lists their rights, each with its article and the categories it reaches, `null` for all of
 their data, from the basis each category declares: access, rectification, restriction and the
@@ -1129,15 +1218,31 @@ await app.commands.correctEmail({ customerId: "c-42", email: "ana@new.example" }
 
 `redact` takes the events whose fields hold the wrong value, each as the person's
 [export](#exporting-a-persons-data) lists it, its `aggregateType`, `aggregateId`, `type` and `id`,
-with the `fields` to seal, so an export record spread with `fields` is a target. The types say which
-fields each event type marks `personal`: a field the type does not mark, or an event type that marks
-none, does not compile, and a process's lifecycle events that carry its state, `ProcessStarted`,
-`ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` of the stream
-`process:<aggregate>.<process>`, take the fields its [state](#in-a-processs-state) marks. Every
-event named must name the person: one the store does not hold, of another type or about another
-person is refused with `ValidationError`, as are no events, no fields and an empty id, before
-anything is redacted or recorded. Redact before you append the correction, so a copy of the old value a read model
-quotes in a field is never confused with the new one.
+with the `fields` to seal, so an export record spread with `fields` is a target. Every event type of
+the app is one, a [retired](/guides/changing-events/#retiring-an-event-type) type and one that marks
+nothing now included, and so are a process's lifecycle events that carry its state,
+`ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` of the stream
+`process:<aggregate>.<process>`, whose fields are its [state](#in-a-processs-state)'s. The types
+offer by name the fields each marks `personal` and take any other name too, since a field no longer
+marked may still hold the person's data sealed under earlier marks. What `redact` does with each
+field depends on what the stored event holds in it:
+
+| The event holds the field | `redact` |
+| --- | --- |
+| sealed for the person | seals it for good |
+| in the clear, where its type marks it now, or, for a retired type, where a set of marks the store recorded marks it | seals it for good, as the [backfill](#marking-a-field-later) would have sealed it |
+| `null`, where it is marked so | leaves it: there is nothing to seal |
+| in the clear otherwise | refuses: `it holds "plan" in the clear` |
+| sealed for another person | refuses: `it holds "email" sealed for another person` |
+| not at all | refuses: `it holds no "note"` |
+
+A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
+the store does not hold, of another type or that does not name the person; a stream and type the app
+knows nothing of is refused as `redact cannot reach <aggregateType>.<type>: the app has no such event
+type`, `the app runs no such process` or `it carries no state of the process`; and so are no events,
+no fields and an empty id. Anything refused is refused before anything is redacted or recorded.
+Redact before you append the correction, so a copy of the old value a read model quotes in a field
+is never confused with the new one.
 
 In one transaction it opens each field under the person's key and seals the value anew under a key
 made for the redaction and let go at once, in place, so from then on the field reads as `null`, as
@@ -1206,7 +1311,8 @@ appends the correction names the person's consent, `app.commands.correctEmail(pa
 processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. A redaction
 is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
 for, and a restore of a copy taken before it, or a commit that never happened, redacts them again
-at the next reconciliation, under its own id and time. A redaction racing a
+at the next reconciliation, under its own id and time, reaching each field sealed for the person by
+its envelope, one its type no longer marks included. A redaction racing a
 forgetting is settled by whichever commits first, the other finding nothing left to open. Every
 [recipient](#recipients) that received data of the person in a category redacted is told, and a
 read model may project the event from `projections/bounda/personal-data-redacted.ts`, typed
@@ -2230,14 +2336,15 @@ database. As JSON it is what `personalDataInventory` returns, `version` first: t
 format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a list holds, or adds
 one, raises, and which a record printed before Bounda numbered the format lacks. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
-basis in a finding of its own. The record lists:
+basis in a finding of its own. Version 3 says of each category whether it is
+[`retired`](#retiring-a-category). The record lists:
 
 - each [category](#categories), with its basis, the [special categories of data and the criminal
   data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
   purposes and those the GDPR has [rules for](#purposes-and-exemptions), its sources, the ports
   whose calls [return its data](/guides/calling-the-outside-world/#personal-data-a-port-returns),
   how long after the person's last activity it is kept, the exemptions of article 17(3) that keep it
-  past erasure, and how many fields are in it;
+  past erasure, and how many fields are in it, a [retired](#retiring-a-category) one marked so;
 - each [automated decision](#categories) the app declares, with its categories, logic,
   significance, consequences, whether it profiles, its ground, the special data it decides on and
   its measures;
@@ -3037,11 +3144,11 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`9`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`10`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
-| `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each field marked `personal`, `restricted` the fields the controller may only keep, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
+| `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each field marked `personal`, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
 | `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names |
 | `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened |
 | `subscriberFailure` | every subscriber's last failure, its text opened |

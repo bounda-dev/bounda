@@ -104,7 +104,8 @@ keys in memory has no text left to open.
 ## What a letter holds
 
 A letter records what gave up and why: its `kind` and `handler`, the event it was about (or the
-dropped command, with its payload), how many `attempts` were made and when, the `errorType`, and
+dropped command, with its payload), for a process the `instanceId` it failed in, how many
+`attempts` were made and when, the `errorType`, and
 the error itself as `errorName` (its class, `ValidationError`) and `errorCode` (its
 [code](/reference/errors/), when it is one of Bounda's), with its `errorMessage` and `errorStack`.
 
@@ -182,6 +183,12 @@ by whoever discards) ends it with the status `abandoned`. Its parked events neve
 stay in its history, and the events that reach it afterwards are dropped, as for an instance that
 has ended. Only a discard does that: an instance whose letter is gone for any other reason keeps
 parking until its failure is retried.
+
+A process's letter names the instance it failed in, `instanceId`, so a retry or a discard reaches
+that instance without routing the event to one again. A process that failed on an event of a type
+its aggregate [retired](/guides/changing-events/#retiring-an-event-type) since, which no longer
+routes anywhere, is retried as any other: the event it failed on is let through, since no handler
+of the process takes it any more, and what is parked behind it runs; or discarded, and abandoned.
 
 The failure is state as well: `ProcessFailed` names its dead letter (`letterId`), and the two are
 written in the same transaction, with the claim of the event that failed. A failure that could

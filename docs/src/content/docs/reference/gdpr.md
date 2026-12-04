@@ -44,7 +44,10 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   [inactivity](/guides/personal-data/#inactivity), and a process forgets them when a
   [purpose of the domain ends](/guides/personal-data/#end-of-purpose). A category declares its
   retention or the app does not compile; the default category's is the app's setting, which has no
-  default, and the record of processing flags each field left in it, by name. What the runtime keeps of
+  default, and the record of processing flags each field left in it, by name. A category the app no
+  longer collects anything in is [retired](/guides/personal-data/#retiring-a-category), keeping its
+  declaration, never dropped: what it holds goes after its retention all the same, and a start
+  refuses a store that recorded a category the app neither declares nor retires. What the runtime keeps of
   its own work goes too: remembered answers after `runtime.commands.idempotencyKeyLifetime`, a
   subscriber's last failure once it is resolved, or its subscriber gone, for
   [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30 days
@@ -175,7 +178,7 @@ answers every item of article 15(1) from what the app declares, nothing written 
 | --- | --- |
 | confirmation that data is processed, and the data | every record that names the person, with the category of each field, and `held` per category |
 | (a) the purposes | each category's `purposes`, with its `basis` and, for special or criminal data, its `special` condition or `criminal` authority |
-| (b) the categories of data | `categories`, with the special categories of data each holds |
+| (b) the categories of data | `categories`, with the special categories of data each holds, and whether the app retired it |
 | (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, a recipient once under each transfer the data went through, each `transfer` with its safeguard, article and legal regime, and `transfers`, the stores kept out of `storage`'s jurisdiction with their regime and safeguard |
 | (d) how long it is kept | each category's `retention`, `keptUntil` and `restrictedUntil` |
 | (e) rectification, erasure, restriction and objection | `rights` |
@@ -235,7 +238,10 @@ read `null` in every copy restored from then on, removes the snapshots and remem
 that may quote them, cancels the scheduled commands that hold them and removes their dead letters,
 seals for good the error text that quotes them, and appends `PersonalDataRedacted`. Read models
 write over their copies, those that projected the events reached are rebuilt, and every recipient
-that received data of a category redacted is told. `bounda redact <person> --from <file>` does it
+that received data of a category redacted is told. It reaches a field by what the stored event
+holds: a value sealed for the person, in an event of a [retired
+type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
+in the clear that its type marks; a field it cannot reach is refused before anything is sealed. `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
 Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
 log with how many events and fields it sealed, naming no one.
@@ -564,7 +570,7 @@ store the actor of every change.
 from the app's modules and configuration, opening no database: the categories with their basis, the
 special categories of data and the criminal data they hold, with their condition or authority, their
 purposes and those the GDPR has rules for, their sources and retention, and the exemptions of 17(3)
-that keep them past erasure; the automated decisions; every event, command, process state and
+that keep them past erasure, each retired one marked so; the automated decisions; every event, command, process state and
 read model that holds personal data, whose, how it is kept and where its copies go; the recipients,
 with their country and the regime, safeguard and article of a transfer; what the runtime keeps about persons and for how long, the dead
 letters, the subscribers' last failures and the remembered answers among it, with what an export
