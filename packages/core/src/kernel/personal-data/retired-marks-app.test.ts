@@ -9,7 +9,7 @@ import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, createFixedClock } from "../../contracts/clock.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, TenantForgottenError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
@@ -27,6 +27,7 @@ import type { ExportedEvent } from "./export.ts";
 import { RECORDED_PERSONAL_DATA } from "./ledger-in-force.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { masterKey } from "./master-key.ts";
+import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -610,7 +611,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     expect(await setsOf(adapter)).toEqual([emailOnly, asInvoice]);
   });
 
-  it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for", async () => {
+  it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for, at start or listing what is stranded", async () => {
     const adapter = adapterOf();
     const first = await start(adapter, "clear");
     await note(first.app, "c-1", "call after five");
@@ -635,6 +636,112 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await (await start(adapter, "invoices")).stop();
     await (await start(adapter, "retired")).stop();
     expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual(before);
+    await expect(
+      listStrandedForgetLedgerEntries({
+        registry: registryOf("retired"),
+        config: {
+          storage: adapter,
+          runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
+        } as Config,
+        now: START,
+      }),
+    ).resolves.toEqual({ tenant: DEFAULT_TENANT, entries: [], unreached: [] });
+  });
+});
+
+describe("a forgotten tenant's start on a database of its own", () => {
+  const env = {
+    BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+  };
+
+  const onFile = () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-retired-marks-"));
+    directories.push(directory);
+    const tenantKeys = createMemoryTenantKeyStore();
+    const ledger = memory();
+    const file = (name: string) => join(directory, name);
+    // Without keys, the code names neither a key wrapper nor a tenant key store.
+    const startOn = async (name: string, registry: Registry, keys = true) => {
+      starts += 1;
+      const sqlite = createNodeSqliteAdapter(file(name));
+      const close = (): void => {
+        if (sqlite.db.isOpen) sqlite.db.close();
+      };
+      try {
+        const app = await createApp({
+          registry,
+          config: {
+            storage: sqlite.adapter,
+            runtime: {
+              personalData: keys
+                ? {
+                    keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+                    tenantKeys: defineTenantKeyStore(() => tenantKeys),
+                    forgetLedger: { store: ledger },
+                  }
+                : {},
+            },
+          } as Config,
+          env,
+          clock: createFixedClock(START),
+          ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+          logger: silentLogger,
+        });
+        const stop = async (): Promise<void> => {
+          await app.stop();
+          close();
+        };
+        stops.unshift(stop);
+        return { app, adapter: sqlite.adapter, db: sqlite.db, stop };
+      } catch (error) {
+        close();
+        throw error;
+      }
+    };
+    return { file, startOn };
+  };
+
+  // A `ReminderSent` written past the runtime, of a type no start recorded marks for.
+  const reminded = async (adapter: Adapter, version: number) =>
+    (await storageOf(adapter)).eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: version - 1,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version,
+          type: "ReminderSent",
+          payload: { channel: "post" },
+        }),
+      ],
+    });
+
+  it("starts forgotten on a copy from before the forgetting, as its keys tell it, recording no marks there nor refusing a retired type", async () => {
+    const at = onFile();
+    const first = await at.startOn("store.db", registryOf("clear"));
+    await note(first.app, "c-1", "call after five");
+    await reminded(first.adapter, 2);
+    first.db.exec(`VACUUM INTO '${at.file("copy.db")}'`);
+    await first.app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await first.stop();
+
+    const restored = await at.startOn("copy.db", registryOf("invoices"));
+    await expect(restored.app.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+    expect(await setsOf(restored.adapter)).toEqual([emailOnly]);
+  });
+
+  it("refuses code that names no keys as forgotten, where only the database's fence tells it, before a retired type no start recorded marks for", async () => {
+    const at = onFile();
+    const unmarked = registryOf("retired", "dropped");
+    const first = await at.startOn("store.db", unmarked);
+    await send(first.app, "registerCustomer", { customerId: "c-1", name: "Ada" });
+    await reminded(first.adapter, 2);
+    await first.app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await first.stop();
+
+    await expect(at.startOn("store.db", unmarked, false)).rejects.toThrow(TenantForgottenError);
   });
 });
 
@@ -779,6 +886,19 @@ describe.each(adapters)(
       const [first, second] = await notes(adapter);
       expect(categoryOf(noteOf(first) as never)).toBe("invoices");
       expect(categoryOf(noteOf(second) as never)).toBe("invoices");
+    });
+
+    it("holds the set it checked it against from its start: a walk of other code that catches up after it records no set sealed", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", (app) => note(app, "c-1", "call after five"));
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      await deploy("invoices", walked);
+      const other = await start(adapter, "default", clock);
+
+      await start(adapter, "retired", clock);
+      await other.app.runUntilIdle();
+      expect(await sealedLast(adapter)).toEqual([false, false, true]);
     });
 
     it("holds its walk, refuses redactions and exports, and the next start, once a walk of other code caught up alone while its lease had lapsed", async () => {

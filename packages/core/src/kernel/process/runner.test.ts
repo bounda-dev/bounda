@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { ValidationError } from "../../contracts/errors.ts";
@@ -1565,6 +1566,55 @@ describe("processes that listen to other aggregates", () => {
       await harness.storage.eventStore.lastPosition(),
     );
   });
+
+  it.each([
+    ["memory", () => memory()],
+    ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+  ])(
+    "count as still parked, for a letter of an event correlate could not place, nothing until correlate places it, then what waits on its instance, on %s",
+    async (_name, adapterOf) => {
+      seen.length = 0;
+      const unplaced = new Set(["p-2"]);
+      const harness = await createReactiveHarness({
+        adapter: adapterOf(),
+        registry: withCorrelate(
+          {
+            payment: {
+              PaymentFailed: (event) => {
+                if (unplaced.has((event as unknown as StoredEvent).aggregateId)) {
+                  throw new Error("no order id yet");
+                }
+                return event.payload.orderId;
+              },
+              PaymentSettled: (event) => event.payload.orderId,
+            },
+          },
+          () => ({ failures: "many" }),
+        ),
+      });
+      await harness.pipeline.dispatch({
+        type: "PlaceOrder",
+        payload: { orderId: "o-1", total: 10 },
+      });
+      for (const paymentId of ["p-1", "p-2", "p-3"]) {
+        await harness.pipeline.dispatch({
+          type: "FailPayment",
+          payload: { paymentId, orderId: "o-1", reason: paymentId },
+        });
+        await harness.dispatcher.runUntilIdle();
+      }
+      const letters = await harness.storage.deadLetterStore.list();
+      const failed = letters.find(({ aggregateId }) => aggregateId === "p-1");
+      const unplacedLetter = letters.find(({ aggregateId }) => aggregateId === "p-2");
+      if (failed === undefined || unplacedLetter === undefined) throw new Error("no letters");
+      expect(unplacedLetter.instanceId).toBeUndefined();
+      expect(await harness.processes.stillParked(unplacedLetter)).toBe(0);
+      unplaced.clear();
+      const waiting = await harness.processes.stillParked(failed);
+      expect(waiting).toBeGreaterThan(0);
+      expect(await harness.processes.stillParked(unplacedLetter)).toBe(waiting);
+    },
+  );
 
   it("fail a handler for good when it returns a state its schema refuses", async () => {
     seen.length = 0;

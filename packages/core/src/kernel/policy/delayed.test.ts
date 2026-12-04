@@ -34,7 +34,16 @@ let failures: { readonly left: number; readonly error: () => Error } = {
   error: () => new Error("network"),
 };
 
-const registryWith = (delay: string | number = "1m"): Registry => ({
+// An aggregate with an event of the same name as the order's.
+const ledger = {
+  events: { orderPlaced: { evolve: ({ state }: { state: object }) => state } },
+  commands: {},
+  policies: {},
+  processes: {},
+};
+
+// With `source`, the policy reacts to the ledger's `OrderPlaced` instead of the order's.
+const registryWith = (delay: string | number = "1m", source?: "ledger"): Registry => ({
   aggregates: {
     order: {
       ...orderAggregateEntry(),
@@ -51,6 +60,7 @@ const registryWith = (delay: string | number = "1m"): Registry => ({
               await commands.archiveOrder?.({ orderId: event.aggregateId });
             },
           },
+          ...(source === undefined ? {} : { source }),
         },
       },
       ports: {
@@ -58,6 +68,7 @@ const registryWith = (delay: string | number = "1m"): Registry => ({
         mailer: { memory: { default: { send: (run: Run) => runs.push(run) } } },
       },
     },
+    ...(source === undefined ? {} : { ledger }),
   },
   readModels: {},
 });
@@ -397,6 +408,33 @@ describe("delayed policies", () => {
       ["order.renamedAway", "terminal", 'Policy "order.renamedAway" is no longer in the registry'],
     ]);
     expect(runs).toEqual([]);
+  });
+
+  it("drop, warning, a run whose policy now reacts to another aggregate's event of the same name", async () => {
+    runs.length = 0;
+    const adapter = memory();
+    const before = await createReactiveHarness({ registry: registryWith(), adapter });
+    await before.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await before.dispatcher.runUntilIdle();
+    const { logger, entries } = createRecordingLogger("omit");
+    const after = await createReactiveHarness({
+      registry: registryWith("1m", "ledger"),
+      adapter,
+      logger,
+    });
+    after.clock.advance(60_000);
+    expect(await after.worker.runOnce()).toBe(1);
+    expect(runs).toEqual([]);
+    expect(
+      entries.filter(({ message }) => message.startsWith("delayed policy run dropped")),
+    ).toMatchObject([
+      {
+        level: "warn",
+        fields: { policy: "order.remindOnOrderPlaced", eventType: "order.OrderPlaced" },
+      },
+    ]);
+    expect(await after.storage.scheduler.list()).toEqual([]);
+    expect(await after.storage.deadLetterStore.count()).toBe(0);
   });
 
   it("defer a run whose event newer code wrote, or whose command meets such an event, by the dispatcher's base delay, counting no attempt, and run it once that code runs", async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { memory } from "../../memory/index.ts";
+import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { retiredNote, retiredNoteMarks, retiredNoteRegistry } from "../test-support.ts";
 import { personOfEventNow } from "./fresh-marks.ts";
@@ -20,6 +21,34 @@ describe("personOfEventNow", () => {
     await moved();
     expect(personOfEvent({ aggregates: started, event: retiredNote })).toBe("a-1");
     expect(await now()).toBe("o-1");
+  });
+
+  it("reads the sets the store holds now beside an aggregate that retires nothing", async () => {
+    const storage = await memory().createStorage();
+    const registry = {
+      ...retiredNoteRegistry,
+      aggregates: {
+        ...retiredNoteRegistry.aggregates,
+        invoice: {
+          events: { invoiceIssued: { evolve: () => ({}) } },
+          commands: {},
+          policies: {},
+          processes: {},
+        },
+      },
+    } as unknown as Registry;
+    const { started, moved } = await retiredNoteMarks(
+      storage.eventStore,
+      buildAggregates({ registry, ports: {} }),
+    );
+    await moved();
+    expect(
+      await personOfEventNow({
+        eventStore: storage.eventStore,
+        aggregates: started,
+        event: retiredNote,
+      }),
+    ).toBe("o-1");
   });
 
   it("reads nothing for a type that is not retired, nor for an aggregate the app does not know", async () => {
