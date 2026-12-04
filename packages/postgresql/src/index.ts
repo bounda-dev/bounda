@@ -206,6 +206,12 @@ export const postgresql: PostgresqlFunction = (options) => {
             table: tables.checkpoints,
             dialect: postgresqlDialect,
           }),
+          subscriberFailures: createSqlSubscriberFailureStore({
+            db: database,
+            table: tables.subscriberFailures,
+            restrictions: tables.restrictions,
+            dialect: postgresqlDialect,
+          }),
         });
         const boundTo = (tx: SqlTransaction): PostgresqlDatabase => ({
           run: tx.run,
@@ -227,12 +233,6 @@ export const postgresql: PostgresqlFunction = (options) => {
         const storageBehind = (guarded: PostgresqlDatabase): Storage => ({
           ...storesOver(guarded),
           notifier,
-          subscriberFailures: createSqlSubscriberFailureStore({
-            db: guarded,
-            table: tables.subscriberFailures,
-            restrictions: tables.restrictions,
-            dialect: postgresqlDialect,
-          }),
           indexKeys: createSqlIndexKeyStore({
             db: guarded,
             table: tables.indexKeys,

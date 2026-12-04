@@ -36,7 +36,7 @@ export type UnitStores = Pick<
 export interface UnitOfWork
   extends Omit<
     StorageTransaction,
-    "personalKeys" | "snapshotStore" | "recipients" | "checkpointStore"
+    "personalKeys" | "snapshotStore" | "recipients" | "checkpointStore" | "subscriberFailures"
   > {
   commit(): Promise<void>;
   /**

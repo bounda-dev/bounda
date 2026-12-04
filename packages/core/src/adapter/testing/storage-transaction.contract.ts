@@ -8,6 +8,7 @@ import {
 import type { Storage, StorageTransaction } from "../adapter.ts";
 import type { KeyedPerson } from "../storage/personal-key-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY as D } from "../storage/personal-key-store.ts";
+import type { NewSubscriberFailure } from "../storage/subscriber-failure-store.ts";
 import {
   testKeyedPerson as held,
   pendingEvent,
@@ -20,6 +21,17 @@ import {
 
 // When a test resolves a letter.
 const resolvedAt = new Date("2026-01-03T00:00:00.000Z");
+
+const failure = (subscriber: string, eventId: string): NewSubscriberFailure => ({
+  subscriber,
+  position: 7,
+  eventId,
+  eventType: "OrderPlaced",
+  person: null,
+  errorName: "Error",
+  errorMessage: `failed on ${eventId}`,
+  failedAt: "2026-01-02T00:00:00.000Z",
+});
 
 export interface StorageTransactionContractArgs {
   readonly create: () => Promise<Storage>;
@@ -351,6 +363,78 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       await write(false);
       expect(await rows()).toEqual([9, 3, 0]);
     });
+
+    it("records, resolves, reseals and removes subscriber failures with the rest, or not at all", async () => {
+      await storage.subscriberFailures.record(failure("projection:kept", "e-1"));
+      await storage.subscriberFailures.record(failure("projection:resolved", "e-2"));
+      await storage.subscriberFailures.record(failure("projection:resealed", "e-3"));
+      const gone = await storage.subscriberFailures.get("projection:kept");
+      if (gone === null) throw new Error("the failure was not recorded");
+      const write = (fail: boolean) =>
+        storage.transact(async (transaction) => {
+          await transaction.subscriberFailures.record(failure("projection:new", "e-4"));
+          await transaction.subscriberFailures.resolve("projection:resolved", resolvedAt);
+          await transaction.subscriberFailures.reseal("projection:resealed", {
+            eventId: "e-3",
+            errorMessage: "sealed again",
+          });
+          expect(await transaction.subscriberFailures.remove(gone, [])).toBe(true);
+          if (fail) throw new Error("boom");
+        });
+      const kept = async () =>
+        (await storage.subscriberFailures.list()).map(
+          ({ subscriber, eventId, errorMessage, resolvedAt: resolved }) => [
+            subscriber,
+            eventId,
+            errorMessage,
+            resolved,
+          ],
+        );
+      const before = await kept();
+      await expect(write(true)).rejects.toThrow("boom");
+      expect(await kept()).toEqual(before);
+      await write(false);
+      expect(await kept()).toEqual([
+        ["projection:new", "e-4", "failed on e-4", null],
+        ["projection:resealed", "e-3", "sealed again", null],
+        ["projection:resolved", "e-2", "failed on e-2", resolvedAt.toISOString()],
+      ]);
+    });
+
+    it("clears subscriber failures with the rest, or not at all", async () => {
+      await storage.subscriberFailures.record(failure("projection:a", "e-1"));
+      await storage.subscriberFailures.record(failure("projection:b", "e-2"));
+      const clear = (fail: boolean) =>
+        storage.transact(async (transaction) => {
+          await transaction.subscriberFailures.clear();
+          if (fail) throw new Error("boom");
+        });
+      await expect(clear(true)).rejects.toThrow("boom");
+      expect((await storage.subscriberFailures.list()).map(({ subscriber }) => subscriber)).toEqual(
+        ["projection:a", "projection:b"],
+      );
+      await clear(false);
+      expect(await storage.subscriberFailures.list()).toEqual([]);
+    });
+
+    it.skipIf(!concurrent)(
+      "keeps the subscriber failure a write outside it recorded meanwhile when it rolls back",
+      async () => {
+        let outside: Promise<unknown> = Promise.resolve();
+        await expect(
+          storage.transact(async (transaction) => {
+            await transaction.subscriberFailures.record(failure("projection:a", "e-1"));
+            outside = storage.subscriberFailures.record(failure("projection:b", "e-2"));
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+        await outside;
+        expect(await storage.subscriberFailures.get("projection:a")).toBeNull();
+        expect(await storage.subscriberFailures.get("projection:b")).toMatchObject({
+          eventId: "e-2",
+        });
+      },
+    );
 
     it.skipIf(!concurrent)(
       "runs one transaction at a time: a checkpoint the work reads is written by no other until it ends",

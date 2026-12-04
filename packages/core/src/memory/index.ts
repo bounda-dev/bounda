@@ -266,7 +266,7 @@ export const memory: MemoryFunction = (options = {}) => {
           storageTable({
             table: "subscriberFailures",
             key: ["subscriber"],
-            rows: subscriberFailures.rows(),
+            rows: subscriberFailures.store.rows(),
           }),
           storageTable({
             table: "inbox",
@@ -338,7 +338,7 @@ export const memory: MemoryFunction = (options = {}) => {
         notifier,
         checkpointStore: checkpoints,
         snapshotStore,
-        subscriberFailures,
+        subscriberFailures: subscriberFailures.store,
         indexKeys,
       };
       const transact = createMemoryStorageTransaction({
@@ -347,6 +347,7 @@ export const memory: MemoryFunction = (options = {}) => {
         writers,
         recipients,
         checkpointStore: checkpoints,
+        subscriberFailures,
         entries: {
           inboxLedger: inboxLedger.entries,
           deadLetterStore: deadLetterStore.entries,

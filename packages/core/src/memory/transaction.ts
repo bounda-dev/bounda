@@ -19,7 +19,8 @@ import {
 import type { RecipientStore } from "../adapter/storage/recipient-store.ts";
 import type { Scheduler } from "../adapter/storage/scheduler.ts";
 import type { SnapshotStore } from "../adapter/storage/snapshot-store.ts";
-import type { StoreEntries } from "./entries.ts";
+import type { SubscriberFailureStore } from "../adapter/storage/subscriber-failure-store.ts";
+import type { StoreEntries, WithEntries } from "./entries.ts";
 import type { MemoryEventStore } from "./event-store.ts";
 import { blankPerson } from "./person-store.ts";
 import { SUPERSEDED_ENTRY } from "./personal-key-store.ts";
@@ -36,6 +37,7 @@ export interface CreateMemoryStorageTransactionArgs {
   readonly snapshotStore: SnapshotStore;
   readonly recipients: KeptRecipientStore;
   readonly checkpointStore: CheckpointStore;
+  readonly subscriberFailures: WithEntries<SubscriberFailureStore, string>;
   readonly entries: {
     readonly inboxLedger: StoreEntries<ClaimKey>;
     readonly deadLetterStore: StoreEntries<string>;
@@ -68,6 +70,7 @@ type CreateUndoLogArgs = Omit<
   | "snapshotStore"
   | "recipients"
   | "checkpointStore"
+  | "subscriberFailures"
   | "unrecordCategory"
   | "writers"
 >;
@@ -372,6 +375,33 @@ const trackedRecipients = (kept: KeptRecipientStore, undos: Undos): RecipientSto
   };
 };
 
+// Written at once and put back when the transaction fails, unless written again since.
+const trackedSubscriberFailures = (
+  { store, entries }: WithEntries<SubscriberFailureStore, string>,
+  undos: Undos,
+): SubscriberFailureStore => {
+  const tracked = trackedBy(undos);
+  return {
+    record: (failure) => tracked(entries, failure.subscriber, () => store.record(failure)),
+    resolve: (subscriber, at) => tracked(entries, subscriber, () => store.resolve(subscriber, at)),
+    reseal: (subscriber, failure) =>
+      tracked(entries, subscriber, () => store.reseal(subscriber, failure)),
+    remove: (failure, unlessRestricted) =>
+      tracked(entries, failure.subscriber, () => store.remove(failure, unlessRestricted)),
+    clear: () => {
+      const subscribers = entries.list().map(([subscriber]) => subscriber);
+      const before = subscribers.map((subscriber) => entries.read(subscriber));
+      const cleared = store.clear();
+      subscribers.forEach((subscriber, index) => {
+        undos.push(() => entries.putBack(subscriber, before[index], undefined));
+      });
+      return cleared;
+    },
+    get: (subscriber) => store.get(subscriber),
+    list: () => store.list(),
+  };
+};
+
 const createUndoLog = ({
   inboxLedger,
   deadLetterStore,
@@ -445,8 +475,8 @@ const createUndoLog = ({
  * in one synchronous run, so no reader sees one stream appended without the others, nor an
  * event written meanwhile past a position still reserved. A failed transaction appends nothing,
  * gives its positions back and puts back each entry it changed, unless someone changed it since;
- * its personal keys, its recipients' rows, and the scheduled commands and dead letters it forgets,
- * are written at once and put back the same way, and the snapshots it forgets are gone at once,
+ * its personal keys, its recipients' rows, its subscribers' last failures, and the scheduled
+ * commands and dead letters it forgets, are written at once and put back the same way, and the snapshots it forgets are gone at once,
  * for good, as a cache can be.
  * `tryClaim`, `claimDue`, both `renew`, both `purge` and writes made on the stores themselves do not
  * wait for a commit, so they can see a write it may still put back.
@@ -458,6 +488,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   snapshotStore,
   recipients,
   checkpointStore,
+  subscriberFailures,
   unrecordCategory,
   writers,
   ...live
@@ -500,6 +531,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         persons: trackedPersons(persons, live.entries.persons, atOnce, restricted, recorded),
         recipients: trackedRecipients(recipients, atOnce),
         snapshotStore,
+        subscriberFailures: trackedSubscriberFailures(subscriberFailures, atOnce),
       });
       // A transaction committed from inside this commit, as from a store write, waits forever.
       const release = await commits.acquire("commit", true);
