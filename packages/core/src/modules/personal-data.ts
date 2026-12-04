@@ -324,10 +324,12 @@ export interface PersonalDataModule {
 export type PersonalCategoryName = AppPersonalCategory | typeof DEFAULT_PERSONAL_CATEGORY;
 
 /**
- * A category `bounda.personal-data.ts` retired: nothing marks or decides on it any more, while what
- * was marked in it before is forgotten, restricted and lifted by its name, as `forget`, `restrict`
- * and `unrestrict` take it beside a `PersonalCategoryName`, and every forgetting, restriction,
- * redaction and export that reaches it names it.
+ * A category `bounda.personal-data.ts` retired: nothing marks, decides on, returns or sends it any
+ * more, while what was marked in it before is kept under its retention and exemptions and is
+ * forgotten, restricted and lifted by its name, as `forget`, `restrict`, `unrestrict` and
+ * `expectForgotten` take it beside a `PersonalCategoryName`. Every forgetting, restriction,
+ * redaction, recipient notice and export that reaches it names it. `never` without retired
+ * categories.
  */
 export type RetiredPersonalCategoryName = AppRetiredPersonalCategory;
 
@@ -339,7 +341,8 @@ export interface ForgetOptions {
    * Forgets these categories of the person and nothing else, as when they withdraw a consent or
    * object to direct marketing: their keys go, the rest stays readable, and the person is not
    * forgotten as a whole. Without it, every category is. A category an exemption of article 17(3)
-   * applies to is kept, restricted, until its retention ends, either way.
+   * applies to is kept, restricted, until its retention ends, either way. A retired category is
+   * named as any other.
    */
   readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
@@ -505,7 +508,8 @@ export type PersonalCategoriesOf<Module> = {
   string;
 
 /**
- * The names of the categories a `bounda.personal-data.ts` module retired.
+ * The names of the categories a `bounda.personal-data.ts` module retired, those declared with
+ * `retired: true`, which `PersonalCategoriesOf` leaves out.
  */
 export type RetiredPersonalCategoriesOf<Module> = {
   [Name in keyof CategoriesOf<Module>]: IsRetired<CategoriesOf<Module>[Name]> extends true
@@ -660,7 +664,8 @@ export type RestrictOptions =
       readonly ground: Exclude<RestrictionGround, "objection-pending">;
       /**
        * Restricts these categories of the person alone, as when they contest the accuracy of one
-       * kind of data. Without it, the person as a whole is restricted, every category included.
+       * kind of data, a retired one included. Without it, the person as a whole is restricted,
+       * every category included.
        */
       readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
     }
@@ -703,8 +708,8 @@ export interface UnrestrictOptions {
    */
   readonly ground?: RestrictionGround;
   /**
-   * Lifts these categories alone from restrictions of categories; every category when omitted. A
-   * restriction of the person as a whole is lifted as a whole.
+   * Lifts these categories alone from restrictions of categories, a retired one included; every
+   * category when omitted. A restriction of the person as a whole is lifted as a whole.
    */
   readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
 }

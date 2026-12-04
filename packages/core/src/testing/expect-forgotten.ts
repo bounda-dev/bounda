@@ -89,8 +89,8 @@ export interface ExpectForgottenOptions {
   /**
    * Checks only these categories, as after `forget(personId, { categories })`: what was sealed or
    * kept of the person in them, and the fields of `before` in them, are looked for, and the
-   * person must hold no key in force of them. Without it, every category the person no longer
-   * holds a key of.
+   * person must hold no key in force of them; a retired category is named as any other. Without
+   * it, every category the person no longer holds a key of.
    */
   readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
 }
