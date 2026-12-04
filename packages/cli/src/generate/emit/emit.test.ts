@@ -263,7 +263,9 @@ describe("emitRegistry", () => {
       ],
     };
     const files = emitProject({ model: withRetired });
-    const registry = files.find((file) => file.path === "/project/.bounda/registry.ts")?.content;
+    const registry = files.find(
+      (file) => slashed(file.path) === "/project/.bounda/registry.ts",
+    )?.content;
     expect(registry).toContain('import * as delayed from "../app/domain/shipment/delayed.ts";');
     expect(registry).toContain(
       [
@@ -274,7 +276,7 @@ describe("emitRegistry", () => {
       ].join("\n"),
     );
     expect(files.map((file) => file.path)).toEqual(emitProject({ model }).map((file) => file.path));
-    const types = files.find((file) => file.path === "/project/.bounda/types.ts")?.content;
+    const types = files.find((file) => slashed(file.path) === "/project/.bounda/types.ts")?.content;
     expect(types).not.toContain("Delayed");
     expect(emitRegistry({ model, path: "/project/.bounda/registry.ts" }).content).not.toContain(
       "retired",
