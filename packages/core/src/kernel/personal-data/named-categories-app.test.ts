@@ -8,6 +8,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -275,6 +276,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     await expect(rebuild({ marketing: false })).rejects.toThrow(DROPPED);
     const prune = (deploy: Deploy) =>
       pruneTenantForgetLedger({
+        logger: silentLogger,
         registry: registryOf(deploy),
         config: configOf(adapter, keys),
         env,

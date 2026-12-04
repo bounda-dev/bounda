@@ -945,6 +945,244 @@ describe("recipients of personal data", () => {
     await retired.app.stop();
   });
 
+  // What `recipientsOf` lists the CRM as holding of the person, by status.
+  const crmHolds = async (app: BoundaApp<Registry>, person: string) =>
+    (await app.recipientsOf(person))
+      .filter(({ port }) => port === "customer.crm")
+      .map(({ status, categories }) => [status, categories.map(({ name }) => name)]);
+
+  const crmTold = (told: readonly Notice[]) =>
+    told
+      .filter(({ port }) => port === "customer.crm")
+      .map(({ type, person, categories, retained, presumed }) => [
+        type,
+        person,
+        categories,
+        retained ?? [],
+        presumed,
+      ]);
+
+  it("presumes a port still holds a category its declaration named once it names it no more, and tells it to erase it at a forgetting", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.stop();
+    await (
+      await start({ told, adapter, registry: registryWith({ told, mailer: null }) })
+    ).app.stop();
+    const narrowed = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: { ...BREVO, categories: ["contact"] } }),
+    });
+    expect(await crmHolds(narrowed.app, "c-1")).toEqual([["presumed", ["contact", "invoices"]]]);
+    await narrowed.app.forget("c-1");
+    await narrowed.app.runUntilIdle();
+    expect(crmTold(told)).toEqual([
+      ["PersonalDataForgotten", "c-1", ["contact"], ["invoices"], true],
+    ]);
+    await narrowed.app.stop();
+  });
+
+  it("presumes a port still holds a category its declaration named once that category is retired and brought back", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.stop();
+    await (
+      await start({ told, adapter, registry: registryWith({ told, mailer: null }) })
+    ).app.stop();
+    const narrowed: RecipientDeclaration<string> = { ...BREVO, categories: ["contact"] };
+    await (
+      await start({
+        told,
+        adapter,
+        registry: registryWith({ told, mailer: null, crm: narrowed, invoicesRetired: true }),
+      })
+    ).app.stop();
+    const back = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: narrowed }),
+    });
+    expect(await crmHolds(back.app, "c-1")).toEqual([["presumed", ["contact", "invoices"]]]);
+    await back.app.stop();
+  });
+
+  it("presumes the port a renamed one joined holds what each was presumed to hold, and tells it so at a forgetting", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.stop();
+    const invoicing: RecipientDeclaration<string> = { ...BREVO, categories: ["invoices"] };
+    const declared = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, crm: invoicing }),
+    });
+    await declared.app.runUntilIdle();
+    await declared.app.stop();
+    const joined = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: null,
+        crm: { ...invoicing, formerly: ["customer.mailer"] },
+      }),
+    });
+    expect(
+      (await (await adapter.createStorage()).recipients.declared()).map(({ port, categories }) => [
+        port,
+        categories,
+      ]),
+    ).toEqual([
+      ["customer.crm", ["invoices", "contact"]],
+      ["customers.audience", ["contact"]],
+    ]);
+    expect(await crmHolds(joined.app, "c-1")).toEqual([["presumed", ["contact", "invoices"]]]);
+    await joined.app.forget("c-1");
+    await joined.app.runUntilIdle();
+    expect(crmTold(told)).toEqual([
+      ["PersonalDataForgotten", "c-1", ["contact"], ["invoices"], true],
+    ]);
+    await joined.app.stop();
+  });
+
+  it("tells a port renamed to one declared already what the former was still to be told of what came before, under its former key, then joins the two", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.register("c-2", "2 Main Street");
+    await before.app.forget("c-1");
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    const invoicing: RecipientDeclaration<string> = { ...BREVO, categories: ["invoices"] };
+    const failing = new Set(["customer.mailer"]);
+    const declared = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, failing, crm: invoicing }),
+    });
+    await declared.app.runUntilIdle();
+    await declared.app.stop();
+    // The CRM was told of the forgetting; the mailer, which fails, holds its catch-up.
+    expect(crmTold(told)).toEqual([["PersonalDataForgotten", "c-1", [], ["invoices"], true]]);
+    const joined = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: null,
+        crm: { ...invoicing, formerly: ["customer.mailer"] },
+      }),
+    });
+    expect(
+      readPart((await joined.app.status()).recipients).map(({ port, catchingUp }) => [
+        port,
+        catchingUp,
+      ]),
+    ).toEqual([
+      ["customer.crm", true],
+      ["customers.audience", false],
+    ]);
+    // What is told of later waits for the former port's catch-up, under either key.
+    await joined.app.restrict("c-2", { ground: "legal-claims" });
+    await joined.app.runUntilIdle();
+    expect(crmTold(told)).toHaveLength(1);
+    joined.clock.advance(86_400_000);
+    await joined.app.runUntilIdle();
+    expect(crmTold(told)).toEqual([
+      ["PersonalDataForgotten", "c-1", [], ["invoices"], true],
+      ["PersonalDataForgotten", "c-1", ["contact"], [], true],
+      ["ProcessingRestricted", "c-2", ["invoices"], [], true],
+      ["ProcessingRestricted", "c-2", ["contact"], [], true],
+    ]);
+    expect(
+      (await (await adapter.createStorage()).recipients.declared()).map(
+        ({ port, categories, presumedThrough, caughtUpThrough }) => [
+          port,
+          categories,
+          caughtUpThrough === presumedThrough,
+        ],
+      ),
+    ).toEqual([
+      ["customer.crm", ["invoices", "contact"], true],
+      ["customers.audience", ["contact"], true],
+    ]);
+    await joined.app.stop();
+  });
+
+  it("tells a port declared late, presumed, of what came before in a category its declaration named that the code names no more, and on the retry of the letter that held it", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.register("c-2", "2 Main Street");
+    await before.app.restrict("c-1", { ground: "unlawful-processing", categories: ["invoices"] });
+    await before.app.restrict("c-2", { ground: "unlawful-processing", categories: ["invoices"] });
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    const failing = new Set(["customer.crm"]);
+    const clock = createFixedClock(START);
+    const declared = await start({
+      told,
+      adapter,
+      clock,
+      registry: registryWith({ told, failing, mailer: null }),
+    });
+    // The first notice fails until its attempts run out, a letter filed; the second waits behind.
+    for (let day = 0; day < 30 && (await declared.app.deadLetters.list()).length === 0; day += 1) {
+      clock.advance(86_400_000);
+      await declared.app.runUntilIdle();
+    }
+    const [letter] = await declared.app.deadLetters.list();
+    expect(letter).toMatchObject({ handler: "customer.crm", person: "c-1" });
+    await declared.app.stop();
+    const narrowed = await start({
+      told,
+      adapter,
+      clock,
+      registry: registryWith({ told, mailer: null, crm: { ...BREVO, categories: ["contact"] } }),
+    });
+    clock.advance(86_400_000);
+    await narrowed.app.runUntilIdle();
+    await narrowed.app.deadLetters.retry(letter?.id as string);
+    expect(crmTold(told)).toEqual([
+      ["ProcessingRestricted", "c-2", ["invoices"], [], true],
+      ["ProcessingRestricted", "c-1", ["invoices"], [], true],
+    ]);
+    await narrowed.app.stop();
+  });
+
   it("reads the recipients a start on a frozen tenant declares once it thaws as declared already, in every reader", async () => {
     // What each reader says after a start that renames the mailer and declares the CRM, on a
     // tenant frozen through it or not.

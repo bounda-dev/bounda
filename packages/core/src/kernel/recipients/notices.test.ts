@@ -282,6 +282,30 @@ describe("createRecipientNotices", () => {
     ]);
   });
 
+  it("tells a port presumed, for an event that names it not, what its stored declaration names, or its successor's once the two joined, else what the code declares", async () => {
+    const event = await append("PersonalDataRedacted", { categories: ["invoices", "profile"] });
+    const run = (port: string) => notices().run({ port, event, attempt: 1, within: unit() });
+    await run("customer.mailer");
+    await storage.recipients.declare(
+      [
+        { port: "customer.newsletter", categories: ["invoices"] },
+        { port: "customer.mailer", categories: ["contact"] },
+      ],
+      0,
+      "t",
+    );
+    await run("customer.newsletter");
+    await run("customer.mailer");
+    await storage.recipients.rename("customer.newsletter", "customer.mailer");
+    await run("customer.newsletter");
+    // The mailer's own declaration names neither category the redaction touches.
+    expect(told.map(({ args }) => [args.categories, args.presumed])).toEqual([
+      [["profile"], true],
+      [["invoices"], true],
+      [["invoices"], true],
+    ]);
+  });
+
   it("does nothing for an event no recipient is told of, and refuses a port the app no longer declares", async () => {
     const note = await append("Note", { recipients: [notice("customer.mailer")] });
     await notices().run({ port: "customer.mailer", event: note, attempt: 1, within: unit() });
