@@ -292,6 +292,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
       };
       await appendSystemEvent({
         eventStore: transaction.eventStore,
+        categories: transaction.personalKeys,
         ids,
         clock,
         aggregateType: BOUNDA_AGGREGATE,

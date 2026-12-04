@@ -6,7 +6,7 @@ import type {
 } from "../storage/personal-key-store.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { holdEndOf, holdOf, releasedBy as released } from "./hold.ts";
-import { byteOrder } from "./order.ts";
+import { byteOrder, codePointOrder } from "./order.ts";
 import { WHOLE_PERSON } from "./person-store.ts";
 import type { SqlExecutor } from "./sql-table.ts";
 
@@ -204,6 +204,14 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       (await db.all(`SELECT DISTINCT "category" FROM ${table} ORDER BY "category"`, [])).map(
         ({ category }) => String(category),
       ),
+    recordCategories: async (named) => {
+      for (const category of [...new Set(named)].sort(codePointOrder)) {
+        await db.run(
+          `INSERT INTO ${categories} ("category") VALUES (${p(1)}) ON CONFLICT DO NOTHING`,
+          [category],
+        );
+      }
+    },
     recordedCategories: async () =>
       (await db.all(`SELECT "category" FROM ${categories} ORDER BY "category"${byCode}`, [])).map(
         ({ category }) => String(category),

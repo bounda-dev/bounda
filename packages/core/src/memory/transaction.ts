@@ -250,6 +250,10 @@ const trackedPersonalKeys = (
     kids: () => personalKeys.kids(),
     categories: () => personalKeys.categories(),
     recordedCategories: () => personalKeys.recordedCategories(),
+    recordCategories: async (named) => {
+      await personalKeys.recordCategories(named);
+      for (const category of named) undos.push(() => unrecord(category));
+    },
     // Only once the tenant is forgotten, never inside a transaction.
     clear: () => personalKeys.clear(),
     // Only after a restore, never inside a transaction.

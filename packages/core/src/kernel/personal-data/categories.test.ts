@@ -895,7 +895,7 @@ describe("checkRecordedCategories", () => {
       });
     expect(check).toThrow(ConfigurationError);
     expect(check).toThrow(
-      'bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: "legacy", "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
     );
   });
 });

@@ -1,5 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
+import type { PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import {
   type DeclaredRecipient,
   disclosureKey,
@@ -14,15 +15,23 @@ import type { TenantKeys } from "../personal-data/tenant-keys.ts";
 
 export interface WriteDeclarationFunction {
   (
-    store: Pick<RecipientStore, "rename" | "declare">,
+    transaction: {
+      readonly recipients: Pick<RecipientStore, "rename" | "declare">;
+      readonly personalKeys: Pick<PersonalKeyStore, "recordCategories">;
+    },
     pending: Omit<PendingRecipientDeclaration, "id">,
   ): Promise<readonly DeclaredRecipient[]>;
 }
 
-// Resolves to every port declared, as `declare` does.
-export const writeDeclaration: WriteDeclarationFunction = async (store, pending) => {
-  for (const { from, to } of pending.renames) await store.rename(from, to);
-  return store.declare(pending.ports, pending.position, pending.at);
+// Resolves to every port declared, as `declare` does. A port is presumed told of its categories,
+// so each is recorded with it.
+export const writeDeclaration: WriteDeclarationFunction = async (
+  { recipients, personalKeys },
+  pending,
+) => {
+  await personalKeys.recordCategories(pending.ports.flatMap(({ categories }) => categories));
+  for (const { from, to } of pending.renames) await recipients.rename(from, to);
+  return recipients.declare(pending.ports, pending.position, pending.at);
 };
 
 // Where the declarations a frozen tenant's starts could not write wait, read alike by every
@@ -126,7 +135,7 @@ const heldElsewhere = async (
   if (claimId === null) return (await storage.inboxLedger.get(key))?.status !== "succeeded";
   try {
     await storage.transact(async (transaction) => {
-      await writeDeclaration(transaction.recipients, declaration);
+      await writeDeclaration(transaction, declaration);
       await transaction.inboxLedger.complete({ ...key, claimId });
     });
   } catch (error) {

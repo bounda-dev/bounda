@@ -819,7 +819,7 @@ describe("pruning, and listing what is stranded, by the categories the database 
       testPersonalKey("legacy"),
     );
     const refusal =
-      'bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: "legacy"';
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy"';
     await expect(
       pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
     ).rejects.toThrow(refusal);

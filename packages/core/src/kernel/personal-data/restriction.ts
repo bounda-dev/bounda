@@ -470,6 +470,7 @@ const change = async ({
             }
             const event = await appendSystemEvent({
               eventStore: transaction.eventStore,
+              categories: transaction.personalKeys,
               ids,
               clock,
               aggregateType: BOUNDA_AGGREGATE,
@@ -811,6 +812,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       if (!(await restrictionDue(transaction, entry))) return null;
       const event = await appendSystemEvent({
         eventStore: transaction.eventStore,
+        categories: transaction.personalKeys,
         ids,
         clock,
         aggregateType: BOUNDA_AGGREGATE,

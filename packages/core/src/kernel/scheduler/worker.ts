@@ -384,6 +384,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     if (aggregateType === undefined) return;
     await appendSystemEvent({
       eventStore: unit.eventStore,
+      categories: null,
       ids,
       clock,
       aggregateType,

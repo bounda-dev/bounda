@@ -465,6 +465,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
       kids: () => keys.kids(),
       categories: () => keys.categories(),
       recordedCategories: () => keys.recordedCategories(),
+      recordCategories: (named) => keys.recordCategories(named),
       clear: async () => {
         const removed = await keys.clear();
         for (const fingerprint of [...kept.keys()]) drop(fingerprint);

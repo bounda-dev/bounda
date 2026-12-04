@@ -157,7 +157,13 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     retention: config.runtime.personalData.retention,
   });
   const recipients = buildRecipients({ registry, categories: personalCategories, ports });
-  const intentions = createForgetIntentions({ ledger: null, ids, clock, logger });
+  const intentions = createForgetIntentions({
+    ledger: null,
+    categories: storage.personalKeys,
+    ids,
+    clock,
+    logger,
+  });
   const policyExecutor = createPolicyExecutor({
     tracer: tracer,
     aggregates,

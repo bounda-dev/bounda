@@ -39,6 +39,7 @@ import {
   schemaMigrationsTableFor,
 } from "../sql/migrations.ts";
 import {
+  fillNamedCategoriesStatements,
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "../sql/personal-categories.ts";
@@ -315,8 +316,9 @@ const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<voi
 /**
  * The sixteenth migration: the catalogue says which kinds of event opened a stream, from the events
  * at version 1 the store holds; the marks event types had get their table, which only an app that
- * starts can fill, since only it knows them; and each process letter names the instance it failed
- * in, from the `ProcessFailed` that names the letter.
+ * starts can fill, since only it knows them; each process letter names the instance it failed in,
+ * from the `ProcessFailed` that names the letter; and the catalogue of personal categories names
+ * every category a write the store holds names without a key, as such writes record theirs now.
  */
 const keepOpeningsMarksAndInstances = async (
   tx: SqlTransaction,
@@ -348,6 +350,17 @@ const keepOpeningsMarksAndInstances = async (
     }),
     [],
   );
+  for (const statement of fillNamedCategoriesStatements({
+    dialect: sqliteDialect,
+    table: tables.personalCategories,
+    events: tables.events,
+    restrictions: tables.restrictions,
+    disclosures: tables.disclosures,
+    recipients: tables.recipients,
+    forgottenRecipients: tables.forgottenRecipients,
+  })) {
+    await tx.run(statement, []);
+  }
 };
 
 export interface SqliteStorageScopeFunction {

@@ -674,10 +674,10 @@ export interface CheckRecordedCategoriesFunction {
 }
 
 /**
- * Throws `ConfigurationError` naming every category the store recorded keys in that the app
- * neither declares nor retires: this code cannot tell one it dropped, whose keys forgetting it at
- * once would destroy past their retention and exemptions, from one newer code declares, which
- * keeps them.
+ * Throws `ConfigurationError` naming every category the store recorded, by a key or by a write that
+ * names it, that the app neither declares nor retires: this code cannot tell one it dropped, whose
+ * keys forgetting it at once would destroy past their retention and exemptions, and whose name
+ * stored restrictions and forgettings still hold, from one newer code declares, which keeps them.
  */
 export const checkRecordedCategories: CheckRecordedCategoriesFunction = ({
   categories,
@@ -686,6 +686,6 @@ export const checkRecordedCategories: CheckRecordedCategoriesFunction = ({
   const unknown = recorded.filter((name) => categories.of(name) === undefined);
   if (unknown.length === 0) return;
   throw new ConfigurationError(
-    `bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: ${unknown.map((name) => `"${name}"`).join(", ")}. Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions`,
+    `bounda.personal-data.ts neither declares nor retires categories the store has recorded: ${unknown.map((name) => `"${name}"`).join(", ")}. Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions`,
   );
 };

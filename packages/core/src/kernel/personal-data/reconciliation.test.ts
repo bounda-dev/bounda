@@ -20,7 +20,7 @@ import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
-import { createRecordingLogger, withoutLedger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
 import type { RecordAccess, RecordAccessArgs } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
@@ -1831,6 +1831,7 @@ describe("forgetAgain", () => {
     const clock = createFixedClock(NOW);
     let down = false;
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: boundForgetLedger({
         ledger: {
           readMark: async () => [],

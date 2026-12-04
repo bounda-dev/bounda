@@ -1,3 +1,12 @@
+import {
+  BOUNDA_AGGREGATE,
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+  TENANT_FORGOTTEN_EVENT,
+} from "../../modules/bounda-events.ts";
 import type { SqlDialect } from "./dialect.ts";
 
 export interface PersonalCategoriesTableStatementArgs {
@@ -45,3 +54,126 @@ export const fillPersonalCategoriesStatement: FillPersonalCategoriesStatementFun
   keys,
 }) =>
   `INSERT INTO ${table} ("category") SELECT DISTINCT "category" FROM ${keys} WHERE TRUE ON CONFLICT DO NOTHING`;
+
+export interface FillNamedCategoriesStatementsArgs {
+  readonly dialect: Pick<SqlDialect, "name">;
+  /**
+   * All already quoted.
+   */
+  readonly table: string;
+  readonly events: string;
+  readonly restrictions: string;
+  readonly disclosures: string;
+  readonly recipients: string;
+  readonly forgottenRecipients: string;
+}
+
+export interface FillNamedCategoriesStatementsFunction {
+  (args: FillNamedCategoriesStatementsArgs): readonly string[];
+}
+
+// The runtime's events whose payloads name categories, as `categoriesNamedBy` reads them.
+const NAMING_TYPES = [
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+  TENANT_FORGOTTEN_EVENT,
+];
+
+interface JsonArray {
+  readonly from: string;
+  readonly where: string;
+}
+
+// The elements of the array at `key` of `doc`, of the whole of `doc` when `key` is `null`, as rows
+// of `alias`; none where it holds no array.
+const arrayAt = (
+  dialect: Pick<SqlDialect, "name">,
+  doc: string,
+  key: string | null,
+  alias: string,
+): JsonArray => {
+  if (dialect.name === "sqlite") {
+    const path = key === null ? "'$'" : `'$.${key}'`;
+    return {
+      from: `json_each(${doc}, ${path}) AS ${alias}`,
+      where: `json_type(${doc}, ${path}) = 'array'`,
+    };
+  }
+  const value = key === null ? doc : `${doc}->'${key}'`;
+  return {
+    from: `jsonb_array_elements(CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} ELSE '[]'::jsonb END) AS ${alias}("value")`,
+    where: "TRUE",
+  };
+};
+
+const isKind = (
+  dialect: Pick<SqlDialect, "name">,
+  alias: string,
+  kind: "text" | "object",
+): string =>
+  dialect.name === "sqlite"
+    ? `${alias}."type" = '${kind}'`
+    : `jsonb_typeof(${alias}."value") = '${kind === "text" ? "string" : "object"}'`;
+
+const textOf = (dialect: Pick<SqlDialect, "name">, alias: string): string =>
+  dialect.name === "sqlite" ? `${alias}."value"` : `${alias}."value" #>> '{}'`;
+
+/**
+ * The statements that record in the catalogue every category a write the store holds names
+ * without a key, for the migration that makes those writes record theirs: the runtime's events,
+ * restrictions, disclosures, declared recipients and the counts of forgotten ones.
+ */
+export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunction = ({
+  dialect,
+  table,
+  events,
+  restrictions,
+  disclosures,
+  recipients,
+  forgottenRecipients,
+}) => {
+  const insert = (select: string) =>
+    `INSERT INTO ${table} ("category") SELECT DISTINCT ${select} ON CONFLICT DO NOTHING`;
+  const runtime = `e."aggregate_type" = '${BOUNDA_AGGREGATE}' AND e."type" IN (${NAMING_TYPES.map((type) => `'${type}'`).join(", ")})`;
+  const payload = `e."payload"`;
+  const listed = ["categories", "retained", "expired"].map((key) => {
+    const names = arrayAt(dialect, payload, key, "n");
+    return insert(
+      `${textOf(dialect, "n")} FROM ${events} AS e, ${names.from} WHERE ${runtime} AND ${names.where} AND ${isKind(dialect, "n", "text")}`,
+    );
+  });
+  const nested = (
+    [
+      ["restrictions", "categories"],
+      ["recipients", "categories"],
+      ["recipients", "retained"],
+    ] as const
+  ).map(([outer, key]) => {
+    const entries = arrayAt(dialect, payload, outer, "o");
+    const names = arrayAt(dialect, `o."value"`, key, "n");
+    return insert(
+      `${textOf(dialect, "n")} FROM ${events} AS e, ${entries.from}, ${names.from} WHERE ${runtime} AND ${entries.where} AND ${isKind(dialect, "o", "object")} AND ${names.where} AND ${isKind(dialect, "n", "text")}`,
+    );
+  });
+  const declared = arrayAt(
+    dialect,
+    dialect.name === "sqlite" ? `r."categories"` : `r."categories"::jsonb`,
+    null,
+    "n",
+  );
+  return [
+    ...listed,
+    ...nested,
+    // The whole person is restricted under `''`, which names no category.
+    insert(`"category" FROM ${restrictions} WHERE "category" <> ''`),
+    insert(`"category" FROM ${disclosures} WHERE TRUE`),
+    insert(
+      `${textOf(dialect, "n")} FROM ${recipients} AS r, ${declared.from} WHERE ${declared.where} AND ${isKind(dialect, "n", "text")}`,
+    ),
+    // A count of every category is kept under `''`.
+    insert(`"category" FROM ${forgottenRecipients} WHERE "category" <> ''`),
+  ];
+};

@@ -16,7 +16,7 @@ import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { ForgetOptions, PersonalDataModule } from "../../modules/personal-data.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
-import { createRecordingLogger, withoutLedger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { forgetIntended, forgetPersonalData, forgetWithin, STALE_INTENTION } from "./forget.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
@@ -544,6 +544,7 @@ describe("forgetPersonalData", () => {
         recipients: NO_RECIPIENTS,
         storage,
         intentions: createForgetIntentions({
+          categories: unrecordedCategories,
           ledger: boundForgetLedger({
             ledger: {
               readMark: async () => [],
@@ -670,6 +671,7 @@ describe("forgetIntended", () => {
     const recorded: ForgetLedgerEntry[] = [];
     const clock = createFixedClock();
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: boundForgetLedger({
         ledger: {
           readMark: async () => [],

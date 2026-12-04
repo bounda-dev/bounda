@@ -261,6 +261,16 @@ describe("createDisclosures", () => {
     expect(sent).toEqual(["ana", "ana"]);
   });
 
+  it("records the category of what it discloses with the disclosure, though no key was added in it", async () => {
+    const bound = disclosuresOf().bind(
+      "customer",
+      { mailer: mailer([]) },
+      run([{ person: "c-4", fingerprint: null, category: "contact", fence: undefined }]),
+    ) as { mailer: Mailer };
+    await bound.mailer.send("ana");
+    expect(await storage.personalKeys.recordedCategories()).toEqual(["contact"]);
+  });
+
   it("sends to the ledger a disclosure under the transfer the lists read now, when the store holds one to the same recipient that differs only in the decision an adequacy decision changed since, and none the store holds as it is", async () => {
     await key("c-1", "contact", "f-contact");
     await key("c-2", "contact", "f-contact-2");

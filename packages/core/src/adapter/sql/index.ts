@@ -130,12 +130,15 @@ export {
 export type { CreateSqlPersonStoreArgs, CreateSqlPersonStoreFunction } from "./person-store.ts";
 export { createSqlPersonStore, WHOLE_PERSON } from "./person-store.ts";
 export type {
+  FillNamedCategoriesStatementsArgs,
+  FillNamedCategoriesStatementsFunction,
   FillPersonalCategoriesStatementArgs,
   FillPersonalCategoriesStatementFunction,
   PersonalCategoriesTableStatementArgs,
   PersonalCategoriesTableStatementFunction,
 } from "./personal-categories.ts";
 export {
+  fillNamedCategoriesStatements,
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "./personal-categories.ts";

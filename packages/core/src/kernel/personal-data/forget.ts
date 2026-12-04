@@ -275,6 +275,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   };
   const event = await appendSystemEvent({
     eventStore: transaction.eventStore,
+    categories: transaction.personalKeys,
     ids,
     clock,
     aggregateType: BOUNDA_AGGREGATE,

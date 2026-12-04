@@ -160,7 +160,7 @@ describe("keys of a category only newer code declares", () => {
 
     await expect(started(adapter, registry)).rejects.toThrow(
       new ConfigurationError(
-        'bounda.personal-data.ts neither declares nor retires categories the store has recorded keys in: "legacy". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+        'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
       ),
     );
     expect(await storage.personalKeys.get("c-1", "legacy")).toEqual(testPersonalKey("legacy"));
@@ -175,7 +175,7 @@ describe("keys of a category only newer code declares", () => {
     await app.stop();
 
     await expect(started(adapter, registry)).rejects.toThrow(
-      'categories the store has recorded keys in: "profile"',
+      'categories the store has recorded: "profile"',
     );
     await expect(started(adapter, newer)).resolves.toBeDefined();
   });

@@ -309,6 +309,30 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
     });
 
+    it("records the categories it is told to with the rest, or not at all", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.recordCategories(["marketing", "profile"]);
+          expect(await transaction.personalKeys.recordedCategories()).toEqual([
+            "marketing",
+            "profile",
+          ]);
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.personalKeys.recordCategories(["marketing"]),
+      );
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.recordCategories(["marketing", "profile"]);
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual(["marketing"]);
+    });
+
     it("writes checkpoints with the rest, or not at all", async () => {
       await storage.checkpointStore.set("lease", 5);
       await storage.checkpointStore.set("gone", 2);

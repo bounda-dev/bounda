@@ -1,4 +1,5 @@
 import type { EventStore } from "../adapter/storage/event-store.ts";
+import type { PersonalKeyStore } from "../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../contracts/clock.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import type { IdGenerator } from "../contracts/ids.ts";
@@ -13,6 +14,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
   TENANT_FORGOTTEN_EVENT,
 } from "../modules/bounda-events.ts";
+import { categoriesNamedBy } from "./personal-data/named-categories.ts";
 import type { ErrorIdentity } from "./shared/retry.ts";
 
 // Every event `appendSystemEvent` writes: those of the `bounda` aggregate, and
@@ -57,6 +59,11 @@ export interface AppendSystemEventArgs {
    * from `ids` and `clock` when omitted.
    */
   readonly identity?: { readonly id: string; readonly timestamp: string };
+  /**
+   * Where the categories the payload names are recorded first, in the same transaction: the
+   * transaction's personal keys, `null` for an event that names none.
+   */
+  readonly categories: Pick<PersonalKeyStore, "recordCategories"> | null;
 }
 
 export interface AppendSystemEventFunction {
@@ -79,7 +86,9 @@ export const appendSystemEvent: AppendSystemEventFunction = async ({
   context,
   person = null,
   identity,
+  categories,
 }) => {
+  await categories?.recordCategories(categoriesNamedBy(payload));
   const { version } = await eventStore.load({
     aggregateType,
     aggregateId,

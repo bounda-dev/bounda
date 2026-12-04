@@ -17,6 +17,7 @@ import {
   orderRegistry,
   slowJob,
   TEST_TENANT_KID,
+  unrecordedCategories,
   withoutLedger,
 } from "../test-support.ts";
 import { createUnitOfWork } from "../unit-of-work/unit-of-work.ts";
@@ -85,6 +86,7 @@ const withLedger = async (categories = personalCategories) => {
     personalCategories: categories,
     batchSize: 10,
     intentions: createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: boundForgetLedger({
         ledger: {
           readMark: async () => [],

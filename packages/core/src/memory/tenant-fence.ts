@@ -52,6 +52,7 @@ export const FENCED_WRITES = {
     "clear",
     "releaseHolds",
     "releaseDueHolds",
+    "recordCategories",
   ],
   persons: ["restrict", "unrestrict", "record", "hold", "releaseHolds"],
   recipients: [

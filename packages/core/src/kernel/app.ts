@@ -1176,6 +1176,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     }
     const intentions = createForgetIntentions({
       ledger: forgetLedger?.store ?? null,
+      categories: adapted.personalKeys,
       ids,
       clock,
       logger,
@@ -1855,7 +1856,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       declaredRecipients = await written.recipients.declared();
     } else {
       await writePending(adapted, true);
-      declaredRecipients = await writeDeclaration(written.recipients, declaration);
+      declaredRecipients = await written.transact((transaction) =>
+        writeDeclaration(transaction, declaration),
+      );
     }
     for (const { port, persons } of await written.recipients.summary()) {
       if (recipients.byPort[port] === undefined) {

@@ -28,6 +28,7 @@ const setup = async () => {
       type: SCHEDULED_COMMAND_FAILED_EVENT,
       payload: { commandType: "PayOrder", error: "boom", attempts: 3 },
       context,
+      categories: null,
     });
   return { storage, append };
 };
@@ -82,11 +83,42 @@ describe("appendSystemEvent", () => {
       payload: {},
       context,
       person: "c-1",
+      categories: null,
     });
     expect(appended.person).toBe("c-1");
     expect(
       await storage.eventStore.readByPerson({ person: "c-1", afterPosition: 0, limit: 10 }),
     ).toEqual([appended]);
+  });
+
+  it("records the categories its payload names before it appends it, where it is told to", async () => {
+    const storage = await memory().createStorage();
+    const append = (categories: typeof storage.personalKeys | null) =>
+      appendSystemEvent({
+        eventStore: storage.eventStore,
+        ids: createSequentialIdGenerator(),
+        clock: createFixedClock(),
+        aggregateType: "bounda",
+        aggregateId: "c-1",
+        type: "ProcessingRestricted",
+        payload: {
+          categories: ["marketing"],
+          restrictions: [{ ground: "accuracy-contested", categories: ["profile", "marketing"] }],
+          recipients: [{ port: "crm", categories: ["contact"], retained: ["invoices"] }],
+        },
+        context,
+        person: "c-1",
+        categories,
+      });
+    await append(null);
+    expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+    await append(storage.personalKeys);
+    expect(await storage.personalKeys.recordedCategories()).toEqual([
+      "contact",
+      "invoices",
+      "marketing",
+      "profile",
+    ]);
   });
 
   it("takes the id and timestamp set before it, when given", async () => {
@@ -101,6 +133,7 @@ describe("appendSystemEvent", () => {
       payload: {},
       context,
       identity: { id: "intended", timestamp: "2026-01-02T03:04:05.000Z" },
+      categories: null,
     });
     expect(appended.id).toBe("intended");
     expect(appended.timestamp).toBe("2026-01-02T03:04:05.000Z");

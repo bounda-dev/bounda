@@ -666,10 +666,23 @@ export interface WithoutLedgerArgs {
 }
 
 /**
+ * Where a test that records no category in a store records the categories a ledger entry names.
+ */
+export const unrecordedCategories: Pick<PersonalKeyStore, "recordCategories"> = {
+  recordCategories: async () => undefined,
+};
+
+/**
  * The intentions of an app without a forget ledger: ids and times, nothing recorded.
  */
 export const withoutLedger = ({ ids, clock }: WithoutLedgerArgs): ForgetIntentions =>
-  createForgetIntentions({ ledger: null, ids, clock, logger: silentLogger });
+  createForgetIntentions({
+    ledger: null,
+    categories: unrecordedCategories,
+    ids,
+    clock,
+    logger: silentLogger,
+  });
 
 /**
  * What read models seal with when no person has a key: what a test of read models without

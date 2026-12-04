@@ -247,7 +247,8 @@ export interface PersonalDataCategory {
   /**
    * Retires the category: no field, call or decision names it any more, while what was marked in
    * it before stays under its retention and exemptions, never forgotten at once, and the exports
-   * say it is retired. A category the store recorded keys in is never dropped from
+   * say it is retired. A category the store recorded, by a key or by any write that named it, as a
+   * restriction, a forgetting or a recipient's declaration does, is never dropped from
    * `bounda.personal-data.ts`, which refuses the start: it is retired instead, and stays so.
    */
   readonly retired?: true;

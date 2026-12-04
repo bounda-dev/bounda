@@ -16,6 +16,7 @@ import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
+import { categoriesOfEntry } from "./named-categories.ts";
 
 // A disclosure as the ledger keeps it, with its transfer as it was first recorded, and whose data.
 export interface PersonLedgerDisclosure extends LedgerDisclosure {
@@ -119,6 +120,11 @@ export interface CreateForgetIntentionsArgs {
    * `null` without a ledger: nothing is recorded, and no key is read for it.
    */
   readonly ledger: BoundedForgetLedger | null;
+  /**
+   * Where the categories an entry names are recorded before the ledger takes it, so a start of
+   * code that dropped one refuses before the entry commits it.
+   */
+  readonly categories: Pick<PersonalKeyStore, "recordCategories">;
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -140,6 +146,7 @@ export interface CreateForgetIntentionsFunction {
  */
 export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   ledger,
+  categories,
   ids,
   clock,
   logger,
@@ -148,6 +155,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
     if (ledger === null) return;
     const appended = await entries();
+    await categories.recordCategories(appended.flatMap(categoriesOfEntry));
     try {
       await ledger.append(appended);
     } catch (error) {
