@@ -44,14 +44,17 @@ export const upcasts = [
     lines: payload.lines.map(({ sku, quantity, price }) => ({ sku, quantity, unitPrice: price })),
   }),
   // v2 → v3: prices gained a currency; everything sold before multi-currency was in euros
-  (payload: PayloadV2) => ({ ...payload, currency: "EUR" }),
+  (payload: PayloadV2) => ({
+    customerId: payload.customerId,
+    lines: [...payload.lines],
+    currency: "EUR",
+  }),
 ] satisfies Event.Upcasts;
 ```
 
 Each upcaster turns the payload of version `n` into the payload of version `n + 1`, and only
-knows those two shapes. The last one produces the payload the event has today, and
-`Event.Upcasts` checks that it does. Run `bounda generate` after adding the file, as for any
-module.
+knows those two shapes. The last one produces the payload the event has today, and the generated
+types check that it does. Run `bounda generate` after adding the file, as for any module.
 
 What an old event goes through depends on the version it was stored with:
 
@@ -82,11 +85,47 @@ reason, rather than deriving them from today's event.
   [what the runtime checks](#what-the-runtime-checks). Roll forward, never back, once new events
   exist, or once events were rewritten in a newer shape.
 
-The types keep you honest in one direction: the last upcaster must return the current payload, so
-a change to `payload` in the event module fails to compile until the upcast module catches up.
-They do not check the links in between: `Event.Upcasts` does not verify that each upcaster accepts
-what the previous one returns. Annotating every step's parameter and return type, as above, is
-what keeps the chain straight.
+## What the types check
+
+Once `<event>.upcast.ts` exists, the generated `+types` file checks every link of `upcasts`
+without an annotation from you: each upcaster must accept what the one before it returns, and the
+last one must return the current payload, so a change to `payload` in the event module fails to
+compile until the upcast module catches up. The first upcaster may take no parameter at all, when
+it ignores what was stored; a later one that takes none is refused, since it would drop what the
+chain built so far.
+
+The check needs `upcasts` to be a tuple, which `satisfies Event.Upcasts` and `as const` both make
+it. A plain array, `export const upcasts = [...]`, forgets how many upcasters there are and which
+comes where, so it fails typecheck. `satisfies Event.Upcasts` also types a parameter you leave
+unannotated, such as the context below. Annotating each step's parameter and return type, as above,
+still helps whoever reads the module. The last one returns plain, mutable arrays, as the event's
+payload does: copy a `readonly` array (`[...payload.lines]`) rather than passing it on.
+
+## What an upcaster knows about the event
+
+An upcaster gets a second argument, the context of the stored event, for a change that depends on
+more than the payload:
+
+```ts
+const MULTI_CURRENCY_LAUNCH = "2024-03-01T00:00:00.000Z";
+
+export const upcasts = [
+  // v1 → v2 as above, then v2 → v3:
+  (payload: PayloadV2, { timestamp }) => ({
+    customerId: payload.customerId,
+    lines: [...payload.lines],
+    currency: timestamp < MULTI_CURRENCY_LAUNCH ? "EUR" : "USD",
+  }),
+] satisfies Event.Upcasts;
+```
+
+- `aggregateId`: the stream the event belongs to.
+- `timestamp`: when it was stored, as an ISO-8601 string: compare it with another ISO string, or
+  parse it with `new Date(timestamp)`.
+- `version`: its position in its stream, not its schema version.
+
+That is all of it: no metadata, so an upcaster stays a function of the event's own history.
+[Testing](/guides/testing/#history-from-an-older-version) shows how to run one end to end.
 
 ## What the runtime checks
 

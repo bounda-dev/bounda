@@ -466,6 +466,45 @@ from `runUntilIdle()` when the subscriber met the difference or a state it canno
 that passes with `snapshot` configured has proved the aggregate's fold a function of its events
 alone, and its state made of data.
 
+## History from an older version
+
+An [upcaster](/guides/changing-events/) acts on events stored long ago, which a test cannot get by
+running today's commands. `createTestApp` takes them as `events`, written to the store before the
+app boots, as the version of the code that stored them wrote them:
+
+```ts
+import { createTestApp, type SeededEvent } from "@bounda-dev/core/testing";
+
+it("reads an order stored before prices had a currency", async () => {
+  const history: readonly SeededEvent[] = [
+    {
+      aggregateType: "order",
+      aggregateId: ORDER,
+      type: "OrderPlaced",
+      schemaVersion: 1,
+      payload: { customerId: "ada", lines: [{ sku: "keyboard", quantity: 1, price: 120 }] },
+    },
+  ];
+  const { app } = await createTestApp({ registry, events: history });
+  await app.runUntilIdle();
+
+  expect(await app.queries.getOrderSummary({ orderId: ORDER })).toMatchObject({ currency: "EUR" });
+  await app.stop();
+});
+```
+
+The app upcasts them as it would any stored event, so what a command, a projection or a policy
+sees is the current shape: a test of the chain from end to end, and of what the app does with the
+result.
+
+- `schemaVersion` defaults to 1, `timestamp` to the clock's start. Add `timestamp` when the
+  upcaster reads it.
+- Each stream's versions follow one another in the order given, from where the store stands.
+- They go in below upcasting and personal data: a personal field is stored as given, unsealed.
+- Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own still start at `id-1`.
+- A `schemaVersion` above what the code reads refuses to boot, as it would for an event newer code
+  wrote.
+
 ## What is worth testing
 
 - **The rules**, through commands: what is accepted, what is rejected and with which code, and
