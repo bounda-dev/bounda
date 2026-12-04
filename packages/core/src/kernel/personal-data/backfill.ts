@@ -207,9 +207,6 @@ export const createBackfillLease: CreateBackfillLeaseFunction = ({
   return createLease({
     checkpoints: {
       get: (row) => checkpointStore.get(row),
-      list: () => checkpointStore.list(),
-      set: (row, position) => checkpointStore.set(row, position),
-      remove: (row) => checkpointStore.remove(row),
       compareAndSet: (row, expected, position) =>
         storage.transact((transaction) =>
           transaction.checkpointStore.compareAndSet(row, expected, position),

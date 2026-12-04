@@ -178,6 +178,10 @@ describe("withUpcasting", () => {
     expect(await store.lastPosition()).toBe(2);
     await store.reseal([{ position: 2, payload: { method: "cash" }, person: "c-2" }]);
     expect((await raw.readOne({ ...stream, eventId: "e2" }))?.payload).toEqual({ method: "cash" });
+    const marked = { aggregateType: "order", type: "OrderNoted", fingerprint: "f-1", marks: null };
+    await store.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
+    await store.recordSealed({ sets: [marked], through: 2 });
+    expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
   });
 
   const opened = async (held: readonly Parameters<typeof stored>[0][] = []) => {

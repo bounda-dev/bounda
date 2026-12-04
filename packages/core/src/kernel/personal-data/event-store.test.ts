@@ -881,6 +881,10 @@ describe("withPersonalData", () => {
     expect(
       await storage.eventStore.readByPerson({ person: "c-9", afterPosition: 0, limit: 1 }),
     ).toMatchObject([{ payload: { as: "given" } }]);
+    const marked = { aggregateType: "order", type: "OrderNoted", fingerprint: "f-1", marks: null };
+    await store.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
+    await store.recordSealed({ sets: [marked], through: 2 });
+    expect(await storage.eventStore.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
   });
 
   it("names the person on the event it seals, with every marked field absent too, and reads their events by person", async () => {
