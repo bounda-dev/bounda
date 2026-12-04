@@ -5,6 +5,7 @@ import { ForgottenSinceLoadError } from "../storage/append-checks.ts";
 import type {
   AppendArgs,
   EventStore,
+  EventTypeMarks,
   PendingEvent,
   StoredEventType,
 } from "../storage/event-store.ts";
@@ -1003,10 +1004,41 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         events: [pendingEvent({ aggregateType: "customer", aggregateId: "1", version: 1 })],
       });
       expect(await kindsIn()).toEqual([
-        { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+        { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2, opened: false },
+      ]);
+    });
+
+    it("marks opened a kind recorded past version 1 once an event of it opens a stream, and never takes the mark back", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" }),
+        ],
+      });
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "2", version: 1, type: "OrderPaid" })],
+      });
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 1,
+        events: [
+          pendingEvent({ aggregateId: "2", version: 2 }),
+          pendingEvent({ aggregateId: "2", version: 3, type: "OrderPaid" }),
+        ],
+      });
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
       ]);
     });
 
@@ -1039,7 +1071,37 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         }),
       ).rejects.toBeInstanceOf(ConcurrencyError);
       expect(await kindsIn()).toEqual([
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
+      ]);
+    });
+
+    it("marks no kind opened for an append that fails or rolls back", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" }),
+        ],
+      });
+      const opening = {
+        aggregateType: "order",
+        aggregateId: "2",
+        events: [pendingEvent({ aggregateId: "2", version: 1, type: "OrderPaid" })],
+      };
+      await expect(store.append({ ...opening, expectedVersion: 1 })).rejects.toBeInstanceOf(
+        ConcurrencyError,
+      );
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.append({ ...opening, expectedVersion: 0 });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
       ]);
     });
 
@@ -1065,7 +1127,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         }),
       );
       expect(await kindsIn()).toEqual([
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
       ]);
     });
 
@@ -1076,10 +1138,11 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         expectedVersion: 0,
         events: [pendingEvent({ aggregateId: "1", version: 1 })],
       });
+      // The event resealed is at version 1 of its stream: the kind it is written in opened it too.
       const written = [
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
-        { aggregateType: "payment", type: "PaymentRequested", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3, opened: true },
+        { aggregateType: "payment", type: "PaymentRequested", schemaVersion: 1, opened: true },
       ];
       const writing = (fail: boolean) =>
         storage.transact(async (transaction) => {
@@ -1126,8 +1189,8 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       ]);
       expect(await store.lastPosition()).toBe(4);
       expect(await kindsIn()).toEqual([
-        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
       ]);
     });
 
@@ -1147,8 +1210,8 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       );
       expect(appended.map(({ version }) => version)).toEqual([2, 2]);
       expect(await kindsIn()).toEqual([
-        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2, opened: true },
       ]);
     });
 
@@ -1167,10 +1230,200 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         { position: 2, payload: {}, person: null },
       ]);
       expect(await kindsIn()).toEqual([
-        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
-        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3, opened: true },
       ]);
+    });
+
+    it("marks opened the kind a reseal writes an event at version 1 of its stream in, one already recorded included, and not the kind of a later event", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          inVersion(pendingEvent({ aggregateId: "1", version: 2 }), 2),
+          pendingEvent({ aggregateId: "1", version: 3, type: "OrderPaid" }),
+        ],
+      });
+      await store.reseal([
+        { position: 3, payload: {}, person: null, schemaVersion: 2 },
+        { position: 1, payload: {}, person: null, schemaVersion: 2 },
+      ]);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 2, opened: false },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2, opened: true },
+      ]);
+    });
+
+    const MARKS = {
+      person: "customerId",
+      fields: ["email", "name"],
+      categories: { email: "contact", name: "default" },
+    };
+    const OTHER_MARKS = { person: null, fields: ["note"], categories: { note: "default" } };
+    const T1 = "2026-01-01T00:00:00.000Z";
+    const T2 = "2026-01-02T00:00:00.000Z";
+    const T3 = "2026-01-03T00:00:00.000Z";
+    const marksOf = (
+      type: string,
+      fingerprint: string,
+      marks: EventTypeMarks["marks"] = MARKS,
+    ) => ({
+      aggregateType: "order",
+      type,
+      fingerprint,
+      marks,
+    });
+    const fingerprintsOf = async (type: string) =>
+      (await store.marksOf({ aggregateType: "order", type })).map(({ fingerprint }) => fingerprint);
+
+    it("holds no marks in a new store", async () => {
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([]);
+    });
+
+    it("records each set of marks with when it was first seen, and reads those of one type alone, in the order recorded", async () => {
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "b")], at: T1 });
+      await store.recordMarks({
+        marks: [marksOf("OrderPlaced", "a", OTHER_MARKS), marksOf("OrderPaid", "x", null)],
+        at: T2,
+      });
+      await store.recordMarks({
+        marks: [{ ...marksOf("OrderPlaced", "c"), aggregateType: "customer" }],
+        at: T3,
+      });
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T2 },
+      ]);
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPaid" })).toEqual([
+        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2 },
+      ]);
+      expect(await fingerprintsOf("OrderShipped")).toEqual([]);
+    });
+
+    it("keeps a set as first recorded: its fingerprint recorded again changes nothing it holds and leaves it in its place", async () => {
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "a")], at: T1 });
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "b", OTHER_MARKS)], at: T2 });
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "a", null)], at: T3 });
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "b", OTHER_MARKS), firstSeenAt: T2 },
+      ]);
+    });
+
+    it("orders the sets one call records by fingerprint in code points, the first given of two that share one", async () => {
+      await store.recordMarks({
+        marks: [
+          marksOf("OrderPlaced", "b"),
+          marksOf("OrderPlaced", "B"),
+          marksOf("OrderPlaced", "a"),
+          marksOf("OrderPlaced", "b", null),
+        ],
+        at: T1,
+      });
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+        { ...marksOf("OrderPlaced", "B"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "a"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
+      ]);
+    });
+
+    it("records more sets in one call than one statement carries", async () => {
+      const fingerprints = Array.from(
+        { length: 45 },
+        (_, index) => `f${String(index).padStart(2, "0")}`,
+      );
+      await store.recordMarks({
+        marks: fingerprints.map((fingerprint) => marksOf("OrderPlaced", fingerprint)),
+        at: T1,
+      });
+      expect(await fingerprintsOf("OrderPlaced")).toEqual(fingerprints);
+    });
+
+    it("lets two callers record the same sets at once, given in any order, keeping each once", async () => {
+      const sets = ["a", "b", "c"].flatMap((fingerprint) => [
+        marksOf("OrderPlaced", fingerprint),
+        marksOf("OrderPaid", fingerprint),
+      ]);
+      await Promise.all([
+        store.recordMarks({ marks: sets, at: T1 }),
+        store.recordMarks({ marks: [...sets].reverse(), at: T2 }),
+      ]);
+      expect(await fingerprintsOf("OrderPlaced")).toEqual(["a", "b", "c"]);
+      expect(await fingerprintsOf("OrderPaid")).toEqual(["a", "b", "c"]);
+    });
+
+    it("records the marks a transaction records when it commits, and none when it rolls back", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.recordMarks({
+            marks: [marksOf("OrderPlaced", "a")],
+            at: T1,
+          });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await fingerprintsOf("OrderPlaced")).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.eventStore.recordMarks({ marks: [marksOf("OrderPlaced", "b")], at: T2 }),
+      );
+      expect(await store.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T2 },
+      ]);
+    });
+
+    it("records nothing for no sets", async () => {
+      await store.recordMarks({ marks: [], at: T1 });
+      expect(await fingerprintsOf("OrderPlaced")).toEqual([]);
+    });
+
+    it("reads every type's sets in the order recorded when no type is given", async () => {
+      expect(await store.marksOf()).toEqual([]);
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "b")], at: T1 });
+      await store.recordMarks({
+        marks: [
+          { ...marksOf("OrderPlaced", "c"), aggregateType: "customer" },
+          marksOf("OrderPaid", "x", null),
+          marksOf("OrderPlaced", "b", OTHER_MARKS),
+        ],
+        at: T2,
+      });
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "a", OTHER_MARKS)], at: T3 });
+      expect(await store.marksOf()).toEqual([
+        { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
+        { ...marksOf("OrderPlaced", "c"), aggregateType: "customer", firstSeenAt: T2 },
+        { ...marksOf("OrderPaid", "x", null), firstSeenAt: T2 },
+        { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3 },
+      ]);
+    });
+
+    it("reads in a transaction the sets it recorded, after the stored ones, before it commits", async () => {
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "b")], at: T1 });
+      await storage.transact(async (transaction) => {
+        await transaction.eventStore.recordMarks({
+          marks: [marksOf("OrderPlaced", "c"), marksOf("OrderPlaced", "b", null)],
+          at: T2,
+        });
+        await transaction.eventStore.recordMarks({
+          marks: [marksOf("OrderPlaced", "a", OTHER_MARKS), marksOf("OrderPaid", "x", null)],
+          at: T3,
+        });
+        expect(
+          await transaction.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
+        ).toEqual([
+          { ...marksOf("OrderPlaced", "b"), firstSeenAt: T1 },
+          { ...marksOf("OrderPlaced", "c"), firstSeenAt: T2 },
+          { ...marksOf("OrderPlaced", "a", OTHER_MARKS), firstSeenAt: T3 },
+        ]);
+        expect(
+          (await transaction.eventStore.marksOf()).map(({ fingerprint }) => fingerprint),
+        ).toEqual(["b", "c", "x", "a"]);
+      });
+      expect(await fingerprintsOf("OrderPlaced")).toEqual(["b", "c", "a"]);
     });
   });
 };

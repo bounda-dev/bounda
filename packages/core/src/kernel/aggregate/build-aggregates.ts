@@ -7,6 +7,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import { notPersonal, person, personal } from "../../modules/personal.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
 import { personalMarksOf } from "../personal-data/marks.ts";
+import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import type { ModulePorts } from "../ports/ports.ts";
 import type {
   AggregateRuntime,
@@ -108,6 +109,7 @@ const buildAggregate = (
     snapshot: buildSnapshot(name, entry, config),
     events,
     eventsByType: Object.fromEntries(Object.values(events).map((event) => [event.type, event])),
+    retired: new Set(Object.keys(entry.retired ?? {}).map(capitalize)),
     eventBuilders: createEventBuilders(entry.events) as AggregateRuntime["eventBuilders"],
     ports,
     commands: buildCommands(name, entry),
@@ -152,5 +154,5 @@ export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, conf
       commandsByType[command.type] = { aggregate, command };
     }
   }
-  return { byName, commandsByType };
+  return { byName, commandsByType, storedMarks: NO_STORED_MARKS };
 };

@@ -498,6 +498,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         await flush(log.target);
         await eventStore.appendAll(ownChangesLeftOut(staged.batches(), removed, restricted));
         await eventStore.reseal(staged.reseals());
+        for (const marks of staged.markings()) await eventStore.recordMarks(marks);
         for (const activity of recorded) await persons.record(activity);
       } catch (error) {
         log.undo();

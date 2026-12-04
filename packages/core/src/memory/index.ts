@@ -254,6 +254,11 @@ export const memory: MemoryFunction = (options = {}) => {
             rows: stores.eventStore.kindRows(),
           }),
           storageTable({
+            table: "eventMarks",
+            key: ["aggregate_type", "type", "fingerprint"],
+            rows: stores.eventStore.markRows(),
+          }),
+          storageTable({
             table: "snapshots",
             key: ["aggregateType", "aggregateId"],
             rows: snapshotStore.rows(),

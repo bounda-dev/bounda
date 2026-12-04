@@ -15,6 +15,7 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import { createResealBatches } from "./reseal-batches.ts";
+import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const metadata = {
   correlationId: "c",
@@ -25,8 +26,12 @@ const metadata = {
   system: false,
 };
 
-const customer = { name: "customer", snapshot: { every: 1, verify: 0, fingerprint: "f" } };
-const order = { name: "order", snapshot: null };
+const customer = {
+  name: "customer",
+  snapshot: { every: 1, verify: 0, fingerprint: "f" },
+  retired: new Set(),
+};
+const order = { name: "order", snapshot: null, retired: new Set() };
 
 const aggregates = {
   byName: {
@@ -61,6 +66,7 @@ const aggregates = {
       command: { personal: { person: "customerId", fields: ["address"], categories: {} } },
     },
   },
+  storedMarks: NO_STORED_MARKS,
 } as unknown as AggregatesRuntime;
 
 const processes = {
@@ -706,6 +712,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       contact: {
         name: "contact",
         snapshot: null,
+        retired: new Set(),
         eventsByType: {
           ContactAdded: {
             personal: { person: null, fields: ["email"], categories: {} },

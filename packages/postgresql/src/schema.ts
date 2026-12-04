@@ -9,6 +9,7 @@ import type { PostgresqlDatabase } from "./database.ts";
 export interface StorageTables {
   readonly events: string;
   readonly eventTypes: string;
+  readonly eventMarks: string;
   readonly checkpoints: string;
   readonly inbox: string;
   readonly deadLetters: string;
@@ -81,6 +82,7 @@ export const storageTablesFor: StorageTablesForFunction = ({ prefix, schema }) =
   return {
     events: quoteIdentifier(events),
     eventTypes: quoteIdentifier(storageTableNameFor({ prefix, table: "eventTypes" })),
+    eventMarks: quoteIdentifier(storageTableNameFor({ prefix, table: "eventMarks" })),
     checkpoints: quoteIdentifier(checkpoints),
     inbox: quoteIdentifier(storageTableNameFor({ prefix, table: "inbox" })),
     deadLetters: quoteIdentifier(storageTableNameFor({ prefix, table: "deadLetters" })),
@@ -206,7 +208,8 @@ const leadingTablesStatements = (tables: StorageTables): readonly string[] => [
     "payload" jsonb,
     "persons" jsonb NOT NULL DEFAULT '[]',
     "state_person" text,
-    "read_persons" jsonb NOT NULL DEFAULT '[]'
+    "read_persons" jsonb NOT NULL DEFAULT '[]',
+    "instance_id" text
   )`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "listing")} ON ${tables.deadLetters} ("status", "first_failed_at", "id")`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "person")} ON ${tables.deadLetters} ("person")`,

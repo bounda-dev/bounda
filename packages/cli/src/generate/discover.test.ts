@@ -66,6 +66,7 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
       event.relativePath,
       event.upcasts?.relativePath ?? null,
     ]),
+    retired: aggregate.retired.map((event) => [event.key, event.relativePath]),
     ports: aggregate.ports.map((port) => ({
       key: port.key,
       typeName: port.typeName,
@@ -135,6 +136,7 @@ describe("discoverProject on the order-app fixture", () => {
               null,
             ],
           ],
+          retired: [],
           ports: [],
           commands: [
             [
@@ -159,6 +161,7 @@ describe("discoverProject on the order-app fixture", () => {
               "app/domain/order/order-placed.upcast.ts",
             ],
           ],
+          retired: [["orderNoteAdded", "app/domain/order/order-note-added.ts"]],
           ports: [
             {
               key: "auditLog",
@@ -462,6 +465,79 @@ describe("discoverProject and the files at the project root", () => {
       path: join(root, "bounda.personal-data.ts"),
       relativePath: "bounda.personal-data.ts",
     });
+  });
+});
+
+describe("discoverProject and retired event types", () => {
+  const RETIRED = "export const retired = true;\n";
+
+  it("takes a module at the aggregate's root that exports only retired as a retired event, named by no type", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      ["app/domain/order/order-lost.ts", "const retired = true;\nexport { retired };\n"],
+    ]);
+    const model = await discoverProject({ root });
+    const [order] = model.aggregates;
+    expect(order?.events.map((event) => event.key)).toEqual(["orderPlaced"]);
+    expect(order?.retired.map((event) => [event.key, event.typeName, event.relativePath])).toEqual([
+      ["orderLost", "OrderLost", "app/domain/order/order-lost.ts"],
+      ["orderNoteAdded", "OrderNoteAdded", "app/domain/order/order-note-added.ts"],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("rejects a retired event that exports anything else, a misnamed one, and the upcasts of one", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      "app/domain/order/order-note-added.upcast.ts",
+      ["app/domain/order/order-lost.ts", `${RETIRED}export const evolve = () => ({});\n`],
+      ["app/domain/order/status.ts", `${RETIRED}export const active = true;\n`],
+      ["app/domain/order/Order_Gone.ts", RETIRED],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      "app/domain/order/Order_Gone.ts: Event names must be kebab-case (lower-case letters, digits and dashes)",
+      'app/domain/order/order-lost.ts: exports "retired" and "evolve" besides: a retired event exports only retired',
+      'app/domain/order/status.ts: exports "retired" and "active" besides: a retired event exports only retired',
+      "app/domain/order/order-note-added.upcast.ts: order-note-added.ts is retired, and a retired event is read as stored; delete its upcasts",
+    ]);
+  });
+
+  it("rejects a policy, a projection and a process handler whose file name names a retired event, unless it exports on", async () => {
+    const ON_PLACED = 'export const on = "OrderPlaced";\nexport const handler = () => {};\n';
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/note-added.ts",
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/payment/payment-captured.ts", RETIRED],
+      "app/domain/order/policies/remind-on-order-note-added.ts",
+      ["app/domain/order/policies/ring-on-order-note-added.ts", ON_PLACED],
+      "app/domain/order/policies/ping-on-note-added.ts",
+      "app/domain/order/policies/payment/chase-on-payment-captured.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/on-order-placed.ts",
+      "app/domain/order/processes/checkout/on-order-note-added.ts",
+      "app/domain/order/processes/checkout/payment/on-payment-captured.ts",
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-placed.ts", "export const project = () => {};\n"],
+      [
+        "app/read/orders/projections/order/order-note-added.ts",
+        "export const project = () => {};\n",
+      ],
+      [
+        "app/read/orders/projections/payment/payment-captured.ts",
+        'export const on = "PaymentFailed";\nexport const project = () => {};\n',
+      ],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/processes/checkout/on-order-note-added.ts: "orderNoteAdded" is a retired event of this aggregate, which nothing reacts to; delete the handler',
+      'app/domain/order/processes/checkout/payment/on-payment-captured.ts: "paymentCaptured" is a retired event of the aggregate "payment", which nothing reacts to; delete the handler',
+      'app/domain/order/policies/payment/chase-on-payment-captured.ts: its name ends with "paymentCaptured", a retired event of "payment", which nothing reacts to; delete the policy or export "on"',
+      'app/domain/order/policies/remind-on-order-note-added.ts: its name ends with "orderNoteAdded", a retired event of "order", which nothing reacts to; delete the policy or export "on"',
+      'app/read/orders/projections/order/order-note-added.ts: "orderNoteAdded" is a retired event of "order", which nothing projects; delete the projection or export "on"',
+    ]);
   });
 });
 

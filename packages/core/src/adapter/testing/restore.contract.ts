@@ -1933,6 +1933,73 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    it(
+      "restores with the copy the marks event types were seen with and the kinds that opened a stream, and records again a set seen after it",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        const registered = { aggregateType: "customer", type: "CustomerRegistered" };
+        const record = async (storage: Adapter, fingerprint: string): Promise<void> => {
+          const stores = await storage.createStorage();
+          try {
+            await stores.eventStore.recordMarks({
+              marks: [{ ...registered, fingerprint, marks: null }],
+              at: "2026-01-01T00:00:00.000Z",
+            });
+          } finally {
+            await stores.close();
+          }
+        };
+        const seen = async (storage: Adapter): Promise<unknown> => {
+          const stores = await storage.createStorage();
+          try {
+            return {
+              marks: (await stores.eventStore.marksOf(registered)).map(
+                ({ fingerprint }) => fingerprint,
+              ),
+              openings: (await stores.eventStore.types())
+                .filter(({ opened }) => opened)
+                .map(
+                  ({ aggregateType, type, schemaVersion }) =>
+                    `${aggregateType}.${type}@${schemaVersion}`,
+                )
+                .sort(),
+            };
+          } finally {
+            await stores.close();
+          }
+        };
+        const opened = openedAs(first.app.config.storage);
+        // The set the start recorded for the type comes first.
+        const { marks: started } = (await seen(opened)) as { readonly marks: readonly string[] };
+        expect(started).toHaveLength(1);
+        await record(opened, "before");
+        await target.backUp();
+        const copied = await seen(opened);
+        expect(copied).toMatchObject({
+          marks: [...started, "before"],
+          openings: expect.arrayContaining(["customer.CustomerRegistered@1"]),
+        });
+        await record(opened, "after");
+        expect(await seen(opened)).toMatchObject({ marks: [...started, "before", "after"] });
+        await first.app.stop();
+
+        const restored = await start(
+          await target.restore(),
+          target.forgetLedger,
+          BEFORE_ROTATION,
+          clock,
+        );
+        const reopened = openedAs(restored.app.config.storage);
+        expect(await seen(reopened)).toEqual(copied);
+        await record(reopened, "after");
+        expect(await seen(reopened)).toMatchObject({ marks: [...started, "before", "after"] });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     it.skipIf(!hot)(
       "files answers under the database's key a copy from before a reseal holds, once a restore of it is found",
       async () => {

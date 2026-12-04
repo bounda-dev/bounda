@@ -47,17 +47,27 @@ type ProcessTargetsOf<Aggregate extends string, Processes> = {
     : never;
 }[keyof Processes & string];
 
+// No module marks a retired event's fields any more, so any field the event sealed is one.
+type RetiredTargetsOf<Aggregate extends string, Entry> = Entry extends {
+  readonly retired: infer Retired;
+}
+  ? [keyof Retired & string] extends [never]
+    ? never
+    : RedactedFields<Aggregate, TypeNameOf<keyof Retired & string>, string>
+  : never;
+
 /**
  * What `redact` takes of one event of the registry `R`: for each event type with personal fields,
- * its aggregate, its type and the fields it marks; for each process whose state marks fields, its
- * stream and the lifecycle events that carry the state. Any event and field names for the untyped
- * `Registry`.
+ * its aggregate, its type and the fields it marks; for each retired event type, its aggregate,
+ * its type and any fields; for each process whose state marks fields, its stream and the
+ * lifecycle events that carry the state. Any event and field names for the untyped `Registry`.
  */
 export type RedactionTarget<R extends Registry = AppRegistry> = Registry extends R
   ? RedactedFields
   : {
       [Aggregate in keyof R["aggregates"] & string]:
         | EventTargetsOf<Aggregate, R["aggregates"][Aggregate]["events"]>
+        | RetiredTargetsOf<Aggregate, R["aggregates"][Aggregate]>
         | ProcessTargetsOf<Aggregate, R["aggregates"][Aggregate]["processes"]>;
     }[keyof R["aggregates"] & string];
 

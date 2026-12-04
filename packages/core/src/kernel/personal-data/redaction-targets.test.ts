@@ -3,7 +3,7 @@ import { ValidationError } from "../../contracts/errors.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { checkRedactionTargets, redactionMarks } from "./redaction-targets.ts";
+import { checkRedactionTargets, redactionReach, unsealedFor } from "./redaction-targets.ts";
 
 const registry = {
   aggregates: {
@@ -33,6 +33,7 @@ const registry = {
           evolve: () => ({}),
         },
       },
+      retired: { customerNoted: { retired: true } },
       commands: {},
       policies: {},
       processes: {},
@@ -144,6 +145,14 @@ describe("checkRedactionTargets", () => {
     expect(error.issues).toEqual([{ path: ["events", 0, "fields"], message }]);
   });
 
+  it("takes any field of a retired type, which the stored event's envelopes decide, and refuses one another aggregate retired", () => {
+    const noted = { ...registered, type: "CustomerNoted", fields: ["text", "anything"] };
+    expect(checkRedactionTargets({ aggregates, processes, events: [noted] })).toEqual([noted]);
+    expect(refusal([{ ...noted, aggregateType: "member" }]).message).toBe(
+      "redact cannot reach member.CustomerNoted: it marks no field personal",
+    );
+  });
+
   it("takes each event once, with its fields once each, and refuses one id named as two events", () => {
     expect(
       checkRedactionTargets({
@@ -189,11 +198,11 @@ describe("checkRedactionTargets", () => {
   });
 });
 
-describe("redactionMarks", () => {
+describe("redactionReach", () => {
   it("reads an event's marks, a lifecycle event's state's, and nothing for what it does not know", () => {
     const of = (aggregateType: string, type: string) =>
-      redactionMarks({ aggregates, processes, aggregateType, type });
-    expect(of("customer", "CustomerRegistered")?.fields).toEqual(["email", "phone"]);
+      redactionReach({ aggregates, processes, aggregateType, type });
+    expect(of("customer", "CustomerRegistered")?.marks?.fields).toEqual(["email", "phone"]);
     expect(of("customer", "CustomerPaid")).toBeNull();
     expect(of("customer", "Unknown")).toBeNull();
     expect(of("order", "OrderPlaced")).toBeNull();
@@ -203,9 +212,31 @@ describe("redactionMarks", () => {
       "ProcessDeadlineReached",
       "ProcessTimedOut",
     ]) {
-      expect(of("process:customer.onboarding", type)).toBe(contact);
+      expect(of("process:customer.onboarding", type)).toEqual({ marks: contact });
     }
     expect(of("process:customer.onboarding", "ProcessFailed")).toBeNull();
     expect(of("process:customer.other", "ProcessHandled")).toBeNull();
+  });
+
+  it("reaches a retired type by its envelopes, and only the aggregate that retired it", () => {
+    const of = (aggregateType: string) =>
+      redactionReach({ aggregates, processes, aggregateType, type: "CustomerNoted" });
+    expect(of("customer")).toEqual({ marks: null });
+    expect(of("member")).toBeNull();
+    expect(of("process:customer.onboarding")).toBeNull();
+  });
+});
+
+describe("unsealedFor", () => {
+  const sealed = (person: string) => ({ $personal: { person, key: "k", iv: "i", data: "d" } });
+
+  it("finds a field sealed for the person, and says why one held otherwise is not reached", () => {
+    const holder = { mine: sealed("c-1"), theirs: sealed("c-2"), clear: "text" };
+    expect(unsealedFor(holder, "mine", "c-1")).toBeNull();
+    expect(unsealedFor(holder, "theirs", "c-1")).toBe(
+      'it holds "theirs" sealed for another person',
+    );
+    expect(unsealedFor(holder, "clear", "c-1")).toBe('it holds "clear" in the clear');
+    expect(unsealedFor(holder, "gone", "c-1")).toBe('it holds no "gone"');
   });
 });

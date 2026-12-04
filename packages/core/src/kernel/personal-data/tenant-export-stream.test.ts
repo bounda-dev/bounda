@@ -5,6 +5,7 @@ import { pendingEvent, testContext, testDeadLetter } from "../../adapter/testing
 import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
@@ -161,7 +162,9 @@ const setup = async () => {
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
     // The kinds of event the store held when the app started, one whose module it no longer has.
-    stored: storedTypesOf([{ aggregateType: "order", type: "OrderShipped", schemaVersion: 1 }]),
+    stored: storedTypesOf([
+      { aggregateType: "order", type: "OrderShipped", schemaVersion: 1, opened: false },
+    ]),
     storage: written,
     aggregates,
     processes: { byName: {} },
@@ -421,6 +424,41 @@ describe("streamTenantExport", () => {
       [5, []],
       [6, ["note"]],
     ]);
+  });
+
+  it("restricts each field by the person its envelope names, as an event written past the runtime may hold values sealed for two persons", async () => {
+    const { exported, register, restrict, storage, written } = await setup();
+    await register("c-1", "ana@example.com");
+    await register("c-2", "bo@example.com");
+    const [ana, bo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const envelope = (event: StoredEvent | undefined) =>
+      (event?.payload as { email: unknown } | undefined)?.email;
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", contact: envelope(ana), gift: envelope(bo), total: 10 },
+        }),
+      ],
+    });
+    const order = async () =>
+      of(await exported(), "event").find(({ event }) => event.aggregateType === "order")?.event;
+    expect(await order()).toMatchObject({
+      person: "c-1",
+      payload: { contact: "ana@example.com", gift: "bo@example.com" },
+      categories: { contact: "default", gift: "default" },
+      restricted: [],
+    });
+    await restrict("c-2", null);
+    expect((await order())?.restricted).toEqual(["gift"]);
+    await storage.persons.unrestrict("c-2", { categories: null });
+    await restrict("c-1", null);
+    expect((await order())?.restricted).toEqual(["contact"]);
   });
 
   it("names the fields of a process's lifecycle event its state marks, and none of a process it does not have", async () => {

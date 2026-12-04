@@ -12,6 +12,11 @@ export interface EventModule {
 // Keyed by the event's camelCase name.
 export type EventModules = Readonly<Record<string, EventModule>>;
 
+// The module of a retired event type, exporting `retired = true` and nothing else.
+export interface RetiredEventModule {
+  readonly retired: true;
+}
+
 /**
  * Arguments of `evolve`. When one of the aggregate's events exports `begin`, `evolve` only ever
  * runs on an aggregate that exists, so `state` has every field `begin` always sets.

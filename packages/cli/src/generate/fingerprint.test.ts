@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { discoverProject } from "./discover.ts";
 import { fingerprintStates, readStateSources } from "./fingerprint.ts";
 import type { AggregateModel, ProjectModel } from "./model.ts";
 
@@ -32,6 +33,7 @@ const project = async (files: Readonly<Record<string, string>>): Promise<Project
         upcasts:
           `${path.slice(0, -3)}.upcast.ts` in files ? ref(`${path.slice(0, -3)}.upcast.ts`) : null,
       })),
+    retired: [],
     ports: [],
     commands: [],
     policies: [],
@@ -224,6 +226,33 @@ describe("fingerprintStates", () => {
         "export namespace Event { export type EvolveArgs = unknown; }\n",
       ),
     ).toBe(first);
+  });
+
+  it("changes when an event of the aggregate is retired, and not with a retired event alone", async () => {
+    const discovered = async (files: Readonly<Record<string, string>>): Promise<string> => {
+      const root = await mkdtemp(join(tmpdir(), "bounda-fingerprint-"));
+      temporary.push(root);
+      for (const [path, content] of Object.entries(files)) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), content);
+      }
+      const model = await discoverProject({ root });
+      return fingerprintStates({ sources: await readStateSources(model) }).order ?? "";
+    };
+    const placed = {
+      "app/domain/order/state.ts": "export const initialState = { total: 0, note: '' };\n",
+      "app/domain/order/order-placed.ts": "export const evolve = () => ({ total: 1 });\n",
+    };
+    const noted = {
+      ...placed,
+      "app/domain/order/order-noted.ts": "export const evolve = () => ({ note: 'ring' });\n",
+    };
+    const retired = {
+      ...placed,
+      "app/domain/order/order-noted.ts": "export const retired = true;\n",
+    };
+    expect(await discovered(retired)).not.toBe(await discovered(noted));
+    expect(await discovered(retired)).toBe(await discovered(placed));
   });
 
   it("takes the inferred state type in, for the aggregates that have one", async () => {

@@ -17,6 +17,7 @@ import {
   reconciliationRulesOf,
   refused,
   strandedEntries,
+  withRecordedMarks,
   withTenantStorage,
 } from "./ledger-prune.ts";
 import { eitherReads, type ReconciledReads, reconciledReadsOf } from "./reconciled-reads.ts";
@@ -148,8 +149,11 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       config: tenantConfig,
       env,
       tenant,
-      aggregates: () => {
-        rules ??= reconciliationRulesOf({ registry, config: resolved });
+      aggregates: (marks) => {
+        rules = withRecordedMarks(
+          rules ?? reconciliationRulesOf({ registry, config: resolved }),
+          marks,
+        );
         return rules.aggregates;
       },
       work: async (database) => {

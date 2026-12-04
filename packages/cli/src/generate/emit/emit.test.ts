@@ -62,6 +62,7 @@ const model: ProjectModel = {
       name: "order",
       directory: "/project/app/domain/order",
       state: null,
+      retired: [],
       events: [],
       ports: [],
       commands: [],
@@ -90,6 +91,7 @@ const model: ProjectModel = {
       name: "shipment",
       directory: "/project/app/domain/shipment",
       state: null,
+      retired: [],
       events: [
         {
           key: "created",
@@ -108,6 +110,7 @@ const model: ProjectModel = {
       name: "ticket",
       directory: "/project/app/domain/ticket",
       state: null,
+      retired: [],
       events: [
         {
           key: "created",
@@ -236,6 +239,45 @@ describe("emitRegistry", () => {
     );
     expect(emitRegistry({ model, path: "/project/.bounda/registry.ts" }).content).not.toContain(
       "upcasts",
+    );
+  });
+
+  it("imports a retired event like an event and lists it under retired, giving it no types", () => {
+    const shipment = model.aggregates[1] as ProjectModel["aggregates"][number];
+    const withRetired: ProjectModel = {
+      ...model,
+      aggregates: [
+        model.aggregates[0] as ProjectModel["aggregates"][number],
+        {
+          ...shipment,
+          retired: [
+            {
+              key: "delayed",
+              typeName: "Delayed",
+              path: "/project/app/domain/shipment/delayed.ts",
+              relativePath: "app/domain/shipment/delayed.ts",
+            },
+          ],
+        },
+        model.aggregates[2] as ProjectModel["aggregates"][number],
+      ],
+    };
+    const files = emitProject({ model: withRetired });
+    const registry = files.find((file) => file.path === "/project/.bounda/registry.ts")?.content;
+    expect(registry).toContain('import * as delayed from "../app/domain/shipment/delayed.ts";');
+    expect(registry).toContain(
+      [
+        "    shipment: {",
+        "      events: { created: shipmentCreated },",
+        "      retired: { delayed },",
+        "      commands: {},",
+      ].join("\n"),
+    );
+    expect(files.map((file) => file.path)).toEqual(emitProject({ model }).map((file) => file.path));
+    const types = files.find((file) => file.path === "/project/.bounda/types.ts")?.content;
+    expect(types).not.toContain("Delayed");
+    expect(emitRegistry({ model, path: "/project/.bounda/registry.ts" }).content).not.toContain(
+      "retired",
     );
   });
 
@@ -645,6 +687,7 @@ describe("emitTypes for an aggregate without modules", () => {
             name: "ledger",
             directory: "/project/app/domain/ledger",
             state: null,
+            retired: [],
             events: [],
             ports: [],
             commands: [],

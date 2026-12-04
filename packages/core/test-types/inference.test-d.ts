@@ -1645,6 +1645,7 @@ describe("personal data", () => {
     expectTypeOf<RedactionTarget<Registry>>().toEqualTypeOf<
       | RedactedFields<"customer", "CustomerRegistered", "email">
       | RedactedFields<"order", "OrderPlaced", "note">
+      | RedactedFields<"order", "OrderNoteAdded", string>
       | RedactedFields<"process:order.orderPayment", ProcessStateEventType, "contact">
     >();
     expectTypeOf<RedactionTarget<AnyRegistry>>().toEqualTypeOf<RedactedFields>();

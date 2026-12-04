@@ -1,4 +1,5 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
+import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -17,7 +18,7 @@ import { validateRegistry } from "../../modules/validate.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { checkStoredTypes } from "../aggregate/stored-types.ts";
+import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
@@ -57,6 +58,7 @@ import {
 import { redactionSeals } from "./redaction.ts";
 import { restrictionDue } from "./restriction.ts";
 import { appRetentionDue } from "./retention.ts";
+import { withStoredMarks } from "./stored-marks.ts";
 import { openTenantKeyStore } from "./tenant-key-source.ts";
 
 export type AppliedStorage = Pick<
@@ -98,6 +100,16 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({ registry,
     batchSize: config.runtime.dispatcher.batchSize,
   };
 };
+
+export interface WithRecordedMarksFunction {
+  (rules: ReconciliationRules, marks: readonly StoredEventTypeMarks[]): ReconciliationRules;
+}
+
+// The rules with the marks the database recorded, which a redaction of a retired type reads.
+export const withRecordedMarks: WithRecordedMarksFunction = (rules, marks) => ({
+  ...rules,
+  aggregates: withStoredMarks(rules.aggregates, marks),
+});
 
 export interface PruneAsAppliedArgs {
   readonly ledger: Pick<ForgetLedger, "read" | "fence" | "readLanded" | "readMark"> &
@@ -815,8 +827,11 @@ const pruneOpened = async ({
           config,
           env,
           tenant,
-          aggregates: () => {
-            rules ??= reconciliationRulesOf({ registry, config: resolved });
+          aggregates: (marks) => {
+            rules = withRecordedMarks(
+              rules ?? reconciliationRulesOf({ registry, config: resolved }),
+              marks,
+            );
             return rules.aggregates;
           },
           work,
@@ -843,8 +858,9 @@ export interface WithTenantStorageArgs<T> {
   readonly config: Config;
   readonly env: AppEnv;
   readonly tenant: string;
-  // Asked once the database is open, to check what its catalogue holds as an app's start does.
-  readonly aggregates: () => AggregatesRuntime;
+  // Asked once the database is open, with the marks it recorded, to check what its catalogue holds
+  // as an app's start does.
+  readonly aggregates: (marks: readonly StoredEventTypeMarks[]) => AggregatesRuntime;
   // `null` for a database that holds no table yet.
   readonly work: (storage: AppliedStorage | null) => Promise<T>;
 }
@@ -874,11 +890,13 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       }
       const created = await adapter.createStorage();
       try {
-        const built = aggregates();
-        const stored = checkStoredTypes({
-          types: await created.eventStore.types(),
-          aggregates: built,
-        });
+        const built = aggregates(await created.eventStore.marksOf());
+        const types = await created.eventStore.types();
+        const stored = checkStoredTypes({ types, aggregates: built });
+        // A forgotten tenant's start records no marks: nothing of it is sealed again.
+        if ((await created.fence.read()).state !== "forgotten") {
+          checkRetiredMarks({ types, aggregates: built });
+        }
         return await work(withEventGuard({ storage: created, aggregates: built, stored }));
       } finally {
         await created.close();

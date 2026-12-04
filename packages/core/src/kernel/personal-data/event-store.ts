@@ -8,6 +8,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
+  categoryOf,
   heldFingerprint,
   holdsSealed,
   isSealed,
@@ -81,6 +82,31 @@ export interface RedactedInFunction {
  */
 export const redactedIn: RedactedInFunction = (event) => sealedForGood.get(event) ?? [];
 
+/**
+ * A field an event held sealed, as its envelope names it: whose key opens it, and the category of
+ * that key.
+ */
+export interface EnvelopedField {
+  readonly person: string;
+  readonly category: string;
+}
+
+export type Envelopes = Readonly<Record<string, EnvelopedField>>;
+
+// The fields each event handed out held sealed, by the event.
+const envelopes = new WeakMap<StoredEvent, Envelopes>();
+
+export interface EnvelopesInFunction {
+  (event: StoredEvent): Envelopes;
+}
+
+/**
+ * The fields `event` held sealed in the store, by name, as their envelopes say: what a type no
+ * schema marks any more, as a retired one, holds personal. None for an event this store did not
+ * hand out.
+ */
+export const envelopesIn: EnvelopesInFunction = (event) => envelopes.get(event) ?? {};
+
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
 const hiddenRetained = new WeakMap<StoredEvent, StoredEvent>();
@@ -116,8 +142,10 @@ export interface CarryOpeningFunction {
 export const carryOpening: CarryOpeningFunction = (from, to, hidden) => {
   openings.set(to, openedUnder(from));
   sealedForGood.set(to, redactedIn(from));
+  envelopes.set(to, envelopesIn(from));
   if (hidden !== undefined) {
     sealedForGood.set(hidden, redactedIn(from));
+    envelopes.set(hidden, envelopesIn(from));
     openings.set(
       hidden,
       openedUnder(from).filter(({ retained }) => retained !== true),
@@ -241,19 +269,22 @@ export const withPersonalData: WithPersonalDataFunction = ({
   };
 
   // `read` gets each person whose fields opened, with the key that opened them; `kept`, the
-  // fields opened under a key a forgetting kept; `redacted`, those a redaction sealed for good.
+  // fields opened under a key a forgetting kept; `redacted`, those a redaction sealed for good;
+  // `sealed`, every field that held an envelope.
   const openFields = async (
     fields: Readonly<Record<string, unknown>>,
     key: OpeningKey,
     read: Map<string, KeyedPerson>,
     kept: string[],
     redacted: string[],
+    sealed: Record<string, EnvelopedField>,
   ): Promise<Record<string, unknown>> => {
     const unsealed: Record<string, unknown> = { ...fields };
     for (const field in fields) {
       const value = fields[field];
       if (!isSealed(value)) continue;
       const { person, key: sealedUnder, redacted: gone } = (value as SealedValue).$personal;
+      sealed[field] = { person, category: categoryOf(value as SealedValue) };
       if (gone === true) redacted.push(field);
       const personal = await key(person, sealedUnder);
       unsealed[field] = await unseal({ key: personal, sealed: value as SealedValue });
@@ -286,12 +317,14 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const read = new Map<string, KeyedPerson>();
     const kept: string[] = [];
     const redacted: string[] = [];
+    const sealed: Record<string, EnvelopedField> = {};
     const fields = await openFields(
       where === "state" ? (lifecycleStateOf(payload) ?? {}) : payload,
       key,
       read,
       kept,
       redacted,
+      sealed,
     );
     const placed = (open: Record<string, unknown>): Record<string, unknown> =>
       where === "state" ? { ...payload, state: open } : open;
@@ -299,12 +332,14 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const result = { ...event, payload: placed(fields) };
     openings.set(result, [...read.values()]);
     sealedForGood.set(result, redacted);
+    envelopes.set(result, sealed);
     if (kept.length > 0) {
       const hidden = {
         ...event,
         payload: placed({ ...fields, ...Object.fromEntries(kept.map((field) => [field, null])) }),
       };
       sealedForGood.set(hidden, redacted);
+      envelopes.set(hidden, sealed);
       openings.set(
         hidden,
         [...read.values()].filter(({ retained }) => retained !== true),
@@ -440,6 +475,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
     },
     lastPosition: () => eventStore.lastPosition(),
     types: () => eventStore.types(),
+    recordMarks: (args) => eventStore.recordMarks(args),
+    marksOf: (args) => eventStore.marksOf(args),
     // Written as given: whoever reseals an event has sealed its payload already.
     reseal: (events) => eventStore.reseal(events),
   };

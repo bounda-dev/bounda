@@ -35,6 +35,7 @@ import type {
   ProjectModel,
   QueryModel,
   ReadModelModel,
+  RetiredEventModel,
 } from "./model.ts";
 import {
   compareNames,
@@ -278,12 +279,19 @@ const discoverPolicies = async (
   return policies.sort(byKey);
 };
 
+// What a handler `on-<event>.ts` of the aggregate's own events reports when no event is named so.
+const ownEventProblem = (eventKey: string, retiredKeys: ReadonlySet<string>): string =>
+  retiredKeys.has(eventKey)
+    ? `"${eventKey}" is a retired event of this aggregate, which nothing reacts to; delete the handler`
+    : `"${eventKey}" is not an event of this aggregate`;
+
 const discoverProcess = async (
   context: Context,
   directory: string,
   name: string,
   aggregate: string,
   eventKeys: ReadonlySet<string>,
+  retiredKeys: ReadonlySet<string>,
 ): Promise<ProcessModel | null> => {
   const index = join(directory, `${INDEX}.ts`);
   if (!(await exists(index))) {
@@ -342,7 +350,7 @@ const discoverProcess = async (
       continue;
     }
     if (!eventKeys.has(eventKey)) {
-      context.problems.add(path, `"${eventKey}" is not an event of this aggregate`);
+      context.problems.add(path, ownEventProblem(eventKey, retiredKeys));
       continue;
     }
     handlers.push({ ...moduleRef(context, path), aggregate, eventKey });
@@ -367,6 +375,7 @@ const discoverProcesses = async (
   directory: string,
   aggregate: string,
   eventKeys: ReadonlySet<string>,
+  retiredKeys: ReadonlySet<string>,
 ): Promise<readonly ProcessModel[]> => {
   const listing = await list(directory);
   rejectOthers(context, directory, listing);
@@ -380,7 +389,14 @@ const discoverProcesses = async (
   for (const name of listing.directories) {
     const processDirectory = join(directory, name);
     if (!checkName(context, processDirectory, name, "Process")) continue;
-    const process = await discoverProcess(context, processDirectory, name, aggregate, eventKeys);
+    const process = await discoverProcess(
+      context,
+      processDirectory,
+      name,
+      aggregate,
+      eventKeys,
+      retiredKeys,
+    );
     if (process !== null) processes.push(process);
   }
   return processes.sort(byKey);
@@ -501,6 +517,9 @@ const PORT_DECLARATION = (typeName: string): RegExp =>
 // alone, so the `create` of a value object or the `apply` of a domain service next to it never
 // makes one.
 const EVENT_EXPORTS: ReadonlySet<string> = new Set(["payload", "begin", "evolve"]);
+
+// What a module at the aggregate's root exports, and only that, for an event type it retires.
+const RETIRED_EXPORT = "retired";
 
 // What makes a port's module declare a recipient.
 const RECIPIENT_EXPORT = "recipient";
@@ -671,6 +690,7 @@ const discoverAggregate = async (
   const listing = await list(directory);
   rejectOthers(context, directory, listing);
   const events: EventModel[] = [];
+  const retired: RetiredEventModel[] = [];
   const others = new Map<string, RootModule>();
   const upcasts: string[] = [];
   let state: ModuleRef | null = null;
@@ -686,9 +706,25 @@ const discoverAggregate = async (
   for (const [index, module] of rest.entries()) {
     const path = join(directory, `${module}.ts`);
     const text = texts[index] ?? "";
+    const exported = runtimeExportsOf(text);
+    if (exported.includes(RETIRED_EXPORT)) {
+      const besides = exported.filter((name) => name !== RETIRED_EXPORT);
+      if (besides.length > 0) {
+        context.problems.add(
+          path,
+          `exports "${RETIRED_EXPORT}" and ${quoted(besides)} besides: a retired event exports only retired`,
+        );
+      } else if (checkName(context, path, module, "Event")) {
+        retired.push({
+          ...moduleRef(context, path),
+          key: keyOf(module),
+          typeName: typeNameOf(keyOf(module)),
+        });
+      }
+      continue;
+    }
     if (!isEvent(context, path, text)) {
       // A port imports its own types for what it declares.
-      const exported = runtimeExportsOf(text);
       if (
         OWN_TYPES_IMPORT(module).test(text) &&
         !exported.includes(RECIPIENT_EXPORT) &&
@@ -720,6 +756,7 @@ const discoverAggregate = async (
     });
   }
   const eventNames = new Set(events.map((event) => basename(event.path, ".ts")));
+  const retiredNames = new Set(retired.map((event) => basename(event.path, ".ts")));
   const upcastOf = new Map<string, ModuleRef>();
   for (const module of upcasts) {
     const path = join(directory, `${module}.ts`);
@@ -727,6 +764,11 @@ const discoverAggregate = async (
     if (!checkName(context, path, eventName, "Event")) continue;
     if (eventNames.has(eventName)) {
       upcastOf.set(keyOf(eventName), moduleRef(context, path));
+    } else if (retiredNames.has(eventName)) {
+      context.problems.add(
+        path,
+        `${eventName}.ts is retired, and a retired event is read as stored; delete its upcasts`,
+      );
     } else if (others.has(eventName)) {
       context.problems.add(
         path,
@@ -746,6 +788,7 @@ const discoverAggregate = async (
     events: events
       .map((event) => ({ ...event, upcasts: upcastOf.get(event.key) ?? null }))
       .sort(byKey),
+    retired: retired.sort(byKey),
     ports: has(INFRASTRUCTURE)
       ? await discoverPorts(context, AGGREGATE, directory, others, eventNames)
       : [],
@@ -754,7 +797,13 @@ const discoverAggregate = async (
       ? await discoverPolicies(context, join(directory, "policies"), name)
       : [],
     processes: has("processes")
-      ? await discoverProcesses(context, join(directory, "processes"), name, eventKeys)
+      ? await discoverProcesses(
+          context,
+          join(directory, "processes"),
+          name,
+          eventKeys,
+          new Set(retired.map((event) => event.key)),
+        )
       : [],
   };
 };
@@ -916,22 +965,62 @@ const discoverGroup = async <T>(
 };
 
 const checkForeignHandlers = (context: Context, aggregates: readonly AggregateModel[]): void => {
-  const eventsOf = new Map(
-    aggregates.map((aggregate) => [
-      aggregate.name,
-      new Set(aggregate.events.map((event) => event.key)),
-    ]),
-  );
+  const byName = new Map(aggregates.map((aggregate) => [aggregate.name, aggregate]));
   for (const aggregate of aggregates) {
     for (const process of aggregate.processes) {
       for (const handler of process.handlers) {
-        if (eventsOf.get(handler.aggregate)?.has(handler.eventKey) !== true) {
-          context.problems.add(
-            handler.path,
-            `"${handler.eventKey}" is not an event of the aggregate "${handler.aggregate}"`,
-          );
-        }
+        const source = byName.get(handler.aggregate);
+        if (source?.events.some((event) => event.key === handler.eventKey) === true) continue;
+        context.problems.add(
+          handler.path,
+          source?.retired.some((event) => event.key === handler.eventKey) === true
+            ? `"${handler.eventKey}" is a retired event of the aggregate "${handler.aggregate}", which nothing reacts to; delete the handler`
+            : `"${handler.eventKey}" is not an event of the aggregate "${handler.aggregate}"`,
+        );
       }
+    }
+  }
+};
+
+const exportsOn = async (path: string): Promise<boolean> =>
+  runtimeExportsOf(await readFile(path, "utf8")).includes("on");
+
+/**
+ * A policy or a projection whose file name triggers it on a retired event, which nothing reacts
+ * to: one that exports `on` is triggered by that instead, which boot checks.
+ */
+const checkRetiredTriggers = async (
+  context: Context,
+  aggregates: readonly AggregateModel[],
+  readModels: readonly ReadModelModel[],
+): Promise<void> => {
+  const byName = new Map(aggregates.map((aggregate) => [aggregate.name, aggregate]));
+  for (const aggregate of aggregates) {
+    for (const policy of aggregate.policies) {
+      const source = byName.get(policy.source ?? aggregate.name);
+      if (source === undefined || source.retired.length === 0) continue;
+      const type = policyTrigger({
+        key: policy.key,
+        events: [...source.events, ...source.retired].map((event) => event.typeName),
+      });
+      const retired = source.retired.find((event) => event.typeName === type);
+      if (retired === undefined || (await exportsOn(policy.path))) continue;
+      context.problems.add(
+        policy.path,
+        `its name ends with "${retired.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`,
+      );
+    }
+  }
+  for (const readModel of readModels) {
+    for (const projection of readModel.projections) {
+      const retired = byName
+        .get(projection.aggregate)
+        ?.retired.some((event) => event.key === projection.eventKey);
+      if (retired !== true || (await exportsOn(projection.path))) continue;
+      context.problems.add(
+        projection.path,
+        `"${projection.eventKey}" is a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`,
+      );
     }
   }
 };
@@ -1173,6 +1262,7 @@ export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = 
   );
   checkForeignHandlers(context, aggregates);
   checkUniqueNames(context, aggregates, readModels);
+  await checkRetiredTriggers(context, aggregates, readModels);
   problems.throwIfAny();
   await checkProjectionEvents(context, aggregates, readModels);
   const audit = join(root, AUDIT_FILE);

@@ -10,6 +10,13 @@ export interface EventModel extends ModuleRef {
   readonly upcasts: ModuleRef | null;
 }
 
+// A module at the aggregate's root that exports only `retired`: its events stay in the store, read
+// as stored, but nothing folds, projects or reacts to them.
+export interface RetiredEventModel extends ModuleRef {
+  readonly key: string;
+  readonly typeName: string;
+}
+
 export interface ImplementationModel extends ModuleRef {
   // The file name as the configuration names it: `in-memory`.
   readonly name: string;
@@ -68,6 +75,7 @@ export interface AggregateModel {
   readonly directory: string;
   readonly state: ModuleRef | null;
   readonly events: readonly EventModel[];
+  readonly retired: readonly RetiredEventModel[];
   readonly ports: readonly PortModel[];
   readonly commands: readonly CommandModel[];
   readonly policies: readonly PolicyModel[];

@@ -1,0 +1,674 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import type { Config } from "../../config/types.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { memory } from "../../memory/index.ts";
+import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { type BoundaApp, createApp } from "../app.ts";
+import { ledgerFor } from "../test-support.ts";
+import { categoryOf, isSealed } from "./crypto.ts";
+import type { ExportedEvent } from "./export.ts";
+import { RECORDED_PERSONAL_DATA } from "./ledger-in-force.ts";
+import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { masterKey } from "./master-key.ts";
+import { defineTenantKeyStore } from "./tenant-key-source.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
+
+const START = new Date("2026-03-01T00:00:00.000Z");
+
+// What a deploy marks of a note: nothing, the note in the default category or as an invoice, the
+// note's field dropped from its schema by an upcast that keeps it, or the note's type retired. The
+// email is always marked, so every note names its customer.
+type Deploy = "clear" | "default" | "invoices" | "dropped" | "retired";
+
+const personalData = {
+  automatedDecisions: {},
+  categories: {
+    invoices: {
+      basis: "legal-obligation",
+      retention: "6y",
+      purposes: ["Bill the person"],
+      sources: ["data-subject"],
+    },
+  },
+};
+
+type Handler = (args: {
+  readonly command: { readonly payload: Record<string, unknown> };
+  readonly events: Record<string, (payload: unknown) => unknown>;
+}) => unknown[];
+
+const same = ({ state }: { readonly state: object }) => state;
+
+const command = (payload: (args: CommandPayloadArgs) => unknown, handler: Handler) => ({
+  module: { payload, handler },
+});
+
+const registerCustomer = command(
+  ({ z, notPersonal }) =>
+    z.object({ customerId: notPersonal(z.string()), name: notPersonal(z.string()) }),
+  ({ command: { payload }, events }) => [events.customerRegistered?.({ name: payload.name })],
+);
+
+const takeNote = command(
+  ({ z, notPersonal }) =>
+    z.object({
+      customerId: notPersonal(z.string()),
+      email: notPersonal(z.string()),
+      note: notPersonal(z.string()),
+    }),
+  ({ command: { payload }, events }) => [
+    events.noteTaken?.({ email: payload.email, note: payload.note, topic: "support" }),
+  ],
+);
+
+const noteOfDeploy = ({ z, personal, notPersonal }: EventPayloadArgs, deploy: Deploy) => {
+  if (deploy === "clear") return { note: notPersonal(z.string()) };
+  if (deploy === "default") return { note: personal(z.string()) };
+  if (deploy === "invoices")
+    return { note: personal(z.string(), { category: "invoices" as never }) };
+  return {};
+};
+
+const noteTaken = (deploy: Deploy) => ({
+  payload: (args: EventPayloadArgs) =>
+    args.z.object({
+      email: args.personal(args.z.string()),
+      ...noteOfDeploy(args, deploy),
+      topic: args.notPersonal(args.z.string()),
+    }),
+  evolve: same,
+});
+
+// `ReminderSent` never had a module, and is retired in every deploy: only a store written past the
+// runtime holds one.
+const registryOf = (deploy: Deploy, declared = true): Registry =>
+  ({
+    ...(declared ? { personalData } : {}),
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          customerRegistered: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ name: notPersonal(z.string()) }),
+            evolve: same,
+          },
+          ...(deploy === "retired" ? {} : { noteTaken: noteTaken(deploy) }),
+        },
+        retired: {
+          reminderSent: { retired: true },
+          ...(deploy === "retired" ? { noteTaken: { retired: true } } : {}),
+        },
+        ...(deploy === "dropped"
+          ? { upcasts: { noteTaken: { upcasts: [(payload: object) => ({ ...payload })] } } }
+          : {}),
+        commands: { registerCustomer, ...(deploy === "retired" ? {} : { takeNote }) },
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  }) as unknown as Registry;
+
+const stops: (() => Promise<void>)[] = [];
+const directories: string[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true });
+});
+
+let starts = 0;
+
+const start = async (adapter: Adapter, deploy: Deploy) => {
+  starts += 1;
+  const app = await createApp({
+    registry: registryOf(deploy),
+    config: {
+      storage: adapter,
+      runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
+    },
+    ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+    clock: createFixedClock(START),
+    logger: silentLogger,
+  });
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    await app.stop();
+  };
+  stops.unshift(stop);
+  return { app, stop };
+};
+
+const send = (app: BoundaApp, type: string, payload: object) =>
+  (app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>)[type]?.(
+    payload,
+  );
+
+const note = (app: BoundaApp, customerId: string, text: string) =>
+  send(app, "takeNote", { customerId, email: `${customerId}@example.com`, note: text });
+
+const storageOf = (adapter: Adapter) => adapter.createStorage();
+
+const setsOf = async (adapter: Adapter, type = "NoteTaken") =>
+  (await (await storageOf(adapter)).eventStore.marksOf({ aggregateType: "customer", type })).map(
+    ({ marks }) => marks,
+  );
+
+const notes = async (adapter: Adapter): Promise<readonly StoredEvent[]> =>
+  (await (await storageOf(adapter)).eventStore.readAll({ afterPosition: 0, limit: 100 })).filter(
+    ({ type }) => type === "NoteTaken",
+  );
+
+const noteOf = (event: StoredEvent | undefined): unknown =>
+  (event?.payload as { note?: unknown } | undefined)?.note;
+
+const shown = ({ type, data, categories, restricted, redacted }: ExportedEvent) => ({
+  type,
+  data,
+  categories,
+  restricted,
+  redacted,
+});
+
+const exported = async (app: BoundaApp, customerId: string) =>
+  (await app.exportPersonalData(customerId)).events
+    .filter(({ type }) => type === "NoteTaken")
+    .map(shown);
+
+const marks = (categories: Readonly<Record<string, string>>) => ({
+  person: null,
+  fields: Object.keys(categories).sort(),
+  categories,
+});
+
+const emailOnly = marks({ email: "default" });
+const asInvoice = marks({ email: "default", note: "invoices" });
+const asDefault = marks({ email: "default", note: "default" });
+
+const adapters: readonly [string, () => Adapter][] = [
+  ["memory", () => memory()],
+  ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+];
+
+describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) => {
+  it("records every event type's marks, one that marks nothing too, once per set however often it starts", async () => {
+    const adapter = adapterOf();
+    await (await start(adapter, "clear")).stop();
+    await (await start(adapter, "clear")).stop();
+    const recorded = (sets: readonly StoredEventTypeMarks[]) =>
+      sets
+        .filter(({ aggregateType }) => aggregateType === "customer")
+        .map(({ type, marks: set }) => [type, set]);
+    expect(recorded(await (await storageOf(adapter)).eventStore.marksOf())).toEqual([
+      ["CustomerRegistered", null],
+      ["NoteTaken", emailOnly],
+    ]);
+    await (await start(adapter, "invoices")).stop();
+    await (await start(adapter, "clear")).stop();
+    await (await start(adapter, "invoices")).stop();
+    expect(recorded(await (await storageOf(adapter)).eventStore.marksOf())).toEqual([
+      ["CustomerRegistered", null],
+      ["NoteTaken", emailOnly],
+      ["NoteTaken", asInvoice],
+    ]);
+  });
+
+  it("seals a retired type's notes an older instance wrote in the clear after a newer one marked them, as the newer one marked them", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await note(first.app, "c-1", "call after five");
+    await first.stop();
+    // The newer deploy starts, and stops before it walked a single event.
+    await (await start(adapter, "invoices")).stop();
+    // An instance of the older one restarts after it, and writes another note in the clear.
+    const older = await start(adapter, "clear");
+    await note(older.app, "c-2", "prefers email");
+    await older.stop();
+    expect(await setsOf(adapter)).toEqual([emailOnly, asInvoice]);
+    expect((await notes(adapter)).map(noteOf)).toEqual(["call after five", "prefers email"]);
+
+    const retired = await start(adapter, "retired");
+    await retired.app.runUntilIdle();
+
+    const sealed = await notes(adapter);
+    for (const [event, customer] of [
+      [sealed[0], "c-1"],
+      [sealed[1], "c-2"],
+    ] as const) {
+      const value = noteOf(event);
+      expect(event?.person).toBe(customer);
+      expect(value).toMatchObject({ $personal: { person: customer } });
+      expect(isSealed(value) && categoryOf(value)).toBe("invoices");
+      expect(event?.payload).toMatchObject({ topic: "support" });
+    }
+    expect(JSON.stringify(sealed)).not.toMatch(/call after five|prefers email/);
+    expect(await exported(retired.app, "c-2")).toEqual([
+      {
+        type: "NoteTaken",
+        data: { email: "c-2@example.com", note: "prefers email" },
+        categories: { email: "default", note: "invoices" },
+        restricted: [],
+        redacted: [],
+      },
+    ]);
+  });
+
+  it("seals what an older instance wrote after the newer one had walked every event, once the type is retired", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await note(first.app, "c-1", "call after five");
+    await first.stop();
+    const newer = await start(adapter, "invoices");
+    await newer.app.runUntilIdle();
+    await newer.stop();
+    expect(categoryOf(noteOf((await notes(adapter))[0]) as never)).toBe("invoices");
+    const older = await start(adapter, "clear");
+    await note(older.app, "c-2", "prefers email");
+    await older.stop();
+
+    const retired = await start(adapter, "retired");
+    await retired.app.runUntilIdle();
+
+    const [, late] = await notes(adapter);
+    expect(isSealed(noteOf(late))).toBe(true);
+    expect(categoryOf(noteOf(late) as never)).toBe("invoices");
+    expect(await exported(retired.app, "c-2")).toEqual([
+      expect.objectContaining({
+        data: { email: "c-2@example.com", note: "prefers email" },
+        categories: { email: "default", note: "invoices" },
+      }),
+    ]);
+  });
+
+  it("seals, once marks went A, B and back to A, what B wrote in the clear as A marked it, A's set recorded once", async () => {
+    const adapter = adapterOf();
+    const a = await start(adapter, "invoices");
+    await note(a.app, "c-1", "call after five");
+    await a.stop();
+    const b = await start(adapter, "clear");
+    await note(b.app, "c-2", "prefers email");
+    await b.stop();
+    await (await start(adapter, "invoices")).stop();
+    expect(await setsOf(adapter)).toEqual([asInvoice, emailOnly]);
+    const [writtenByA] = await notes(adapter);
+
+    const retired = await start(adapter, "retired");
+    await retired.app.runUntilIdle();
+
+    const [first, second] = await notes(adapter);
+    expect(noteOf(first)).toEqual(noteOf(writtenByA));
+    expect(categoryOf(noteOf(second) as never)).toBe("invoices");
+    expect(await exported(retired.app, "c-2")).toEqual([
+      expect.objectContaining({
+        data: { email: "c-2@example.com", note: "prefers email" },
+        categories: { email: "default", note: "invoices" },
+      }),
+    ]);
+  });
+
+  it("exports and redacts a retired type's value still in the clear under the category its recorded marks give, before the walk seals it", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await note(first.app, "c-1", "call after five");
+    await note(first.app, "c-1", "prefers email");
+    await first.stop();
+    await (await start(adapter, "invoices")).stop();
+    const { app } = await start(adapter, "retired");
+
+    expect(await exported(app, "c-1")).toEqual([
+      {
+        type: "NoteTaken",
+        data: { email: "c-1@example.com", note: "call after five" },
+        categories: { email: "default", note: "invoices" },
+        restricted: [],
+        redacted: [],
+      },
+      {
+        type: "NoteTaken",
+        data: { email: "c-1@example.com", note: "prefers email" },
+        categories: { email: "default", note: "invoices" },
+        restricted: [],
+        redacted: [],
+      },
+    ]);
+    await app.restrict("c-1", { ground: "unlawful-processing", categories: ["invoices"] });
+    const [, second] = await notes(adapter);
+    if (second === undefined) throw new Error("no second note");
+    await app.redact("c-1", {
+      events: [
+        {
+          id: second.id,
+          aggregateType: second.aggregateType,
+          aggregateId: second.aggregateId,
+          type: second.type,
+          fields: ["note"],
+        },
+      ],
+    } as never);
+    await app.runUntilIdle();
+
+    expect(await exported(app, "c-1")).toEqual([
+      {
+        type: "NoteTaken",
+        data: { email: "c-1@example.com", note: "call after five" },
+        categories: { email: "default", note: "invoices" },
+        restricted: ["note"],
+        redacted: [],
+      },
+      {
+        type: "NoteTaken",
+        data: { email: "c-1@example.com", note: null },
+        categories: { email: "default", note: "invoices" },
+        restricted: ["note"],
+        redacted: ["note"],
+      },
+    ]);
+    expect(JSON.stringify(await notes(adapter))).not.toMatch(/call after five|prefers email/);
+  });
+
+  it("refuses to retire a type the store holds events of that no start recorded marks for, naming it, until a start with its module", async () => {
+    const adapter = adapterOf();
+    await (await storageOf(adapter)).eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "NoteTaken",
+          payload: { email: "c-1@example.com", note: "call after five", topic: "support" },
+        }),
+      ],
+    });
+    const refused = start(adapter, "retired");
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      "The store holds events of retired types this code cannot seal:\n- customer.NoteTaken is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
+    );
+    expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual([]);
+
+    await (await start(adapter, "default")).stop();
+    expect(await setsOf(adapter)).toEqual([asDefault]);
+    const { app } = await start(adapter, "retired");
+    await app.runUntilIdle();
+    expect(categoryOf(noteOf((await notes(adapter))[0]) as never)).toBe("default");
+  });
+
+  it("refuses to prune the forget ledger of a store holding a retired type no start recorded marks for, as the start does", async () => {
+    const adapter = adapterOf();
+    await (await storageOf(adapter)).eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "NoteTaken",
+          payload: { email: "c-1@example.com", note: "call after five", topic: "support" },
+        }),
+      ],
+    });
+    // An intention left in the ledger, which only the database tells whether it was applied.
+    await (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "e-c-1",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+    const prune = () =>
+      pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: registryOf("retired"),
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: { forgetLedger: { store: ledgerFor(adapter), keepFor: "30d" } },
+          },
+        } as Config,
+        now: new Date(START.getTime() + 32 * 86_400_000),
+      });
+    await expect(prune()).rejects.toThrow(
+      "customer.NoteTaken is retired, but no start recorded what it marks personal",
+    );
+    await (await start(adapter, "default")).stop();
+    await expect(prune()).resolves.toBeDefined();
+  });
+
+  it("leaves a frozen tenant's store unwritten at start, recording the marks once it thaws", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await first.app.freezeTenant(DEFAULT_TENANT);
+    await first.stop();
+
+    const frozen = await start(adapter, "invoices");
+    expect(await setsOf(adapter)).toEqual([emailOnly]);
+    await frozen.app.runUntilIdle();
+    expect(await setsOf(adapter)).toEqual([emailOnly]);
+    await frozen.app.unfreezeTenant(DEFAULT_TENANT);
+    await frozen.app.runUntilIdle();
+    expect(await setsOf(adapter)).toEqual([emailOnly, asInvoice]);
+  });
+
+  it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await note(first.app, "c-1", "call after five");
+    await (await storageOf(adapter)).eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 1,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 2,
+          type: "ReminderSent",
+          payload: { channel: "post" },
+        }),
+      ],
+    });
+    await first.app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
+    await first.stop();
+    const before = await (await storageOf(adapter)).eventStore.marksOf();
+
+    await (await start(adapter, "invoices")).stop();
+    await (await start(adapter, "retired")).stop();
+    expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual(before);
+  });
+});
+
+describe.each(adapters)(
+  "an upcast that drops a sealed field from the schema, on %s",
+  (_name, adapterOf) => {
+    it("keeps the value it held sealed in its envelope, unopened, as it rewrites the event in its current shape", async () => {
+      const adapter = adapterOf();
+      const first = await start(adapter, "invoices");
+      await note(first.app, "c-1", "call after five");
+      await first.stop();
+      const [written] = await notes(adapter);
+
+      const { app } = await start(adapter, "dropped");
+      await app.runUntilIdle();
+
+      const [rewritten] = await notes(adapter);
+      expect(rewritten?.metadata.schemaVersion).toBe(2);
+      expect(noteOf(rewritten)).toEqual(noteOf(written));
+      expect(isSealed((rewritten?.payload as { email?: unknown } | undefined)?.email)).toBe(true);
+      expect(JSON.stringify(rewritten)).not.toContain("call after five");
+      expect(await exported(app, "c-1")).toEqual([
+        expect.objectContaining({
+          data: expect.objectContaining({ email: "c-1@example.com", note: "call after five" }),
+          categories: expect.objectContaining({ note: "invoices" }),
+        }),
+      ]);
+    });
+  },
+);
+
+describe("an app whose only personal data is of a retired type", () => {
+  const env = {
+    BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+  };
+
+  const deployment = () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-retired-marks-"));
+    directories.push(directory);
+    return {
+      file: join(directory, "store.db"),
+      tenantKeys: createMemoryTenantKeyStore(),
+      ledger: memory(),
+    };
+  };
+
+  type Deployment = ReturnType<typeof deployment>;
+
+  interface Keeps {
+    readonly keys: boolean;
+    readonly ledger: boolean;
+  }
+
+  const startAt = async (
+    at: Deployment,
+    deploy: Deploy,
+    keeps: Keeps = { keys: true, ledger: true },
+  ) => {
+    starts += 1;
+    const sqlite = createNodeSqliteAdapter(at.file);
+    const close = () => {
+      if (sqlite.db.isOpen) sqlite.db.close();
+    };
+    try {
+      const app = await createApp({
+        registry: registryOf(deploy, deploy !== "retired"),
+        config: {
+          storage: sqlite.adapter,
+          runtime: {
+            personalData: {
+              ...(keeps.keys
+                ? {
+                    keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+                    tenantKeys: defineTenantKeyStore(() => at.tenantKeys),
+                  }
+                : {}),
+              ...(keeps.ledger ? { forgetLedger: { store: at.ledger, keepFor: "30d" } } : {}),
+            },
+          },
+        } as Config,
+        env,
+        clock: createFixedClock(START),
+        ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+        logger: silentLogger,
+      });
+      const stop = async () => {
+        await app.stop();
+        close();
+      };
+      stops.unshift(stop);
+      return { app, stop, adapter: sqlite.adapter };
+    } catch (error) {
+      close();
+      throw error;
+    }
+  };
+
+  it("still needs keys and a forget ledger, which the registry alone no longer asks for, and forgets its person", async () => {
+    const at = deployment();
+    const first = await startAt(at, "default");
+    await note(first.app, "c-1", "call after five");
+    await first.stop();
+
+    await expect(startAt(at, "retired", { keys: false, ledger: true })).rejects.toThrow(
+      "The registry marks personal fields, or an earlier deploy did for events the store holds, so runtime.personalData.keyWrapper must wrap their keys",
+    );
+    await expect(startAt(at, "retired", { keys: true, ledger: false })).rejects.toThrow(
+      RECORDED_PERSONAL_DATA,
+    );
+
+    const { app, adapter } = await startAt(at, "retired");
+    expect(await exported(app, "c-1")).toEqual([
+      expect.objectContaining({
+        data: { email: "c-1@example.com", note: "call after five" },
+        categories: { email: "default", note: "default" },
+      }),
+    ]);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    expect(await exported(app, "c-1")).toEqual([
+      {
+        type: "NoteTaken",
+        data: { email: null, note: null },
+        categories: { email: "default", note: "default" },
+        restricted: [],
+        redacted: [],
+      },
+    ]);
+    expect(JSON.stringify(await notes(adapter))).not.toContain("call after five");
+  });
+});
+
+// A begin-opened stream cannot be folded without the event that began it.
+describe("retiring a type that opened streams of an aggregate whose state begin sets up", () => {
+  const ticketRegistry = (retired: boolean) =>
+    ({
+      aggregates: {
+        ticket: {
+          state: { initialState: { status: "none" } },
+          events: {
+            ...(retired ? {} : { ticketOpened: { begin: () => ({ status: "open" }) } }),
+            ticketImported: { begin: () => ({ status: "imported" }) },
+          },
+          ...(retired ? { retired: { ticketOpened: { retired: true } } } : {}),
+          commands: {
+            openTicket: command(
+              ({ z, notPersonal }) => z.object({ ticketId: notPersonal(z.string()) }),
+              ({ events }) => [events.ticketOpened?.(undefined)],
+            ),
+          },
+          policies: {},
+          processes: {},
+        },
+      },
+      readModels: {},
+    }) as unknown as Registry;
+
+  it("is refused at start, naming the type and keeping its module as the way out", async () => {
+    const adapter = memory();
+    const opened = await createApp({
+      registry: ticketRegistry(false),
+      config: { storage: adapter },
+    });
+    await send(opened, "openTicket", { ticketId: "t-1" });
+    await opened.stop();
+    const refused = createApp({ registry: ticketRegistry(true), config: { storage: adapter } });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep its module instead of retiring it',
+    );
+    const kept = await createApp({ registry: ticketRegistry(false), config: { storage: adapter } });
+    await kept.stop();
+  });
+});

@@ -54,3 +54,30 @@ export interface ResolvedAtOfEarlierLettersFunction {
  */
 export const resolvedAtOfEarlierLetters: ResolvedAtOfEarlierLettersFunction = (table) =>
   `UPDATE ${table} SET "resolved_at" = "last_failed_at" WHERE "status" <> 'failed'`;
+
+export interface InstancesOfEarlierLettersArgs {
+  /**
+   * Both already quoted.
+   */
+  readonly deadLetters: string;
+  readonly events: string;
+  /**
+   * The engine's expression for the `letterId` in an event row's `"payload"`.
+   */
+  readonly letterId: string;
+}
+
+export interface InstancesOfEarlierLettersFunction {
+  (args: InstancesOfEarlierLettersArgs): string;
+}
+
+/**
+ * For a table that has just gained `instance_id`: each process letter takes the instance its
+ * process recorded failing in, the stream of the `ProcessFailed` that names the letter.
+ */
+export const instancesOfEarlierLetters: InstancesOfEarlierLettersFunction = ({
+  deadLetters,
+  events,
+  letterId,
+}) =>
+  `UPDATE ${deadLetters} SET "instance_id" = "failed"."aggregate_id" FROM (SELECT ${letterId} AS "letter_id", "aggregate_type", "aggregate_id" FROM ${events} WHERE "type" = 'ProcessFailed' AND substr("aggregate_type", 1, 8) = 'process:') AS "failed" WHERE ${deadLetters}."id" = "failed"."letter_id" AND "failed"."aggregate_type" = 'process:' || ${deadLetters}."handler" AND ${deadLetters}."kind" = 'process' AND ${deadLetters}."instance_id" IS NULL`;

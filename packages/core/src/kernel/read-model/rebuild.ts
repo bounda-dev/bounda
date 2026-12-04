@@ -17,7 +17,12 @@ import { validateRegistry } from "../../modules/validate.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { checkStoredTypes, type StoredTypes } from "../aggregate/stored-types.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import {
+  checkRetiredMarks,
+  checkStoredTypes,
+  type StoredTypes,
+} from "../aggregate/stored-types.ts";
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
@@ -26,6 +31,7 @@ import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
+import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import { buildProcesses } from "../process/build-processes.ts";
 import { projectBatch, projectionSubscriberName, withKeys } from "../projection/runner.ts";
@@ -268,7 +274,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
       tenant,
       personal:
         marksPersonalFields({
-          aggregates,
+          aggregates: withStoredMarks(aggregates, await storage.eventStore.marksOf()),
           processes: buildProcesses({ registry: args.registry, aggregates, config }),
         }) || readModelsMarkPersonal(args.registry),
       env,
@@ -305,6 +311,20 @@ export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "en
    */
   readonly stored?: StoredTypes;
 }
+
+// The store's catalogue checked as an app's start checks it: a tenant forgotten is refused before.
+const checkedTypes = async (
+  storage: Storage,
+  aggregates: AggregatesRuntime,
+): Promise<StoredTypes> => {
+  const types = await storage.eventStore.types();
+  const stored = checkStoredTypes({ types, aggregates });
+  checkRetiredMarks({
+    types,
+    aggregates: withStoredMarks(aggregates, await storage.eventStore.marksOf()),
+  });
+  return stored;
+};
 
 export interface RebuildReadModelWithFunction {
   (args: RebuildReadModelWithArgs): Promise<RebuildReadModelResult>;
@@ -355,7 +375,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       aggregates,
       processes: { byName: {} },
       wrapping,
-      stored: started ?? checkStoredTypes({ types: await storage.eventStore.types(), aggregates }),
+      stored: started ?? (await checkedTypes(storage, aggregates)),
     });
     const layout = sealedLayoutOf({
       readModel: name,

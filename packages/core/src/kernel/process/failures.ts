@@ -28,6 +28,8 @@ export interface FailureSubject
   extends Pick<StoredEvent, "id" | "type" | "aggregateType" | "aggregateId"> {
   readonly person: string | null;
   readonly statePerson: string | null;
+  // `null` for an event that belongs to no instance.
+  readonly instanceId: string | null;
   /**
    * What the event was handed out with opened, and the instance loaded with, so the letter is
    * sealed under no other key.
@@ -93,6 +95,7 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
       aggregateId: event.aggregateId,
       person,
       statePerson: ofState === person ? null : ofState,
+      instanceId: at?.instanceId ?? null,
       read: [...openedUnder(event), ...(at?.instance.persons ?? [])],
     };
   },
@@ -110,6 +113,7 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
       aggregateId: subject.aggregateId,
       person,
       ...(statePerson === null ? {} : { statePerson }),
+      ...(subject.instanceId === null ? {} : { instanceId: subject.instanceId }),
       errorType,
       ...(await sealError({ error, person, statePerson, keys, read: subject.read })),
       attempts,
@@ -150,6 +154,7 @@ export const deadlineSubject: DeadlineSubjectFunction = (process, instanceId, fi
   aggregateId: instanceId,
   person: instancePersonOf(process, instanceId, instance),
   statePerson: null,
+  instanceId,
   read: instance.persons,
 });
 

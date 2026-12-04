@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
 import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
 import type {
@@ -5,6 +6,7 @@ import type {
   AppendResult,
   EventStore,
   StoredEventType,
+  StoredEventTypeMarks,
 } from "../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
@@ -53,6 +55,11 @@ export interface MemoryEventStore extends EventStore {
    * The catalogue of event types, each kind a row named as the SQL stores name its columns.
    */
   kindRows(): readonly object[];
+  /**
+   * The marks event types had, each set a row named as the SQL stores name its columns, in the
+   * order they were recorded.
+   */
+  markRows(): readonly object[];
 }
 
 export interface CreateMemoryEventStoreFunction {
@@ -89,13 +96,23 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   const gaps = new Set<number>();
   // The catalogue of event types, keyed by all three fields, written with the events of each kind.
   const kinds = new Map<string, StoredEventType>();
-  const record = (aggregateType: string, type: string, schemaVersion: number): void => {
-    kinds.set(JSON.stringify([aggregateType, type, schemaVersion]), {
+  const record = (
+    aggregateType: string,
+    type: string,
+    schemaVersion: number,
+    opened: boolean,
+  ): void => {
+    const key = JSON.stringify([aggregateType, type, schemaVersion]);
+    kinds.set(key, {
       aggregateType,
       type,
       schemaVersion,
+      opened: opened || kinds.get(key)?.opened === true,
     });
   };
+  // The marks of event types, keyed by aggregate type, type and fingerprint, as JSON text so each
+  // read is a fresh copy; a `Map` keeps them in the order recorded.
+  const marks = new Map<string, Omit<StoredEventTypeMarks, "marks"> & { readonly marks: string }>();
   let reserved = 0;
   // Every position up to here is written or a gap: what readers see.
   let watermark = 0;
@@ -143,7 +160,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       }));
       streams.set(key, [...(streams.get(key) ?? []), ...written]);
       for (const event of events) {
-        record(event.aggregateType, event.type, event.metadata.schemaVersion);
+        record(event.aggregateType, event.type, event.metadata.schemaVersion, event.version === 1);
       }
       for (const event of written) {
         log.set(event.position, event);
@@ -167,11 +184,23 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     appendAll,
     rows: () => [...log.values()].sort((a, b) => a.position - b.position),
     kindRows: () =>
-      [...kinds.values()].map(({ aggregateType, type, schemaVersion }) => ({
+      [...kinds.values()].map(({ aggregateType, type, schemaVersion, opened }) => ({
         aggregate_type: aggregateType,
         type,
         schema_version: schemaVersion,
+        opened,
       })),
+    markRows: () =>
+      [...marks.values()].map(
+        ({ aggregateType, type, fingerprint, marks: set, firstSeenAt }, index) => ({
+          aggregate_type: aggregateType,
+          type,
+          fingerprint,
+          marks: set,
+          seq: index + 1,
+          first_seen_at: firstSeenAt,
+        }),
+      ),
     append: async (args) => (await appendAll([args]))[0] as AppendResult,
     reserve,
     release: (positions) => {
@@ -234,6 +263,27 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     },
     lastPosition: async () => watermark,
     types: async () => [...kinds.values()],
+    // Atomic because nothing yields between the copies and the writes.
+    recordMarks: async ({ marks: sets, at }) => {
+      const kept = sets.map((set) => ({ ...set, marks: toJson(set.marks), firstSeenAt: at }));
+      const sorted = [...kept].sort(
+        (a, b) =>
+          codePointOrder(a.aggregateType, b.aggregateType) ||
+          codePointOrder(a.type, b.type) ||
+          codePointOrder(a.fingerprint, b.fingerprint),
+      );
+      for (const set of sorted) {
+        const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
+        if (!marks.has(key)) marks.set(key, set);
+      }
+    },
+    marksOf: async (of) =>
+      [...marks.values()]
+        .filter(
+          (set) =>
+            of === undefined || (set.aggregateType === of.aggregateType && set.type === of.type),
+        )
+        .map((set) => ({ ...set, marks: JSON.parse(set.marks) })),
     reseal: async (events) => {
       const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));
       const left: number[] = [];
@@ -248,7 +298,9 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
           schemaVersion === undefined
             ? event.metadata
             : toJson({ ...(JSON.parse(event.metadata) as object), schemaVersion });
-        if (schemaVersion !== undefined) record(event.aggregateType, event.type, schemaVersion);
+        if (schemaVersion !== undefined) {
+          record(event.aggregateType, event.type, schemaVersion, event.version === 1);
+        }
         const written: Kept = { ...event, payload, person, metadata };
         log.set(position, written);
         const key = streamId(event);

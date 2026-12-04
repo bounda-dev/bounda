@@ -6,14 +6,17 @@ import {
   holdsResealedFrom,
   insertEventsStatements,
   kindsOfEvents,
+  marksOfRow,
   type PendingEventTypes,
   pendingEventTypes,
   positionsByVersion,
   postgresqlDialect,
   recordEventTypesStatements,
+  recordMarksStatements,
   runInOrder,
   type SqlTransaction,
   selectEventTypesStatement,
+  selectMarksStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
 
@@ -29,6 +32,10 @@ export interface CreatePostgresqlEventStoreArgs {
    * and reseal records its own.
    */
   readonly pending?: PendingEventTypes;
+  /**
+   * The marks event types had, which `recordMarks` writes and `marksOf` reads.
+   */
+  readonly eventMarks: string;
   /**
    * Text hashed into the advisory lock every append takes for the duration of its transaction.
    */
@@ -90,6 +97,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
   table,
   eventTypes,
   pending,
+  eventMarks,
   lockKey,
   channel,
   personalKeys,
@@ -243,6 +251,25 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       if (pending !== undefined) kinds.add(pending.held());
       return kinds.held();
     },
+    recordMarks: ({ marks, at }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordMarksStatements({
+          dialect: postgresqlDialect,
+          table: eventMarks,
+          marks,
+          at,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
+    marksOf: async (of) => {
+      const { sql, params } = selectMarksStatement({
+        dialect: postgresqlDialect,
+        table: eventMarks,
+        of,
+      });
+      return (await db.all(sql, params)).map(marksOfRow);
+    },
     reseal: (events) =>
       db.write(async (tx) => {
         // Every event checked is locked, in position order, before any is written: no write comes
@@ -271,13 +298,19 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
             continue;
           }
           const rows = await tx.all(
-            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type"`,
+            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type", "version"`,
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
           if (rows.length === 0) left.push(position);
           if (schemaVersion === undefined) continue;
           kinds.push(
-            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+            ...rows.map((row) =>
+              eventTypeOfRow({
+                ...row,
+                schema_version: schemaVersion,
+                opened: Number(row.version) === 1,
+              }),
+            ),
           );
         }
         await record(tx, kinds);

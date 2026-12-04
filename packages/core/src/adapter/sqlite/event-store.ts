@@ -5,6 +5,7 @@ import type { EventStore, StoredEventType } from "../index.ts";
 import { checkSqlAppend } from "../sql/append-checks.ts";
 import { runInOrder, type SqlDatabase, type SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
+import { marksOfRow, recordMarksStatements, selectMarksStatement } from "../sql/event-marks.ts";
 import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts";
 import {
   eventTypeOfRow,
@@ -22,6 +23,10 @@ export interface CreateSqliteEventStoreArgs {
    * write transaction at a time, so the order they record in can hold no lock against another.
    */
   readonly eventTypes: string;
+  /**
+   * The marks event types had, which `recordMarks` writes and `marksOf` reads.
+   */
+  readonly eventMarks: string;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -66,6 +71,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   db,
   table,
   eventTypes,
+  eventMarks,
   personalKeys,
   restrictions,
 }) => {
@@ -202,6 +208,25 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
     },
     types: async () =>
       (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
+    recordMarks: ({ marks, at }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordMarksStatements({
+          dialect: sqliteDialect,
+          table: eventMarks,
+          marks,
+          at,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
+    marksOf: async (of) => {
+      const { sql, params } = selectMarksStatement({
+        dialect: sqliteDialect,
+        table: eventMarks,
+        of,
+      });
+      return (await db.all(sql, params)).map(marksOfRow);
+    },
     reseal: (events) =>
       db.write(async (tx) => {
         const kinds: StoredEventType[] = [];
@@ -218,7 +243,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
             }
           }
           const rows = await tx.all(
-            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ? RETURNING "aggregate_type", "type"`,
+            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ? RETURNING "aggregate_type", "type", "version"`,
             [
               JSON.stringify(payload),
               person,
@@ -230,7 +255,13 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
           if (rows.length === 0) left.push(position);
           if (schemaVersion === undefined) continue;
           kinds.push(
-            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+            ...rows.map((row) =>
+              eventTypeOfRow({
+                ...row,
+                schema_version: schemaVersion,
+                opened: Number(row.version) === 1,
+              }),
+            ),
           );
         }
         await record(tx, kinds);

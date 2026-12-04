@@ -35,7 +35,7 @@ import {
   redactWithin,
   scrubStores,
 } from "./redaction.ts";
-import { checkRedactionTargets, redactionMarks } from "./redaction-targets.ts";
+import { checkRedactionTargets, redactionReach } from "./redaction-targets.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -220,7 +220,13 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     processes: redactions.processes,
     events: options?.events,
   });
-  await checkReachable({ eventStore: redactions.storage.eventStore, personId, targets });
+  await checkReachable({
+    eventStore: redactions.storage.eventStore,
+    aggregates: redactions.aggregates,
+    processes: redactions.processes,
+    personId,
+    targets,
+  });
   report.changing();
   const outcome = await redactIntended({
     redactions,
@@ -275,8 +281,9 @@ const openValues = async (
   return opened;
 };
 
-// The person's events appended after the redaction whose marked fields hold an old value: a
-// command or a reaction that read it just before the redaction committed wrote it after.
+// The person's events appended after the redaction whose sealed fields hold an old value: a
+// command or a reaction that read it just before the redaction committed wrote it after, or an
+// instance not yet upgraded wrote it in a type now retired.
 const writtenSince = async (
   redactions: Redactions,
   keys: PersonalKeys,
@@ -294,7 +301,7 @@ const writtenSince = async (
       limit: batchSize,
     });
     for (const event of batch) {
-      const marks = redactionMarks({
+      const reach = redactionReach({
         aggregates,
         processes,
         aggregateType: event.aggregateType,
@@ -304,9 +311,9 @@ const writtenSince = async (
         processOfStream(event.aggregateType) === null
           ? event.payload
           : lifecycleStateOf(event.payload);
-      if (marks === null || !isRecord(holder)) continue;
+      if (reach === null || !isRecord(holder)) continue;
       const fields: string[] = [];
-      for (const field of marks.fields) {
+      for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);

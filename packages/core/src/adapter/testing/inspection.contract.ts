@@ -46,6 +46,10 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         expectedVersion: 0,
         events: [pendingEvent({ aggregateId: "o-1", version: 1, payload: { note: "ring twice" } })],
       });
+      await storage.eventStore.recordMarks({
+        marks: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "f-1", marks: null }],
+        at: now.toISOString(),
+      });
       await storage.personalKeys.add("c-2", DEFAULT_PERSONAL_CATEGORY, {
         key: "a2V5Mg==",
         fingerprint: "ZnAy",
@@ -102,6 +106,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       for (const [name, store] of [
         ["bounda_events", "events"],
         ["bounda_event_types", "eventTypes"],
+        ["bounda_event_marks", "eventMarks"],
         ["bounda_checkpoints", "checkpoints"],
         ["bounda_inbox", "inbox"],
         ["bounda_scheduled_commands", "scheduledCommands"],

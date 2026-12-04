@@ -57,7 +57,7 @@ import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
-import { checkStoredTypes } from "./aggregate/stored-types.ts";
+import { checkRetiredMarks, checkStoredTypes } from "./aggregate/stored-types.ts";
 import { withReadGuard } from "./aggregate/upcasting.ts";
 import { createCommandsFacade } from "./command/facade.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
@@ -139,7 +139,11 @@ import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { type Landing, landingLedger } from "./personal-data/landing.ts";
 import { expiringLedger } from "./personal-data/ledger-expiry.ts";
-import { declaresPersonalData, withForgetLedgerInForce } from "./personal-data/ledger-in-force.ts";
+import {
+  declaresPersonalData,
+  RECORDED_PERSONAL_DATA,
+  withForgetLedgerInForce,
+} from "./personal-data/ledger-in-force.ts";
 import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
 import { pruneAsApplied } from "./personal-data/ledger-prune.ts";
 import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left.ts";
@@ -165,6 +169,7 @@ import {
   retains,
 } from "./personal-data/retention.ts";
 import { createKeyRotation } from "./personal-data/rotation.ts";
+import { currentMarkSets, withStoredMarks } from "./personal-data/stored-marks.ts";
 import {
   NO_TENANT_EXPORT_RECORDS,
   type TenantExportCounts,
@@ -1050,25 +1055,47 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     const keyedConfig = files.config;
     const resolved = files.store === null ? unkeyed : resolveConfig(keyedConfig);
-    const aggregates = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
-    checkReadModelPersons({ registry, aggregates });
+    const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
+    checkReadModelPersons({ registry, aggregates: registered });
     checkClassification(registry);
-    const processDefinitions = buildProcesses({ registry, aggregates, config: resolved });
+    const processDefinitions = buildProcesses({
+      registry,
+      aggregates: registered,
+      config: resolved,
+    });
+    if (!isAdapter(resolved.storage)) {
+      throw new ConfigurationError(
+        `storage "${resolved.storage.name}" is a definition without factories. Import the adapter package's factory.`,
+      );
+    }
+    const fallback = testForgetLedger ?? resolved.storage.ephemeralForgetLedger;
+    const declared = declaresPersonalData({
+      marks:
+        marksPersonalData({ aggregates: registered, processes: processDefinitions }) ||
+        readModelsMarkPersonalData(registry),
+      forgets: readModelsProjectForgetting(registry),
+      module: registry.personalData,
+    });
+    // Refused before the storage opens when the registry declares personal data.
+    withForgetLedgerInForce({ config: resolved, declared, fallback });
+    const adapted = await resolved.storage.createStorage();
+    opened.unshift(() => adapted.close());
+    // Before anything reads an event: a start refuses what newer code wrote, and every read after
+    // tells what it wrote since from what no module reads any more.
+    const storedTypes = await adapted.eventStore.types();
+    const stored = checkStoredTypes({ types: storedTypes, aggregates: registered });
+    // What every start recorded the event types to mark, which a retired type, or a field no longer
+    // marked, still holds sealed: read before what needs keys and a ledger is decided.
+    const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
+    // And before anything forgets: a category recorded since is one only newer code declares.
+    const recordedCategories = await adapted.personalKeys.recordedCategories();
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
     const config = withForgetLedgerInForce({
       config: resolved,
-      declared: declaresPersonalData({
-        marks:
-          marksPersonalData({ aggregates, processes: processDefinitions }) ||
-          readModelsMarkPersonalData(registry),
-        forgets: readModelsProjectForgetting(registry),
-        module: registry.personalData,
-      }),
-      fallback:
-        testForgetLedger ??
-        (isAdapter(resolved.storage) ? resolved.storage.ephemeralForgetLedger : undefined),
+      declared: declared ?? (aggregates.storedMarks.personalData ? RECORDED_PERSONAL_DATA : null),
+      fallback,
     });
     if (!isAdapter(config.storage)) {
       throw new ConfigurationError(
@@ -1084,13 +1111,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             watching,
             [config.storage, ...Object.values(config.readModels)].filter(isAdapter),
           );
-    const adapted = await config.storage.createStorage();
-    opened.unshift(() => adapted.close());
-    // Before anything reads an event: a start refuses what newer code wrote, and every read after
-    // tells what it wrote since from what no module reads any more.
-    const stored = checkStoredTypes({ types: await adapted.eventStore.types(), aggregates });
-    // And before anything forgets: a category recorded since is one only newer code declares.
-    const recordedCategories = await adapted.personalKeys.recordedCategories();
     const ledgerConfig = config.runtime.personalData.forgetLedger;
     const keepForMs = ledgerConfig?.keepForMs ?? null;
     let forgetLedger: {
@@ -1301,7 +1321,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await freezeKeeper.keep();
     // A tenant frozen when the app starts: what the start writes waits for the freeze to lift, and
     // the background work with it.
-    const frozenAtStart = (await adapted.fence.read()).state === "frozen";
+    const fenceAtStart = (await adapted.fence.read()).state;
+    const frozenAtStart = fenceAtStart === "frozen";
     const fences = createFenceWatch({ storage: adapted, clock, logger, frozen: frozenAtStart });
     fenceRefused = fences.refused;
     const deferred: (() => Promise<void>)[] = [];
@@ -1324,6 +1345,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         deferred.shift();
       }
     };
+    // What every type of this code marks, so a type retired later is sealed as it was marked; a
+    // forgotten tenant's start writes nothing, nor does it seal its events again.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      checkRetiredMarks({ types: storedTypes, aggregates });
+      await unlessFrozen(() =>
+        adapted.eventStore.recordMarks({
+          marks: currentMarkSets(aggregates),
+          at: clock.now().toISOString(),
+        }),
+      );
+    }
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
     const wrapping = watching === undefined ? keyed : witnessedWrapping(keyed, watching);
     // Opened at once, never inside a transaction: none of a forgotten tenant, whose key is gone.
@@ -2301,6 +2333,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         executor: policyExecutor,
         eventStore: storage.eventStore,
         config,
+        logger,
       }),
       restrictedRetries: createRestrictedRetries({ storage, retries, clock, logger }),
       retention,

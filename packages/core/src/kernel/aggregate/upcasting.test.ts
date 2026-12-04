@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EventStore, PendingEvent } from "../../adapter/storage/event-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import {
@@ -63,6 +64,7 @@ const registry = {
         },
       },
       upcasts: { orderPlaced: { upcasts: placedUpcasts } },
+      retired: { orderNoteAdded: { retired: true } },
       commands: {
         ...order.commands,
         placeOrder: {
@@ -294,13 +296,61 @@ describe("withUpcasting", () => {
     ]);
   });
 
+  it("reads a retired type as stored in whatever schema version wrote it, though the start never saw it, as withReadGuard does", async () => {
+    const { raw, start } = await opened();
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({ id: "ahead", aggregateId: "o-9", type: "OrderNoteAdded", person: "c-1" }),
+        stored({
+          id: "later",
+          aggregateId: "o-9",
+          version: 2,
+          type: "OrderNoteAdded",
+          schemaVersion: 7,
+          person: "c-1",
+          payload: { note: "ring" },
+        }),
+      ],
+    });
+    const shape = (event: StoredEvent | null) => [
+      event?.id,
+      event?.metadata.schemaVersion,
+      event?.payload,
+    ];
+    const both = [
+      ["ahead", 1, { total: 10 }],
+      ["later", 7, { note: "ring" }],
+    ];
+    for (const guard of [withUpcasting, withReadGuard]) {
+      const store = guard({ eventStore: raw, aggregates, stored: start });
+      const stream = { aggregateType: "order", aggregateId: "o-9" };
+      expect((await store.load(stream)).events.map(shape)).toEqual(both);
+      expect(shape(await store.readOne({ ...stream, eventId: "later" }))).toEqual(both[1]);
+      expect((await store.readAll({ afterPosition: 0, limit: 10 })).map(shape)).toEqual(both);
+      expect(
+        (await store.readByPerson({ person: "c-1", afterPosition: 0, limit: 10 })).map(shape),
+      ).toEqual(both);
+      expect(
+        [...(await store.loadMany({ aggregateType: "order", aggregateIds: ["o-9"] })).values()]
+          .flat()
+          .map(shape),
+      ).toEqual(both);
+      expect((await store.readReadable({ afterPosition: 0, limit: 10 })).events.map(shape)).toEqual(
+        both,
+      );
+    }
+  });
+
   it("rejects with a configuration error an event this code cannot read whose kind no Bounda writer recorded, though one near it did", async () => {
     const { raw, start } = await opened();
     // Kinds that each differ from the event's in one part alone.
     const near = [
-      { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 4 },
-      { aggregateType: "order", type: "OrderShipped", schemaVersion: 4 },
-      { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+      { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 4, opened: false },
+      { aggregateType: "order", type: "OrderShipped", schemaVersion: 4, opened: false },
+      { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3, opened: false },
     ];
     const foreign: EventStore = { ...raw, types: async () => near };
     const store = withUpcasting({ eventStore: foreign, aggregates, stored: start });

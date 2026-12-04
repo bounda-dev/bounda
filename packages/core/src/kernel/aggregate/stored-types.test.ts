@@ -10,14 +10,22 @@ import {
   TENANT_FORGOTTEN_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { checkStoredTypes, knownVersionOf, storedTypesOf } from "./stored-types.ts";
+import {
+  checkRetiredMarks,
+  checkStoredTypes,
+  knownVersionOf,
+  storedTypesOf,
+} from "./stored-types.ts";
 
 const registry = {
-  aggregates: { order: orderAggregateEntry() },
+  aggregates: {
+    order: { ...orderAggregateEntry(), retired: { orderNoteAdded: { retired: true } } },
+  },
   readModels: {},
 } satisfies Registry;
 
@@ -28,10 +36,30 @@ const aggregates = buildAggregates({
 
 const PROCESS = processAggregateType("order.payment");
 
-const kind = (aggregateType: string, type: string, schemaVersion = 1) => ({
+const kind = (aggregateType: string, type: string, schemaVersion = 1, opened = false) => ({
   aggregateType,
   type,
   schemaVersion,
+  opened,
+});
+
+// The order aggregate once a stream may also open with `OrderImported`, whose `begin` sets its
+// state up, and `OrderOpened` is retired.
+const beginning = buildAggregates({
+  registry: {
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        events: {
+          ...orderAggregateEntry().events,
+          orderImported: { begin: () => ({ status: "placed", total: 0 }) },
+        },
+        retired: { orderOpened: { retired: true }, orderNoteAdded: { retired: true } },
+      },
+    },
+    readModels: {},
+  } as unknown as Registry,
+  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
 });
 
 describe("knownVersionOf", () => {
@@ -82,22 +110,45 @@ describe("knownVersionOf", () => {
 });
 
 describe("checkStoredTypes", () => {
-  it("accepts every kind this code reads at or below its version, and a kind it has no module for", () => {
+  it("accepts every kind this code reads at or below its version, a retired type in any version, and any type of an aggregate it does not know", () => {
     const stored = checkStoredTypes({
       aggregates,
       types: [
         kind("order", "OrderPlaced"),
-        kind("order", "OrderLost", 7),
+        kind("order", "OrderNoteAdded", 1),
+        kind("order", "OrderNoteAdded", 9),
         kind("invoice", "InvoiceSent", 3),
         kind(BOUNDA_AGGREGATE, TENANT_FORGOTTEN_EVENT),
         kind("order", SCHEDULED_COMMAND_FAILED_EVENT),
         kind(PROCESS, PROCESS_EVENTS.abandoned),
+        kind(processAggregateType("order.gone"), PROCESS_EVENTS.started),
       ],
     });
-    expect(stored.has(kind("order", "OrderLost", 7))).toBe(true);
-    expect(stored.has(kind("order", "OrderLost", 6))).toBe(false);
-    expect(stored.has(kind("order", "OrderLos", 7))).toBe(false);
-    expect(stored.has(kind("orde", "OrderLost", 7))).toBe(false);
+    expect(stored.has(kind("invoice", "InvoiceSent", 3))).toBe(true);
+    expect(stored.has(kind("invoice", "InvoiceSent", 2))).toBe(false);
+    expect(stored.has(kind("invoice", "InvoiceSen", 3))).toBe(false);
+    expect(stored.has(kind("invoic", "InvoiceSent", 3))).toBe(false);
+  });
+
+  it("refuses the start for a type of an aggregate of the app that no module names, naming each and how to retire it", () => {
+    const check = () =>
+      checkStoredTypes({
+        aggregates,
+        types: [
+          kind("order", "OrderLost", 7),
+          kind("order", "OrderPlaced"),
+          kind("order", "OrderCancelledByCustomer"),
+          kind("order", "OrderLost", 1),
+        ],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      [
+        "The store holds events this code cannot read:",
+        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`',
+        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`',
+      ].join("\n"),
+    );
   });
 
   it("refuses the start, naming in code-point order every kind newer code wrote, each version past the one this code reads in order", () => {
@@ -130,10 +181,108 @@ describe("checkStoredTypes", () => {
     );
   });
 
+  it("refuses retiring a type that opened streams of an aggregate whose state begin sets up, naming it and keeping its module as the way out", () => {
+    const check = () =>
+      checkStoredTypes({
+        aggregates: beginning,
+        types: [
+          kind("order", "OrderOpened", 1, false),
+          kind("order", "OrderOpened", 2, true),
+          kind("order", "OrderNoteAdded", 1, false),
+        ],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      [
+        "The store holds events this code cannot read:",
+        '- order.OrderOpened is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep its module instead of retiring it',
+      ].join("\n"),
+    );
+  });
+
+  it("accepts retiring a type that opened streams of an aggregate without begin, or that opened none of one with it", () => {
+    expect(() =>
+      checkStoredTypes({ aggregates, types: [kind("order", "OrderNoteAdded", 1, true)] }),
+    ).not.toThrow();
+    expect(() =>
+      checkStoredTypes({
+        aggregates: beginning,
+        types: [kind("order", "OrderOpened", 1, false), kind("order", "OrderImported", 1, true)],
+      }),
+    ).not.toThrow();
+  });
+
   it("accepts an empty catalogue", () => {
     expect(checkStoredTypes({ aggregates, types: [] }).has(kind("order", "OrderPlaced"))).toBe(
       false,
     );
+  });
+});
+
+describe("checkRetiredMarks", () => {
+  const marks = (aggregateType: string, type: string, fields: readonly string[] | null) => ({
+    aggregateType,
+    type,
+    fingerprint: JSON.stringify(fields),
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    marks:
+      fields === null
+        ? null
+        : {
+            person: null,
+            fields,
+            categories: Object.fromEntries(fields.map((field) => [field, "default"])),
+          },
+  });
+
+  it("refuses a retired type the store holds events of with no marks recorded, naming each and the way out", () => {
+    const check = () =>
+      checkRetiredMarks({
+        aggregates: {
+          ...beginning,
+          storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])]),
+        },
+        types: [
+          kind("order", "OrderOpened", 1),
+          kind("order", "OrderOpened", 2),
+          kind("order", "OrderNoteAdded", 1),
+          kind("order", "OrderPlaced", 1),
+        ],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        "- order.OrderNoteAdded is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
+        "- order.OrderOpened is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
+      ].join("\n"),
+    );
+  });
+
+  it("accepts a retired type with a set recorded, one that marks nothing too, a current type with none, and a retired type the store holds no event of", () => {
+    expect(() =>
+      checkRetiredMarks({
+        aggregates: {
+          ...beginning,
+          storedMarks: storedMarksOf([
+            marks("order", "OrderOpened", null),
+            marks("order", "OrderNoteAdded", ["note"]),
+          ]),
+        },
+        types: [
+          kind("order", "OrderOpened", 1),
+          kind("order", "OrderNoteAdded", 1),
+          kind("order", "OrderPlaced", 1),
+          kind("invoice", "InvoiceSent", 1),
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      checkRetiredMarks({
+        aggregates: { ...beginning, storedMarks: NO_STORED_MARKS },
+        types: [kind("order", "OrderPlaced", 1)],
+      }),
+    ).not.toThrow();
   });
 });
 

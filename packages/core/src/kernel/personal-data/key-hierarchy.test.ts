@@ -104,7 +104,7 @@ describe("openKeyHierarchy", () => {
     const without = await opening({ master: null });
     await expect(openKeyHierarchy(without.args)).rejects.toThrow(
       new ConfigurationError(
-        'The registry marks personal fields, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper',
+        'The registry marks personal fields, or an earlier deploy did for events the store holds, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper',
       ),
     );
     const storeAlone = await opening({ master: null, personal: false });

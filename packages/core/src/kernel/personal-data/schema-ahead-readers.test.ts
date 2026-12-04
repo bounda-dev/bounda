@@ -94,6 +94,7 @@ describe("the runtime's work on a person's data", () => {
       aggregateType: "customer",
       type: "CustomerRegistered",
       schemaVersion: 2,
+      opened: true,
     });
     expect((await app.exportPersonalData("c-1")).events[0]?.data).toEqual({
       email: "c-1@example.com",

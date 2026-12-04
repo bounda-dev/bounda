@@ -47,7 +47,8 @@ import {
 import { openTextWith } from "./errors.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
-import { redactionMarks } from "./redaction-targets.ts";
+import { redactionReach, unsealedFor } from "./redaction-targets.ts";
+import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 // The scheduler command type of the runtime's entry that keeps what a redaction made unreadable,
@@ -143,7 +144,10 @@ const refusal = (target: RedactedEvent, why: string): ValidationError =>
   ]);
 
 export interface CheckReachableArgs {
+  // The store as written, which holds the envelopes.
   readonly eventStore: Pick<EventStore, "readOne">;
+  readonly aggregates: AggregatesRuntime;
+  readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly personId: string;
   readonly targets: readonly RedactedEvent[];
 }
@@ -154,7 +158,13 @@ export interface CheckReachableFunction {
 
 // Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
 // recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it.
-export const checkReachable: CheckReachableFunction = async ({ eventStore, personId, targets }) => {
+export const checkReachable: CheckReachableFunction = async ({
+  eventStore,
+  aggregates,
+  processes,
+  personId,
+  targets,
+}) => {
   for (const target of targets) {
     const event = await eventStore.readOne({
       aggregateType: target.aggregateType,
@@ -163,12 +173,27 @@ export const checkReachable: CheckReachableFunction = async ({ eventStore, perso
     });
     const why = unreachable(event, target, personId);
     if (why !== null) throw refusal(target, why);
+    const { aggregateType, type } = target;
+    const reach = redactionReach({ aggregates, processes, aggregateType, type });
+    if (event === null || reach?.marks !== null) continue;
+    const holder = isRecord(event.payload) ? event.payload : {};
+    // A value the sets recorded for the retired type mark, held in the clear, has their category.
+    const marks = eventMarksOf({ aggregates, event });
+    for (const field of target.fields) {
+      const unsealed = unsealedFor(holder, field, personId);
+      const marked =
+        holder[field] !== undefined &&
+        !isSealed(holder[field]) &&
+        marks?.fields.includes(field) === true;
+      if (unsealed !== null && !marked) throw refusal(target, unsealed);
+    }
   }
 };
 
 interface ReachedTarget {
   readonly event: StoredEvent;
-  readonly marks: PersonalMarks;
+  // `null` for a type that marks nothing.
+  readonly marks: PersonalMarks | null;
   // The payload, or, for a process's lifecycle event, the state it carries.
   readonly holder: Readonly<Record<string, unknown>>;
   readonly lifecycle: boolean;
@@ -184,7 +209,7 @@ interface ReachTargetArgs {
 }
 
 // The target's event with what its marks make personal, `null` for one a redaction leaves: one the
-// store does not hold, of another type or person, which `strict` refuses, or that marks nothing.
+// store does not hold, of another type or person, which `strict` refuses, or that holds nothing.
 const reachTarget = async ({
   eventStore,
   aggregates,
@@ -201,25 +226,29 @@ const reachTarget = async ({
   const why = unreachable(event, target, personId);
   if (why !== null && strict) throw refusal(target, why);
   if (why !== null || event === null) return null;
-  const marks = redactionMarks({
-    aggregates,
-    processes,
-    aggregateType: event.aggregateType,
-    type: event.type,
-  });
+  // A retired type, which no schema marks, is marked by the sets the store recorded for it.
+  const marks =
+    redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
+      ?.marks ?? eventMarksOf({ aggregates, event });
   const lifecycle = processOfStream(event.aggregateType) !== null;
   const holder = lifecycle ? lifecycleStateOf(event.payload) : event.payload;
-  if (marks === null || !isRecord(holder)) return null;
+  if (!isRecord(holder)) return null;
   return { event, marks, holder, lifecycle };
 };
 
 type SealableField<K> =
-  | { readonly field: string; readonly clear: unknown; readonly sealed: null }
+  | {
+      readonly field: string;
+      readonly clear: unknown;
+      readonly category: string;
+      readonly sealed: null;
+    }
   | { readonly field: string; readonly sealed: SealedValue; readonly key: K };
 
-// The fields of the target, made personal by the marks, that hold a value a redaction makes
-// unreadable: in the clear, or sealed for the person under a key `keyOf` finds. A field the marks
-// do not name is left as it is, whatever a ledger's entry asks.
+// The fields of the target that hold a value a redaction makes unreadable: one sealed for the
+// person under a key `keyOf` finds, or one the marks name held in the clear. A field the type no
+// longer marks, or a retired type's no recorded set marks, is reached by its envelope alone, as a ledger's entry
+// recorded while it was marked asks after a restore; one in the clear is left as it is.
 const sealableFields = async <K>(
   { marks, holder }: ReachedTarget,
   target: RedactedEvent,
@@ -228,11 +257,12 @@ const sealableFields = async <K>(
 ): Promise<readonly SealableField<K>[]> => {
   const found: SealableField<K>[] = [];
   for (const field of target.fields) {
-    if (!marks.fields.includes(field)) continue;
     const stored = holder[field];
     if (stored === undefined || stored === null) continue;
     if (!isSealed(stored)) {
-      found.push({ field, clear: stored, sealed: null });
+      if (marks?.fields.includes(field) === true) {
+        found.push({ field, clear: stored, category: fieldCategory(marks, field), sealed: null });
+      }
       continue;
     }
     if (stored.$personal.person !== personId) continue;
@@ -293,11 +323,7 @@ const redactFields = async (
   for (const found of sealable) {
     const redacted: RedactedValue =
       found.sealed === null
-        ? {
-            category: fieldCategory(reached.marks, found.field),
-            value: found.clear,
-            sealed: null,
-          }
+        ? { category: found.category, value: found.clear, sealed: null }
         : {
             category: categoryOf(found.sealed),
             value: await unseal({ key: found.key, sealed: found.sealed }),

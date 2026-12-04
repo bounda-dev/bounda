@@ -218,6 +218,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
       executor: policyExecutor,
       eventStore: storage.eventStore,
       config,
+      logger,
     }),
     restrictedRetries: createRestrictedRetries({ storage, retries, clock, logger }),
     restores,

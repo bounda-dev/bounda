@@ -30,7 +30,7 @@ import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { type OpenTextFunction, openTextWith, textPersons } from "./errors.ts";
-import { openedUnder, redactedIn } from "./event-store.ts";
+import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import {
   collectPersonalDataExport,
   countPart,
@@ -54,6 +54,7 @@ import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { restrictedAmong } from "./restricted-reads.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
+import { eventMarksOf } from "./stored-marks.ts";
 import { checkPersonId } from "./transact.ts";
 
 export interface StreamPersonalDataArgs {
@@ -129,6 +130,32 @@ const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => 
   return {
     data: Object.fromEntries(fields.map((field) => [field, payload[field]])),
     categories: Object.fromEntries(fields.map((field) => [field, fieldCategory(marks, field)])),
+  };
+};
+
+// What the marks name, and every other field the store held sealed under the person, under the
+// category its envelope names: a type retired, or a field no longer marked, still holds their data.
+const heldFields = (
+  marks: PersonalMarks | null,
+  payload: unknown,
+  sealed: Envelopes,
+  personId: string,
+): Marked => {
+  const marked = markedFields(marks, payload);
+  if (!isRecord(payload)) return marked;
+  const enveloped = Object.entries(sealed).filter(
+    ([field, { person }]) =>
+      person === personId && !(field in marked.data) && payload[field] !== undefined,
+  );
+  return {
+    data: {
+      ...marked.data,
+      ...Object.fromEntries(enveloped.map(([field]) => [field, payload[field]])),
+    },
+    categories: {
+      ...marked.categories,
+      ...Object.fromEntries(enveloped.map(([field, { category }]) => [field, category])),
+    },
   };
 };
 
@@ -332,12 +359,14 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const eventData = (event: StoredEvent): Marked => {
     const process = processOfStream(event.aggregateType);
     if (process === null) {
-      const marks = aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal;
-      return markedFields(marks ?? null, event.payload);
+      const marks = eventMarksOf({ aggregates, event });
+      return heldFields(marks, event.payload, envelopesIn(event), personId);
     }
-    return markedFields(
+    return heldFields(
       processes.byName[process]?.personal ?? null,
       lifecycleStateOf(event.payload),
+      envelopesIn(event),
+      personId,
     );
   };
   const commandMarks = (type: string): PersonalMarks | null =>

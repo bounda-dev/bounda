@@ -292,7 +292,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           schemaVersion: plan.schemaVersion,
           from: fromOf(event),
         });
-      } else if (plan !== null) owned.push({ person: plan.person, item: { event, plan } });
+      } else if (plan !== null) {
+        owned.push({ person: plan.person, item: { event, plan } });
+        if (plan.unsealable === true) nameless.push(event);
+      }
     }
     // Nobody is named: no forgetting can reach them, so no person's key is read first.
     const bareLeft =

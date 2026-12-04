@@ -71,6 +71,61 @@ describe("validateRegistry", () => {
     ).toThrow(/must be a non-empty array of functions/);
   });
 
+  it("takes a retired event type only as a module exporting retired true, and no other module of that name", () => {
+    const upcast = (payload: unknown): unknown => payload;
+    expect(() =>
+      validateRegistry(withOrder({ retired: { orderNoteAdded: { retired: true } } })),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          retired: {
+            orderNoteAdded: { retired: false } as never,
+            orderLost: {} as never,
+            orderPlaced: { retired: true },
+          },
+          upcasts: { orderNoteAdded: { upcasts: [upcast] } },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.retired.orderNoteAdded: export "retired" must be true',
+          '  aggregates.order.retired.orderLost: export "retired" must be true',
+          "  aggregates.order.retired.orderPlaced: is also aggregates.order.events.orderPlaced; an event is current or retired",
+          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("refuses a projection of a retired event type, by its file or its on", () => {
+    const registry: Registry = {
+      aggregates: { order: { ...order, retired: { orderNoteAdded: { retired: true } } } },
+      readModels: {
+        orderSummary: {
+          ...orderSummary,
+          projections: {
+            order: {
+              orderNoteAdded: { project: noop },
+              byOn: { on: ["OrderPlaced", "OrderNoteAdded"], project: noop },
+            },
+          },
+        },
+      },
+    };
+    expect(() => validateRegistry(registry)).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.orderNoteAdded: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects',
+          '  readModels.orderSummary.projections.order.byOn: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("takes rejections only as a function", () => {
     const rejections = () => ({ AlreadyPlaced: "Order already placed" });
     expect(() =>

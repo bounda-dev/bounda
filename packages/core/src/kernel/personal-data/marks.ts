@@ -53,6 +53,14 @@ export const personalMarksOf: PersonalMarksOfFunction = ({ schema, path }) => {
   return { person: persons[0] ?? null, fields, categories };
 };
 
+export interface PersonNamedByFunction {
+  (value: unknown): string | null;
+}
+
+// The person's id a person field holds, `null` for a value no id can be.
+export const personNamedBy: PersonNamedByFunction = (value) =>
+  (typeof value === "string" && value !== "") || typeof value === "number" ? String(value) : null;
+
 export interface FieldCategoryFunction {
   (marks: PersonalMarks, field: string): string;
 }
@@ -70,10 +78,12 @@ export interface MarksPersonalFieldsFunction {
 }
 
 /**
- * Whether any event, command or process state of the registry marks a field `personal`, which
- * then needs keys.
+ * Whether any event, command or process state of the registry marks a field `personal`, or any
+ * set of marks the store recorded did, which then needs keys: what an event type, retired or
+ * no longer marked, sealed stays sealed.
  */
 export const marksPersonalFields: MarksPersonalFieldsFunction = ({ aggregates, processes }) =>
+  aggregates.storedMarks.personalFields ||
   processes.all.some((process) => (process.personal?.fields.length ?? 0) > 0) ||
   Object.values(aggregates.byName).some(
     (aggregate) =>
@@ -85,9 +95,10 @@ export const marksPersonalFields: MarksPersonalFieldsFunction = ({ aggregates, p
       ),
   );
 
-// Whether any event, command or process state marks a field `personal` or `person`: the app then
-// holds data of persons it can be asked to forget.
+// Whether any event, command or process state marks a field `personal` or `person`, or any set of
+// marks the store recorded did: the app then holds data of persons it can be asked to forget.
 export const marksPersonalData: MarksPersonalFieldsFunction = ({ aggregates, processes }) =>
+  aggregates.storedMarks.personalData ||
   processes.all.some((process) => (process.personal ?? null) !== null) ||
   Object.values(aggregates.byName).some(
     (aggregate) =>

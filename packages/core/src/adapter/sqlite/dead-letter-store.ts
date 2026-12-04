@@ -32,7 +32,7 @@ export interface CreateSqliteDeadLetterStoreFunction {
 }
 
 const COLUMNS =
-  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons"';
+  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id"';
 
 const personsOf = (row: Record<string, unknown>): { persons?: KeyedPerson[] } => {
   const persons = JSON.parse(String(row.persons)) as KeyedPerson[];
@@ -51,6 +51,9 @@ const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
   ...(row.state_person === null || row.state_person === undefined
     ? {}
     : { statePerson: String(row.state_person) }),
+  ...(row.instance_id === null || row.instance_id === undefined
+    ? {}
+    : { instanceId: String(row.instance_id) }),
   ...decodeReadPersons(row.read_persons),
   errorType: String(row.error_type) as DeadLetterErrorType,
   errorName: String(row.error_name),
@@ -117,7 +120,7 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
   return {
     add: async (letter) => {
       await db.run(
-        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, ?, ?, ?, ?) ON CONFLICT ("id") DO NOTHING`,
+        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, ?, ?, ?, ?, ?) ON CONFLICT ("id") DO NOTHING`,
         [
           letter.id,
           letter.kind,
@@ -139,6 +142,7 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
           JSON.stringify(letter.persons ?? []),
           letter.statePerson ?? null,
           JSON.stringify(letter.readPersons ?? []),
+          letter.instanceId ?? null,
         ],
       );
       return (await get(letter.id)) as StoredDeadLetter;

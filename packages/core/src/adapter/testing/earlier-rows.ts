@@ -162,25 +162,36 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
     },
   ]);
   expect(events[0]?.metadata).toEqual(testMetadata);
-  // Recorded by the migration that creates the catalogue, from the events it finds.
+  // Recorded by the migrations that create the catalogue and mark the kinds that opened a stream,
+  // from the events they find.
   expect(
     (await storage.eventStore.types())
-      .map(({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`)
+      .map(
+        ({ aggregateType, type, schemaVersion, opened }) =>
+          `${aggregateType}.${type}@${schemaVersion}${opened ? " opened" : ""}`,
+      )
       .sort(),
   ).toEqual([
-    "bounda.PersonalDataForgotten@1",
-    "order.OrderPlaced@1",
+    "bounda.PersonalDataForgotten@1 opened",
+    "order.OrderPlaced@1 opened",
     "order.ScheduledCommandFailed@1",
-    "process:order.payment.ProcessFailed@1",
+    "process:order.payment.ProcessFailed@1 opened",
   ]);
+  // No migration knows the marks the event types had.
+  expect(await storage.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual(
+    [],
+  );
+  // The instance comes from the `ProcessFailed` that names the letter.
   expect(await storage.deadLetterStore.get("dl-process")).toMatchObject({
     status: "failed",
     person: null,
+    instanceId: "i-1",
     errorName: "TypeError",
     errorMessage: "card of Ada declined",
     errorStack: PROCESS_STACK,
   });
   expect(await storage.deadLetterStore.get("dl-process")).not.toHaveProperty("resolvedAt");
+  expect(await storage.deadLetterStore.get("dl-bare")).not.toHaveProperty("instanceId");
   expect(await storage.deadLetterStore.get("dl-bare")).toMatchObject({
     errorName: "RangeError",
     errorMessage: "",

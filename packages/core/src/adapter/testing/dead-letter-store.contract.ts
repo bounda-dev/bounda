@@ -581,6 +581,34 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
       expect(await store.listByPerson({ person: "c-2" })).toEqual([]);
     });
 
+    it("keeps the instance a process letter names through every read, a status change and a reseal, and names none on a letter without one", async () => {
+      await store.add(
+        letter("process", {
+          kind: "process",
+          handler: "order.orderPayment",
+          person: "c-1",
+          instanceId: "order-1",
+          errorMessage: sealed("c-1", "1"),
+        }),
+      );
+      await store.add(letter("policy", { person: "c-1", errorMessage: sealed("c-1", "1") }));
+      expect(await store.get("process")).toMatchObject({ instanceId: "order-1" });
+      expect(await store.get("policy")).not.toHaveProperty("instanceId");
+      expect((await store.list()).map(({ id, instanceId }) => [id, instanceId])).toEqual([
+        ["policy", undefined],
+        ["process", "order-1"],
+      ]);
+      expect(
+        (await store.listByPerson({ person: "c-1" })).find(({ id }) => id === "process"),
+      ).toMatchObject({ instanceId: "order-1" });
+      await store.reseal("process", { person: "c-1", errorMessage: sealed("c-1", "2") });
+      await store.updateStatus("process", "retried", new Date("2026-01-02T00:00:00.000Z"));
+      expect(await store.get("process")).toMatchObject({
+        status: "retried",
+        instanceId: "order-1",
+      });
+    });
+
     it("names whom else a letter's work read: lists it for each of them, pages them, and forgets it for none", async () => {
       await store.add(
         letter("read", {

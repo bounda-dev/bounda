@@ -1,0 +1,629 @@
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type { Config } from "../../config/types.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { memory } from "../../memory/index.ts";
+import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { type BoundaApp, createApp } from "../app.ts";
+import type { ExportedEvent } from "./export.ts";
+import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { masterKey } from "./master-key.ts";
+import type { TenantExportedEvent } from "./tenant-export.ts";
+import { defineTenantKeyStore } from "./tenant-key-source.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
+
+const START = new Date("2026-03-01T00:00:00.000Z");
+const DAY = 24 * 60 * 60_000;
+const LATER = new Date(START.getTime() + 32 * DAY);
+
+const env = {
+  BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+};
+
+type Handler = (args: {
+  readonly command: { readonly payload: Record<string, unknown> };
+  readonly events: Record<string, (payload: unknown) => unknown>;
+}) => unknown[];
+
+const same = ({ state }: { readonly state: object }) => state;
+
+const command = (payload: (args: CommandPayloadArgs) => unknown, handler: Handler) => ({
+  module: { payload, handler },
+});
+
+const joinConversation = command(
+  ({ z, notPersonal }) =>
+    z.object({
+      conversationId: notPersonal(z.string()),
+      participantId: notPersonal(z.string()),
+      nickname: notPersonal(z.string()),
+      motto: notPersonal(z.string()),
+    }),
+  ({ command: { payload }, events }) => [
+    events.participantJoined?.({
+      participantId: payload.participantId,
+      nickname: payload.nickname,
+      motto: payload.motto,
+    }),
+  ],
+);
+
+const postMessage = command(
+  ({ z, notPersonal }) =>
+    z.object({
+      conversationId: notPersonal(z.string()),
+      authorId: notPersonal(z.string()),
+      body: notPersonal(z.string()),
+      phone: notPersonal(z.string()).optional(),
+      topic: notPersonal(z.string()),
+    }),
+  ({ command: { payload }, events }) => [
+    events.messagePosted?.({
+      authorId: payload.authorId,
+      body: payload.body,
+      ...(payload.phone === undefined ? {} : { phone: payload.phone }),
+      topic: payload.topic,
+    }),
+  ],
+);
+
+const personalData = {
+  automatedDecisions: {},
+  categories: {
+    invoices: {
+      basis: "legal-obligation",
+      retention: "6y",
+      purposes: ["Bill the person"],
+      sources: ["data-subject"],
+    },
+  },
+};
+
+// A conversation whose participants post messages, each naming its author: the messages hold the
+// author's body and phone, under two categories, and the topic in the clear.
+const messagePosted = {
+  payload: ({ z, person, personal, notPersonal }: EventPayloadArgs) =>
+    z.object({
+      authorId: person(z.string()),
+      body: personal(z.string()),
+      phone: personal(z.string(), { category: "invoices" as never }).optional(),
+      topic: notPersonal(z.string()),
+    }),
+  evolve: same,
+};
+
+const participantJoined = (motto: "personal" | "notPersonal") => ({
+  payload: (args: EventPayloadArgs) =>
+    args.z.object({
+      participantId: args.person(args.z.string()),
+      nickname: args.personal(args.z.string()),
+      motto: args[motto](args.z.string()),
+    }),
+  evolve: same,
+});
+
+const before = {
+  personalData,
+  aggregates: {
+    conversation: {
+      state: { initialState: {} },
+      events: { participantJoined: participantJoined("personal"), messagePosted },
+      commands: { joinConversation, postMessage },
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
+// Messages are no longer posted, and a participant's motto is no longer marked personal.
+const retired = {
+  personalData,
+  aggregates: {
+    conversation: {
+      state: { initialState: {} },
+      events: { participantJoined: participantJoined("notPersonal") },
+      retired: { messagePosted: { retired: true } },
+      commands: { joinConversation },
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
+// The app once the messages' module is deleted without retiring their type.
+const dropped = {
+  ...retired,
+  aggregates: { conversation: { ...retired.aggregates.conversation, retired: undefined } },
+} as unknown as Registry;
+
+interface Deployment {
+  readonly file: string;
+  readonly copy: string;
+  readonly tenantKeys: ReturnType<typeof createMemoryTenantKeyStore>;
+  readonly ledger: ReturnType<typeof memory>;
+}
+
+const directories: string[] = [];
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true });
+});
+
+const deployment = (): Deployment => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-retired-personal-"));
+  directories.push(directory);
+  return {
+    file: join(directory, "store.db"),
+    copy: join(directory, "copy.db"),
+    tenantKeys: createMemoryTenantKeyStore(),
+    ledger: memory(),
+  };
+};
+
+// Every connection to a deployment's database is closed before a backup is copied over it.
+const open = (at: Deployment) => {
+  const sqlite = createNodeSqliteAdapter(at.file);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (sqlite.db.isOpen) sqlite.db.close();
+  };
+  stops.push(async () => close());
+  return { ...sqlite, close };
+};
+
+const configOf = (at: Deployment, storage: Config["storage"]): Config =>
+  ({
+    storage,
+    runtime: {
+      personalData: {
+        keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+        tenantKeys: defineTenantKeyStore(() => at.tenantKeys),
+        forgetLedger: { store: at.ledger, keepFor: "30d" },
+      },
+    },
+  }) as never;
+
+let starts = 0;
+
+// `pruneTenantForgetLedger` with the deployment's configuration, on a connection of its own.
+const pruneWith = async (at: Deployment, registry: Registry) => {
+  const sqlite = open(at);
+  try {
+    return await pruneTenantForgetLedger({
+      logger: silentLogger,
+      registry,
+      config: configOf(at, sqlite.adapter),
+      env,
+      now: LATER,
+    });
+  } finally {
+    sqlite.close();
+  }
+};
+
+// The app on the deployment's database; `stop` stops it and closes the database.
+const start = async (at: Deployment, registry: Registry) => {
+  starts += 1;
+  const sqlite = open(at);
+  const app = await createApp({
+    registry,
+    config: configOf(at, sqlite.adapter),
+    env,
+    clock: createFixedClock(START),
+    ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+    logger: silentLogger,
+  });
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    await app.stop();
+    sqlite.close();
+  };
+  stops.unshift(stop);
+  return { app, db: sqlite.db, stop };
+};
+
+const send = (app: BoundaApp, type: string, payload: object) =>
+  (app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>)[type]?.(
+    payload,
+  );
+
+// Ana joins and posts twice, the second time without a phone; Bo posts once in between.
+const writeHistory = async (at: Deployment) => {
+  const { app, stop } = await start(at, before);
+  await send(app, "joinConversation", {
+    conversationId: "c-1",
+    participantId: "ana",
+    nickname: "Ana",
+    motto: "carpe diem",
+  });
+  for (const [authorId, body, phone] of [
+    ["ana", "hi from ana", "600 100 100"],
+    ["bo", "hi from bo", "600 200 200"],
+    ["ana", "see you", undefined],
+  ] as const) {
+    await send(app, "postMessage", {
+      conversationId: "c-1",
+      authorId,
+      body,
+      phone,
+      topic: "lunch",
+    });
+  }
+  await app.runUntilIdle();
+  const exported = {
+    ana: (await app.exportPersonalData("ana")).events.filter(inConversation),
+    bo: (await app.exportPersonalData("bo")).events.filter(inConversation),
+  };
+  await stop();
+  return exported;
+};
+
+const inConversation = ({ aggregateType }: { readonly aggregateType: string }) =>
+  aggregateType === "conversation";
+
+const messages = async (app: BoundaApp): Promise<readonly StoredEvent[]> =>
+  (await app.events.read({ limit: 100 })).filter(({ type }) => type === "MessagePosted");
+
+const targetOf = (event: StoredEvent | undefined, fields: readonly string[]) => {
+  if (event === undefined) throw new Error("no such message");
+  return {
+    id: event.id,
+    aggregateType: event.aggregateType,
+    aggregateId: event.aggregateId,
+    type: event.type,
+    fields: [...fields],
+  };
+};
+
+const shown = ({ type, data, categories, restricted, redacted }: ExportedEvent) => ({
+  type,
+  data,
+  categories,
+  restricted,
+  redacted,
+});
+
+const anaFirst = {
+  type: "MessagePosted",
+  data: { body: "hi from ana", phone: "600 100 100" },
+  categories: { body: "default", phone: "invoices" },
+  restricted: [],
+  redacted: [],
+};
+
+const anaJoined = {
+  type: "ParticipantJoined",
+  data: { nickname: "Ana", motto: "carpe diem" },
+  categories: { nickname: "default", motto: "default" },
+  restricted: [],
+  redacted: [],
+};
+
+describe("a retired event type's personal data", () => {
+  it("is exported to its person as their sealed fields and categories, as while the type was current, another person's left out", async () => {
+    const at = deployment();
+    const current = await writeHistory(at);
+    const { app } = await start(at, retired);
+
+    const ana = (await app.exportPersonalData("ana")).events.filter(inConversation);
+    const bo = (await app.exportPersonalData("bo")).events.filter(inConversation);
+    expect(ana).toEqual(current.ana);
+    expect(bo).toEqual(current.bo);
+    expect(ana.map(shown)).toEqual([
+      anaJoined,
+      anaFirst,
+      {
+        type: "MessagePosted",
+        data: { body: "see you" },
+        categories: { body: "default" },
+        restricted: [],
+        redacted: [],
+      },
+    ]);
+    expect(bo.map(shown)).toEqual([
+      {
+        type: "MessagePosted",
+        data: { body: "hi from bo", phone: "600 200 200" },
+        categories: { body: "default", phone: "invoices" },
+        restricted: [],
+        redacted: [],
+      },
+    ]);
+  });
+
+  it("is exported restricted by the category its envelope names, and redacted as the envelope says", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const { app } = await start(at, retired);
+    const [, , seeYou] = await messages(app);
+    await app.restrict("ana", { ground: "unlawful-processing", categories: ["invoices"] });
+    await app.redact("ana", { events: [targetOf(seeYou, ["body"])] } as never);
+
+    const ana = (await app.exportPersonalData("ana")).events.filter(inConversation);
+    expect(ana.map(shown)).toEqual([
+      anaJoined,
+      { ...anaFirst, restricted: ["phone"] },
+      {
+        type: "MessagePosted",
+        data: { body: null },
+        categories: { body: "default" },
+        restricted: [],
+        redacted: ["body"],
+      },
+    ]);
+  });
+
+  it("is listed in a tenant export with every field's category, restriction and redaction", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const { app } = await start(at, retired);
+    const [, , seeYou] = await messages(app);
+    await app.restrict("ana", { ground: "unlawful-processing", categories: ["invoices"] });
+    await app.redact("ana", { events: [targetOf(seeYou, ["body"])] } as never);
+    await app.freezeTenant(DEFAULT_TENANT);
+
+    const events: TenantExportedEvent[] = [];
+    for await (const part of await app.exportTenant(DEFAULT_TENANT)) {
+      if (part.kind === "event" && part.event.aggregateType === "conversation") {
+        events.push(part.event);
+      }
+    }
+    expect(
+      events.map(({ type, person, payload, categories, restricted, redacted }) => ({
+        type,
+        person,
+        payload,
+        categories,
+        restricted,
+        redacted,
+      })),
+    ).toEqual([
+      {
+        type: "ParticipantJoined",
+        person: "ana",
+        payload: { participantId: "ana", nickname: "Ana", motto: "carpe diem" },
+        categories: { nickname: "default", motto: "default" },
+        restricted: [],
+        redacted: [],
+      },
+      {
+        type: "MessagePosted",
+        person: "ana",
+        payload: { authorId: "ana", body: "hi from ana", phone: "600 100 100", topic: "lunch" },
+        categories: { body: "default", phone: "invoices" },
+        restricted: ["phone"],
+        redacted: [],
+      },
+      {
+        type: "MessagePosted",
+        person: "bo",
+        payload: { authorId: "bo", body: "hi from bo", phone: "600 200 200", topic: "lunch" },
+        categories: { body: "default", phone: "invoices" },
+        restricted: [],
+        redacted: [],
+      },
+      {
+        type: "MessagePosted",
+        person: "ana",
+        payload: { authorId: "ana", body: null, topic: "lunch" },
+        categories: { body: "default" },
+        restricted: [],
+        redacted: ["body"],
+      },
+    ]);
+  });
+
+  it("is redacted where the stored event holds it sealed for the person, under the category its envelope names", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const { app } = await start(at, retired);
+    const [first] = await messages(app);
+
+    const dispatch = await app.redact("ana", {
+      events: [targetOf(first, ["phone", "body"])],
+    } as never);
+    const [redaction] = (await app.events.read({ limit: 100 })).filter(
+      ({ id }) => id === dispatch.eventIds[0],
+    );
+    expect(redaction?.payload).toMatchObject({
+      personId: "ana",
+      events: [targetOf(first, ["phone", "body"])],
+      categories: ["default", "invoices"],
+    });
+    const [exported] = (await app.exportPersonalData("ana")).events.filter(
+      ({ type }) => type === "MessagePosted",
+    );
+    expect(exported && shown(exported)).toEqual({
+      ...anaFirst,
+      data: { body: null, phone: null },
+      redacted: ["body", "phone"],
+    });
+  });
+
+  it("refuses a field the stored event holds in the clear, or not at all, and an event of another person", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const { app } = await start(at, retired);
+    const [first, bos, seeYou] = await messages(app);
+
+    for (const [target, why] of [
+      [targetOf(first, ["body", "topic"]), 'it holds "topic" in the clear'],
+      [targetOf(seeYou, ["phone"]), 'it holds no "phone"'],
+      [targetOf(bos, ["body"]), "it does not name the person ana"],
+    ] as const) {
+      const refused = app.redact("ana", { events: [target] } as never);
+      await expect(refused).rejects.toThrow(ValidationError);
+      await expect(refused).rejects.toThrow(`redact cannot reach the event ${target.id}: ${why}`);
+    }
+    expect((await app.events.read({ limit: 100 })).map(({ type }) => type)).not.toContain(
+      "PersonalDataRedacted",
+    );
+    const ana = (await app.exportPersonalData("ana")).events.filter(inConversation);
+    expect(ana.map(shown)[1]).toEqual(anaFirst);
+  });
+
+  it("is redacted again by the reconciliation once a backup from before the redaction is restored", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const first = await start(at, retired);
+    first.db.exec(`VACUUM INTO '${at.copy}'`);
+    const [message] = await messages(first.app);
+    const redacted = await first.app.redact("ana", {
+      events: [targetOf(message, ["body", "phone"])],
+    } as never);
+    await first.app.runUntilIdle();
+    await first.stop();
+    copyFileSync(at.copy, at.file);
+
+    const { app } = await start(at, retired);
+    await app.runUntilIdle();
+    const events = await app.events.read({ limit: 100 });
+    expect(events.filter(({ type }) => type === "PersonalDataRedacted")).toMatchObject([
+      { id: redacted.eventIds[0] },
+    ]);
+    const ana = (await app.exportPersonalData("ana")).events.filter(inConversation);
+    expect(ana.map(shown)[1]).toEqual({
+      ...anaFirst,
+      data: { body: null, phone: null },
+      redacted: ["body", "phone"],
+    });
+  });
+
+  it("is redacted again by the reconciliation in a field its type no longer marks, once a backup from before the redaction is restored", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const marked = await start(at, before);
+    marked.db.exec(`VACUUM INTO '${at.copy}'`);
+    const [joined] = (await marked.app.events.read({ limit: 100 })).filter(
+      ({ type }) => type === "ParticipantJoined",
+    );
+    await marked.app.redact("ana", { events: [targetOf(joined, ["motto"])] } as never);
+    await marked.app.runUntilIdle();
+    await marked.stop();
+    copyFileSync(at.copy, at.file);
+
+    const { app } = await start(at, retired);
+    await app.runUntilIdle();
+    const [exported] = (await app.exportPersonalData("ana")).events.filter(inConversation);
+    expect(exported && shown(exported)).toEqual({
+      ...anaJoined,
+      data: { nickname: "Ana", motto: null },
+      redacted: ["motto"],
+    });
+  });
+
+  it("keeps a redaction's intention in the forget ledger while it would seal a field, and lets the prune remove it once redacted", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const { app, stop } = await start(at, retired);
+    const [message] = await messages(app);
+    const target = targetOf(message, ["body"]);
+    const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const intention: ForgetLedgerEntry = {
+      personId: "ana",
+      categories: null,
+      eventId: "redaction-ana",
+      forgottenAt: START.toISOString(),
+      reason: "requested",
+      committed: false,
+      redaction: { events: [target] },
+    };
+    await ledger.append([intention]);
+    await stop();
+    const prune = () => pruneWith(at, retired);
+    expect(await prune()).toMatchObject({ before: START.toISOString(), unapplied: true });
+
+    const again = await start(at, retired);
+    await again.app.redact("ana", { events: [target] } as never);
+    await again.app.runUntilIdle();
+    await again.stop();
+    expect(await prune()).toMatchObject({ unapplied: false });
+    expect((await ledger.read({ limit: 100 })).map(({ eventId }) => eventId)).not.toContain(
+      "redaction-ana",
+    );
+  });
+
+  it("lets the prune of the forget ledger read the store with the type retired, which it refuses with the module deleted, naming the type", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    // An intention whose commit never happened, which only the store can tell applies or not.
+    const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await ledger.append([
+      {
+        personId: "ana",
+        categories: null,
+        eventId: "redaction-lost",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+        redaction: {
+          events: [
+            {
+              id: "lost",
+              aggregateType: "conversation",
+              aggregateId: "c-1",
+              type: "MessagePosted",
+              fields: ["body"],
+            },
+          ],
+        },
+      },
+    ]);
+    const prune = (registry: Registry) => pruneWith(at, registry);
+    const refused = prune(dropped);
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'conversation.MessagePosted: no module of the aggregate "conversation" names it',
+    );
+    await expect(prune(retired)).resolves.toMatchObject({ unapplied: false });
+    expect(await ledger.read({ limit: 100 })).toEqual([]);
+  });
+
+  it("is redacted again when an instance not yet upgraded writes an old value after the redaction", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const upgraded = await start(at, retired);
+    const [message] = await messages(upgraded.app);
+    await upgraded.app.redact("ana", { events: [targetOf(message, ["body"])] } as never);
+    const old = await start(at, before);
+    await send(old.app, "postMessage", {
+      conversationId: "c-1",
+      authorId: "ana",
+      body: "hi from ana",
+      topic: "dinner",
+    });
+    await old.stop();
+
+    await upgraded.app.runUntilIdle();
+    const ana = (await upgraded.app.exportPersonalData("ana")).events.filter(inConversation);
+    expect(ana.map(shown).slice(1)).toEqual([
+      { ...anaFirst, data: { body: null, phone: "600 100 100" }, redacted: ["body"] },
+      expect.objectContaining({ data: { body: "see you" } }),
+      {
+        type: "MessagePosted",
+        data: { body: null },
+        categories: { body: "default" },
+        restricted: [],
+        redacted: ["body"],
+      },
+    ]);
+  });
+});

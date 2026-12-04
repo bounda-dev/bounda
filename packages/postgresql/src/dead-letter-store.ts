@@ -30,7 +30,7 @@ export interface CreatePostgresqlDeadLetterStoreFunction {
 }
 
 const COLUMNS =
-  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons"';
+  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id"';
 
 const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
   id: String(row.id),
@@ -44,6 +44,9 @@ const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
   ...(row.state_person === null || row.state_person === undefined
     ? {}
     : { statePerson: String(row.state_person) }),
+  ...(row.instance_id === null || row.instance_id === undefined
+    ? {}
+    : { instanceId: String(row.instance_id) }),
   ...decodeReadPersons(row.read_persons),
   errorType: String(row.error_type) as DeadLetterErrorType,
   errorName: String(row.error_name),
@@ -105,7 +108,7 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
   return {
     add: async (letter) => {
       await db.run(
-        `INSERT INTO ${table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'failed', NULL, $17, $18, $19, $20) ON CONFLICT ("id") DO NOTHING`,
+        `INSERT INTO ${table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'failed', NULL, $17, $18, $19, $20, $21) ON CONFLICT ("id") DO NOTHING`,
         [
           letter.id,
           letter.kind,
@@ -127,6 +130,7 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
           postgresqlDialect.encode("json", letter.persons ?? []),
           letter.statePerson ?? null,
           postgresqlDialect.encode("json", letter.readPersons ?? []),
+          letter.instanceId ?? null,
         ],
       );
       return (await get(letter.id)) as StoredDeadLetter;

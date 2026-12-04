@@ -1,5 +1,12 @@
 import type { BoundaError, SchemaAheadError, SchemaAheadErrorArgs } from "@bounda-dev/core";
-import type { EventStore, StorageTransaction, StoredEventType } from "@bounda-dev/core/adapter";
+import type {
+  EventStore,
+  EventTypeMarks,
+  RecordedPersonalMarks,
+  StorageTransaction,
+  StoredEventType,
+  StoredEventTypeMarks,
+} from "@bounda-dev/core/adapter";
 import { describe, expectTypeOf, it } from "vitest";
 
 describe("an event newer code wrote", () => {
@@ -24,10 +31,36 @@ describe("an adapter of your own", () => {
       readonly aggregateType: string;
       readonly type: string;
       readonly schemaVersion: number;
+      readonly opened: boolean;
     }>();
     expectTypeOf<EventStore["types"]>().toEqualTypeOf<() => Promise<readonly StoredEventType[]>>();
     expectTypeOf<StorageTransaction["eventStore"]["types"]>().toEqualTypeOf<
       () => Promise<readonly StoredEventType[]>
+    >();
+  });
+
+  it("keeps every set of marks a type was seen with, first recorded first, of one type or of all, which a transaction records too", () => {
+    expectTypeOf<RecordedPersonalMarks>().toEqualTypeOf<{
+      readonly person: string | null;
+      readonly fields: readonly string[];
+      readonly categories: Readonly<Record<string, string>>;
+    }>();
+    expectTypeOf<EventTypeMarks>().toEqualTypeOf<{
+      readonly aggregateType: string;
+      readonly type: string;
+      readonly fingerprint: string;
+      readonly marks: RecordedPersonalMarks | null;
+    }>();
+    expectTypeOf<StoredEventTypeMarks>().toExtend<EventTypeMarks>();
+    expectTypeOf<StoredEventTypeMarks["firstSeenAt"]>().toEqualTypeOf<string>();
+    expectTypeOf<EventStore["recordMarks"]>().toEqualTypeOf<
+      (args: { readonly marks: readonly EventTypeMarks[]; readonly at: string }) => Promise<void>
+    >();
+    expectTypeOf<StorageTransaction["eventStore"]["marksOf"]>().toEqualTypeOf<
+      (args?: {
+        readonly aggregateType: string;
+        readonly type: string;
+      }) => Promise<readonly StoredEventTypeMarks[]>
     >();
   });
 });

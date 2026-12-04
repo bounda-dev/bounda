@@ -189,7 +189,9 @@ const setup = async () => {
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
     // The kinds of event the store held when the app started, one whose module it no longer has.
-    stored: storedTypesOf([{ aggregateType: "customer", type: "CustomerMoved", schemaVersion: 1 }]),
+    stored: storedTypesOf([
+      { aggregateType: "customer", type: "CustomerMoved", schemaVersion: 1, opened: false },
+    ]),
     storage: written,
     aggregates,
     processes: { byName: {} },

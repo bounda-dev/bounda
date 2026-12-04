@@ -81,6 +81,8 @@ interface GuardArgs extends WithUpcastingArgs {
 const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): GuardedEventStore => {
   const reading = (event: StoredEvent): Reading => {
     const { aggregateType, type, metadata } = event;
+    // No module reads a retired type, so it is read as stored, whatever version wrote it.
+    if (aggregates.byName[aggregateType]?.retired.has(type) === true) return { event };
     const known = knownVersionOf({ aggregates, aggregateType, type });
     const from = metadata.schemaVersion;
     // A kind the catalogue held at the start that no module reads any more is read as stored.
@@ -158,6 +160,8 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
     },
     lastPosition: () => eventStore.lastPosition(),
     types: () => eventStore.types(),
+    recordMarks: (args) => eventStore.recordMarks(args),
+    marksOf: (args) => eventStore.marksOf(args),
     reseal: (events) => eventStore.reseal(events),
     readReadable: async (args) => {
       const events: StoredEvent[] = [];
@@ -178,7 +182,7 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
  * current payloads. An event newer code wrote after the app started, a schema version past the one
  * this code reads or a kind it has no module for, rejects every read that meets it with
  * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
- * catalogue held at the start is read as stored. Writes pass through untouched, since the pipeline
+ * catalogue held at the start, and a retired type in any version, is read as stored. Writes pass through untouched, since the pipeline
  * stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });

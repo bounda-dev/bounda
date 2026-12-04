@@ -154,6 +154,7 @@ export const postgresql: PostgresqlFunction = (options) => {
             db: database,
             table: tables.events,
             eventTypes: tables.eventTypes,
+            eventMarks: tables.eventMarks,
             ...(pending === undefined ? {} : { pending }),
             lockKey: tables.appendLockKey,
             channel: tables.channel,

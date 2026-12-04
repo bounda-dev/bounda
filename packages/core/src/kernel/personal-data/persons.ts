@@ -2,6 +2,10 @@ import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregateRuntime, AggregatesRuntime, CommandRuntime } from "../aggregate/runtime.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { isSealed } from "./crypto.ts";
+import { openedUnder } from "./event-store.ts";
+import { personNamedBy } from "./marks.ts";
+import { retiredMarksOf } from "./stored-marks.ts";
 
 export interface PersonsOfArgs {
   readonly aggregate: AggregateRuntime;
@@ -55,14 +59,37 @@ export interface PersonOfEventFunction {
   (args: PersonOfEventArgs): string | null;
 }
 
+// A retired type, which no schema marks, names whom its fields are sealed for: as it was handed
+// out, the person a key opened one for; as stored, the person an envelope names; with none sealed,
+// whom the sets the store recorded for it name for a field holding a value.
+const retiredPerson = (aggregates: AggregatesRuntime, event: StoredEvent): string | null => {
+  const opened = openedUnder(event)[0];
+  if (opened !== undefined) return opened.person;
+  if (!isRecord(event.payload)) return null;
+  const payload = event.payload;
+  const sealed = Object.values(payload).find(isSealed)?.$personal.person;
+  if (sealed !== undefined) return sealed;
+  const { marks } = retiredMarksOf({
+    sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+    event,
+  });
+  if (marks === null) return null;
+  if (!marks.fields.some((field) => payload[field] !== undefined && payload[field] !== null)) {
+    return null;
+  }
+  return marks.person === null ? event.aggregateId : personNamedBy(payload[marks.person]);
+};
+
 /**
- * Whom the event names, as `personsOf` tells it for one event: `null` for an event without
- * personal fields, of an aggregate the runtime does not know, or whose person was forgotten, so
- * nothing is sealed again under a key they no longer hold.
+ * Whom the event names, as `personsOf` tells it for one event, or, for a retired type, as its
+ * sealed fields do: `null` for an event without personal fields, of an aggregate the runtime does
+ * not know, or whose person was forgotten, so nothing is sealed again under a key they no longer
+ * hold.
  */
 export const personOfEvent: PersonOfEventFunction = ({ aggregates, event }) => {
   const aggregate = aggregates.byName[event.aggregateType];
   if (aggregate === undefined) return null;
+  if (aggregate.retired.has(event.type)) return retiredPerson(aggregates, event);
   return personsOf({ aggregate, events: [event] })[0]?.person ?? null;
 };
 

@@ -24,6 +24,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { keysOver, newStoredKey, removeKeys } from "../test-support.ts";
 import { createDisposableKey, isSealed, seal } from "./crypto.ts";
 import {
+  envelopesIn,
   hidingRetained,
   openedUnder,
   redactedIn,
@@ -31,6 +32,7 @@ import {
   withoutRetained,
   withPersonalData,
 } from "./event-store.ts";
+import { personOfEvent } from "./persons.ts";
 
 const registry: Registry = {
   aggregates: {
@@ -613,6 +615,133 @@ describe("withPersonalData", () => {
     expect(redactedIn(hidden)).toEqual(["name"]);
     const [direct] = await sealing.readAll({ afterPosition: 0, limit: 1 });
     expect(redactedIn(withoutRetained(direct as StoredEvent))).toEqual(["name"]);
+  });
+
+  it("tells whom and under which category each field of an event it hands out was sealed, through an upcast and with what a forgetting kept hidden", async () => {
+    const storage = await memory().createStorage();
+    const upcast = {
+      aggregates: {
+        customer: {
+          ...registry.aggregates.customer,
+          upcasts: {
+            customerBilled: {
+              upcasts: [(payload: object) => ({ ...payload, email: "none" })],
+            },
+          },
+        },
+      },
+      readModels: {},
+    } as Registry;
+    const aggregates = buildAggregates({ registry: upcast, ports: {} });
+    const sealing = withPersonalData({
+      eventStore: storage.eventStore,
+      aggregates,
+      processes: { byName: {} },
+      keys: keysOver(storage.personalKeys),
+    });
+    const store = withUpcasting({ eventStore: sealing, aggregates, stored: storedTypesOf([]) });
+    await sealing.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "CustomerBilled",
+          payload: { name: "Ana", iban: "ES00" },
+        }),
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 2,
+          type: "CustomerRenamed",
+          payload: { name: "Ana" },
+        }),
+      ],
+    });
+    const sealed = {
+      name: { person: "c-1", category: "profile" },
+      iban: { person: "c-1", category: "invoices" },
+    };
+
+    const [billed, renamed] = await store.readAll({ afterPosition: 0, limit: 10 });
+    expect(billed?.payload).toEqual({ name: "Ana", iban: "ES00", email: "none" });
+    expect(envelopesIn(billed as StoredEvent)).toEqual(sealed);
+    expect(envelopesIn(renamed as StoredEvent)).toEqual({});
+    expect(envelopesIn({ ...(billed as StoredEvent) })).toEqual({});
+    const [opened] = await sealing.readByPerson({ person: "c-1", afterPosition: 0, limit: 1 });
+    expect(envelopesIn(opened as StoredEvent)).toEqual(sealed);
+
+    const invoices = await storage.personalKeys.get("c-1", "invoices");
+    await storage.personalKeys.retain("c-1", invoices?.fingerprint ?? "", {
+      since: "2026-02-01T00:00:00.000Z",
+      lastActiveAt: "2026-01-01T00:00:00.000Z",
+    });
+    const [kept] = await store.readAll({ afterPosition: 0, limit: 1 });
+    expect(envelopesIn(withoutRetained(kept as StoredEvent))).toEqual(sealed);
+    const [direct] = await sealing.readAll({ afterPosition: 0, limit: 1 });
+    expect(envelopesIn(withoutRetained(direct as StoredEvent))).toEqual(sealed);
+    // Forgotten, the fields read null, and their envelopes still say whose they were.
+    await removeKeys(storage.personalKeys, "c-1");
+    const [forgotten] = await sealing.readAll({ afterPosition: 0, limit: 1 });
+    expect(forgotten?.payload).toEqual({ name: null, iban: null });
+    expect(envelopesIn(forgotten as StoredEvent)).toEqual(sealed);
+  });
+
+  it("names the person a retired type's fields were sealed for, as it hands the event out, and nobody once they are forgotten", async () => {
+    const storage = await memory().createStorage();
+    const writing = withPersonalData({
+      eventStore: storage.eventStore,
+      aggregates: buildAggregates({ registry, ports: {} }),
+      processes: { byName: {} },
+      keys: keysOver(storage.personalKeys),
+    });
+    const { customerBilled: _, ...events } = registry.aggregates.customer?.events ?? {};
+    const retired = buildAggregates({
+      registry: {
+        ...registry,
+        aggregates: {
+          ...registry.aggregates,
+          customer: {
+            ...registry.aggregates.customer,
+            events,
+            retired: { customerBilled: { retired: true } },
+          },
+        },
+      } as Registry,
+      ports: {},
+    });
+    const reading = withPersonalData({
+      eventStore: storage.eventStore,
+      aggregates: retired,
+      processes: { byName: {} },
+      keys: keysOver(storage.personalKeys),
+    });
+    await writing.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "CustomerBilled",
+          payload: { name: "Ana", iban: "ES00" },
+        }),
+      ],
+    });
+
+    const [billed] = await reading.readAll({ afterPosition: 0, limit: 1 });
+    expect(billed?.payload).toEqual({ name: "Ana", iban: "ES00" });
+    expect(personOfEvent({ aggregates: retired, event: billed as StoredEvent })).toBe("c-1");
+    await removeKeys(storage.personalKeys, "c-1");
+    const [forgotten] = await reading.readAll({ afterPosition: 0, limit: 1 });
+    expect(personOfEvent({ aggregates: retired, event: forgotten as StoredEvent })).toBeNull();
+    const [stored] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    expect(personOfEvent({ aggregates: retired, event: stored as StoredEvent })).toBe("c-1");
   });
 
   it("hides what a forgetting kept in a process's state as in an event's payload", async () => {

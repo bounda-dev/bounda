@@ -45,6 +45,7 @@ const registry: Registry = {
           },
         },
       },
+      retired: { orderNoted: { retired: true } },
       policies: {},
       processes: {},
     },
@@ -182,6 +183,25 @@ describe("personOfEvent", () => {
       personOfEvent({
         aggregates,
         event: { ...event(5, "OrderSigned", { signature: "x" }), aggregateType: "bounda" },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("personOfEvent of a retired type", () => {
+  const sealed = (person: string) => ({ $personal: { person, key: "k", iv: "i", data: "d" } });
+
+  it("names whom the stored fields are sealed for, and nobody for an event that holds none", () => {
+    const noted = (payload: unknown) =>
+      personOfEvent({ aggregates, event: event(1, "OrderNoted", payload) });
+    expect(noted({ total: 3, note: sealed("c-1") })).toBe("c-1");
+    expect(noted({ note: "in the clear" })).toBeNull();
+    expect(noted({ note: null })).toBeNull();
+    expect(noted("note")).toBeNull();
+    expect(
+      personOfEvent({
+        aggregates,
+        event: { ...event(2, "OrderNoted", { note: sealed("c-1") }), aggregateType: "customer" },
       }),
     ).toBeNull();
   });

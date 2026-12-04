@@ -8,7 +8,7 @@ import type { DurationInput } from "../contracts/duration.ts";
 import type { StateModule } from "./aggregate.ts";
 import type { AuditModule } from "./audit.ts";
 import type { CommandEntry, CommandModule, RejectionCodeOf } from "./command.ts";
-import type { EventModules } from "./event.ts";
+import type { EventModules, RetiredEventModule } from "./event.ts";
 import type { Simplify, UnionToIntersection } from "./naming.ts";
 import type { HasPayload, PayloadInputOf } from "./payload.ts";
 import type { PersonalDataModule } from "./personal-data.ts";
@@ -33,6 +33,12 @@ export interface AggregateEntry {
   readonly events: EventModules;
   // Keyed like `events`; only events whose payload has changed shape have one.
   readonly upcasts?: Readonly<Record<string, UpcastsModule>>;
+  /**
+   * The event types the aggregate retired, keyed like `events`: each module exports
+   * `retired = true` and nothing else. Their events stay in the store and are read as stored,
+   * but nothing folds, projects or reacts to them.
+   */
+  readonly retired?: Readonly<Record<string, RetiredEventModule>>;
   readonly ports?: PortModules;
   /**
    * The modules of the ports that declare a recipient, by port.

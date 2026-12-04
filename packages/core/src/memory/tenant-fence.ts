@@ -7,7 +7,7 @@ import {
 
 // The methods of each store that write, which the fence puts behind it.
 export const FENCED_WRITES = {
-  eventStore: ["append", "appendAll", "reseal", "reserve", "release"],
+  eventStore: ["append", "appendAll", "reseal", "recordMarks", "reserve", "release"],
   inboxLedger: ["tryClaim", "complete", "fail", "release", "renew"],
   deadLetterStore: [
     "add",

@@ -964,7 +964,7 @@ describe("redact, in detail", () => {
     expect(exported.events.map(({ type }) => type)).toContain("PersonalDataRedacted");
   });
 
-  it("says redacted only of the fields its event still marks", async () => {
+  it("says redacted of every field its event holds sealed, one it no longer marks included", async () => {
     const adapter = memory();
     const before = await createTestApp({ registry, adapter });
     await (
@@ -1002,8 +1002,9 @@ describe("redact, in detail", () => {
     const after = await createTestApp({ registry: unmarked, adapter });
     stops.push(() => after.app.stop());
     expect((await after.app.exportPersonalData("ana")).events[0]).toMatchObject({
-      data: { email: null },
-      redacted: ["email"],
+      data: { email: null, note: null },
+      categories: { email: "default", note: "default" },
+      redacted: ["email", "note"],
     });
   });
 

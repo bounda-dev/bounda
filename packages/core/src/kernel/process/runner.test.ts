@@ -200,6 +200,72 @@ describe("buildProcesses", () => {
     );
   });
 
+  it("refuses a retired event type wherever a process names it, as its config receives it too", () => {
+    const named = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
+      aggregates: {
+        order: {
+          ...orderAggregateEntry(),
+          retired: { orderNoteAdded: { retired: true } },
+          processes: { p: process },
+        },
+      },
+      readModels: {},
+    });
+    const retired = '"order.OrderNoteAdded" is a retired event, which nothing reacts to';
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: ({ events }: { events: Record<string, Record<string, string>> }) => ({
+              startedBy: [events.order?.OrderNoteAdded],
+            }),
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p: ${retired}`);
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: () => ({
+              startedBy: ["order.OrderPlaced"],
+              completedBy: ["order.OrderNoteAdded"],
+            }),
+          },
+          handlers: {},
+        }),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p: ${retired}`);
+    expect(() =>
+      processesOf(
+        named({
+          module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) },
+          handlers: { order: { orderNoteAdded: { handler: () => ({}) } } },
+        }),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p.handlers.order.orderNoteAdded: ${retired}`);
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: () => ({ startedBy: ["order.OrderPlaced"] }),
+            correlate: ({
+              from,
+            }: {
+              from: Record<string, Record<string, (c: unknown) => unknown>>;
+            }) => [from.order?.OrderNoteAdded?.(() => null)],
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p.correlate: ${retired}`);
+  });
+
   it("rejects unknown events and state schemas without defaults", () => {
     const badEvent: Registry = {
       aggregates: {

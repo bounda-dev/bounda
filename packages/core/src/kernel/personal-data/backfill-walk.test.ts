@@ -21,6 +21,7 @@ import {
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
+import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -29,6 +30,7 @@ const aggregates = {
     customer: {
       name: "customer",
       snapshot: null,
+      retired: new Set(),
       eventsByType: {
         CustomerRegistered: { personal: { person: null, fields: ["email"], categories: {} } },
       },
@@ -36,6 +38,7 @@ const aggregates = {
     order: {
       name: "order",
       snapshot: null,
+      retired: new Set(),
       eventsByType: {
         OrderPlaced: { personal: { person: "customerId", fields: ["address"], categories: {} } },
       },
@@ -44,6 +47,7 @@ const aggregates = {
     contact: {
       name: "contact",
       snapshot: null,
+      retired: new Set(),
       eventsByType: {
         ContactAdded: {
           personal: { person: null, fields: ["email"], categories: {} },
@@ -58,6 +62,7 @@ const aggregates = {
       command: { personal: { person: "customerId", fields: ["address"], categories: {} } },
     },
   },
+  storedMarks: NO_STORED_MARKS,
 } as unknown as AggregatesRuntime;
 
 const processes = { byName: {} } as unknown as Pick<ProcessesRuntime, "byName">;

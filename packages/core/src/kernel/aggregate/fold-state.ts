@@ -51,17 +51,17 @@ const merged = (
 
 /**
  * System events, such as a failed scheduled command, carry no state and are skipped, so they never
- * open the aggregate. Any other event the aggregate does not define is a configuration error: its
- * module no longer exists. An event without the function its place calls for (`begin` to open,
- * `evolve` after) gets the one it has, since the pipeline only stores such a stream if it predates
- * the event's `begin`.
+ * open the aggregate; so are the events of a type the aggregate retired. Any other event the
+ * aggregate does not define is a configuration error: its module no longer exists. An event
+ * without the function its place calls for (`begin` to open, `evolve` after) gets the one it has,
+ * since the pipeline only stores such a stream if it predates the event's `begin`.
  */
 export const foldState: FoldStateFunction = ({ aggregate, events, from }) => {
   let state = from?.state ?? aggregate.initialState;
   let created = from?.created ?? false;
   let openedWithout: string | null = from?.openedWithout ?? null;
   for (const event of events) {
-    if (event.metadata.system) continue;
+    if (event.metadata.system || aggregate.retired.has(event.type)) continue;
     const runtime = runtimeOf(aggregate, event);
     const fold =
       (!created && runtime.begin !== null) || runtime.evolve === null

@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { NewEvent, StoredEvent } from "../../contracts/event.ts";
 import type { Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
+import type { StoredMarks } from "../personal-data/stored-marks.ts";
 
 export interface EventRuntime {
   readonly key: string;
@@ -65,6 +66,10 @@ export interface AggregateRuntime {
    */
   readonly events: Readonly<Record<string, EventRuntime>>;
   readonly eventsByType: Readonly<Record<string, EventRuntime>>;
+  /**
+   * The event types the aggregate retired, `OrderNoteAdded`: read as stored, never folded.
+   */
+  readonly retired: ReadonlySet<string>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
 }
@@ -77,4 +82,9 @@ export interface AggregatesRuntime {
   readonly commandsByType: Readonly<
     Record<string, { readonly aggregate: AggregateRuntime; readonly command: CommandRuntime }>
   >;
+  /**
+   * The marks the store recorded for event types, read at the start: none until the store is open.
+   * What a retired type marks, which no schema says any more.
+   */
+  readonly storedMarks: StoredMarks;
 }

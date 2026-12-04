@@ -416,7 +416,7 @@ describe("the keys of a tenant", () => {
     const store = createMemoryTenantKeyStore();
     const env = { BOUNDA_MASTER_KEY: randomKey() };
     await expect(start({ adapter })).rejects.toThrow(
-      'The registry marks personal fields, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper',
+      'The registry marks personal fields, or an earlier deploy did for events the store holds, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper',
     );
     await expect(
       start({

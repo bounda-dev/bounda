@@ -17,9 +17,25 @@ export {
   decodeErrorText,
   decodeReadPersons,
   encodeErrorText,
+  instancesOfEarlierLetters,
   resolvedAtOfEarlierLetters,
 } from "./dead-letters.ts";
 export { postgresqlDialect } from "./dialect.ts";
+export type {
+  EventMarksTableStatementArgs,
+  EventMarksTableStatementFunction,
+  MarksOfRowFunction,
+  RecordMarksStatementsArgs,
+  RecordMarksStatementsFunction,
+  SelectMarksStatementArgs,
+  SelectMarksStatementFunction,
+} from "./event-marks.ts";
+export {
+  eventMarksTableStatement,
+  marksOfRow,
+  recordMarksStatements,
+  selectMarksStatement,
+} from "./event-marks.ts";
 export type { InsertEventsArgs, InsertEventsFunction, InsertStatement } from "./event-rows.ts";
 export { EVENTS_PER_INSERT, insertEventsStatements, positionsByVersion } from "./event-rows.ts";
 export type {
@@ -28,7 +44,9 @@ export type {
   EventTypesTableStatementFunction,
   FillEventTypesStatementArgs,
   FillEventTypesStatementFunction,
+  FillOpenedEventTypesFunction,
   KindsOfEventsFunction,
+  OpenedColumnFunction,
   PendingEventTypes,
   PendingEventTypesFunction,
   RecordEventTypesArgs,
@@ -39,7 +57,9 @@ export {
   eventTypeOfRow,
   eventTypesTableStatement,
   fillEventTypesStatement,
+  fillOpenedEventTypesStatement,
   kindsOfEvents,
+  openedColumn,
   pendingEventTypes,
   recordEventTypesStatements,
   selectEventTypesStatement,

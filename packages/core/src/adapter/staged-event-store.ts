@@ -1,9 +1,17 @@
 import { ConcurrencyError } from "../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../contracts/event.ts";
 import type { RestrictionBasis } from "../modules/personal-data.ts";
+import { markSetsInOrder } from "./sql/event-marks.ts";
 import { kindsOfEvents, pendingEventTypes } from "./sql/event-types.ts";
 import { holdsResealedFrom } from "./sql/resealed-from.ts";
-import type { AppendArgs, EventStore, ResealedEvent } from "./storage/event-store.ts";
+import type {
+  AppendArgs,
+  EventStore,
+  EventTypeMarks,
+  RecordMarksArgs,
+  ResealedEvent,
+  StoredEventTypeMarks,
+} from "./storage/event-store.ts";
 import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts";
 
 /**
@@ -12,12 +20,15 @@ import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts
  * in that view, and `readOne`, `readAll`, `readByPerson`, `firstPositions`, `loadMany` and
  * `lastPosition` read the base store alone, since staged events are not written yet, nor are the
  * events `reseal` stages. `types` adds to the base store's the kinds staged, as a transaction's
- * catalogue holds the kinds it wrote. `batches` hands out what to append at commit, one batch per stream, each expecting the version the stream
- * had in the base store when the view first met it, and `reseals` what to write again after.
+ * catalogue holds the kinds it wrote, and `marksOf` adds to the base store's sets those
+ * `recordMarks` staged that it holds none of, after them. `batches` hands out what to append at
+ * commit, one batch per stream, each expecting the version the stream had in the base store when
+ * the view first met it, `reseals` what to write again after, and `markings` the marks to record.
  */
 export interface StagedEventStore extends EventStore {
   batches(): readonly StagedBatch[];
   reseals(): readonly ResealedEvent[];
+  markings(): readonly RecordMarksArgs[];
 }
 
 /**
@@ -43,6 +54,9 @@ export interface CreateStagedEventStoreFunction {
   (base: EventStore, args?: CreateStagedEventStoreArgs): StagedEventStore;
 }
 
+const markSetKey = ({ aggregateType, type, fingerprint }: EventTypeMarks): string =>
+  JSON.stringify([aggregateType, type, fingerprint]);
+
 interface StagedStream {
   readonly aggregateType: string;
   readonly aggregateId: string;
@@ -62,6 +76,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
 ) => {
   const streams = new Map<string, StagedStream>();
   const resealed: ResealedEvent[] = [];
+  const marked: RecordMarksArgs[] = [];
 
   const stagedFor = async (aggregateType: string, aggregateId: string): Promise<StagedStream> => {
     const key = streamId({ aggregateType, aggregateId });
@@ -173,6 +188,26 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       }
       return kinds.held();
     },
+    recordMarks: async (args) => {
+      marked.push(args);
+    },
+    marksOf: async (of) => {
+      const recorded = await base.marksOf(of);
+      const held = new Set(recorded.map(markSetKey));
+      const staged: StoredEventTypeMarks[] = [];
+      for (const { marks, at } of marked) {
+        for (const set of markSetsInOrder(marks)) {
+          const key = markSetKey(set);
+          const other =
+            of !== undefined && (set.aggregateType !== of.aggregateType || set.type !== of.type);
+          if (other || held.has(key)) continue;
+          held.add(key);
+          staged.push({ ...set, firstSeenAt: at });
+        }
+      }
+      return [...recorded, ...staged];
+    },
+    markings: () => marked,
     // An event given `from` is checked against the base store as it holds it now, and checked
     // again as it is written at commit.
     reseal: async (events) => {

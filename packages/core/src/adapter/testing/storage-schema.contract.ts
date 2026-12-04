@@ -80,8 +80,8 @@ const LATEST = [
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 15,
-  postgresql: 16,
+  sqlite: 16,
+  postgresql: 17,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -102,6 +102,12 @@ const KEYED_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], num
 const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 15,
   postgresql: 16,
+};
+// The one that marks the kinds that opened a stream, adds the marks of event types and names the
+// instance of each process letter.
+const OPENINGS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 16,
+  postgresql: 17,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -568,6 +574,120 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             .sort(),
         ).toEqual(["order.OrderPlaced@1", "order.OrderPlaced@2", "order.OrderShipped@1"]);
         expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "invoices"]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("marks, at its own version, each kind of event that opened a stream, adds the table of marks, and names the instance of each process letter its process recorded failing in", async () => {
+      const target = await create();
+      const failure = { eventId: "e-1", errorName: "Error", letterId: "dl-1" };
+      const failed = {
+        ...pendingEvent({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-1",
+          version: 1,
+          type: "ProcessFailed",
+          payload: failure,
+        }),
+        metadata: { ...testMetadata, system: true },
+      };
+      await opened(target.adapter, async (storage) => {
+        await storage.checkpointStore.set("projection:x", 3);
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-1",
+          expectedVersion: 0,
+          events: [
+            pendingEvent({ aggregateId: "o-1", version: 1 }),
+            {
+              ...pendingEvent({ aggregateId: "o-1", version: 2 }),
+              metadata: { ...testMetadata, schemaVersion: 2 },
+            },
+            pendingEvent({ aggregateId: "o-1", version: 3, type: "OrderShipped" }),
+            pendingEvent({ aggregateId: "o-1", version: 4, type: "OrderPaid" }),
+          ],
+        });
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-2",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "o-2", version: 1, type: "OrderShipped" })],
+        });
+        await storage.eventStore.append({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-1",
+          expectedVersion: 0,
+          events: [failed],
+        });
+        // Names a letter of another process.
+        await storage.eventStore.append({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-2",
+          expectedVersion: 0,
+          events: [
+            {
+              ...failed,
+              id: "failed-2",
+              aggregateId: "i-2",
+              payload: { ...failure, letterId: "dl-2" },
+            },
+          ],
+        });
+        const processLetter = {
+          ...testDeadLetter("dl-1"),
+          kind: "process" as const,
+          handler: "order.payment",
+        };
+        await storage.deadLetterStore.add(processLetter);
+        // A letter of another process, one no `ProcessFailed` names, and a policy's.
+        await storage.deadLetterStore.add({
+          ...processLetter,
+          id: "dl-2",
+          handler: "order.refund",
+        });
+        await storage.deadLetterStore.add({ ...processLetter, id: "dl-3" });
+        await storage.deadLetterStore.add(testDeadLetter("dl-4"));
+      });
+      const shape = await shapeOf(target, dialect);
+      // As the version before left the tables.
+      const table = (name: string) =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      await target.execute(`DROP TABLE ${table("eventMarks")}`);
+      await target.execute(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${OPENINGS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(
+          (await storage.eventStore.types())
+            .map(
+              ({ aggregateType, type, schemaVersion, opened: opening }) =>
+                `${aggregateType}.${type}@${schemaVersion}${opening ? " opened" : ""}`,
+            )
+            .sort(),
+        ).toEqual([
+          "order.OrderPaid@1",
+          "order.OrderPlaced@1 opened",
+          "order.OrderPlaced@2",
+          "order.OrderShipped@1 opened",
+          "process:order.payment.ProcessFailed@1 opened",
+        ]);
+        expect(await storage.deadLetterStore.get("dl-1")).toMatchObject({ instanceId: "i-1" });
+        for (const id of ["dl-2", "dl-3", "dl-4"]) {
+          expect(await storage.deadLetterStore.get(id), id).not.toHaveProperty("instanceId");
+        }
+        expect(
+          await storage.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
+        ).toEqual([]);
+        await storage.eventStore.recordMarks({
+          marks: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "f", marks: null }],
+          at: "2026-01-01T00:00:00.000Z",
+        });
+        expect(
+          await storage.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
+        ).toHaveLength(1);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });
