@@ -265,11 +265,9 @@ export const marksOfRow: MarksOfRowFunction = (row) => ({
   type: String(row.type),
   fingerprint: String(row.fingerprint),
   marks:
-    row.marks === null || row.marks === undefined
-      ? null
-      : ((typeof row.marks === "string"
-          ? JSON.parse(row.marks)
-          : row.marks) as RecordedPersonalMarks),
+    typeof row.marks === "string"
+      ? (JSON.parse(row.marks) as RecordedPersonalMarks)
+      : ((row.marks ?? null) as RecordedPersonalMarks | null),
   firstSeenAt: String(row.first_seen_at),
   sealedThrough:
     row.sealed_through === null || row.sealed_through === undefined

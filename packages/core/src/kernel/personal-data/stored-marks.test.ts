@@ -5,8 +5,10 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { PersonalMarks } from "./marks.ts";
 import {
+  canonicalMarks,
   currentMarkSets,
   eventMarksOf,
+  marksAgree,
   marksSetFingerprint,
   NO_STORED_MARKS,
   retiredMarksOf,
@@ -119,6 +121,44 @@ describe("unsettledFields", () => {
     const elsewhere = set("authorId", { body: "contact" });
     expect(unsettledFields({ sets: [first, elsewhere], authority: first })).toEqual([]);
     expect(unsettledFields({ sets: [first, elsewhere], authority: elsewhere })).toEqual([]);
+  });
+});
+
+describe("marksAgree", () => {
+  it("agrees on a type while its sets, in the order recorded, and the set a walk sealed under last are the same, whatever another type holds", () => {
+    const first = set(null, { body: "default" });
+    const second = set("authorId", { body: "invoices" });
+    const sealedAt = (
+      marks: PersonalMarks | null,
+      sealedThrough: number | null,
+      type = "MessagePosted",
+    ) => ({
+      ...stored(type, marks),
+      sealedThrough,
+    });
+    const agree = (read: readonly StoredEventTypeMarks[], now: readonly StoredEventTypeMarks[]) =>
+      marksAgree({
+        read: storedMarksOf(read),
+        now: storedMarksOf(now),
+        aggregateType: "conversation",
+        type: "MessagePosted",
+      });
+    const recorded = [sealedAt(first, null), sealedAt(second, 4)];
+    expect(agree(recorded, [sealedAt(first, null), sealedAt(second, 9)])).toBe(true);
+    expect(agree(recorded, [...recorded, sealedAt(null, null, "Other")])).toBe(true);
+    expect(agree(recorded, [sealedAt(first, null)])).toBe(false);
+    expect(agree(recorded, [...recorded, sealedAt(null, null)])).toBe(false);
+    expect(agree(recorded, [sealedAt(second, 4), sealedAt(first, null)])).toBe(false);
+    expect(agree(recorded, [sealedAt(first, 9), sealedAt(second, 4)])).toBe(false);
+    expect(agree(recorded, [sealedAt(first, null), sealedAt(second, null)])).toBe(false);
+  });
+});
+
+describe("canonicalMarks", () => {
+  it("names whom the marks name and each field in order, one of the default category bare, as before categories existed", () => {
+    expect(
+      canonicalMarks(set("authorId", { phone: "invoices", body: DEFAULT_PERSONAL_CATEGORY })),
+    ).toEqual(["authorId", ["body", ["phone", "invoices"]]]);
   });
 });
 
@@ -302,10 +342,14 @@ describe("retiredMarksOf", () => {
     expect(
       retiredMarksOf({ sets, authority: null, event: event(sealedMotto, "ana") }).elsewhere,
     ).toEqual([]);
-    const noMotto = { authorId: "ana", body: "hi", motto: null };
-    expect(
-      retiredMarksOf({ sets, authority: null, event: event(noMotto, "ana") }).elsewhere,
-    ).toEqual([]);
+    for (const noMotto of [
+      { authorId: "ana", body: "hi", motto: null },
+      { authorId: "ana", body: "hi" },
+    ]) {
+      expect(
+        retiredMarksOf({ sets, authority: null, event: event(noMotto, "ana") }).elsewhere,
+      ).toEqual([]);
+    }
   });
 
   it("names, for an event stored naming nobody, the person of the newest set that names somebody", () => {
@@ -325,6 +369,25 @@ describe("retiredMarksOf", () => {
     ).toEqual({
       marks: { person: "authorId", fields: ["body"], categories: { body: "default" } },
       elsewhere: ["motto"],
+    });
+  });
+
+  it("marks, of an event that names nobody whom no set names either, what every set settles, leaving in the clear what they give different categories", () => {
+    const sets = [
+      set("authorId", { body: "default", phone: "invoices" }),
+      set("authorId", { body: "invoices", phone: "invoices" }),
+    ];
+    const settledPhone = {
+      person: "authorId",
+      fields: ["phone"],
+      categories: { phone: "invoices" },
+    };
+    expect(
+      retiredMarksOf({ sets, authority: null, event: event({ body: "hi", phone: "555" }) }),
+    ).toEqual({ marks: settledPhone, elsewhere: ["body"] });
+    expect(retiredMarksOf({ sets, authority: null, event: event({ phone: "555" }) })).toEqual({
+      marks: settledPhone,
+      elsewhere: [],
     });
   });
 

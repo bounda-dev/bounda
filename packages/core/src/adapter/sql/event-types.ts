@@ -220,5 +220,5 @@ export const eventTypeOfRow: EventTypeOfRowFunction = (row) => ({
   aggregateType: String(row.aggregate_type),
   type: String(row.type),
   schemaVersion: Number(row.schema_version),
-  opened: typeof row.opened === "boolean" ? row.opened : Number(row.opened) !== 0,
+  opened: Number(row.opened) !== 0,
 });

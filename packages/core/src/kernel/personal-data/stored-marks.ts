@@ -240,10 +240,6 @@ export const retiredMarksOf: RetiredMarksOfFunction = ({ sets, authority, event 
     (authority === null ? null : named(authority)) ??
     newestFirst.map(named).find((candidate) => candidate !== null) ??
     null;
-  if (person === null) {
-    const { marks, unsettled } = settled(newestFirst, authority);
-    return { marks, elsewhere: unsettled.filter(clear) };
-  }
   const own = newestFirst.filter((set) => named(set) === person);
   const { marks, unsettled } =
     own.length === 0 ? { marks: null, unsettled: [] } : settled(own, authority);

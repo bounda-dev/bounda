@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { ValidationError } from "../../contracts/errors.ts";
+import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkReachable } from "./redaction.ts";
 import { checkRedactionTargets, redactionReach, unsealedFor } from "./redaction-targets.ts";
 
 const registry = {
@@ -254,5 +257,65 @@ describe("unsealedFor", () => {
     );
     expect(unsealedFor(holder, "clear", "c-1")).toBe('it holds "clear" in the clear');
     expect(unsealedFor(holder, "gone", "c-1")).toBe('it holds no "gone"');
+  });
+});
+
+describe("checkReachable", () => {
+  it("reaches a retired type's field held in the clear only where a set the store recorded marks it for the person the event names", async () => {
+    const storage = await memory().createStorage();
+    await storage.eventStore.recordMarks({
+      marks: [
+        {
+          aggregateType: "customer",
+          type: "CustomerNoted",
+          fingerprint: "f",
+          marks: { person: "authorId", fields: ["note"], categories: { note: "default" } },
+        },
+      ],
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    // Both name ana; the second's author field names bo, so no set marks its note for her.
+    for (const [version, authorId] of [
+      [1, "ana"],
+      [2, "bo"],
+    ] as const) {
+      await storage.eventStore.append({
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        expectedVersion: version - 1,
+        events: [
+          pendingEvent({
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            version,
+            type: "CustomerNoted",
+            id: `e-${version}`,
+            person: "ana",
+            payload: { authorId, note: "hi" },
+          }),
+        ],
+      });
+    }
+    const reach = (id: string) =>
+      checkReachable({
+        eventStore: storage.eventStore,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets: [
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "CustomerNoted",
+            id,
+            fields: ["note"],
+          },
+        ],
+      });
+    await expect(reach("e-1")).resolves.toBeUndefined();
+    await expect(reach("e-2")).rejects.toThrow(ValidationError);
+    await expect(reach("e-2")).rejects.toThrow(
+      'redact cannot reach the event e-2: it holds "note" in the clear',
+    );
   });
 });

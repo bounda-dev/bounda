@@ -682,6 +682,54 @@ describe("memory adapter", () => {
       ]);
     });
   });
+
+  describe("the memory adapter's event marks, as inspected", () => {
+    it("shows a set that marks nothing as null, as the SQL adapters hold it, and reads it back so", async () => {
+      const adapter = memory();
+      const storage = await adapter.createStorage();
+      const nothing = { aggregateType: "order", type: "OrderPaid", fingerprint: "n", marks: null };
+      await storage.eventStore.recordMarks({ marks: [nothing], at: "2026-03-01T00:00:00.000Z" });
+      const tables = await adapter.inspect();
+      expect(tables.find(({ store }) => store === "eventMarks")?.rows).toMatchObject([
+        { fingerprint: "n", marks: null },
+      ]);
+      expect(await storage.eventStore.marksOf()).toMatchObject([{ fingerprint: "n", marks: null }]);
+    });
+
+    it("numbers the sets from 1 in the order first recorded, as the SQL adapters' sequence does", async () => {
+      const adapter = memory();
+      const storage = await adapter.createStorage();
+      const marks = { person: "customerId", fields: ["email"], categories: { email: "contact" } };
+      const set = (type: string, fingerprint: string) => ({
+        aggregateType: "order",
+        type,
+        fingerprint,
+        marks,
+      });
+      const T1 = "2026-03-01T00:00:00.000Z";
+      const T2 = "2026-03-02T00:00:00.000Z";
+      await storage.eventStore.recordMarks({ marks: [set("OrderPlaced", "b")], at: T1 });
+      await storage.eventStore.recordMarks({
+        marks: [set("OrderPlaced", "a"), set("OrderPaid", "x")],
+        at: T2,
+      });
+      const row = (type: string, fingerprint: string, seq: number, firstSeenAt: string) => ({
+        aggregate_type: "order",
+        type,
+        fingerprint,
+        marks: JSON.stringify(marks),
+        seq,
+        first_seen_at: firstSeenAt,
+        sealed_through: null,
+      });
+      const tables = await adapter.inspect();
+      expect(tables.find(({ store }) => store === "eventMarks")?.rows).toEqual([
+        row("OrderPaid", "x", 2, T2),
+        row("OrderPlaced", "a", 3, T2),
+        row("OrderPlaced", "b", 1, T1),
+      ]);
+    });
+  });
 });
 
 describe("memory()'s location", () => {

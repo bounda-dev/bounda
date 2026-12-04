@@ -113,7 +113,10 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   };
   // The marks of event types, keyed by aggregate type, type and fingerprint, as JSON text so each
   // read is a fresh copy; a `Map` keeps them in the order recorded.
-  const marks = new Map<string, Omit<StoredEventTypeMarks, "marks"> & { readonly marks: string }>();
+  const marks = new Map<
+    string,
+    Omit<StoredEventTypeMarks, "marks"> & { readonly marks: string | null }
+  >();
   let reserved = 0;
   // Every position up to here is written or a gap: what readers see.
   let watermark = 0;
@@ -269,7 +272,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     recordMarks: async ({ marks: sets, at }) => {
       const kept = sets.map((set) => ({
         ...set,
-        marks: toJson(set.marks),
+        marks: set.marks === null ? null : toJson(set.marks),
         firstSeenAt: at,
         sealedThrough: null,
       }));
@@ -290,7 +293,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
           (set) =>
             of === undefined || (set.aggregateType === of.aggregateType && set.type === of.type),
         )
-        .map((set) => ({ ...set, marks: JSON.parse(set.marks) })),
+        .map((set) => ({ ...set, marks: set.marks === null ? null : JSON.parse(set.marks) })),
     recordSealed: async (args) => {
       const sealed = withSealed(
         [...marks.entries()].map(([key, set]) => ({ ...set, key })),

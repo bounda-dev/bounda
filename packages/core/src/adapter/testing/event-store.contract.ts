@@ -1441,12 +1441,14 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         ({ type, fingerprint, sealedThrough }) => `${type}:${fingerprint}:${sealedThrough}`,
       );
 
-    it("raises a set's sealedThrough, never lowers it, and leaves a set not recorded as it is", async () => {
+    it("raises a set's sealedThrough, from none to position 0 too, never lowers it, and leaves a set not recorded as it is", async () => {
       await store.recordMarks({
         marks: [marksOf("OrderPlaced", "a"), marksOf("OrderPaid", "x", null)],
         at: T1,
       });
       expect(await sealedOf()).toEqual(["OrderPaid:x:null", "OrderPlaced:a:null"]);
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 0 });
+      expect(await sealedOf()).toEqual(["OrderPaid:x:null", "OrderPlaced:a:0"]);
       await store.recordSealed({
         sets: [keyOf("OrderPlaced", "a"), keyOf("OrderPlaced", "gone")],
         through: 5,
@@ -1483,6 +1485,30 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         through: 6,
       });
       expect(await sealedOf()).toEqual(["OrderPaid:x:5", "OrderPlaced:a:6", "OrderPlaced:b:6"]);
+    });
+
+    it("clears nothing when no set given is recorded, nor the sets of another aggregate type's type of the same name", async () => {
+      await store.recordMarks({
+        marks: [
+          marksOf("OrderPlaced", "a"),
+          marksOf("OrderPaid", "x", null),
+          { ...marksOf("OrderPlaced", "c"), aggregateType: "customer" },
+        ],
+        at: T1,
+      });
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "a")], through: 5 });
+      await store.recordSealed({
+        sets: [{ ...keyOf("OrderPlaced", "c"), aggregateType: "customer" }],
+        through: 5,
+      });
+      // Recorded, but as another type's set.
+      await store.recordSealed({ sets: [keyOf("OrderPlaced", "x")], through: 6 });
+      expect(
+        (await store.marksOf()).map(
+          ({ aggregateType, type, fingerprint, sealedThrough }) =>
+            `${aggregateType}.${type}:${fingerprint}:${sealedThrough}`,
+        ),
+      ).toEqual(["customer.OrderPlaced:c:5", "order.OrderPaid:x:null", "order.OrderPlaced:a:5"]);
     });
 
     it("records sealed what a transaction records when it commits, shown to it before, and nothing when it rolls back", async () => {

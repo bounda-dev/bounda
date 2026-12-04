@@ -5,6 +5,7 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { personOfCommand, personOfEvent, personsOf, personTouchedByEvent } from "./persons.ts";
+import { withStoredMarks } from "./stored-marks.ts";
 
 const registry: Registry = {
   aggregates: {
@@ -198,12 +199,35 @@ describe("personOfEvent of a retired type", () => {
     expect(noted({ note: "in the clear" })).toBeNull();
     expect(noted({ note: null })).toBeNull();
     expect(noted("note")).toBeNull();
+    expect(noted(null)).toBeNull();
     expect(
       personOfEvent({
         aggregates,
         event: { ...event(2, "OrderNoted", { note: sealed("c-1") }), aggregateType: "customer" },
       }),
     ).toBeNull();
+  });
+
+  it("names, with nothing sealed, whom the sets the store recorded name while one field they mark holds a value", () => {
+    const recorded = withStoredMarks(aggregates, [
+      {
+        aggregateType: "order",
+        type: "OrderNoted",
+        fingerprint: "f",
+        marks: {
+          person: "customerId",
+          fields: ["email", "note"],
+          categories: { email: "default", note: "default" },
+        },
+        firstSeenAt: "2026-01-01T00:00:00.000Z",
+        sealedThrough: null,
+      },
+    ]);
+    const noted = (payload: unknown) =>
+      personOfEvent({ aggregates: recorded, event: event(1, "OrderNoted", payload) });
+    expect(noted({ customerId: "c-1", note: "in the clear" })).toBe("c-1");
+    expect(noted({ customerId: "c-1", note: null })).toBeNull();
+    expect(noted({ customerId: "c-1" })).toBeNull();
   });
 });
 

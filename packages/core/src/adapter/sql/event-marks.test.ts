@@ -97,7 +97,7 @@ describe("recordMarksStatements", () => {
     expect(keys[1]?.[3]).not.toBeNull();
   });
 
-  it("splits the sets across statements within the parameters one carries, numbering each from the first", () => {
+  it("splits the sets across statements within the parameters one carries, numbering each from the first, row after row", () => {
     const perStatement = Math.floor(MAX_PARAMETERS_PER_STATEMENT / 5);
     const statements = recordMarksStatements({
       dialect: postgresqlDialect,
@@ -108,6 +108,7 @@ describe("recordMarksStatements", () => {
       at: AT,
     });
     expect(statements.map(({ params }) => params.length)).toEqual([perStatement * 5, 5]);
+    expect(statements[0]?.sql).toContain("VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10), (");
     expect(statements[1]?.sql).toBe(
       'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at") VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
     );

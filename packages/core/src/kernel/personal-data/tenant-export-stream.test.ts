@@ -463,7 +463,7 @@ describe("streamTenantExport", () => {
     expect((await order())?.restricted).toEqual(["contact"]);
   });
 
-  it("names the fields of a process's lifecycle event its state marks, and none of a process it does not have", async () => {
+  it("names the fields of a process's lifecycle event its state marks, none of one that carries no state, and none of a process it does not have", async () => {
     const { exported, written } = await setup();
     for (const process of ["customer.watch", "customer.gone"]) {
       await written.eventStore.append({
@@ -482,11 +482,26 @@ describe("streamTenantExport", () => {
         ],
       });
     }
+    await written.eventStore.append({
+      aggregateType: "process:customer.watch",
+      aggregateId: "c-1",
+      expectedVersion: 1,
+      events: [
+        pendingEvent({
+          aggregateType: "process:customer.watch",
+          aggregateId: "c-1",
+          version: 2,
+          type: "ProcessCompleted",
+          payload: { eventId: "e-1" },
+        }),
+      ],
+    });
     expect(
       of(await exported(), "event").map(({ event }) => [event.payload, event.categories]),
     ).toEqual([
       [{ state: { email: "ana@example.com", step: 1 } }, { email: "default" }],
       [{ state: { email: "ana@example.com", step: 1 } }, {}],
+      [{ eventId: "e-1" }, {}],
     ]);
   });
 
@@ -522,6 +537,46 @@ describe("streamTenantExport", () => {
         recipients: [],
       },
     ]);
+  });
+
+  it("restricts a field by a key a forgetting kept only when its own person's key that opened it was kept, whatever another person's in the event was", async () => {
+    const { exported, place, storage, written } = await setup();
+    const keep = async (person: string) => {
+      const invoiceKey = (await storage.personalKeys.list(person)).find(
+        ({ category }) => category === "invoices",
+      );
+      await storage.personalKeys.retain(person, invoiceKey?.key.fingerprint ?? "", {
+        since: "2026-01-10T00:00:00.000Z",
+        lastActiveAt: "2026-01-05T00:00:00.000Z",
+      });
+    };
+    await place("o-1", { customerId: "c-1", note: "ring twice", total: 10 });
+    await keep("c-1");
+    // Under the key ana holds in force since she came back.
+    await place("o-2", { customerId: "c-1", note: "back again", total: 20 });
+    await place("o-3", { customerId: "c-2", note: "for bo", total: 30 });
+    await keep("c-2");
+    const [, back, forBo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const envelope = (event: StoredEvent | undefined) =>
+      (event?.payload as { note: unknown } | undefined)?.note;
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-4",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-4",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", contact: envelope(back), gift: envelope(forBo), total: 40 },
+        }),
+      ],
+    });
+    const order = of(await exported(), "event").find(({ event }) => event.aggregateId === "o-4");
+    expect(order?.event).toMatchObject({
+      categories: { contact: "invoices", gift: "invoices" },
+      restricted: ["gift"],
+    });
   });
 
   it("hands out every person once, from their keys and their records, in order, a page at a time", async () => {
