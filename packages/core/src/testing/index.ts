@@ -14,6 +14,7 @@ import { memory } from "../memory/index.ts";
 import type { OnHostRejection, OnPersonalDataAccess } from "../modules/audit.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppPortsConfig, AppTestPorts, EnvSection } from "../register/index.ts";
+import { type SeededEvent, seedEvents } from "./seed.ts";
 import { testWitnessOf } from "./witness.ts";
 
 /**
@@ -46,6 +47,16 @@ export type CreateTestAppArgs<R extends Registry> = {
    * database through adapters of their own name one `forgetLedger` each, the same.
    */
   readonly adapter?: Adapter;
+  /**
+   * Stored history written to the adapter before the app boots, in the order given, each stream's
+   * versions following one another from where it stands: events as an older version of the code
+   * stored them, to test its upcasters against. They go in below upcasting and personal data, so
+   * the app upcasts them as it would what it stored long ago, and the boot check sees them: a
+   * `schemaVersion` above what the code reads refuses to boot. Personal fields are stored as
+   * given, unsealed. Seeds get the ids `seed-1`, `seed-2` and so on; the app's own still start at
+   * `id-1`.
+   */
+  readonly events?: readonly SeededEvent[];
   readonly logger?: Logger;
   /**
    * Where the fixed clock starts. Defaults to 2026-01-01T00:00:00Z.
@@ -143,6 +154,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
   config = {},
   ports = {},
   adapter = memory(),
+  events = [],
   logger = silentLogger,
   now,
   env = {},
@@ -194,6 +206,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     onHostRejection,
     testForgetLedger: testLedgerOf(adapter),
     test: {
+      seed: (storage) => seedEvents({ storage, events, clock }),
       ports,
       onMissing: (error) => {
         missing ??= error;
@@ -249,4 +262,5 @@ export type {
   RestrictedValueFound,
 } from "./expect-restricted.ts";
 export { expectRestricted, NotRestrictedError } from "./expect-restricted.ts";
+export type { SeededEvent } from "./seed.ts";
 export { type CreateWitnessFunction, createWitness } from "./witness.ts";

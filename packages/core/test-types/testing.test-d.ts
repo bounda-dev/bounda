@@ -20,6 +20,7 @@ import {
   type expectTenantForgotten,
   type ForgottenValueFound,
   type NotForgottenError,
+  type SeededEvent,
   type Witness as TestingWitness,
 } from "@bounda-dev/core/testing";
 import { describe, expectTypeOf, it } from "vitest";
@@ -157,5 +158,24 @@ describe("a witness", () => {
     expectTypeOf<BoundaClient<typeof registry>>().toExtend<ExpectRedactedTarget>();
     // @ts-expect-error an object that neither forgets nor watches is no target
     void expectRedacted({ commands: {} }, "c-1");
+  });
+});
+
+describe("createTestApp events", () => {
+  it("take stored history, with the schema version, timestamp and metadata optional", () => {
+    expectTypeOf<Args["events"]>().toEqualTypeOf<readonly SeededEvent[] | undefined>();
+    expectTypeOf<{
+      aggregateType: "order";
+      aggregateId: "o-1";
+      type: "OrderPlaced";
+      payload: { amount: number };
+    }>().toExtend<SeededEvent>();
+    expectTypeOf<SeededEvent["schemaVersion"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<SeededEvent["timestamp"]>().toEqualTypeOf<Date | undefined>();
+  });
+
+  it("leave out the schema version of a payload's shape, which metadata does not set", () => {
+    expectTypeOf<NonNullable<SeededEvent["metadata"]>>().not.toHaveProperty("schemaVersion");
+    expectTypeOf<NonNullable<SeededEvent["metadata"]>>().toHaveProperty("actor");
   });
 });

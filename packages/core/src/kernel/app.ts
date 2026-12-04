@@ -893,6 +893,10 @@ export const createApp: CreateAppFunction = <R extends Registry>({
 }: CreateAppArgs<R>): Promise<BoundaApp<R>> =>
   assembleApp<R>({ registry, config, logger, ids, clock, env, tenant, witness, project });
 
+interface AssembleTest extends TestChoice {
+  readonly seed?: (storage: Storage) => Promise<void>;
+}
+
 export interface AssembleAppArgs<R extends Registry> {
   readonly registry: R;
   readonly config: Config;
@@ -905,7 +909,7 @@ export interface AssembleAppArgs<R extends Registry> {
   /**
    * Given by `createTestApp`: the ports come from the test instead of `config.ports`.
    */
-  readonly test?: TestChoice;
+  readonly test?: AssembleTest;
   /**
    * Given by `createTestApp`, whose `runUntilIdle` moves its clock to the retries waiting.
    */
@@ -1084,6 +1088,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     withForgetLedgerInForce({ config: resolved, declared, fallback });
     const adapted = await resolved.storage.createStorage();
     opened.unshift(() => adapted.close());
+    // Before the checks below read the types and marks: seeds land in the storage the app reads.
+    await test?.seed?.(adapted);
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
