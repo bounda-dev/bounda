@@ -4,7 +4,7 @@ import type { Table } from "../adapter/storage/table.ts";
 import { pendingEvent } from "../adapter/testing/fixtures.ts";
 import type { RuntimeConfig } from "../config/types.ts";
 import { createFixedClock } from "../contracts/clock.ts";
-import { ConfigurationError, ValidationError } from "../contracts/errors.ts";
+import { ConfigurationError, SchemaAheadError, ValidationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import { silentLogger } from "../contracts/logger.ts";
@@ -305,6 +305,19 @@ describe("an app whose store holds events of a type no module names", () => {
       ].join("\n"),
     );
     await expect(start(adapter, retired)).resolves.toBeDefined();
+  });
+
+  it("refuses to restart an instance of older code once newer code wrote a type it has no module for, which it met running as newer code's", async () => {
+    const adapter = memory();
+    const { app: older } = await start(adapter, dropped);
+    await command(older, "placeOrder", { orderId: "o-1" });
+    const { app: newer } = await start(adapter, before);
+    await command(newer, "noteOrder", { orderId: "o-1", note: "ring twice" });
+    await expect(command(older, "payOrder", { orderId: "o-1" })).rejects.toThrow(SchemaAheadError);
+    await older.stop();
+    await expect(start(adapter, dropped)).rejects.toThrow(
+      'order.OrderNoted: no module of the aggregate "order" names it',
+    );
   });
 
   it("refuses a rebuild of a read model just as it refuses the start", async () => {
