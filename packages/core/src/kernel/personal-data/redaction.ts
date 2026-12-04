@@ -45,6 +45,7 @@ import {
   unseal,
 } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { redactionReach, unsealedFor } from "./redaction-targets.ts";
@@ -144,8 +145,8 @@ const refusal = (target: RedactedEvent, why: string): ValidationError =>
   ]);
 
 export interface CheckReachableArgs {
-  // The store as written, which holds the envelopes.
-  readonly eventStore: Pick<EventStore, "readOne">;
+  // The store as written, which holds the envelopes and the marks recorded.
+  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly personId: string;
@@ -157,14 +158,16 @@ export interface CheckReachableFunction {
 }
 
 // Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
-// recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it.
+// recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it. A
+// store whose marks no longer settle a retired type refuses it as the start does.
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
-  aggregates,
+  aggregates: started,
   processes,
   personId,
   targets,
 }) => {
+  const aggregates = await withFreshMarks({ eventStore, aggregates: started });
   for (const target of targets) {
     const event = await eventStore.readOne({
       aggregateType: target.aggregateType,
@@ -273,7 +276,7 @@ const sealableFields = async <K>(
 };
 
 export interface RedactionSealsArgs {
-  readonly eventStore: Pick<EventStore, "readOne">;
+  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
   // The store as written: a key it finds is one the person's keys open.
   readonly keys: Pick<PersonalKeyStore, "find">;
   readonly aggregates: AggregatesRuntime;
@@ -294,8 +297,9 @@ export const redactionSeals: RedactionSealsFunction = async ({
   targets,
   ...rest
 }) => {
+  const aggregates = await withFreshMarks(rest);
   for (const target of targets) {
-    const reached = await reachTarget({ ...rest, personId, target, strict: false });
+    const reached = await reachTarget({ ...rest, aggregates, personId, target, strict: false });
     if (reached === null) continue;
     const fields = await sealableFields(reached, target, personId, (fingerprint) =>
       keys.find(personId, fingerprint),
@@ -569,12 +573,21 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     eventId: identity.id,
   });
   if (applied !== null) return { held: applied };
+  // A retired type's values are redacted as the marks the store holds say, read in the transaction
+  // that writes, which runs one at a time with the one a walk records its sets sealed in.
+  const fresh = {
+    ...args,
+    aggregates: await withFreshMarks({
+      eventStore: transaction.eventStore,
+      aggregates: args.aggregates,
+    }),
+  };
   const disposable = await createDisposableKey();
   const values: RedactedValue[] = [];
   const resealed: Resealed[] = [];
   const events: RedactedEvent[] = [];
   for (const target of targets) {
-    const done = await resealEvent(args, target, disposable, values);
+    const done = await resealEvent(fresh, target, disposable, values);
     if (done === null) continue;
     resealed.push(done);
     events.push({ ...target, fields: done.fields });

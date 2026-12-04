@@ -302,8 +302,7 @@ describe("restoring a backup with a forget ledger", () => {
     await backUp(paths.store, backup);
     await before.forget("c-1");
     await before.stop();
-    // The process stops between the intention and the commit of c-2's forgetting.
-    let crashing = true;
+    let crashing = false;
     const store = sqlite({ path: paths.store, encrypt: false });
     const stopped: Adapter = {
       ...store,
@@ -329,6 +328,8 @@ describe("restoring a backup with a forget ledger", () => {
       },
       env,
     });
+    // The process stops between the intention and the commit of c-2's forgetting.
+    crashing = true;
     await expect(stopping.forget("c-2")).rejects.toThrow("the process stopped");
     crashing = false;
     await stopping.stop();

@@ -29,6 +29,7 @@ import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { openTextWith, textPersons } from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import type { ExportedCategories, ExportedRestricted, ExportedTransfer } from "./export.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
@@ -227,7 +228,7 @@ async function* mergedIds(
 // that moved past it by the time the last page is read rejects it with `TenantDataChangedError`.
 export const streamTenantExport: StreamTenantExportFunction = async ({
   storage,
-  aggregates,
+  aggregates: started,
   processes,
   readModels,
   sealing,
@@ -243,6 +244,8 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
   frozenAt,
   onPage,
 }) => {
+  // As the person's export does.
+  const aggregates = await withFreshMarks({ eventStore: storage.eventStore, aggregates: started });
   const exportedAt = clock.now().toISOString();
   const position = await storage.eventStore.lastPosition();
   const projected: Record<string, number> = {};

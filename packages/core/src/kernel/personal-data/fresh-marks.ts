@@ -1,0 +1,31 @@
+import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { checkRetiredMarks } from "../aggregate/stored-types.ts";
+import { withStoredMarks } from "./stored-marks.ts";
+
+export interface WithFreshMarksArgs {
+  /**
+   * The store to read, inside the transaction that writes by what it reads when there is one.
+   */
+  readonly eventStore: Pick<EventStore, "marksOf" | "types">;
+  readonly aggregates: AggregatesRuntime;
+}
+
+export interface WithFreshMarksFunction {
+  (args: WithFreshMarksArgs): Promise<AggregatesRuntime>;
+}
+
+/**
+ * The aggregates with the sets of marks the store holds now, for what resolves a retired type's
+ * fields: a walk of other code that caught up alone since the start may have sealed every value
+ * under another of its sets. Throws `ConfigurationError` with the start's message once they no
+ * longer settle a retired type's fields. The aggregates as given for a registry that retires none.
+ */
+export const withFreshMarks: WithFreshMarksFunction = async ({ eventStore, aggregates }) => {
+  if (Object.values(aggregates.byName).every(({ retired }) => retired.size === 0)) {
+    return aggregates;
+  }
+  const fresh = withStoredMarks(aggregates, await eventStore.marksOf());
+  checkRetiredMarks({ types: await eventStore.types(), aggregates: fresh });
+  return fresh;
+};

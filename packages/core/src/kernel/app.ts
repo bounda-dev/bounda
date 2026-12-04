@@ -100,7 +100,7 @@ import {
   forgetEntriesAgain,
 } from "./personal-data/applied-again.ts";
 import { appliedTally } from "./personal-data/applied-tally.ts";
-import { createPersonalDataBackfill } from "./personal-data/backfill.ts";
+import { createBackfillLease, createPersonalDataBackfill } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import { buildPersonalCategories, checkMarkedCategories } from "./personal-data/categories.ts";
 import { checkClassification } from "./personal-data/classification.ts";
@@ -1084,6 +1084,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
     const stored = checkStoredTypes({ types: storedTypes, aggregates: registered });
+    // The walk's lease is taken first, on a tenant open to writes, so a walk of other code that
+    // read none running records no set sealed after the marks below are read: what this start
+    // checks a retired type against holds while the lease does.
+    const walked = walkFingerprint({
+      aggregates: withStoredMarks(registered, await adapted.eventStore.marksOf()),
+      processes: processDefinitions,
+    });
+    const backfillLease =
+      walked === null
+        ? null
+        : createBackfillLease({ storage: adapted, marks: walked, clock, logger });
+    if (backfillLease !== null && (await adapted.fence.read()).state === "open") {
+      await backfillLease.take(clock.now().getTime());
+      // A start refused after it gives it back, before the storage closes.
+      opened.unshift(() => backfillLease.release());
+    }
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
@@ -2099,9 +2115,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             clock,
             logger,
           });
-    const walked = walkFingerprint({ aggregates, processes: processDefinitions });
     const backfill =
-      walked === null || marks === null
+      walked === null || marks === null || backfillLease === null
         ? undefined
         : createPersonalDataBackfill({
             tracer: appTracer,
@@ -2112,6 +2127,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             processes: processDefinitions,
             wrapping,
             marks: walked,
+            lease: backfillLease,
             answerMarks: marks,
             batchSize: config.runtime.dispatcher.batchSize,
             recordsActivity,

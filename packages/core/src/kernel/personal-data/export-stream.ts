@@ -49,6 +49,7 @@ import {
   type PersonalDataExportPart,
   type PersonalDataExportRecord,
 } from "./export.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
@@ -289,7 +290,7 @@ async function* exportedRedactions(
 // `PersonalDataChangedError`.
 export const streamPersonalData: StreamPersonalDataFunction = async ({
   storage,
-  aggregates,
+  aggregates: started,
   processes,
   readModels,
   sealing,
@@ -303,6 +304,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   onPage,
 }) => {
   checkPersonId(personId, "exportPersonalData");
+  // A retired type's values are told as the marks the store holds now say, which a walk of other
+  // code may have changed since the start; marks that no longer settle one refuse, as a start does.
+  const aggregates = await withFreshMarks({ eventStore: storage.eventStore, aggregates: started });
   const exportedAt = clock.now().toISOString();
   // The person's stream before the head: whatever it gains after this, the end finds.
   const before = await personVersion(storage, personId);

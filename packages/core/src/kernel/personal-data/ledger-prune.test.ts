@@ -91,6 +91,7 @@ const RULES: ReconciliationRules = {
             personal: { person: "customerId", fields: ["email"], categories: {} },
           },
         },
+        retired: new Set(),
       },
     },
     commandsByType: {},

@@ -168,7 +168,7 @@ describe("resealing a batch of events", () => {
       state: "{}",
       persons: [],
     });
-    const sealed = await reseal.events(await all(storage), true);
+    const sealed = await reseal.events(await all(storage), true, NO_STORED_MARKS);
 
     expect(sealed).toEqual({
       resealed: 3,
@@ -196,7 +196,7 @@ describe("resealing a batch of events", () => {
     expect(await storage.persons.get("c-1")).toMatchObject({
       lastActiveAt: "2026-01-01T00:00:00.000Z",
     });
-    expect(await reseal.events(await all(storage), true)).toEqual({
+    expect(await reseal.events(await all(storage), true, NO_STORED_MARKS)).toEqual({
       resealed: 0,
       discarded: 0,
       unsealable: 1,
@@ -218,7 +218,7 @@ describe("resealing a batch of events", () => {
       persons: [],
     };
     await storage.snapshotStore.put(snapshot);
-    await reseal.events(await all(storage), true);
+    await reseal.events(await all(storage), true, NO_STORED_MARKS);
     expect(await storage.snapshotStore.get(snapshot)).toEqual(snapshot);
     expect(await storage.persons.get("c-1")).toBeNull();
 
@@ -227,7 +227,7 @@ describe("resealing a batch of events", () => {
       ...event("customer", "c-1", 1, "CustomerRegistered", { email: "a" }),
       person: "c-1",
     });
-    await retained.reseal.events(await all(retained.storage), true);
+    await retained.reseal.events(await all(retained.storage), true, NO_STORED_MARKS);
     expect(await retained.storage.persons.get("c-1")).toBeNull();
   });
 });
@@ -257,7 +257,7 @@ describe("resealing a batch of events, by transaction", () => {
       logger: silentLogger,
       recordsActivity: false,
     });
-    expect((await reseal.events(await all(storage), true)).resealed).toBe(2);
+    expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(2);
     expect(transactions).toBe(2);
   });
 });
@@ -272,7 +272,7 @@ describe("resealing a batch of events by category", () => {
       }),
       forgotten("c-1", 1, { whole: false, categories: ["profile"], retained: [], expired: [] }),
     );
-    expect(await reseal.events(await all(storage), true)).toEqual({
+    expect(await reseal.events(await all(storage), true, NO_STORED_MARKS)).toEqual({
       resealed: 1,
       discarded: 1,
       unsealable: 0,
@@ -301,7 +301,7 @@ describe("resealing a field moved to another category", () => {
     await append(
       event("customer", "c-1", 1, "CustomerProfiled", { email: "ada@example.com", nickname }),
     );
-    expect((await reseal.events(await all(storage), true)).resealed).toBe(1);
+    expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(1);
     const [profiled] = await all(storage);
     expect(fieldOf(profiled?.payload, "nickname")).toMatchObject({
       $personal: { category: "profile" },
@@ -348,7 +348,7 @@ describe("resealing a field moved to another category", () => {
     await append(
       event("customer", "c-1", 1, "CustomerProfiled", { email: "ada@example.com", nickname }),
     );
-    await reseal.events(await all(storage), true);
+    await reseal.events(await all(storage), true, NO_STORED_MARKS);
     const [profiled] = await all(storage);
     expect(fieldOf(profiled?.payload, "nickname")).toEqual(nickname);
     expect((await storage.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
@@ -366,7 +366,9 @@ describe("resealing a process's lifecycle events", () => {
         state: { customerId: "c-1", email: "ada@example.com" },
       }),
     );
-    expect(await reseal.events(await all(storage), true)).toMatchObject({ resealed: 1 });
+    expect(await reseal.events(await all(storage), true, NO_STORED_MARKS)).toMatchObject({
+      resealed: 1,
+    });
     const [handled] = await all(storage);
     expect(handled?.person).toBe("c-1");
     expect(await opened(fieldOf(fieldOf(handled?.payload, "state"), "email"))).toBe(
@@ -495,7 +497,9 @@ describe("resealing dead letters", () => {
       }),
     );
 
-    expect(await reseal.letters(await storage.deadLetterStore.list(), started)).toEqual({
+    expect(
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+    ).toEqual({
       resealed: 2,
       discarded: 0,
       unsealable: 1,
@@ -544,7 +548,9 @@ describe("resealing dead letters", () => {
         payload: { email: "ada@example.com" },
       }),
     );
-    expect(await reseal.letters(await storage.deadLetterStore.list(), started)).toMatchObject({
+    expect(
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+    ).toMatchObject({
       resealed: 2,
       discarded: 2,
     });
@@ -560,7 +566,7 @@ describe("resealing dead letters", () => {
     await storage.personalKeys.add("c-1", "default", await newStoredKey());
     const profile = await storage.personalKeys.add("c-1", "profile", await newStoredKey());
     await storage.deadLetterStore.add(letter("policy"));
-    await reseal.letters(await storage.deadLetterStore.list(), started);
+    await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS);
     const policy = await storage.deadLetterStore.get("policy");
     expect(policy?.errorMessage).toMatchObject({
       $personal: { person: "c-1", category: "profile", key: profile.fingerprint },
@@ -593,7 +599,9 @@ describe("resealing dead letters", () => {
         payload: { email: "ada@example.com" },
       }),
     );
-    expect(await reseal.letters(await storage.deadLetterStore.list(), started)).toMatchObject({
+    expect(
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+    ).toMatchObject({
       resealed: 1,
     });
     const resealed = await storage.deadLetterStore.get("scheduled");
@@ -622,7 +630,9 @@ describe("resealing dead letters", () => {
         lastFailedAt: "2026-01-09T00:00:00.000Z",
       }),
     );
-    expect(await reseal.letters(await storage.deadLetterStore.list(), started)).toMatchObject({
+    expect(
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+    ).toMatchObject({
       resealed: 1,
       discarded: 1,
     });
@@ -785,20 +795,20 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       event("contact", "x-1", 1, "ContactNoted", {}),
     );
     const batches = reseal(storage);
-    expect((await batches.events(await all(storage), false)).resealed).toBe(1);
+    expect((await batches.events(await all(storage), false, NO_STORED_MARKS)).resealed).toBe(1);
     const [kept, untouched] = await all(storage);
     expect(kept?.metadata.schemaVersion).toBe(1);
     expect(kept?.payload).toEqual({ mail: "ada@example.com" });
     expect(untouched?.metadata.schemaVersion).toBe(1);
 
-    expect((await batches.events(await all(storage), true)).resealed).toBe(2);
+    expect((await batches.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(2);
     const [added, noted] = await all(storage);
     expect(added?.metadata.schemaVersion).toBe(2);
     expect(added?.person).toBe("c-1");
     expect(Object.keys(added?.payload as object)).toEqual(["email"]);
     expect(isSealed(fieldOf(added?.payload, "email"))).toBe(true);
     expect(noted).toMatchObject({ person: null, payload: {}, metadata: { schemaVersion: 2 } });
-    expect((await batches.events(await all(storage), true)).resealed).toBe(0);
+    expect((await batches.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(0);
   });
 
   it("leaves as it is now an event written again since the batch was read, named or not, counting it left", async () => {
@@ -816,7 +826,10 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.eventStore.reseal([
         { position: again, payload: { by: "another" }, person: null, schemaVersion: 2 },
       ]);
-      expect(await reseal(storage).events(read, true)).toMatchObject({ resealed: 1, left: 1 });
+      expect(await reseal(storage).events(read, true, NO_STORED_MARKS)).toMatchObject({
+        resealed: 1,
+        left: 1,
+      });
       const events = await all(storage);
       expect(events[again - 1]).toMatchObject({
         payload: { by: "another" },
@@ -914,7 +927,11 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     );
 
     const batches = reseal(storage);
-    const sealed = await batches.letters(await storage.deadLetterStore.list(), started);
+    const sealed = await batches.letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
     expect(sealed.resealed).toBe(9);
     expect(sealed.discarded).toBe(1);
     const after = new Map(
@@ -958,7 +975,10 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     const opened = openTextWith(sealedKeys(keysOver(storage.personalKeys)));
     expect(await opened(after.get("l-1")?.errorMessage ?? "")).toBe("agent +34 away");
     expect(await opened(after.get("l-12")?.errorMessage ?? "")).toBeNull();
-    expect((await batches.letters(await storage.deadLetterStore.list(), started)).resealed).toBe(0);
+    expect(
+      (await batches.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS))
+        .resealed,
+    ).toBe(0);
   });
 
   it("names nobody more for a letter whose instance's state names its own person, or a process that marks nothing", async () => {
@@ -990,7 +1010,11 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     };
     await storage.deadLetterStore.add(base);
     await storage.deadLetterStore.add({ ...base, id: "unmarked", handler: "signup.onboarding" });
-    const sealed = await reseal(storage).letters(await storage.deadLetterStore.list(), started);
+    const sealed = await reseal(storage).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
     expect(sealed.resealed).toBe(0);
     expect(await storage.deadLetterStore.get("same")).not.toHaveProperty("statePerson");
   });

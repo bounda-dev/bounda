@@ -35,6 +35,7 @@ export interface CreateMemoryStorageTransactionArgs {
   readonly persons: PersonStore;
   readonly snapshotStore: SnapshotStore;
   readonly recipients: KeptRecipientStore;
+  readonly checkpointStore: CheckpointStore;
   readonly entries: {
     readonly inboxLedger: StoreEntries<ClaimKey>;
     readonly deadLetterStore: StoreEntries<string>;
@@ -66,6 +67,7 @@ type CreateUndoLogArgs = Omit<
   | "persons"
   | "snapshotStore"
   | "recipients"
+  | "checkpointStore"
   | "unrecordCategory"
   | "writers"
 >;
@@ -451,6 +453,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   persons,
   snapshotStore,
   recipients,
+  checkpointStore,
   unrecordCategory,
   writers,
   ...live
@@ -475,10 +478,13 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
     // checked against a person's stream and the event that reads the disclosures to tell never
     // pass each other.
     const release = (await writers.acquire("writer", true)) as () => void;
+    // Written at once, under the writer this holds, and put back if the transaction fails.
+    const checkpoints = createCheckpointJournal(checkpointStore);
     try {
       const result = await work({
         eventStore: staged,
         ...stores,
+        checkpointStore: checkpoints.store,
         ...trackedForgets(deferred, live, atOnce),
         personalKeys: trackedPersonalKeys(
           personalKeys,
@@ -510,6 +516,9 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
       reserved.length = 0;
       atOnce.length = 0;
       return result;
+    } catch (error) {
+      await checkpoints.undo();
+      throw error;
     } finally {
       eventStore.release(reserved);
       undoAll(atOnce);

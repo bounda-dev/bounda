@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { Storage } from "../../adapter/adapter.ts";
+import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { PendingEvent } from "../../adapter/storage/event-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
@@ -17,6 +17,7 @@ import {
   BACKFILL_FOLLOW_INTERVAL_MS,
   BACKFILL_LEASE_MS,
   BACKFILL_PREFIX,
+  createBackfillLease,
   createPersonalDataBackfill,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
@@ -132,6 +133,7 @@ const walker = ({
     processes,
     wrapping: testWrapping(clock),
     marks,
+    lease: createBackfillLease({ storage, marks, clock, logger }),
     answerMarks: marks,
     batchSize,
     recordsActivity: false,
@@ -152,6 +154,28 @@ const append = async (storage: Storage, ...events: PendingEvent[]) => {
     });
   }
 };
+
+// The storage with the stores of each transaction it runs as `over` makes them.
+const transacting = (
+  storage: Storage,
+  over: (transaction: StorageTransaction) => StorageTransaction,
+): Storage => ({
+  ...storage,
+  transact: (work) => storage.transact((transaction) => work(over(transaction))),
+});
+
+// A store that seals nothing again: every reseal a transaction makes fails while `down` says so.
+const resealsFailing = (storage: Storage, down: () => boolean): Storage =>
+  transacting(storage, (transaction) => ({
+    ...transaction,
+    eventStore: {
+      ...transaction.eventStore,
+      reseal: (resealed) =>
+        down()
+          ? Promise.reject(new Error("store is down"))
+          : transaction.eventStore.reseal(resealed),
+    },
+  }));
 
 const rows = async (storage: Storage) =>
   Object.fromEntries(
@@ -453,16 +477,16 @@ describe("the backfill's walk", () => {
   it("walks nothing when another instance takes the lease first", async () => {
     const base = await memory().createStorage();
     await append(base, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
-    const storage: Storage = {
-      ...base,
+    const storage = transacting(base, (transaction) => ({
+      ...transaction,
       checkpointStore: {
-        ...base.checkpointStore,
+        ...transaction.checkpointStore,
         compareAndSet: async (subscriber, expected, position) =>
           subscriber.endsWith(":lease")
             ? false
-            : base.checkpointStore.compareAndSet(subscriber, expected, position),
+            : transaction.checkpointStore.compareAndSet(subscriber, expected, position),
       },
-    };
+    }));
     const { backfill } = walker({ storage });
     expect(await backfill.sweep(START)).toBe(0);
     expect(await rows(base)).toEqual({});
@@ -504,10 +528,7 @@ describe("the backfill's walk", () => {
     const base = await memory().createStorage();
     await append(base, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
     let down = true;
-    const storage: Storage = {
-      ...base,
-      transact: (work) => (down ? Promise.reject(new Error("store is down")) : base.transact(work)),
-    };
+    const storage = resealsFailing(base, () => down);
     const { logs, logger } = recording();
     const one = walker({ storage, logger });
     expect(await one.backfill.sweep(START)).toBe(0);
@@ -667,16 +688,16 @@ describe("the backfill's walk", () => {
   it("logs a lease it could not give back, and gives none back it does not hold", async () => {
     const base = await memory().createStorage();
     let refusing = false;
-    const storage: Storage = {
-      ...base,
+    const storage = transacting(base, (transaction) => ({
+      ...transaction,
       checkpointStore: {
-        ...base.checkpointStore,
+        ...transaction.checkpointStore,
         compareAndSet: (subscriber, expected, position) =>
           refusing
             ? Promise.reject(new Error("cannot write"))
-            : base.checkpointStore.compareAndSet(subscriber, expected, position),
+            : transaction.checkpointStore.compareAndSet(subscriber, expected, position),
       },
-    };
+    }));
     const { logs, logger } = recording();
     const idle = walker({ storage, logger });
     await idle.backfill.release();
@@ -785,6 +806,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
           eventsByType: {
             ContactAdded: { personal: { person: null, fields: ["mail"], categories: {} } },
           },
+          retired: new Set(),
         },
       },
     } as unknown as AggregatesRuntime;
@@ -910,10 +932,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
   it("counts as running an instance whose walk is held, which renews its lease through the hold", async () => {
     const storage = await memory().createStorage();
     await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
-    const failing: Storage = {
-      ...storage,
-      transact: () => Promise.reject(new Error("store is down")),
-    };
+    const failing = resealsFailing(storage, () => true);
     const held = walker({ storage: failing, marks: "m0" });
     expect(await held.backfill.sweep(START)).toBe(0);
     // Held far longer than a lease, as after failures in a row.
@@ -984,6 +1003,57 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(await sealed()).toEqual({ own: 1, older: null });
+  });
+
+  it("records no set sealed once a walk on other marks took its lease after the pass read none running, and does once that lease lapsed", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const customer = aggregates.byName.customer as AggregatesRuntime["byName"][string];
+    const code = {
+      ...aggregates,
+      byName: {
+        customer: {
+          ...customer,
+          eventsByType: {
+            CustomerRegistered: {
+              ...customer.eventsByType.CustomerRegistered,
+              type: "CustomerRegistered",
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    const [own] = currentMarkSets(code);
+    if (own === undefined) throw new Error("no set");
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    // Runs once the pass read the rows of every walk, before it records anything.
+    let between: (() => Promise<unknown>) | null = null;
+    const listing: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...storage.checkpointStore,
+        list: async () => {
+          const listed = await storage.checkpointStore.list();
+          const run = between;
+          between = null;
+          await run?.();
+          return listed;
+        },
+      },
+    };
+    const sealedThrough = async () =>
+      (await storage.eventStore.marksOf()).map(({ sealedThrough: through }) => through);
+    const { backfill, clock } = walker({ storage: listing, code });
+    const retiring = createBackfillLease({ storage, marks: "m2", clock, logger: silentLogger });
+    between = () => retiring.take(clock.now().getTime());
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
+    expect((await rows(storage))["m2:lease"]).toBe(START.getTime() + BACKFILL_LEASE_MS);
+    expect(await sealedThrough()).toEqual([null]);
+
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealedThrough()).toEqual([1]);
   });
 
   it("is not caught up while a rewrite is left, and goes through the stores again after walking back", async () => {

@@ -34,7 +34,10 @@ export type UnitStores = Pick<
  * store holds under that id already.
  */
 export interface UnitOfWork
-  extends Omit<StorageTransaction, "personalKeys" | "snapshotStore" | "recipients"> {
+  extends Omit<
+    StorageTransaction,
+    "personalKeys" | "snapshotStore" | "recipients" | "checkpointStore"
+  > {
   commit(): Promise<void>;
   /**
    * Runs `step` before the commit's transaction opens, in the order given, for what has to happen

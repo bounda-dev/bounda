@@ -268,6 +268,11 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
             personalKeys: tables.personalKeys,
             personRows: tables.personRows,
           }),
+          checkpointStore: createSqlCheckpointStore({
+            db: database,
+            table: tables.checkpoints,
+            dialect: sqliteDialect,
+          }),
         });
         // The stores over an open transaction: their statements join it, and a `write` of their own
         // runs inside it instead of opening another, which SQLite would refuse.
@@ -285,11 +290,6 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
         const fenceStore = fence.store(db);
         const storageBehind = (guarded: SqlDatabase): Storage => ({
           ...storesOver(guarded),
-          checkpointStore: createSqlCheckpointStore({
-            db: guarded,
-            table: tables.checkpoints,
-            dialect: sqliteDialect,
-          }),
           subscriberFailures: createSqlSubscriberFailureStore({
             db: guarded,
             table: tables.subscriberFailures,

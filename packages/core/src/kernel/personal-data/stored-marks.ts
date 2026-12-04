@@ -69,6 +69,30 @@ export const storedMarksOf: StoredMarksOfFunction = (sets) => {
   };
 };
 
+export interface MarksAgreeArgs {
+  readonly read: StoredMarks;
+  readonly now: StoredMarks;
+  readonly aggregateType: string;
+  readonly type: string;
+}
+
+export interface MarksAgreeFunction {
+  (args: MarksAgreeArgs): boolean;
+}
+
+/**
+ * Whether two reads of the sets the store recorded agree on a type: its sets, in the order
+ * recorded, and the one a walk last sealed every value under alone.
+ */
+export const marksAgree: MarksAgreeFunction = ({ read, now, aggregateType, type }) => {
+  const named = (marks: StoredMarks): string =>
+    JSON.stringify([
+      marks.of(aggregateType, type).map(marksSetFingerprint),
+      marksSetFingerprint(marks.authority(aggregateType, type)),
+    ]);
+  return named(read) === named(now);
+};
+
 export interface CanonicalMarksFunction {
   (marks: PersonalMarks): readonly [string | null, readonly (string | readonly string[])[]];
 }

@@ -346,6 +346,7 @@ export const memory: MemoryFunction = (options = {}) => {
         eventStore: events,
         writers,
         recipients,
+        checkpointStore: checkpoints,
         entries: {
           inboxLedger: inboxLedger.entries,
           deadLetterStore: deadLetterStore.entries,

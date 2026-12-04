@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
-import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import type { EventStore, StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { Config } from "../../config/types.ts";
@@ -12,14 +12,14 @@ import { type Clock, createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
-import { silentLogger } from "../../contracts/logger.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
-import { BACKFILL_FOLLOW_INTERVAL_MS } from "./backfill.ts";
+import { BACKFILL_FOLLOW_INTERVAL_MS, BACKFILL_LEASE_MS } from "./backfill.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import type { ExportedEvent } from "./export.ts";
 import { RECORDED_PERSONAL_DATA } from "./ledger-in-force.ts";
@@ -147,17 +147,28 @@ afterEach(async () => {
 
 let starts = 0;
 
-const start = async (adapter: Adapter, deploy: Deploy, clock = createFixedClock(START)) => {
+interface StartOptions {
+  readonly logger?: Logger;
+  // What the app's storage comes from in place of `adapter`, whose forget ledger it keeps.
+  readonly storage?: Adapter;
+}
+
+const start = async (
+  adapter: Adapter,
+  deploy: Deploy,
+  clock = createFixedClock(START),
+  { logger = silentLogger, storage = adapter }: StartOptions = {},
+) => {
   starts += 1;
   const app = await createApp({
     registry: registryOf(deploy),
     config: {
-      storage: adapter,
+      storage,
       runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock,
-    logger: silentLogger,
+    logger,
   });
   let stopped = false;
   const stop = async (): Promise<void> => {
@@ -544,6 +555,33 @@ const sealedLast = async (adapter: Adapter) =>
     })
   ).map(({ sealedThrough }) => sealedThrough !== null);
 
+// The adapter, whose storage runs `hook` once, after its first read of every set of marks
+// recorded: what lands between a start's first read of them and the lease it takes.
+const afterFirstMarksRead = (adapter: Adapter, hook: () => Promise<unknown>): Adapter => {
+  let pending = true;
+  return {
+    ...adapter,
+    createStorage: async () => {
+      const storage = await adapter.createStorage();
+      const marksOf: EventStore["marksOf"] = async (args) => {
+        const read = await storage.eventStore.marksOf(args);
+        if (pending && args === undefined) {
+          pending = false;
+          await hook();
+        }
+        return read;
+      };
+      return {
+        ...storage,
+        eventStore: new Proxy(storage.eventStore, {
+          get: (target, property, receiver) =>
+            property === "marksOf" ? marksOf : Reflect.get(target, property, receiver),
+        }),
+      };
+    },
+  };
+};
+
 const unsettledNote = [
   "The store holds events of retired types this code cannot seal:",
   `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it`,
@@ -618,6 +656,70 @@ describe.each(adapters)(
       ]);
     });
 
+    it("checks it against the set a walk of other code sealed under alone before the start took its walk's lease", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", (app) => note(app, "c-1", "call after five"));
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      const invoices = await start(adapter, "invoices", clock);
+
+      // That walk catches up alone once the start read the marks to name its own walk by.
+      const { app } = await start(adapter, "retired", clock, {
+        storage: afterFirstMarksRead(adapter, () => invoices.app.runUntilIdle()),
+      });
+      expect(await sealedLast(adapter)).toEqual([false, false, true]);
+      await app.runUntilIdle();
+      const [first, second] = await notes(adapter);
+      expect(categoryOf(noteOf(first) as never)).toBe("invoices");
+      expect(categoryOf(noteOf(second) as never)).toBe("invoices");
+    });
+
+    it("holds its walk, refuses redactions and exports, and the next start, once a walk of other code caught up alone while its lease had lapsed", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", async (app) => {
+        await note(app, "c-1", "call after five");
+        await walked(app);
+      });
+      await deploy("invoices", (app) => note(app, "c-2", "send the invoice"));
+      await deploy("clear", (app) => note(app, "c-3", "ring twice"));
+      const errors: [string, unknown][] = [];
+      const logger: Logger = {
+        ...silentLogger,
+        error: (message, fields) => errors.push([message, fields]),
+      };
+      const retired = await start(adapter, "retired", clock, { logger });
+
+      // It walks nothing for longer than its lease and a follow interval, while code that marks no
+      // note catches up alone.
+      clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+      await deploy("clear", walked);
+      expect(await sealedLast(adapter)).toEqual([false, false, true]);
+
+      await retired.app.runUntilIdle();
+      expect(errors).toContainEqual([
+        "personal data written before its marks could not be sealed",
+        expect.objectContaining({ errorName: "ConfigurationError" }),
+      ]);
+      const late = (await notes(adapter))[2];
+      expect(noteOf(late)).toBe("ring twice");
+      await expect(
+        retired.app.redact("c-3", {
+          events: [
+            {
+              id: late?.id,
+              aggregateType: late?.aggregateType,
+              aggregateId: late?.aggregateId,
+              type: late?.type,
+              fields: ["note"],
+            },
+          ],
+        } as never),
+      ).rejects.toThrow(unsettledNote);
+      await expect(exported(retired.app, "c-3")).rejects.toThrow(unsettledNote);
+      await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledNote);
+    });
+
     it("refuses to retire it while no walk sealed under one of them alone, naming the field and the way out", async () => {
       const adapter = adapterOf();
       const { deploy, clock } = deploys(() => adapter);
@@ -627,11 +729,15 @@ describe.each(adapters)(
       const refused = start(adapter, "retired", clock);
       await expect(refused).rejects.toThrow(ConfigurationError);
       await expect(refused).rejects.toThrow(unsettledNote);
+      // The refused start took its walk's lease and gave it back: a walk on other marks counts it
+      // running a follow interval longer.
+      clock.advance(2 * BACKFILL_FOLLOW_INTERVAL_MS);
 
       // A walk alone under a set that marks no note settles nothing.
       await deploy("clear", walked);
       expect(await sealedLast(adapter)).toEqual([false, true, false]);
       await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledNote);
+      clock.advance(2 * BACKFILL_FOLLOW_INTERVAL_MS);
 
       await deploy("invoices", walked);
       const { app } = await start(adapter, "retired", clock);
@@ -758,7 +864,9 @@ describe.each(adapters)(
       await first.stop();
       const [written] = await notes(adapter);
 
-      const { app } = await start(adapter, "dropped");
+      // Once the first start's lease, given back, no longer counts as running.
+      const later = createFixedClock(new Date(START.getTime() + 2 * BACKFILL_FOLLOW_INTERVAL_MS));
+      const { app } = await start(adapter, "dropped", later);
       await app.runUntilIdle();
 
       const [rewritten] = await notes(adapter);
