@@ -21,7 +21,7 @@ import {
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
-import { NO_STORED_MARKS } from "./stored-marks.ts";
+import { currentMarkSets, NO_STORED_MARKS } from "./stored-marks.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -934,6 +934,56 @@ describe("the backfill's walk beside an instance on other marks", () => {
       "m0:attempts": 1,
       "m1:rewrite": 1,
     });
+  });
+
+  it("records its sets sealed through its position once caught up with none running, and again once another walk recorded its own since", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const customer = aggregates.byName.customer as AggregatesRuntime["byName"][string];
+    const code = {
+      ...aggregates,
+      byName: {
+        customer: {
+          ...customer,
+          eventsByType: {
+            CustomerRegistered: {
+              ...customer.eventsByType.CustomerRegistered,
+              type: "CustomerRegistered",
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    const [own] = currentMarkSets(code);
+    if (own === undefined) throw new Error("no set");
+    const older = { ...own, fingerprint: "older", marks: null };
+    await storage.eventStore.recordMarks({ marks: [own, older], at: START.toISOString() });
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      START.getTime() + BACKFILL_LEASE_MS,
+    );
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ fingerprint, sealedThrough }) => [
+          fingerprint === own.fingerprint ? "own" : fingerprint,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ own: null, older: null });
+
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
+    expect(await sealed()).toEqual({ own: 1, older: null });
+
+    // A walk under the older set caught up as far since, while this instance was stalled.
+    await storage.eventStore.recordSealed({ sets: [older], through: 1 });
+    expect(await sealed()).toEqual({ own: null, older: 1 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ own: 1, older: null });
   });
 
   it("is not caught up while a rewrite is left, and goes through the stores again after walking back", async () => {
