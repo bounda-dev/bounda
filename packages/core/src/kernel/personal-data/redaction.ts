@@ -158,8 +158,10 @@ export interface CheckReachableFunction {
 }
 
 // Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
-// recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it. A
-// store whose marks no longer settle a retired type refuses it as the start does.
+// recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it. Each
+// field is reached sealed for the person, or held in the clear where the type marks it now or, for
+// a retired type, where a set the store recorded marks it. A store whose marks no longer settle a
+// retired type refuses it as the start does.
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
   aggregates: started,
@@ -176,12 +178,14 @@ export const checkReachable: CheckReachableFunction = async ({
     });
     const why = unreachable(event, target, personId);
     if (why !== null) throw refusal(target, why);
+    if (event === null) continue;
     const { aggregateType, type } = target;
-    const reach = redactionReach({ aggregates, processes, aggregateType, type });
-    if (event === null || reach?.marks !== null) continue;
-    const holder = isRecord(event.payload) ? event.payload : {};
-    // A value the sets recorded for the retired type mark, held in the clear, has their category.
-    const marks = eventMarksOf({ aggregates, event });
+    const marks =
+      redactionReach({ aggregates, processes, aggregateType, type })?.marks ??
+      eventMarksOf({ aggregates, event });
+    const held =
+      processOfStream(aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
+    const holder = isRecord(held) ? held : {};
     for (const field of target.fields) {
       const unsealed = unsealedFor(holder, field, personId);
       const marked =
@@ -195,7 +199,7 @@ export const checkReachable: CheckReachableFunction = async ({
 
 interface ReachedTarget {
   readonly event: StoredEvent;
-  // `null` for a type that marks nothing.
+  // `null` where nothing marks the event: a retired type no set the store recorded marks.
   readonly marks: PersonalMarks | null;
   // The payload, or, for a process's lifecycle event, the state it carries.
   readonly holder: Readonly<Record<string, unknown>>;

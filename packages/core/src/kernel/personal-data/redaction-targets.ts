@@ -15,9 +15,9 @@ export interface RedactionReachArgs {
   readonly type: string;
 }
 
-// How a redaction finds the personal fields of an event: by what its type marks, or, with `marks`
-// `null`, by the envelopes the stored event holds, for a type its aggregate retired, which no
-// schema marks any more.
+// How a redaction finds the personal fields of an event: by what its type marks now, or, with
+// `marks` `null`, by the sets the store recorded, for a type its aggregate retired, which no schema
+// marks any more. Every field is reached by its envelope first.
 export interface RedactionReach {
   readonly marks: PersonalMarks | null;
 }
@@ -26,9 +26,11 @@ export interface RedactionReachFunction {
   (args: RedactionReachArgs): RedactionReach | null;
 }
 
-// What an event of that stream and type marks: its payload's marks, or, for a process's lifecycle
-// event that carries the state, the state's; its envelopes for a retired type; `null` for an
-// event that marks nothing redact reaches.
+const NO_MARKS: PersonalMarks = { person: null, fields: [], categories: {} };
+
+// What an event of that stream and type marks now: its payload's marks, or, for a process's
+// lifecycle event that carries the state, the state's, none for one that marks nothing; `null`
+// marks for a retired type; `null` for a stream and type the app knows nothing of.
 export const redactionReach: RedactionReachFunction = ({
   aggregates,
   processes,
@@ -36,22 +38,38 @@ export const redactionReach: RedactionReachFunction = ({
   type,
 }) => {
   const process = processOfStream(aggregateType);
-  const marks =
-    process === null
-      ? aggregates.byName[aggregateType]?.eventsByType[type]?.personal
-      : PROCESS_STATE_EVENTS.includes(type as ProcessStateEventType)
-        ? processes.byName[process]?.personal
-        : null;
-  if (marks !== undefined && marks !== null) return { marks };
-  return aggregates.byName[aggregateType]?.retired.has(type) === true ? { marks: null } : null;
+  if (process !== null) {
+    const known = processes.byName[process];
+    return known !== undefined && PROCESS_STATE_EVENTS.includes(type as ProcessStateEventType)
+      ? { marks: known.personal ?? NO_MARKS }
+      : null;
+  }
+  const aggregate = aggregates.byName[aggregateType];
+  const event = aggregate?.eventsByType[type];
+  if (event !== undefined) return { marks: event.personal ?? NO_MARKS };
+  return aggregate?.retired.has(type) === true ? { marks: null } : null;
+};
+
+interface UnknownTargetArgs {
+  readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly aggregateType: string;
+}
+
+// Why `redactionReach` knows nothing of the target's stream and type.
+const unknownTarget = ({ processes, aggregateType }: UnknownTargetArgs): string => {
+  const process = processOfStream(aggregateType);
+  if (process === null) return "the app has no such event type";
+  return processes.byName[process] === undefined
+    ? "the app runs no such process"
+    : "it carries no state of the process";
 };
 
 export interface UnsealedForFunction {
   (holder: Readonly<Record<string, unknown>>, field: string, personId: string): string | null;
 }
 
-// Why a redaction by envelope cannot reach the field, `null` when the event holds it sealed for
-// the person: one held in the clear, or for another person, has no category a schema gives it.
+// Why a redaction cannot reach the field by its envelope, `null` when the event holds it sealed
+// for the person.
 export const unsealedFor: UnsealedForFunction = (holder, field, personId) => {
   const stored = holder[field];
   if (stored === undefined) return `it holds no "${field}"`;
@@ -77,9 +95,9 @@ const invalid = (path: readonly (string | number)[], message: string): Validatio
   new ValidationError(`redact ${message}`, [{ path: [...path], message }]);
 
 // The targets of `redact(person, { events })`, each event once with its fields once each, in the
-// order asked. Throws `ValidationError` for none, for a target that is not one, for an event type
-// that marks no personal field `redact` reaches, and for a field it does not mark `personal`. The
-// fields of a retired type are checked against the stored event, by `checkReachable`.
+// order asked. Throws `ValidationError` for none, for a target that is not one, and for a stream
+// and type the app knows nothing of. Each field is checked against the stored event, by
+// `checkReachable`.
 export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
   aggregates,
   processes,
@@ -104,15 +122,10 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     if (!Array.isArray(fields) || fields.length === 0 || !fields.every(isName)) {
       throw invalid([...path, "fields"], "needs the fields of each event to redact");
     }
-    const reach = redactionReach({ aggregates, processes, aggregateType, type });
-    if (reach === null || reach.marks?.fields.length === 0) {
-      throw invalid(path, `cannot reach ${aggregateType}.${type}: it marks no field personal`);
-    }
-    const unmarked = fields.find((field) => reach.marks?.fields.includes(field) === false);
-    if (unmarked !== undefined) {
+    if (redactionReach({ aggregates, processes, aggregateType, type }) === null) {
       throw invalid(
-        [...path, "fields"],
-        `cannot reach "${unmarked}" of ${aggregateType}.${type}: it is not marked personal`,
+        path,
+        `cannot reach ${aggregateType}.${type}: ${unknownTarget({ processes, aggregateType })}`,
       );
     }
     const known = byId.get(id);

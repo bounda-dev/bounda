@@ -1661,7 +1661,7 @@ describe("personal data", () => {
     void app.unrestrict("c-1", { notice: "given" });
   });
 
-  it("lets every client redact the personal fields of a person's events, typed by event type", () => {
+  it("lets every client redact the fields of a person's events, offering those each event type marks personal", () => {
     expectTypeOf<BoundaApp<Registry>["redact"]>().toEqualTypeOf<
       (personId: string, options: RedactOptions<Registry>) => Promise<StoredDispatch>
     >();
@@ -1672,9 +1672,18 @@ describe("personal data", () => {
     expectTypeOf<RedactionTarget<Registry>>().toEqualTypeOf<
       | RedactedFields<"customer", "CustomerRegistered", "email">
       | RedactedFields<"order", "OrderPlaced", "note">
+      | RedactedFields<"order", "OrderCancelled", never>
+      | RedactedFields<"order", "OrderPaid", never>
       | RedactedFields<"order", "OrderNoteAdded", string>
       | RedactedFields<"process:order.orderPayment", ProcessStateEventType, "contact">
     >();
+    // The fields an event type marks are offered by name, beside any other.
+    expectTypeOf<
+      Extract<RedactionTarget<Registry>, { readonly type: "OrderPlaced" }>["fields"][number]
+    >().toEqualTypeOf<"note" | (string & {})>();
+    expectTypeOf<
+      Extract<RedactionTarget<Registry>, { readonly type: "OrderPaid" }>["fields"][number]
+    >().toEqualTypeOf<string & {}>();
     expectTypeOf<RedactionTarget<AnyRegistry>>().toEqualTypeOf<RedactedFields>();
     expectTypeOf<RedactedFields>().toEqualTypeOf<{
       readonly aggregateType: string;
@@ -1700,18 +1709,12 @@ describe("personal data", () => {
     const placed = { aggregateType: "order", aggregateId: "o-1", id: "e-1" } as const;
     // @ts-expect-error a redaction names the events to reach
     void app.redact("c-1", {});
-    // @ts-expect-error a field the event does not mark personal
+    // A field the event type marks no more, sealed under an earlier mark, of a type marking nothing
+    // now included: the stored event decides, and redact refuses one it holds in the clear.
     void app.redact("c-1", { events: [{ ...placed, type: "OrderPlaced", fields: ["total"] }] });
-    // @ts-expect-error an event type that marks no personal field
     void app.redact("c-1", { events: [{ ...placed, type: "OrderPaid", fields: ["reference"] }] });
-    const otherField = {
-      ...placed,
-      aggregateType: "customer",
-      type: "CustomerRegistered",
-      fields: ["note"],
-    } as const;
-    // @ts-expect-error a field of another event type
-    void app.redact("c-1", { events: [otherField] });
+    // @ts-expect-error an event type the aggregate does not have
+    void app.redact("c-1", { events: [{ ...placed, type: "OrderShipped", fields: ["note"] }] });
     const stateless = {
       ...placed,
       aggregateType: "process:order.orderPayment",

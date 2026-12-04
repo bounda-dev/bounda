@@ -14,8 +14,11 @@ export type ProcessStateEventType =
 
 /**
  * One event `redact` reaches: the event as the person's export lists it, by its stream, type and
- * id, and the fields marked `personal` to seal for good, those of its payload, or of the state a
- * process's lifecycle event carries.
+ * id, and the fields to seal for good, those of its payload, or of the state a process's lifecycle
+ * event carries. The fields its type marks `personal` now are offered by name; any other field is
+ * taken too, and reached when the stored event holds it sealed for the person, as under a mark an
+ * earlier version of the type had. `redact` refuses a field the event holds in the clear unless
+ * its type marks it now, one it holds sealed for another person, and one it does not hold.
  */
 export interface RedactedFields<
   AggregateType extends string = string,
@@ -26,24 +29,27 @@ export interface RedactedFields<
   readonly aggregateId: string;
   readonly type: Type;
   readonly id: string;
-  readonly fields: readonly Field[];
+  readonly fields: readonly FieldName<Field>[];
 }
 
+// The fields marked now, offered by name, beside any other: `string` alone where any field is.
+type FieldName<Field extends string> = string extends Field ? string : Field | (string & {});
+
 type EventTargetsOf<Aggregate extends string, Events> = {
-  [Key in keyof Events & string]: [PersonalPayloadFieldsOf<Events[Key]>] extends [never]
-    ? never
-    : RedactedFields<Aggregate, TypeNameOf<Key>, PersonalPayloadFieldsOf<Events[Key]>>;
+  [Key in keyof Events & string]: RedactedFields<
+    Aggregate,
+    TypeNameOf<Key>,
+    PersonalPayloadFieldsOf<Events[Key]>
+  >;
 }[keyof Events & string];
 
 type ProcessTargetsOf<Aggregate extends string, Processes> = {
   [Key in keyof Processes & string]: Processes[Key] extends { readonly module: infer Module }
-    ? [PersonalStateFieldsOf<Module>] extends [never]
-      ? never
-      : RedactedFields<
-          `process:${Aggregate}.${Key}`,
-          ProcessStateEventType,
-          PersonalStateFieldsOf<Module>
-        >
+    ? RedactedFields<
+        `process:${Aggregate}.${Key}`,
+        ProcessStateEventType,
+        PersonalStateFieldsOf<Module>
+      >
     : never;
 }[keyof Processes & string];
 
@@ -57,10 +63,10 @@ type RetiredTargetsOf<Aggregate extends string, Entry> = Entry extends {
   : never;
 
 /**
- * What `redact` takes of one event of the registry `R`: for each event type with personal fields,
- * its aggregate, its type and the fields it marks; for each retired event type, its aggregate,
- * its type and any fields; for each process whose state marks fields, its stream and the
- * lifecycle events that carry the state. Any event and field names for the untyped `Registry`.
+ * What `redact` takes of one event of the registry `R`: for each event type, retired ones
+ * included, its aggregate and its type; for each process, its stream and the lifecycle events
+ * that carry its state; each with the fields to seal, those marked `personal` now offered by name.
+ * Any event and field names for the untyped `Registry`.
  */
 export type RedactionTarget<R extends Registry = AppRegistry> = Registry extends R
   ? RedactedFields

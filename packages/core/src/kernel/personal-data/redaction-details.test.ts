@@ -437,9 +437,11 @@ describe("redact, in detail", () => {
   });
 
   it("answers a redaction with nothing left as a command with no events, at the stream's version", async () => {
-    const { app, register, target } = await setUp();
+    const { app, register, appendRaw, target } = await setUp();
     const registered = await register("ana", "ana@old.example");
-    expect(await app.redact("ana", { events: [target(registered, ["note"])] })).toEqual({
+    // A marked field that holds null leaves nothing to seal.
+    const blank = await appendRaw("ana", "ana", null);
+    expect(await app.redact("ana", { events: [target(blank, ["email"])] })).toEqual({
       scheduled: false,
       aggregateType: "bounda",
       aggregateId: "ana",
@@ -459,11 +461,12 @@ describe("redact, in detail", () => {
   });
 
   it("keeps the rest of the payload, names what it reached and logs counts alone", async () => {
-    const { app, register, target, redactions, events, logged } = await setUp();
+    const { app, register, appendRaw, target, redactions, events, logged } = await setUp();
     const registered = await register("ana", "ana@old.example");
     await app.runUntilIdle();
+    const blank = await appendRaw("ana", "ana", null);
     const moved = await app.redact("ana", {
-      events: [target(registered, ["email", "note"])],
+      events: [target(registered, ["email"]), target(blank, ["email"])],
     });
     const [stored] = (await events()).filter(({ id }) => id === registered.id);
     expect(stored?.payload).toMatchObject({ plan: "pro" });
@@ -495,15 +498,25 @@ describe("redact, in detail", () => {
   });
 
   it("records the redaction in the ledger before it commits, and nothing more when nothing was written after it", async () => {
-    const { app, clock, commands, register, target, ledgerRedactions, appendsOf, logged } =
-      await setUp();
+    const {
+      app,
+      clock,
+      commands,
+      register,
+      appendRaw,
+      target,
+      ledgerRedactions,
+      appendsOf,
+      logged,
+    } = await setUp();
     const registered = await register("ana", "ana@old.example");
+    const blank = await appendRaw("ana", "ana", null);
     const redacted = await app.redact("ana", {
-      events: [target(registered, ["email", "note"])],
+      events: [target(registered, ["email"]), target(blank, ["email"])],
     });
     await commands.correctEmail?.({ customerId: "ana", email: "ana@new.example" });
     await app.runUntilIdle();
-    // The intention asked for both fields; its commit copied what the event says it reached.
+    // The intention asked for both events; its commit copied what the event says it reached.
     const [intention, copy] = appendsOf(redacted.eventIds[0]);
     expect(intention).toEqual({
       personId: "ana",
@@ -511,9 +524,9 @@ describe("redact, in detail", () => {
       eventId: redacted.eventIds[0],
       forgottenAt: expect.any(String),
       reason: "requested",
-      redaction: { events: [target(registered, ["email", "note"])] },
+      redaction: { events: [target(registered, ["email"]), target(blank, ["email"])] },
       committed: false,
-      reached: { position: 1, generation: 0 },
+      reached: { position: 2, generation: 0 },
     });
     expect(copy?.redaction).toEqual({ events: [target(registered, ["email"])] });
     // A later round reads the entry again and finds the store holds it: nothing is committed.
@@ -563,12 +576,15 @@ describe("redact, in detail", () => {
     expect(await scrubs()).toEqual([]);
   });
 
-  it("leaves a value sealed for another person, or no value, as it is", async () => {
+  it("refuses a value sealed for another person, or a field the event does not hold, and leaves a null as it is", async () => {
     const { app, storage, register, appendRaw, target } = await setUp();
     const bo = await register("bo", "bo@example.com");
     const borrowed = await appendRaw("ana", "ana", (bo.payload as { email: unknown }).email);
-    expect((await app.redact("ana", { events: [target(borrowed, ["email"])] })).eventIds).toEqual(
-      [],
+    await expect(app.redact("ana", { events: [target(borrowed, ["email"])] })).rejects.toThrow(
+      `redact cannot reach the event ${borrowed.id}: it holds "email" sealed for another person`,
+    );
+    await expect(app.redact("ana", { events: [target(borrowed, ["note"])] })).rejects.toThrow(
+      `redact cannot reach the event ${borrowed.id}: it holds no "note"`,
     );
     const blank = await appendRaw("cy", "cy", null);
     expect((await app.redact("cy", { events: [target(blank, ["email"])] })).eventIds).toEqual([]);
@@ -861,8 +877,6 @@ describe("redact, in detail", () => {
   it("redacts again only what an entry names that its event marks personal", async () => {
     const { app, clock, register, target, entries, redactions, events } = await setUp();
     const registered = await register("ana", "ana@old.example");
-    const first = await app.redact("ana", { events: [target(registered, ["note"])] });
-    expect(first.eventIds).toEqual([]);
     const own = await app.redact("ana", { events: [target(registered, ["email"])] });
     const [redaction] = await redactions();
     if (redaction === undefined) throw new Error("not redacted");
@@ -1006,6 +1020,67 @@ describe("redact, in detail", () => {
       categories: { email: "default", note: "default" },
       redacted: ["email", "note"],
     });
+  });
+
+  it("reaches a field sealed under an earlier mark, of a type that marks it, or nothing, no more, and refuses one held in the clear", async () => {
+    const adapter = memory();
+    const before = await createTestApp({ registry, adapter });
+    await (
+      before.app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+    ).registerCustomer?.({ customerId: "ana", email: "ana@old.example", note: "n", plan: "pro" });
+    const [registered] = (await before.app.exportPersonalData("ana")).events;
+    if (registered === undefined) throw new Error("not registered");
+    await before.app.stop();
+    const customer = (registry.aggregates as unknown as Record<string, Record<string, unknown>>)
+      .customer;
+    const events = customer?.events as Record<string, object>;
+    const marking = (marked: boolean) =>
+      ({
+        ...registry,
+        aggregates: {
+          customer: {
+            ...customer,
+            events: {
+              ...events,
+              customerRegistered: {
+                ...events.customerRegistered,
+                payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+                  z.object({
+                    email: marked ? personal(z.string()) : notPersonal(z.string()),
+                    note: notPersonal(z.string().optional()),
+                    plan: notPersonal(z.string()),
+                  }),
+              },
+            },
+          },
+        },
+      }) as unknown as Registry;
+    const target = { ...registered, fields: ["note"] } as never;
+    for (const marked of [true, false]) {
+      const after = await createTestApp({ registry: marking(marked), adapter });
+      await expect(
+        after.app.redact("ana", { events: [{ ...registered, fields: ["plan"] }] as never }),
+      ).rejects.toThrow(
+        `redact cannot reach the event ${registered.id}: it holds "plan" in the clear`,
+      );
+      if (marked) {
+        expect((await after.app.redact("ana", { events: [target] })).eventTypes).toEqual([
+          "PersonalDataRedacted",
+        ]);
+      } else {
+        // Nothing marks the type now: its email, sealed under the mark it had, is reached too.
+        const redacted = await after.app.redact("ana", {
+          events: [{ ...registered, fields: ["email", "note"] }] as never,
+        });
+        expect(redacted.eventTypes).toEqual(["PersonalDataRedacted"]);
+      }
+      await after.app.runUntilIdle();
+      expect((await after.app.exportPersonalData("ana")).events[0]).toMatchObject({
+        data: { email: marked ? "ana@old.example" : null, note: null },
+        redacted: marked ? ["note"] : ["email", "note"],
+      });
+      await after.app.stop();
+    }
   });
 
   it("hides the person in a rebuild that began before the redaction, then rebuilds once more", async () => {

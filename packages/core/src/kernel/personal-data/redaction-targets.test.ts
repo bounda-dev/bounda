@@ -56,7 +56,9 @@ const registry = {
 
 const aggregates = buildAggregates({ registry, ports: {} });
 const contact = { person: null, fields: ["contact"], categories: {} };
-const processes = { byName: { "customer.onboarding": { personal: contact } } } as never;
+const processes = {
+  byName: { "customer.onboarding": { personal: contact }, "customer.reminder": { personal: null } },
+} as never;
 
 const registered = {
   aggregateType: "customer",
@@ -114,42 +116,51 @@ describe("checkRedactionTargets", () => {
     }
   });
 
-  it("refuses an event type that marks nothing it reaches, the lifecycle events without a state included", () => {
-    const cases: readonly [Record<string, string>, string][] = [
-      [{ aggregateType: "order", type: "OrderPlaced" }, "order.OrderPlaced"],
-      [{ type: "CustomerPaid" }, "customer.CustomerPaid"],
-      [{ type: "CustomerReferred" }, "customer.CustomerReferred"],
-      [{ type: "CustomerGone" }, "customer.CustomerGone"],
+  it("refuses a stream and type the app knows nothing of, saying why", () => {
+    const unknown = "the app has no such event type";
+    const cases: readonly [Record<string, string>, string, string][] = [
+      [{ aggregateType: "order", type: "OrderPlaced" }, "order.OrderPlaced", unknown],
+      [{ type: "CustomerGone" }, "customer.CustomerGone", unknown],
       [
         { aggregateType: "process:customer.onboarding", type: "ProcessCompleted" },
         "process:customer.onboarding.ProcessCompleted",
+        "it carries no state of the process",
       ],
       [
         { aggregateType: "process:customer.unknown", type: "ProcessHandled" },
         "process:customer.unknown.ProcessHandled",
+        "the app runs no such process",
       ],
     ];
-    for (const [changed, named] of cases) {
+    for (const [changed, named, why] of cases) {
+      const message = `cannot reach ${named}: ${why}`;
       const error = refusal([{ ...registered, ...changed }]);
-      expect(error.message).toBe(`redact cannot reach ${named}: it marks no field personal`);
-      expect(error.issues).toEqual([
-        { path: ["events", 0], message: `cannot reach ${named}: it marks no field personal` },
-      ]);
+      expect(error.message).toBe(`redact ${message}`);
+      expect(error.issues).toEqual([{ path: ["events", 0], message }]);
     }
   });
 
-  it("refuses a field the event type does not mark personal", () => {
-    const error = refusal([{ ...registered, fields: ["email", "plan"] }]);
-    const message = 'cannot reach "plan" of customer.CustomerRegistered: it is not marked personal';
-    expect(error.message).toBe(`redact ${message}`);
-    expect(error.issues).toEqual([{ path: ["events", 0, "fields"], message }]);
+  it("takes any field of every event type the app has, one that marks nothing now included, which the stored event's envelopes decide", () => {
+    const targets = [
+      { ...registered, fields: ["email", "plan"] },
+      { ...registered, id: "e-2", type: "CustomerPaid", fields: ["total"] },
+      { ...registered, id: "e-3", type: "CustomerReferred", fields: ["referrer"] },
+      {
+        ...registered,
+        id: "e-4",
+        aggregateType: "process:customer.reminder",
+        type: "ProcessStarted",
+        fields: ["note"],
+      },
+    ];
+    expect(checkRedactionTargets({ aggregates, processes, events: targets })).toEqual(targets);
   });
 
   it("takes any field of a retired type, which the stored event's envelopes decide, and refuses one another aggregate retired", () => {
     const noted = { ...registered, type: "CustomerNoted", fields: ["text", "anything"] };
     expect(checkRedactionTargets({ aggregates, processes, events: [noted] })).toEqual([noted]);
     expect(refusal([{ ...noted, aggregateType: "member" }]).message).toBe(
-      "redact cannot reach member.CustomerNoted: it marks no field personal",
+      "redact cannot reach member.CustomerNoted: the app has no such event type",
     );
   });
 
@@ -199,11 +210,16 @@ describe("checkRedactionTargets", () => {
 });
 
 describe("redactionReach", () => {
-  it("reads an event's marks, a lifecycle event's state's, and nothing for what it does not know", () => {
+  it("reads an event's marks, a lifecycle event's state's, none for one that marks nothing, and nothing for what it does not know", () => {
     const of = (aggregateType: string, type: string) =>
       redactionReach({ aggregates, processes, aggregateType, type });
+    const none = { marks: { person: null, fields: [], categories: {} } };
     expect(of("customer", "CustomerRegistered")?.marks?.fields).toEqual(["email", "phone"]);
-    expect(of("customer", "CustomerPaid")).toBeNull();
+    expect(of("customer", "CustomerPaid")).toEqual(none);
+    expect(of("customer", "CustomerReferred")).toEqual({
+      marks: { person: "referrer", fields: [], categories: {} },
+    });
+    expect(of("process:customer.reminder", "ProcessHandled")).toEqual(none);
     expect(of("customer", "Unknown")).toBeNull();
     expect(of("order", "OrderPlaced")).toBeNull();
     for (const type of [
