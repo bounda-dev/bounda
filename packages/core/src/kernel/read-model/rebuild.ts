@@ -26,7 +26,12 @@ import {
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
-import { categoryNamesOf } from "../personal-data/categories.ts";
+import {
+  type BuildPersonalCategoriesArgs,
+  buildPersonalCategories,
+  categoryNamesOf,
+  checkRecordedCategories,
+} from "../personal-data/categories.ts";
 import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
@@ -215,7 +220,9 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
  * the progress and rejects with the projection's error; a rebuild another call took over rejects
  * with `RebuildSupersededError`. An event newer code wrote pauses it instead, rejecting with
  * `SchemaAheadError`, and the next call, once that code runs, resumes it; a store that held such an
- * event before the call refuses it with a `ConfigurationError`, as an app's start does.
+ * event before the call refuses it with a `ConfigurationError`, as an app's start does, and so does
+ * one holding events of a type this code does not account for or cannot seal, or that recorded a
+ * personal-data category this code neither declares nor retires.
  *
  * A rebuild that stops, because `maxEvents` ran out or the process died, resumes where it was on
  * the next call, unless the read model's fields or projections changed meanwhile: then it starts
@@ -312,16 +319,24 @@ export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "en
   readonly stored?: StoredTypes;
 }
 
-// The store's catalogue checked as an app's start checks it: a tenant forgotten is refused before.
+// The store's catalogues of types and categories checked as an app's start checks them: a tenant
+// forgotten is refused before.
 const checkedTypes = async (
   storage: Storage,
   aggregates: AggregatesRuntime,
+  registry: Registry,
+  retention: BuildPersonalCategoriesArgs["retention"],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
   const stored = checkStoredTypes({ types, aggregates });
   checkRetiredMarks({
     types,
     aggregates: withStoredMarks(aggregates, await storage.eventStore.marksOf()),
+  });
+  const recorded = await storage.personalKeys.recordedCategories();
+  checkRecordedCategories({
+    categories: buildPersonalCategories({ module: registry.personalData, retention, recorded }),
+    recorded,
   });
   return stored;
 };
@@ -375,7 +390,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       aggregates,
       processes: { byName: {} },
       wrapping,
-      stored: started ?? (await checkedTypes(storage, aggregates)),
+      stored:
+        started ??
+        (await checkedTypes(storage, aggregates, registry, config.runtime.personalData.retention)),
     });
     const layout = sealedLayoutOf({
       readModel: name,

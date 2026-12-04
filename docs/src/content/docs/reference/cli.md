@@ -223,7 +223,8 @@ rebuilt read model "orderSummary": 48213 events, checkpoint at position 48213
 Use it after fixing a projection, and when a view loses a field or changes a field's type, which the
 app refuses to do on start. It refuses, as a start does, a store holding events this code does not
 account for, a type no module names or a retired type it cannot seal among them (see [what a start
-refuses](/guides/changing-events/#what-a-start-refuses)). Exit codes: `0` rebuilt, `1` bad
+refuses](/guides/changing-events/#what-a-start-refuses)), or that recorded a personal-data category
+this code neither declares nor [retires](/guides/personal-data/#retiring-a-category). Exit codes: `0` rebuilt, `1` bad
 arguments, `2` the project could not be loaded, the read model is not in the registry, the store
 was refused, or a projection failed.
 

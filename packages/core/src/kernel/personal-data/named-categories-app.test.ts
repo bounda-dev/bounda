@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { createApp } from "../app.ts";
+import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { ledgerFor } from "../test-support.ts";
 
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
@@ -88,7 +92,30 @@ const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
         processes: {},
       },
     },
-    readModels: {},
+    readModels: {
+      notes: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({ customerId: f.string().primaryKey().notPersonal() }),
+          holdsPersonalData: false,
+        },
+        projections: {
+          customer: {
+            noteTaken: {
+              project: async ({
+                event,
+                table,
+              }: {
+                event: StoredEvent;
+                table: Table<{ customerId: string }>;
+              }) => {
+                await table.upsert({ customerId: event.aggregateId });
+              },
+            },
+          },
+        },
+        queries: {},
+      },
+    },
   }) as unknown as Registry;
 
 const stops: (() => Promise<void>)[] = [];
@@ -99,14 +126,16 @@ afterEach(async () => {
 
 let starts = 0;
 
+const configOf = (adapter: Adapter) => ({
+  storage: adapter,
+  runtime: { personalData: { retention: "1y", forgetLedger: { store: ledgerFor(adapter) } } },
+});
+
 const started = async (adapter: Adapter, deploy: Deploy) => {
   starts += 1;
   const app = await createApp({
     registry: registryOf(deploy),
-    config: {
-      storage: adapter,
-      runtime: { personalData: { retention: "1y", forgetLedger: { store: ledgerFor(adapter) } } },
-    },
+    config: configOf(adapter),
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
   });
@@ -154,6 +183,18 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
 
     await expect(started(adapter, { marketing: false })).rejects.toThrow(DROPPED);
     await expect(started(adapter, { marketing: true })).resolves.toBeDefined();
+  });
+
+  it("refuses a rebuild with no app of code that dropped it, as it refuses the start", async () => {
+    const adapter = adapterOf();
+    const app = await noted(adapter, { marketing: true });
+    await app.restrict("c-1", { ground: "accuracy-contested", categories: ["marketing"] as never });
+    await app.stop();
+    const rebuild = (deploy: Deploy) =>
+      rebuildReadModel({ registry: registryOf(deploy), config: configOf(adapter), name: "notes" });
+
+    await expect(rebuild({ marketing: false })).rejects.toThrow(DROPPED);
+    await expect(rebuild({ marketing: true })).resolves.toBeDefined();
   });
 
   it("refuses the start of code that dropped it once a forgetting named it", async () => {
