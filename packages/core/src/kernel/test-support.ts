@@ -367,6 +367,7 @@ export const createKernelHarness: CreateKernelHarnessFunction = async ({
   const aggregates = buildAggregates({ registry, ports: byAggregate, config });
   const loader = createAggregateLoader({
     snapshotStore: storage.snapshotStore,
+    storedMarks: aggregates.storedMarks,
     logger,
     strict: true,
   });

@@ -95,9 +95,9 @@ export interface RedactWithinArgs {
   readonly targets: readonly RedactedEvent[];
   readonly identity: { readonly id: string; readonly timestamp: string };
   readonly context: CausationContext;
-  // Whether an event the store does not hold, of another type or about another person, is refused
-  // with `ValidationError`, as a client asking for it is; skipped otherwise, as a redaction
-  // applied again to a copy that predates the event is.
+  // Whether an event the store does not hold, of another type or about another person, and a
+  // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
+  // skipped otherwise, as a redaction applied again to a copy that predates the event is.
   readonly strict: boolean;
 }
 
@@ -144,56 +144,21 @@ const refusal = (target: RedactedEvent, why: string): ValidationError =>
     { path: ["events"], message: why },
   ]);
 
-export interface CheckReachableArgs {
-  // The store as written, which holds the envelopes and the marks recorded.
-  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
-  readonly aggregates: AggregatesRuntime;
-  readonly processes: Pick<ProcessesRuntime, "byName">;
-  readonly personId: string;
-  readonly targets: readonly RedactedEvent[];
-}
-
-export interface CheckReachableFunction {
-  (args: CheckReachableArgs): Promise<void>;
-}
-
-// Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
-// recorded: a redaction refused never reaches the ledger, whose reconciliation would apply it. Each
-// field is reached sealed for the person, or held in the clear where the type marks it now or, for
-// a retired type, where a set the store recorded marks it. A store whose marks no longer settle a
-// retired type refuses it as the start does.
-export const checkReachable: CheckReachableFunction = async ({
-  eventStore,
-  aggregates: started,
-  processes,
-  personId,
-  targets,
-}) => {
-  const aggregates = await withFreshMarks({ eventStore, aggregates: started });
-  for (const target of targets) {
-    const event = await eventStore.readOne({
-      aggregateType: target.aggregateType,
-      aggregateId: target.aggregateId,
-      eventId: target.id,
-    });
-    const why = unreachable(event, target, personId);
-    if (why !== null) throw refusal(target, why);
-    if (event === null) continue;
-    const { aggregateType, type } = target;
-    const marks =
-      redactionReach({ aggregates, processes, aggregateType, type })?.marks ??
-      eventMarksOf({ aggregates, event });
-    const held =
-      processOfStream(aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
-    const holder = isRecord(held) ? held : {};
-    for (const field of target.fields) {
-      const unsealed = unsealedFor(holder, field, personId);
-      const marked =
-        holder[field] !== undefined &&
-        !isSealed(holder[field]) &&
-        marks?.fields.includes(field) === true;
-      if (unsealed !== null && !marked) throw refusal(target, unsealed);
-    }
+// Throws the refusal for the first field the target names that the event holds neither sealed for
+// the person nor in the clear where `marks` mark it.
+const checkFields = (
+  holder: Readonly<Record<string, unknown>>,
+  marks: PersonalMarks | null,
+  target: RedactedEvent,
+  personId: string,
+): void => {
+  for (const field of target.fields) {
+    const unsealed = unsealedFor(holder, field, personId);
+    const marked =
+      holder[field] !== undefined &&
+      !isSealed(holder[field]) &&
+      marks?.fields.includes(field) === true;
+    if (unsealed !== null && !marked) throw refusal(target, unsealed);
   }
 };
 
@@ -216,7 +181,8 @@ interface ReachTargetArgs {
 }
 
 // The target's event with what its marks make personal, `null` for one a redaction leaves: one the
-// store does not hold, of another type or person, which `strict` refuses, or that holds nothing.
+// store does not hold, of another type or person, or that holds nothing. `strict` refuses those,
+// and a field `checkFields` refuses.
 const reachTarget = async ({
   eventStore,
   aggregates,
@@ -239,8 +205,41 @@ const reachTarget = async ({
       ?.marks ?? eventMarksOf({ aggregates, event });
   const lifecycle = processOfStream(event.aggregateType) !== null;
   const holder = lifecycle ? lifecycleStateOf(event.payload) : event.payload;
+  if (strict) checkFields(isRecord(holder) ? holder : {}, marks, target, personId);
   if (!isRecord(holder)) return null;
   return { event, marks, holder, lifecycle };
+};
+
+export interface CheckReachableArgs {
+  // The store as written, which holds the envelopes and the marks recorded.
+  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
+  readonly aggregates: AggregatesRuntime;
+  readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly personId: string;
+  readonly targets: readonly RedactedEvent[];
+}
+
+export interface CheckReachableFunction {
+  (args: CheckReachableArgs): Promise<void>;
+}
+
+// Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
+// recorded: a redaction refused here never reaches the ledger, whose reconciliation would apply it.
+// Each field is reached sealed for the person, or held in the clear where the type marks it now
+// or, for a retired type, where a set the store recorded marks it. A store whose marks no longer
+// settle a retired type refuses it as the start does. `redactWithin`, strict, checks it all again
+// by what its transaction reads, so marks that changed in between refuse it there.
+export const checkReachable: CheckReachableFunction = async ({
+  eventStore,
+  aggregates: started,
+  processes,
+  personId,
+  targets,
+}) => {
+  const aggregates = await withFreshMarks({ eventStore, aggregates: started });
+  for (const target of targets) {
+    await reachTarget({ eventStore, aggregates, processes, personId, target, strict: true });
+  }
 };
 
 type SealableField<K> =
@@ -254,8 +253,8 @@ type SealableField<K> =
 
 // The fields of the target that hold a value a redaction makes unreadable: one sealed for the
 // person under a key `keyOf` finds, or one the marks name held in the clear. A field the type no
-// longer marks, or a retired type's no recorded set marks, is reached by its envelope alone, as a ledger's entry
-// recorded while it was marked asks after a restore; one in the clear is left as it is.
+// longer marks, or a retired type's no recorded set marks, is reached by its envelope alone, as a
+// ledger's entry recorded while it was marked asks after a restore; one in the clear is left alone.
 const sealableFields = async <K>(
   { marks, holder }: ReachedTarget,
   target: RedactedEvent,

@@ -721,6 +721,7 @@ describe("memory adapter", () => {
         seq,
         first_seen_at: firstSeenAt,
         sealed_through: null,
+        begins: false,
       });
       const tables = await adapter.inspect();
       expect(tables.find(({ store }) => store === "eventMarks")?.rows).toEqual([

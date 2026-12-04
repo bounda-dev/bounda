@@ -425,6 +425,11 @@ export const categories = {
   every runtime event, export and record that names one. The [export](#exporting-a-persons-data)
   and the tenant export describe it with `retired: true`, and `bounda personal-data inventory`
   prints it as `loyalty (retired)`.
+- **A port keeps being told to erase it.** A recipient that named it leaves it out of
+  `categories` once it is retired, and the store keeps it in the port's declaration all the same: a
+  port [declared late](#recipients-declared-late-renamed-or-removed) is still presumed to hold it of
+  every person whose data existed then, so a forgetting and the end of its retention keep telling
+  the port to erase it. A port recorded as receiving it is told as any recorded one is.
 - **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
   [backfill](#marking-a-field-later), as for any move: once the walk catches up, what the retired
   category holds is what a forgetting kept and what events of [retired

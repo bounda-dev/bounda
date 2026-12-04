@@ -1087,7 +1087,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
-    const stored = checkStoredTypes({ types: storedTypes, aggregates: registered });
+    const stored = checkStoredTypes({
+      types: storedTypes,
+      aggregates: withStoredMarks(registered, await adapted.eventStore.marksOf()),
+    });
     // The walk's lease is taken first, on a tenant open to writes, so a walk of other code that
     // read none running records no set sealed after the marks below are read: what this start
     // checks a retired type against holds while the lease does.
@@ -1100,7 +1103,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         ? null
         : createBackfillLease({ storage: adapted, marks: walked, clock, logger });
     if (backfillLease !== null && (await adapted.fence.read()).state === "open") {
-      await backfillLease.take(clock.now().getTime());
+      // A take that lost its race, as to a walk of other marks removing the lease as stale, takes
+      // it again: the start goes on once it holds it, or another instance of these marks does.
+      for (;;) {
+        if (await backfillLease.take(clock.now().getTime())) break;
+        if (backfillLease.heldElsewhereUntil() !== Number.NEGATIVE_INFINITY) break;
+      }
       // A start refused after it gives it back, before the storage closes.
       opened.unshift(() => backfillLease.release());
     }
@@ -1384,6 +1392,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     const loader = createAggregateLoader({
       snapshotStore: storage.snapshotStore,
+      storedMarks: aggregates.storedMarks,
       logger,
       strict: test !== undefined,
       fenced,
@@ -1834,6 +1843,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
+    const retiredCategories = personalCategories.declared
+      .filter(({ retired }) => retired)
+      .map(({ name }) => name);
     // What was disclosed under a port's former key is the renamed port's, presumption included.
     const declaration: Omit<PendingRecipientDeclaration, "id"> = {
       renames: recipients.all.flatMap(({ port, formerly }) =>
@@ -1842,6 +1854,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
       position: await written.eventStore.lastPosition(),
       at: clock.now().toISOString(),
+      ...(retiredCategories.length === 0 ? {} : { retiredCategories }),
     };
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by

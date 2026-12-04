@@ -32,6 +32,7 @@ const stored = (
   marks,
   firstSeenAt: "2026-01-01T00:00:00.000Z",
   sealedThrough: null,
+  begins: false,
 });
 
 const sealed = (person: string) => ({
@@ -84,6 +85,7 @@ describe("storedMarksOf", () => {
     const sealedAt = (marks: PersonalMarks | null, sealedThrough: number | null) => ({
       ...stored("MessagePosted", marks),
       sealedThrough,
+      begins: false,
     });
     const authority = (...sets: StoredEventTypeMarks[]) =>
       storedMarksOf(sets).authority("conversation", "MessagePosted");
@@ -135,6 +137,7 @@ describe("marksAgree", () => {
     ) => ({
       ...stored(type, marks),
       sealedThrough,
+      begins: false,
     });
     const agree = (read: readonly StoredEventTypeMarks[], now: readonly StoredEventTypeMarks[]) =>
       marksAgree({
@@ -186,7 +189,7 @@ describe("marksSetFingerprint", () => {
 });
 
 describe("currentMarkSets", () => {
-  it("lists every event type of every aggregate, one that marks nothing too, its fields sorted with their categories", () => {
+  it("lists every event type of every aggregate, one that marks nothing too, its fields sorted with their categories, and whether its module exports begin", () => {
     const aggregates = {
       byName: {
         conversation: {
@@ -194,13 +197,18 @@ describe("currentMarkSets", () => {
           eventsByType: {
             MessagePosted: {
               type: "MessagePosted",
+              begin: null,
               personal: {
                 person: "authorId",
                 fields: ["phone", "body"],
                 categories: { phone: "invoices" },
               },
             },
-            ConversationOpened: { type: "ConversationOpened", personal: null },
+            ConversationOpened: {
+              type: "ConversationOpened",
+              begin: () => ({}),
+              personal: null,
+            },
           },
         },
         inbox: { name: "inbox", eventsByType: {} },
@@ -216,12 +224,14 @@ describe("currentMarkSets", () => {
           fields: ["body", "phone"],
           categories: { body: DEFAULT_PERSONAL_CATEGORY, phone: "invoices" },
         },
+        begins: false,
       },
       {
         aggregateType: "conversation",
         type: "ConversationOpened",
         fingerprint: marksSetFingerprint(null),
         marks: null,
+        begins: true,
       },
     ]);
   });

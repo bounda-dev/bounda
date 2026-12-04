@@ -226,6 +226,28 @@ describe("checkStoredTypes", () => {
     ).not.toThrow();
   });
 
+  it("refuses retiring a type that opened streams and that a start recorded exporting begin, though no event of the aggregate exports it any more", () => {
+    const recorded = (begins: boolean): StoredEventTypeMarks => ({
+      aggregateType: "order",
+      type: "OrderNoteAdded",
+      fingerprint: "f",
+      marks: null,
+      begins,
+      firstSeenAt: "2026-01-01T00:00:00.000Z",
+      sealedThrough: null,
+    });
+    const check = (begins: boolean) => () =>
+      checkStoredTypes({
+        aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)]) },
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      });
+    expect(aggregates.byName.order?.opensWithBegin).toBe(false);
+    expect(check(true)).toThrow(
+      '- order.OrderNoteAdded is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
+    );
+    expect(check(false)).not.toThrow();
+  });
+
   it("accepts an empty catalogue", () => {
     expect(checkStoredTypes({ aggregates, types: [] }).has(kind("order", "OrderPlaced"))).toBe(
       false,
@@ -240,6 +262,7 @@ describe("checkRetiredMarks", () => {
     fingerprint: JSON.stringify(fields),
     firstSeenAt: "2026-01-01T00:00:00.000Z",
     sealedThrough: null,
+    begins: false,
     marks:
       fields === null
         ? null
@@ -308,6 +331,7 @@ describe("checkRetiredMarks", () => {
       ...marks("order", "OrderNoteAdded", Object.keys(categories)),
       fingerprint: JSON.stringify(categories),
       sealedThrough,
+      begins: false,
       marks: { person: null, fields: Object.keys(categories), categories },
     });
     const check = () =>
@@ -357,6 +381,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     fingerprint: JSON.stringify([person, categories]),
     firstSeenAt: "2026-01-01T00:00:00.000Z",
     sealedThrough,
+    begins: false,
     marks: { person, fields: Object.keys(categories), categories },
   });
   const check =

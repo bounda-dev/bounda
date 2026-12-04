@@ -68,20 +68,69 @@ export const fillEventTypesStatement: FillEventTypesStatementFunction = ({
 export interface KindsOfEventsFunction {
   (
     events: readonly Pick<PendingEvent, "aggregateType" | "type" | "metadata" | "version">[],
+    /**
+     * Whether the stream already holds an event the runtime did not write, before `events`.
+     */
+    held?: boolean,
   ): readonly StoredEventType[];
 }
 
 /**
- * The kind of each event, as the catalogue keeps it, opened when the event is at version 1 of its
- * stream.
+ * The kind of each event of one stream, in the order of their versions, as the catalogue keeps
+ * it: opened when the event is at version 1 of its stream, or is the first the runtime did not
+ * write, after only events of its own, such as a `ScheduledCommandFailed` for a stream no command
+ * had written yet.
  */
-export const kindsOfEvents: KindsOfEventsFunction = (events) =>
-  events.map(({ aggregateType, type, metadata, version }) => ({
-    aggregateType,
-    type,
-    schemaVersion: metadata.schemaVersion,
-    opened: version === 1,
-  }));
+export const kindsOfEvents: KindsOfEventsFunction = (events, held = false) => {
+  let before = held;
+  return events.map(({ aggregateType, type, metadata, version }) => {
+    const opened = version === 1 || (!before && !metadata.system);
+    before ||= !metadata.system;
+    return { aggregateType, type, schemaVersion: metadata.schemaVersion, opened };
+  });
+};
+
+// An event row the runtime did not write: one whose metadata says nothing of `system` included.
+const appEventCondition = (dialect: Pick<SqlDialect, "name">, alias: string): string =>
+  dialect.name === "sqlite"
+    ? `COALESCE(json_extract(${alias}."metadata", '$.system'), 0) = 0`
+    : `(${alias}."metadata"->>'system')::boolean IS NOT TRUE`;
+
+// The rule `kindsOfEvents` follows, for the event row `alias` names; `events` and `alias` quoted.
+const openingCondition = (
+  dialect: Pick<SqlDialect, "name">,
+  events: string,
+  alias: string,
+): string =>
+  `(${alias}."version" = 1 OR (${appEventCondition(dialect, alias)} AND NOT EXISTS (SELECT 1 FROM ${events} AS "earlier" WHERE "earlier"."aggregate_type" = ${alias}."aggregate_type" AND "earlier"."aggregate_id" = ${alias}."aggregate_id" AND "earlier"."version" < ${alias}."version" AND ${appEventCondition(dialect, '"earlier"')})))`;
+
+export interface StreamHeadStatementArgs {
+  readonly dialect: Pick<SqlDialect, "name" | "placeholder">;
+  /**
+   * The events table, already quoted.
+   */
+  readonly events: string;
+}
+
+export interface StreamHeadStatementFunction {
+  (args: StreamHeadStatementArgs): string;
+}
+
+/**
+ * The statement that reads a stream's version, `"version"`, 0 for none, and whether it holds an
+ * event the runtime did not write, `"held"`, as an append takes them for `kindsOfEvents`: its
+ * parameters are the aggregate type and id, then both again.
+ */
+export const streamHeadStatement: StreamHeadStatementFunction = ({ dialect, events }) =>
+  `SELECT COALESCE(MAX("version"), 0) AS "version", EXISTS (SELECT 1 FROM ${events} AS "held" WHERE "held"."aggregate_type" = ${dialect.placeholder(1)} AND "held"."aggregate_id" = ${dialect.placeholder(2)} AND ${appEventCondition(dialect, '"held"')}) AS "held" FROM ${events} WHERE "aggregate_type" = ${dialect.placeholder(3)} AND "aggregate_id" = ${dialect.placeholder(4)}`;
+
+/**
+ * The statement that reads whether the event at a global position opened its stream, `"opened"`,
+ * by the rule `kindsOfEvents` follows: what a reseal that rewrites its schema version records.
+ * Its one parameter is the position.
+ */
+export const openedEventStatement: StreamHeadStatementFunction = ({ dialect, events }) =>
+  `SELECT ${openingCondition(dialect, events, '"event"')} AS "opened" FROM ${events} AS "event" WHERE "event"."position" = ${dialect.placeholder(1)}`;
 
 // Each kind once, in one order every writer shares, so two that record the same new kinds wait on
 // each other instead of deadlocking.
@@ -126,20 +175,26 @@ export const pendingEventTypes: PendingEventTypesFunction = () => {
   };
 };
 
+export interface FillOpenedEventTypesArgs extends FillEventTypesStatementArgs {
+  readonly dialect: Pick<SqlDialect, "name">;
+}
+
 export interface FillOpenedEventTypesFunction {
-  (args: FillEventTypesStatementArgs): string;
+  (args: FillOpenedEventTypesArgs): string;
 }
 
 /**
- * The statement that marks opened every kind of the catalogue an event at version 1 of its stream
- * is stored in, for the migration that adds `"opened"` over events written before it.
+ * The statement that marks opened every kind of the catalogue an event that opened its stream, by
+ * the rule `kindsOfEvents` follows, is stored in, for the migration that adds `"opened"` over
+ * events written before it.
  */
 export const fillOpenedEventTypesStatement: FillOpenedEventTypesFunction = ({
+  dialect,
   table,
   events,
   schemaVersion,
 }) =>
-  `UPDATE ${table} SET "opened" = TRUE WHERE NOT "opened" AND ("aggregate_type", "type", "schema_version") IN (SELECT "aggregate_type", "type", ${schemaVersion} FROM ${events} WHERE "version" = 1)`;
+  `UPDATE ${table} SET "opened" = TRUE WHERE NOT "opened" AND ("aggregate_type", "type", "schema_version") IN (SELECT "event"."aggregate_type", "event"."type", ${schemaVersion} FROM ${events} AS "event" WHERE ${openingCondition(dialect, events, '"event"')})`;
 
 export interface RecordEventTypesArgs {
   readonly dialect: Pick<SqlDialect, "placeholder">;
@@ -161,8 +216,8 @@ const TYPES_PER_INSERT = Math.floor(MAX_PARAMETERS_PER_STATEMENT / PARAMETERS_PE
 /**
  * The statements that record `kinds` in the catalogue, each once, in the order every writer
  * shares, leaving a kind already there as it is, so two writers recording the same one never
- * conflict, and then mark opened a kind already there that an event at version 1 of its stream
- * opens for the first time, an update that finds it opened writing nothing: what an append or a
+ * conflict, and then mark opened a kind already there that an event opens a stream in for the
+ * first time, an update that finds it opened writing nothing: what an append or a
  * reseal runs in its transaction, or a transaction just before it commits.
  */
 export const recordEventTypesStatements: RecordEventTypesFunction = ({

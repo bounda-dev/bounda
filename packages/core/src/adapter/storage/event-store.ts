@@ -118,8 +118,9 @@ export interface StoredEventType {
   readonly type: string;
   readonly schemaVersion: number;
   /**
-   * Whether an event of this kind opened a stream: an event at version 1 of its stream was
-   * appended in it, or a `reseal` wrote one in it. Once true, never false again.
+   * Whether an event of this kind opened a stream: an event at version 1 of its stream, or the
+   * first one the runtime did not write, after only its own such as a `ScheduledCommandFailed`,
+   * was appended in it, or a `reseal` wrote one in it. Once true, never false again.
    */
   readonly opened: boolean;
 }
@@ -156,12 +157,21 @@ export interface EventTypeMarks extends EventTypeMarksKey {
    * `null` for a type whose payload marks nothing.
    */
   readonly marks: RecordedPersonalMarks | null;
+  /**
+   * Whether the type's module exports `begin` in the code that records the set, so an event of it
+   * that opened a stream set its state up. Left out, it does not.
+   */
+  readonly begins?: boolean;
 }
 
 /**
  * A set of marks as the store keeps it, with when it was first recorded.
  */
 export interface StoredEventTypeMarks extends EventTypeMarks {
+  /**
+   * Whether any call recorded the set with `begins`: once true, never false again.
+   */
+  readonly begins: boolean;
   readonly firstSeenAt: string;
   /**
    * The global position through which a walk of the store under this set last sealed every
@@ -241,9 +251,10 @@ export interface EventStore {
   types(): Promise<readonly StoredEventType[]>;
   /**
    * Records, in one transaction, each set of marks its aggregate type, type and fingerprint have
-   * no set for yet, and leaves a set already recorded as it is, whatever the new one holds: a set
-   * is written once, never removed, and only `recordSealed` changes it. Each set recorded takes the next place in the
-   * order `marksOf` reads, never by a clock; those of one call in the code-point order of their
+   * no set for yet, and leaves a set already recorded as it is, whatever the new one holds but for
+   * `begins`, which a set given with it raises: a set is written once and never removed, and only
+   * `recordSealed` and `begins` change it. Each set recorded takes the next place in the order
+   * `marksOf` reads, never by a clock; those of one call in the code-point order of their
    * aggregate type, type and fingerprint, so two callers recording the same sets at once never
    * wait on each other in a loop. A write, refused behind the tenant's fence as `append` is.
    */

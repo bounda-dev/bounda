@@ -328,11 +328,9 @@ const checkedTypes = async (
   retention: BuildPersonalCategoriesArgs["retention"],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
-  const stored = checkStoredTypes({ types, aggregates });
-  checkRetiredMarks({
-    types,
-    aggregates: withStoredMarks(aggregates, await storage.eventStore.marksOf()),
-  });
+  const recordedMarks = withStoredMarks(aggregates, await storage.eventStore.marksOf());
+  const stored = checkStoredTypes({ types, aggregates: recordedMarks });
+  checkRetiredMarks({ types, aggregates: recordedMarks });
   const recorded = await storage.personalKeys.recordedCategories();
   checkRecordedCategories({
     categories: buildPersonalCategories({ module: registry.personalData, retention, recorded }),

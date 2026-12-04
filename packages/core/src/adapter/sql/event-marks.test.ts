@@ -28,11 +28,13 @@ describe("eventMarksTableStatement", () => {
     expect(sqlite).toContain('UNIQUE ("aggregate_type", "type", "fingerprint")');
     expect(sqlite).toContain('"marks" TEXT,');
     expect(sqlite).toContain('"sealed_through" INTEGER,');
+    expect(sqlite).toContain('"begins" INTEGER NOT NULL DEFAULT 0,');
     const postgresql = eventMarksTableStatement({ dialect: postgresqlDialect, table: '"m"' });
     expect(postgresql).toContain('"seq" BIGSERIAL NOT NULL');
     expect(postgresql).toContain('PRIMARY KEY ("aggregate_type", "type", "fingerprint")');
     expect(postgresql).toContain('"marks" jsonb,');
     expect(postgresql).toContain('"sealed_through" bigint,');
+    expect(postgresql).toContain('"begins" boolean NOT NULL DEFAULT false,');
   });
 });
 
@@ -43,17 +45,20 @@ describe("recordMarksStatements", () => {
     ).toEqual([]);
   });
 
-  it("records each set with when it was seen, leaving one already there as it is, its marks as JSON and none as null", () => {
+  it("records each set with when it was seen and whether it begins, leaving one already there as it is but for begins, which one given with it raises, its marks as JSON and none as null", () => {
     expect(
       recordMarksStatements({
         dialect: sqliteDialect,
         table: '"m"',
-        marks: [set("OrderPlaced", "a"), { ...set("OrderPaid", "b"), marks: null }],
+        marks: [
+          { ...set("OrderPlaced", "a"), begins: true },
+          { ...set("OrderPaid", "b"), marks: null },
+        ],
         at: AT,
       }),
     ).toEqual([
       {
-        sql: 'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at") VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
+        sql: 'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "begins") VALUES (?, ?, ?, ?, ?, FALSE), (?, ?, ?, ?, ?, TRUE) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
         params: [
           "order",
           "OrderPaid",
@@ -66,6 +71,10 @@ describe("recordMarksStatements", () => {
           JSON.stringify(MARKS),
           AT,
         ],
+      },
+      {
+        sql: 'UPDATE "m" SET "begins" = TRUE WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" = ? AND NOT "begins"',
+        params: ["order", "OrderPlaced", "a"],
       },
     ]);
   });
@@ -108,9 +117,11 @@ describe("recordMarksStatements", () => {
       at: AT,
     });
     expect(statements.map(({ params }) => params.length)).toEqual([perStatement * 5, 5]);
-    expect(statements[0]?.sql).toContain("VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10), (");
+    expect(statements[0]?.sql).toContain(
+      "VALUES ($1, $2, $3, $4, $5, FALSE), ($6, $7, $8, $9, $10, FALSE), (",
+    );
     expect(statements[1]?.sql).toBe(
-      'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at") VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
+      'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "begins") VALUES ($1, $2, $3, $4, $5, FALSE) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
     );
   });
 });
@@ -124,14 +135,14 @@ describe("selectMarksStatement", () => {
         of: { aggregateType: "order", type: "OrderPlaced" },
       }),
     ).toEqual({
-      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM "m" WHERE "aggregate_type" = $1 AND "type" = $2 ORDER BY "seq"',
+      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through", "begins" FROM "m" WHERE "aggregate_type" = $1 AND "type" = $2 ORDER BY "seq"',
       params: ["order", "OrderPlaced"],
     });
   });
 
   it("reads the sets of every type in the order they were first recorded when no type is given", () => {
     expect(selectMarksStatement({ dialect: postgresqlDialect, table: '"m"' })).toEqual({
-      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM "m" ORDER BY "seq"',
+      sql: 'SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through", "begins" FROM "m" ORDER BY "seq"',
       params: [],
     });
   });
@@ -148,9 +159,15 @@ describe("marksOfRow", () => {
       marks: MARKS,
       firstSeenAt: AT,
       sealedThrough: null,
+      begins: false,
     };
-    expect(marksOfRow({ ...row, marks: JSON.stringify(MARKS) })).toEqual(expected);
-    expect(marksOfRow({ ...row, marks: MARKS })).toEqual(expected);
+    expect(marksOfRow({ ...row, marks: JSON.stringify(MARKS), begins: 0 })).toEqual(expected);
+    expect(marksOfRow({ ...row, marks: MARKS, begins: false })).toEqual(expected);
+  });
+
+  it("reads whether a set begins as SQLite's integer and as PostgreSQL's boolean alike", () => {
+    expect(marksOfRow({ ...row, marks: null, begins: 1 }).begins).toBe(true);
+    expect(marksOfRow({ ...row, marks: null, begins: true }).begins).toBe(true);
   });
 
   it("reads no marks as null", () => {

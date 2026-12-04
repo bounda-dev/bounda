@@ -39,6 +39,7 @@ describe("fillNamedCategoriesStatements", () => {
       disclosures: '"d"',
       recipients: '"p"',
       forgottenRecipients: '"f"',
+      forgetLedger: { table: '"l"', columns: new Set() },
     }).join("\n");
     expect(sql).toContain(
       `jsonb_array_elements(CASE WHEN jsonb_typeof(e."payload"->'restrictions') = 'array' THEN e."payload"->'restrictions' ELSE '[]'::jsonb END) AS o("value"), jsonb_array_elements(CASE WHEN jsonb_typeof(o."value"->'categories') = 'array' THEN o."value"->'categories' ELSE '[]'::jsonb END) AS n("value") WHERE`,
@@ -49,5 +50,34 @@ describe("fillNamedCategoriesStatements", () => {
     expect(sql).toContain(
       `INSERT INTO "c" ("category") SELECT DISTINCT n."value" #>> '{}' FROM "p" AS r, jsonb_array_elements(CASE WHEN jsonb_typeof(r."categories"::jsonb) = 'array' THEN r."categories"::jsonb ELSE '[]'::jsonb END) AS n("value") WHERE TRUE AND jsonb_typeof(n."value") = 'string' ON CONFLICT DO NOTHING`,
     );
+    expect(sql).not.toContain('"l"');
+  });
+
+  it("reads what a forget ledger's entries name on PostgreSQL out of its columns' text as jsonb, only from the columns it has", () => {
+    const fill = (columns: readonly string[]) =>
+      fillNamedCategoriesStatements({
+        dialect: postgresqlDialect,
+        table: '"c"',
+        events: '"e"',
+        restrictions: '"r"',
+        disclosures: '"d"',
+        recipients: '"p"',
+        forgottenRecipients: '"f"',
+        forgetLedger: { table: '"l"', columns: new Set(columns) },
+      }).filter((statement) => statement.includes('"l"'));
+    const all = fill(["categories", "restriction", "disclosure"]).join("\n");
+    expect(all).toContain(
+      `INSERT INTO "c" ("category") SELECT DISTINCT n."value" #>> '{}' FROM "l" AS l, jsonb_array_elements(CASE WHEN jsonb_typeof(l."categories"::jsonb) = 'array' THEN l."categories"::jsonb ELSE '[]'::jsonb END) AS n("value") WHERE TRUE AND jsonb_typeof(n."value") = 'string' ON CONFLICT DO NOTHING`,
+    );
+    expect(all).toContain(
+      `FROM "l" AS l, jsonb_array_elements(CASE WHEN jsonb_typeof((l."restriction"::jsonb->'payload')->'restrictions') = 'array' THEN (l."restriction"::jsonb->'payload')->'restrictions' ELSE '[]'::jsonb END) AS o("value"), jsonb_array_elements(CASE WHEN jsonb_typeof(o."value"->'categories') = 'array' THEN o."value"->'categories' ELSE '[]'::jsonb END) AS n("value") WHERE l."restriction" IS NOT NULL AND`,
+    );
+    expect(all).toContain(
+      `INSERT INTO "c" ("category") SELECT DISTINCT l."disclosure"::jsonb->>'category' FROM "l" AS l WHERE jsonb_typeof(l."disclosure"::jsonb->'category') = 'string' ON CONFLICT DO NOTHING`,
+    );
+    expect(fill([]).length).toBe(0);
+    expect(fill(["categories"]).length).toBe(1);
+    expect(fill(["restriction"]).length).toBe(6);
+    expect(fill(["disclosure"]).length).toBe(1);
   });
 });

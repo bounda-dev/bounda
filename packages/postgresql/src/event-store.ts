@@ -7,6 +7,7 @@ import {
   insertEventsStatements,
   kindsOfEvents,
   marksOfRow,
+  openedEventStatement,
   type PendingEventTypes,
   pendingEventTypes,
   positionsByVersion,
@@ -18,6 +19,7 @@ import {
   type SqlTransaction,
   selectEventTypesStatement,
   selectMarksStatement,
+  streamHeadStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
 
@@ -130,7 +132,11 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       db.write(async (tx) => {
         const { aggregateType, aggregateId, expectedVersion, events } = args;
         await tx.run("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey]);
-        const actualVersion = await currentVersion(tx, aggregateType, aggregateId);
+        const [head] = await tx.all(
+          streamHeadStatement({ dialect: postgresqlDialect, events: table }),
+          [aggregateType, aggregateId, aggregateType, aggregateId],
+        );
+        const actualVersion = Number(head?.version ?? 0);
         if (actualVersion !== expectedVersion) {
           throw new ConcurrencyError({
             streamId: `${aggregateType}:${aggregateId}`,
@@ -156,7 +162,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
-        await record(tx, kindsOfEvents(events));
+        await record(tx, kindsOfEvents(events, head?.held === true));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -314,14 +320,14 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
           if (rows.length === 0) left.push(position);
-          if (schemaVersion === undefined) continue;
+          if (schemaVersion === undefined || rows.length === 0) continue;
+          const [opening] = await tx.all(
+            openedEventStatement({ dialect: postgresqlDialect, events: table }),
+            [position],
+          );
           kinds.push(
             ...rows.map((row) =>
-              eventTypeOfRow({
-                ...row,
-                schema_version: schemaVersion,
-                opened: Number(row.version) === 1,
-              }),
+              eventTypeOfRow({ ...row, schema_version: schemaVersion, opened: opening?.opened }),
             ),
           );
         }

@@ -165,12 +165,25 @@ describe("recordEventTypesStatements", () => {
 });
 
 describe("fillOpenedEventTypesStatement", () => {
-  it("marks opened every kind an event at version 1 of its stream is stored in, read in the engine's expression for its schema version", () => {
+  it("marks opened every kind an event that opened its stream is stored in, read in the engine's expressions for its schema version and for an event the runtime wrote", () => {
     expect(
-      fillOpenedEventTypesStatement({ table: '"t"', events: '"e"', schemaVersion: "sv" }),
+      fillOpenedEventTypesStatement({
+        dialect: sqliteDialect,
+        table: '"t"',
+        events: '"e"',
+        schemaVersion: "sv",
+      }),
     ).toBe(
-      'UPDATE "t" SET "opened" = TRUE WHERE NOT "opened" AND ("aggregate_type", "type", "schema_version") IN (SELECT "aggregate_type", "type", sv FROM "e" WHERE "version" = 1)',
+      `UPDATE "t" SET "opened" = TRUE WHERE NOT "opened" AND ("aggregate_type", "type", "schema_version") IN (SELECT "event"."aggregate_type", "event"."type", sv FROM "e" AS "event" WHERE ("event"."version" = 1 OR (COALESCE(json_extract("event"."metadata", '$.system'), 0) = 0 AND NOT EXISTS (SELECT 1 FROM "e" AS "earlier" WHERE "earlier"."aggregate_type" = "event"."aggregate_type" AND "earlier"."aggregate_id" = "event"."aggregate_id" AND "earlier"."version" < "event"."version" AND COALESCE(json_extract("earlier"."metadata", '$.system'), 0) = 0))))`,
     );
+    expect(
+      fillOpenedEventTypesStatement({
+        dialect: postgresqlDialect,
+        table: '"t"',
+        events: '"e"',
+        schemaVersion: "sv",
+      }),
+    ).toContain(`("event"."metadata"->>'system')::boolean IS NOT TRUE`);
   });
 });
 

@@ -181,7 +181,8 @@ export interface TenantExportedEvent {
   readonly person: string | null;
   readonly payload: unknown;
   /**
-   * The category of each field of the payload marked `personal`, by field.
+   * The category of each personal field of the payload, by field: the one its envelope names for
+   * a value the store holds sealed, else the one its marks give.
    */
   readonly categories: ExportedCategories;
   /**

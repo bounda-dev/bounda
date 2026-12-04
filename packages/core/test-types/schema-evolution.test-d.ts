@@ -50,9 +50,11 @@ describe("an adapter of your own", () => {
       readonly type: string;
       readonly fingerprint: string;
       readonly marks: RecordedPersonalMarks | null;
+      readonly begins?: boolean;
     }>();
     expectTypeOf<StoredEventTypeMarks>().toExtend<EventTypeMarks>();
     expectTypeOf<StoredEventTypeMarks["firstSeenAt"]>().toEqualTypeOf<string>();
+    expectTypeOf<StoredEventTypeMarks["begins"]>().toEqualTypeOf<boolean>();
     expectTypeOf<EventStore["recordMarks"]>().toEqualTypeOf<
       (args: { readonly marks: readonly EventTypeMarks[]; readonly at: string }) => Promise<void>
     >();

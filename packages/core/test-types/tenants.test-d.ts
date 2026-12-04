@@ -396,6 +396,7 @@ describe("the tenant key store", () => {
       readonly ports: readonly { readonly port: string; readonly categories: readonly string[] }[];
       readonly position: number;
       readonly at: string;
+      readonly retiredCategories?: readonly string[];
     }>();
     expectTypeOf<StoredFileKey>().toEqualTypeOf<{
       readonly database: string;

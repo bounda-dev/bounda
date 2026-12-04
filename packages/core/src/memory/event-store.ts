@@ -1,4 +1,5 @@
 import { withSealed } from "../adapter/sql/event-marks.ts";
+import { kindsOfEvents } from "../adapter/sql/event-types.ts";
 import { codePointOrder } from "../adapter/sql/order.ts";
 import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
 import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
@@ -79,6 +80,10 @@ const keep = ({ payload, metadata, ...rest }: StoredEvent): Kept => ({
   payload: toJson(payload),
   metadata: toJson(metadata),
 });
+
+// An event the runtime did not write: what opens a stream, by the rule `kindsOfEvents` follows.
+const ownedByApp = (event: Kept): boolean =>
+  (JSON.parse(event.metadata) as StoredEvent["metadata"]).system !== true;
 
 const restore = ({ payload, metadata, ...rest }: Kept): StoredEvent => ({
   ...rest,
@@ -162,9 +167,10 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         ...event,
         position: positions?.[index] || reserve(),
       }));
+      const held = (streams.get(key) ?? []).some(ownedByApp);
       streams.set(key, [...(streams.get(key) ?? []), ...written]);
-      for (const event of events) {
-        record(event.aggregateType, event.type, event.metadata.schemaVersion, event.version === 1);
+      for (const kind of kindsOfEvents(events, held)) {
+        record(kind.aggregateType, kind.type, kind.schemaVersion, kind.opened);
       }
       for (const event of written) {
         log.set(event.position, event);
@@ -196,7 +202,10 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       })),
     markRows: () =>
       [...marks.values()].map(
-        ({ aggregateType, type, fingerprint, marks: set, firstSeenAt, sealedThrough }, index) => ({
+        (
+          { aggregateType, type, fingerprint, marks: set, firstSeenAt, sealedThrough, begins },
+          index,
+        ) => ({
           aggregate_type: aggregateType,
           type,
           fingerprint,
@@ -204,6 +213,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
           seq: index + 1,
           first_seen_at: firstSeenAt,
           sealed_through: sealedThrough,
+          begins,
         }),
       ),
     append: async (args) => (await appendAll([args]))[0] as AppendResult,
@@ -273,6 +283,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       const kept = sets.map((set) => ({
         ...set,
         marks: set.marks === null ? null : toJson(set.marks),
+        begins: set.begins === true,
         firstSeenAt: at,
         sealedThrough: null,
       }));
@@ -284,7 +295,9 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       );
       for (const set of sorted) {
         const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
-        if (!marks.has(key)) marks.set(key, set);
+        const held = marks.get(key);
+        if (held === undefined) marks.set(key, set);
+        else if (set.begins && !held.begins) marks.set(key, { ...held, begins: true });
       }
     },
     marksOf: async (of) =>
@@ -316,7 +329,13 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
             ? event.metadata
             : toJson({ ...(JSON.parse(event.metadata) as object), schemaVersion });
         if (schemaVersion !== undefined) {
-          record(event.aggregateType, event.type, schemaVersion, event.version === 1);
+          const opened =
+            event.version === 1 ||
+            (ownedByApp(event) &&
+              !(streams.get(streamId(event)) ?? []).some(
+                (earlier) => earlier.version < event.version && ownedByApp(earlier),
+              ));
+          record(event.aggregateType, event.type, schemaVersion, opened);
         }
         const written: Kept = { ...event, payload, person, metadata };
         log.set(position, written);

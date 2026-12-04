@@ -315,23 +315,26 @@ const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<voi
 
 /**
  * The sixteenth migration: the catalogue says which kinds of event opened a stream, from the events
- * at version 1 the store holds; the marks event types had get their table, which only an app that
- * starts can fill, since only it knows them; each process letter names the instance it failed in,
- * from the `ProcessFailed` that names the letter; and the catalogue of personal categories names
- * every category a write the store holds names without a key, as such writes record theirs now.
+ * that opened one the store holds; the marks event types had get their table, which only an app
+ * that starts can fill, since only it knows them; each process letter names the instance it failed
+ * in, from the `ProcessFailed` that names the letter; and the catalogue of personal categories
+ * names every category a write the store holds, or a forget ledger in the same database, names
+ * without a key, as such writes record theirs now.
  */
 const keepOpeningsMarksAndInstances = async (
   tx: SqlTransaction,
   tables: StorageTables,
 ): Promise<void> => {
-  // Both read before any write, so a libSQL server sends the writes in one request.
+  // Each read before any write, so a libSQL server sends the writes in one request.
   const opened = (await columnsOf(tx, tables.eventTypes)).has("opened");
   const instances = (await columnsOf(tx, tables.deadLetters)).has("instance_id");
+  const ledger = await columnsOf(tx, tables.forgetLedger);
   if (!opened) {
     await tx.run(`ALTER TABLE ${tables.eventTypes} ADD COLUMN ${openedColumn(sqliteDialect)}`, []);
   }
   await tx.run(
     fillOpenedEventTypesStatement({
+      dialect: sqliteDialect,
       table: tables.eventTypes,
       events: tables.events,
       schemaVersion: `json_extract("metadata", '$.schemaVersion')`,
@@ -358,6 +361,7 @@ const keepOpeningsMarksAndInstances = async (
     disclosures: tables.disclosures,
     recipients: tables.recipients,
     forgottenRecipients: tables.forgottenRecipients,
+    forgetLedger: { table: tables.forgetLedger, columns: ledger },
   })) {
     await tx.run(statement, []);
   }

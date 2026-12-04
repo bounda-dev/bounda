@@ -7,6 +7,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "../aggregate/load-aggregate.ts";
 import { deserializeFold, serializeFold } from "../aggregate/snapshot-codec.ts";
+import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, SPAN_EVENTS, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
 import { choosePorts, createRecordingLogger, orderAggregate } from "../test-support.ts";
@@ -57,7 +58,7 @@ const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = 
     aggregate,
     eventStore: storage.eventStore,
     snapshotStore,
-    loader: createAggregateLoader({ snapshotStore, logger, strict }),
+    loader: createAggregateLoader({ storedMarks: NO_STORED_MARKS, snapshotStore, logger, strict }),
     logger,
     ...(strict ? { strict: { onError: (error: SnapshotError) => errors.push(error) } } : {}),
   });

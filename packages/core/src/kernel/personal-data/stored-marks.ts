@@ -28,6 +28,11 @@ export interface StoredMarks {
    */
   authority(aggregateType: string, type: string): PersonalMarks | null;
   /**
+   * Whether a set recorded for the type says its module exported `begin`: an event of it that
+   * opened a stream set its state up.
+   */
+  begins(aggregateType: string, type: string): boolean;
+  /**
    * Whether a set of any type marks a field `personal`: its events may hold values sealed under
    * keys, whatever the registry marks now.
    */
@@ -41,6 +46,7 @@ export interface StoredMarks {
 export const NO_STORED_MARKS: StoredMarks = {
   of: () => [],
   authority: () => null,
+  begins: () => false,
   personalFields: false,
   personalData: false,
 };
@@ -52,9 +58,11 @@ export interface StoredMarksOfFunction {
 export const storedMarksOf: StoredMarksOfFunction = (sets) => {
   const byType = new Map<string, (PersonalMarks | null)[]>();
   const sealedLast = new Map<string, { marks: PersonalMarks | null; through: number }>();
-  for (const { aggregateType, type, marks, sealedThrough } of sets) {
+  const begun = new Set<string>();
+  for (const { aggregateType, type, marks, sealedThrough, begins } of sets) {
     const key = JSON.stringify([aggregateType, type]);
     byType.set(key, [...(byType.get(key) ?? []), marks]);
+    if (begins) begun.add(key);
     const last = sealedLast.get(key);
     if (sealedThrough !== null && (last === undefined || sealedThrough >= last.through)) {
       sealedLast.set(key, { marks, through: sealedThrough });
@@ -64,6 +72,7 @@ export const storedMarksOf: StoredMarksOfFunction = (sets) => {
     of: (aggregateType, type) => byType.get(JSON.stringify([aggregateType, type])) ?? [],
     authority: (aggregateType, type) =>
       sealedLast.get(JSON.stringify([aggregateType, type]))?.marks ?? null,
+    begins: (aggregateType, type) => begun.has(JSON.stringify([aggregateType, type])),
     personalFields: sets.some(({ marks }) => (marks?.fields.length ?? 0) > 0),
     personalData: sets.some(({ marks }) => marks !== null),
   };
@@ -135,8 +144,8 @@ export interface CurrentMarkSetsFunction {
 }
 
 /**
- * The set of marks every event type of the registry has, one that marks nothing included: what a
- * start records.
+ * The set of marks every event type of the registry has, one that marks nothing included, with
+ * whether its module exports `begin`: what a start records.
  */
 export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
   Object.values(aggregates.byName).flatMap((aggregate) =>
@@ -145,6 +154,7 @@ export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
       type: event.type,
       fingerprint: marksSetFingerprint(event.personal),
       marks: recorded(event.personal),
+      begins: event.begin !== null,
     })),
   );
 

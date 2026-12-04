@@ -144,6 +144,14 @@ describe("parseTenantKeyRecord", () => {
           position: 3,
           at: "2026-03-01T00:00:00.000Z",
         },
+        {
+          id: "d-2",
+          renames: [],
+          ports: [{ port: "customer.crm", categories: ["contact"] }],
+          position: 4,
+          at: "2026-03-02T00:00:00.000Z",
+          retiredCategories: ["loyalty"],
+        },
       ],
     };
     expect(parseTenantKeyRecord(tenantKeyRecordText(pending), 2)).toEqual({
@@ -266,6 +274,8 @@ describe("parseTenantKeyRecord", () => {
         ],
         [{ position: "3" }, "A tenant key record holds no number in position"],
         [{ at: 1 }, "A tenant key record holds no text in at"],
+        [{ retiredCategories: "none" }, "A tenant key record holds no list in retiredCategories"],
+        [{ retiredCategories: [1] }, "A tenant key record holds no text in retiredCategories"],
       ] as const
     ).map(
       ([change, message]) =>

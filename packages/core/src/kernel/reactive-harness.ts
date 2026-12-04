@@ -117,6 +117,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   const aggregates = buildAggregates({ registry, ports: ports.byAggregate, config });
   const loader = createAggregateLoader({
     snapshotStore: storage.snapshotStore,
+    storedMarks: aggregates.storedMarks,
     logger,
     strict: true,
   });

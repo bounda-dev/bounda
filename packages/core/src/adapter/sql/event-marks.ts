@@ -26,7 +26,8 @@ export interface EventMarksTableStatementFunction {
 /**
  * The statement that creates the table of the marks event types had, `EventStore.marksOf` reads:
  * one row per aggregate type, event type and fingerprint, numbered in the order they were first
- * recorded, with the position `recordSealed` raised it to.
+ * recorded, with the position `recordSealed` raised it to and whether a set recorded with it said
+ * the type's module exported `begin`.
  */
 export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dialect, table }) =>
   dialect.name === "sqlite"
@@ -38,6 +39,7 @@ export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dia
     "seq" INTEGER PRIMARY KEY AUTOINCREMENT,
     "first_seen_at" TEXT NOT NULL,
     "sealed_through" INTEGER,
+    "begins" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("aggregate_type", "type", "fingerprint")
   )`
     : `CREATE TABLE IF NOT EXISTS ${table} (
@@ -48,6 +50,7 @@ export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dia
     "seq" BIGSERIAL NOT NULL,
     "first_seen_at" text NOT NULL,
     "sealed_through" bigint,
+    "begins" boolean NOT NULL DEFAULT false,
     PRIMARY KEY ("aggregate_type", "type", "fingerprint")
   )`;
 
@@ -96,7 +99,8 @@ export const markSetsInOrder: MarkSetsInOrderFunction = <Set extends EventTypeMa
 
 /**
  * The statements that record each set of `marks` its aggregate type, type and fingerprint have
- * none for yet, leaving one already there as it is, run in one transaction.
+ * none for yet, leaving one already there as it is but for `begins`, which a set given with it
+ * raises, an update that finds it raised writing nothing: run in one transaction.
  */
 export const recordMarksStatements: RecordMarksStatementsFunction = ({
   dialect,
@@ -110,10 +114,10 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
     const slice = sets.slice(start, start + SETS_PER_INSERT);
     const rows = slice.map((_, row) => {
       const first = row * PARAMETERS_PER_SET + 1;
-      return `(${Array.from({ length: PARAMETERS_PER_SET }, (_, index) => dialect.placeholder(first + index)).join(", ")})`;
+      return `(${Array.from({ length: PARAMETERS_PER_SET }, (_, index) => dialect.placeholder(first + index)).join(", ")}, ${slice[row]?.begins === true ? "TRUE" : "FALSE"})`;
     });
     statements.push({
-      sql: `INSERT INTO ${table} ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at") VALUES ${rows.join(", ")} ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING`,
+      sql: `INSERT INTO ${table} ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "begins") VALUES ${rows.join(", ")} ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING`,
       params: slice.flatMap(({ aggregateType, type, fingerprint, marks: set }) => [
         aggregateType,
         type,
@@ -121,6 +125,12 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
         dialect.encode("json", set),
         at,
       ]),
+    });
+  }
+  for (const { aggregateType, type, fingerprint } of sets.filter(({ begins }) => begins)) {
+    statements.push({
+      sql: `UPDATE ${table} SET "begins" = TRUE WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "type" = ${dialect.placeholder(2)} AND "fingerprint" = ${dialect.placeholder(3)} AND NOT "begins"`,
+      params: [aggregateType, type, fingerprint],
     });
   }
   return statements;
@@ -244,7 +254,7 @@ export interface SelectMarksStatementFunction {
  * were first recorded, each row one `marksOfRow` decodes.
  */
 export const selectMarksStatement: SelectMarksStatementFunction = ({ dialect, table, of }) => {
-  const columns = `SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through" FROM ${table}`;
+  const columns = `SELECT "aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "sealed_through", "begins" FROM ${table}`;
   return of === undefined
     ? { sql: `${columns} ORDER BY "seq"`, params: [] }
     : {
@@ -273,4 +283,5 @@ export const marksOfRow: MarksOfRowFunction = (row) => ({
     row.sealed_through === null || row.sealed_through === undefined
       ? null
       : Number(row.sealed_through),
+  begins: Number(row.begins) !== 0,
 });

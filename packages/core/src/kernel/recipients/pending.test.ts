@@ -219,6 +219,32 @@ describe("the recipients a pending declaration reads", () => {
     ]);
   });
 
+  it("keep each retired category a port's stored declaration, or that of a port renamed to it, named", async () => {
+    const [pending, written] = await stores();
+    for (const store of [pending, written]) {
+      await store.declare(
+        [
+          { port: "customer.mailer", categories: ["contact", "loyalty"] },
+          { port: "customer.crm", categories: ["contact", "history"] },
+        ],
+        3,
+        "2026-03-01T00:00:00.000Z",
+      );
+    }
+    const RETIRING: PendingRecipientDeclaration = {
+      ...PENDING,
+      retiredCategories: ["history", "loyalty"],
+    };
+    await writeDeclaration(alone(written), RETIRING);
+    expect(await readAll(pendingRecipientsStore(pending, async () => [RETIRING]))).toEqual(
+      await readAll(written),
+    );
+    expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
+      ["customer.crm", ["contact", "history"]],
+      ["customer.newsletter", ["contact", "profile", "loyalty"]],
+    ]);
+  });
+
   it("are the store's as they are once nothing is pending", async () => {
     const [pending, written] = await stores();
     expect(await readAll(pendingRecipientsStore(pending, async () => []))).toEqual(

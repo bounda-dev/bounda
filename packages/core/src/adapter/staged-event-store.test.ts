@@ -351,15 +351,20 @@ describe("createStagedEventStore", () => {
     await staged.recordMarks({
       marks: [
         set("OrderPlaced", "b"),
-        set("OrderPlaced", "c"),
+        { ...set("OrderPlaced", "c"), begins: true },
         set("OrderPlaced", "z", "customer"),
+        { ...set("OrderPlaced", "a"), begins: true },
       ],
       at: T3,
     });
+    // A set staged with begins raises it on the one recorded, as recordMarks will at commit.
     expect(await staged.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
-      { ...set("OrderPlaced", "a"), firstSeenAt: T1, sealedThrough: null },
-      { ...set("OrderPlaced", "b"), firstSeenAt: T2, sealedThrough: null },
-      { ...set("OrderPlaced", "c"), firstSeenAt: T3, sealedThrough: null },
+      { ...set("OrderPlaced", "a"), begins: true, firstSeenAt: T1, sealedThrough: null },
+      { ...set("OrderPlaced", "b"), begins: false, firstSeenAt: T2, sealedThrough: null },
+      { ...set("OrderPlaced", "c"), begins: true, firstSeenAt: T3, sealedThrough: null },
+    ]);
+    expect(await base.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+      { ...set("OrderPlaced", "a"), begins: false, firstSeenAt: T1, sealedThrough: null },
     ]);
     expect(
       (await staged.marksOf()).map(

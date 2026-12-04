@@ -15,8 +15,10 @@ import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts
 import {
   eventTypeOfRow,
   kindsOfEvents,
+  openedEventStatement,
   recordEventTypesStatements,
   selectEventTypesStatement,
+  streamHeadStatement,
 } from "../sql/event-types.ts";
 import { holdsResealedFrom } from "../sql/resealed-from.ts";
 
@@ -102,7 +104,11 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
     append: (args) =>
       db.write(async (tx) => {
         const { aggregateType, aggregateId, expectedVersion, events } = args;
-        const actualVersion = await currentVersion(tx, aggregateType, aggregateId);
+        const [head] = await tx.all(
+          streamHeadStatement({ dialect: sqliteDialect, events: table }),
+          [aggregateType, aggregateId, aggregateType, aggregateId],
+        );
+        const actualVersion = Number(head?.version ?? 0);
         if (actualVersion !== expectedVersion) {
           throw new ConcurrencyError({
             streamId: `${aggregateType}:${aggregateId}`,
@@ -125,7 +131,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
-        await record(tx, kindsOfEvents(events));
+        await record(tx, kindsOfEvents(events, Number(head?.held ?? 0) !== 0));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -269,14 +275,14 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
             ],
           );
           if (rows.length === 0) left.push(position);
-          if (schemaVersion === undefined) continue;
+          if (schemaVersion === undefined || rows.length === 0) continue;
+          const [opening] = await tx.all(
+            openedEventStatement({ dialect: sqliteDialect, events: table }),
+            [position],
+          );
           kinds.push(
             ...rows.map((row) =>
-              eventTypeOfRow({
-                ...row,
-                schema_version: schemaVersion,
-                opened: Number(row.version) === 1,
-              }),
+              eventTypeOfRow({ ...row, schema_version: schemaVersion, opened: opening?.opened }),
             ),
           );
         }

@@ -47,6 +47,7 @@ export type {
   EventTypesTableStatementFunction,
   FillEventTypesStatementArgs,
   FillEventTypesStatementFunction,
+  FillOpenedEventTypesArgs,
   FillOpenedEventTypesFunction,
   KindsOfEventsFunction,
   OpenedColumnFunction,
@@ -55,6 +56,8 @@ export type {
   RecordEventTypesArgs,
   RecordEventTypesFunction,
   SelectEventTypesFunction,
+  StreamHeadStatementArgs,
+  StreamHeadStatementFunction,
 } from "./event-types.ts";
 export {
   eventTypeOfRow,
@@ -63,9 +66,11 @@ export {
   fillOpenedEventTypesStatement,
   kindsOfEvents,
   openedColumn,
+  openedEventStatement,
   pendingEventTypes,
   recordEventTypesStatements,
   selectEventTypesStatement,
+  streamHeadStatement,
 } from "./event-types.ts";
 export type {
   CreateSqlForgetLedgerArgs,

@@ -134,8 +134,9 @@ const NOT_RESTRICTED: PersonRestrictions = { whole: false, requested: new Set(),
 
 const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 
-// What the marks name, and every other field the store held sealed, under the category its
-// envelope names: a type retired, or a field no longer marked, still holds personal data.
+// What the marks name, and every other field the store held sealed: a type retired, or a field no
+// longer marked, still holds personal data. A sealed field is of the category its envelope names,
+// as the person's export tells it.
 const categoriesOf = (
   marks: PersonalMarks | null,
   payload: unknown,
@@ -146,7 +147,7 @@ const categoriesOf = (
   if (marks !== null) {
     for (const field of marks.fields) categories[field] = fieldCategory(marks, field);
   }
-  for (const [field, { category }] of Object.entries(sealed)) categories[field] ??= category;
+  for (const [field, { category }] of Object.entries(sealed)) categories[field] = category;
   return Object.fromEntries(
     Object.entries(categories).filter(([field]) => payload[field] !== undefined),
   );

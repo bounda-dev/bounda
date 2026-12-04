@@ -191,7 +191,12 @@ of its own also implements:
   sealed no further, so the set sealed last holds the highest. Each is a write refused behind the
   tenant's fence, as `append` is, and a transaction's event store stages them with the rest.
 - **Which kinds opened a stream.** `StoredEventType.opened`, set once an event of the kind is
-  appended at version 1 of its stream, or a `reseal` writes one there, and never taken back.
+  appended at version 1 of its stream, or as its first event the runtime did not write
+  (`metadata.system` not true) after only its own, or a `reseal` writes one there, and never taken
+  back. `streamHeadStatement` and `openedEventStatement` in `@bounda-dev/core/adapter/sql` read
+  what an append and a reseal need for it.
+- **Which types begin a state.** `EventTypeMarks.begins`, recorded with a set and raised on one
+  already recorded by a set given with it, never lowered; `marksOf` reads it back on every set.
 - **The instance of a process letter.** `StoredDeadLetter.instanceId`, kept and read back as given.
 - **Categories a write names.** `PersonalKeyStore.recordCategories` records categories in the
   catalogue `recordedCategories` reads, as `add` records a key's, in the transaction when called

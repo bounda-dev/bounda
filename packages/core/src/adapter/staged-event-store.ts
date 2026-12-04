@@ -108,6 +108,17 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
     return created;
   };
 
+  // Whether the base store holds an event of the stream the runtime did not write, before
+  // `version`.
+  const heldBefore = async (
+    { aggregateType, aggregateId }: Pick<StoredEvent, "aggregateType" | "aggregateId">,
+    version: number,
+  ): Promise<boolean> =>
+    version > 1 &&
+    (await base.load({ aggregateType, aggregateId, toVersion: version - 1 })).events.some(
+      (event) => !event.metadata.system,
+    );
+
   return {
     load: async ({ aggregateType, aggregateId, fromVersion = 1, toVersion = Infinity }) => {
       const stored = await base.load({
@@ -184,12 +195,20 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
     types: async () => {
       const kinds = pendingEventTypes();
       kinds.add(await base.types());
-      for (const staged of streams.values()) kinds.add(kindsOfEvents(staged.events));
+      for (const staged of streams.values()) {
+        kinds.add(kindsOfEvents(staged.events, await heldBefore(staged, staged.base + 1)));
+      }
       for (const { position, schemaVersion } of resealed) {
         if (schemaVersion === undefined) continue;
         const [event] = await base.readAll({ afterPosition: position - 1, limit: 1 });
-        if (event?.position === position)
-          kinds.add(kindsOfEvents([{ ...event, metadata: { ...event.metadata, schemaVersion } }]));
+        if (event?.position === position) {
+          kinds.add(
+            kindsOfEvents(
+              [{ ...event, metadata: { ...event.metadata, schemaVersion } }],
+              await heldBefore(event, event.version),
+            ),
+          );
+        }
       }
       return kinds.held();
     },
@@ -199,6 +218,9 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
     marksOf: async (of) => {
       const recorded = await base.marksOf(of);
       const held = new Set(recorded.map(markSetKey));
+      const begun = new Set(
+        marked.flatMap(({ marks }) => marks.filter(({ begins }) => begins).map(markSetKey)),
+      );
       const staged: StoredEventTypeMarks[] = [];
       for (const { marks, at } of marked) {
         for (const set of markSetsInOrder(marks)) {
@@ -207,10 +229,13 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
             of !== undefined && (set.aggregateType !== of.aggregateType || set.type !== of.type);
           if (other || held.has(key)) continue;
           held.add(key);
-          staged.push({ ...set, firstSeenAt: at, sealedThrough: null });
+          staged.push({ ...set, begins: begun.has(key), firstSeenAt: at, sealedThrough: null });
         }
       }
-      const all = [...recorded, ...staged];
+      const all = [
+        ...recorded.map((set) => (begun.has(markSetKey(set)) ? { ...set, begins: true } : set)),
+        ...staged,
+      ];
       return sealed.reduce<readonly StoredEventTypeMarks[]>(withSealed, all);
     },
     markings: () => marked,

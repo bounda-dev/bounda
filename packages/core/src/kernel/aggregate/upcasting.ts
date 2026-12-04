@@ -183,8 +183,8 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
  * current payloads. An event newer code wrote after the app started, a schema version past the one
  * this code reads or a kind it has no module for, rejects every read that meets it with
  * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
- * catalogue held at the start, and a retired type in any version, is read as stored. Writes pass through untouched, since the pipeline
- * stamps them with the current version.
+ * catalogue held at the start, and a retired type in any version, is read as stored. Writes pass
+ * through untouched, since the pipeline stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });
 

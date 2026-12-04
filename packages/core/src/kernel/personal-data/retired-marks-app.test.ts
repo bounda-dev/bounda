@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Adapter } from "../../adapter/adapter.ts";
+import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { EventStore, StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
@@ -28,6 +28,7 @@ import { RECORDED_PERSONAL_DATA } from "./ledger-in-force.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { masterKey } from "./master-key.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
+import type { TenantExportedEvent } from "./tenant-export.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -947,6 +948,57 @@ describe.each(adapters)(
       await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledNote);
     });
 
+    it("refuses a redaction of a value left in the clear that the marks its transaction reads no longer mark for the person, though those it was checked against did", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", async (app) => {
+        await note(app, "c-1", "call after five");
+        await walked(app);
+      });
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      await deploy("agent");
+      let between: (() => Promise<unknown>) | null = null;
+      const storage: Adapter = {
+        ...adapter,
+        createStorage: async () => {
+          const opened = await adapter.createStorage();
+          const transact: Storage["transact"] = async (work) => {
+            const hook = between;
+            between = null;
+            await hook?.();
+            return opened.transact(work);
+          };
+          return { ...opened, transact };
+        },
+      };
+      const { app } = await start(adapter, "retired", clock, { storage });
+      const late = (await notes(adapter))[1];
+      // Once the redaction was checked, a walk of other code catches up alone under the agent's
+      // set, which names the agent the late note does not name.
+      between = async () => {
+        const { eventStore } = await storageOf(adapter);
+        const sets = (await eventStore.marksOf({ aggregateType: "customer", type: "NoteTaken" }))
+          .filter(({ marks }) => marks?.person === "agentId")
+          .map(({ aggregateType, type, fingerprint }) => ({ aggregateType, type, fingerprint }));
+        await eventStore.recordSealed({ sets, through: await eventStore.lastPosition() });
+      };
+      await expect(
+        app.redact("c-2", {
+          events: [
+            {
+              id: late?.id,
+              aggregateType: late?.aggregateType,
+              aggregateId: late?.aggregateId,
+              type: late?.type,
+              fields: ["note"],
+            },
+          ],
+        } as never),
+      ).rejects.toThrow(`redact cannot reach the event ${late?.id}: it holds "note" in the clear`);
+      expect(between).toBeNull();
+      expect(noteOf((await notes(adapter))[1])).toBe("prefers email");
+    });
+
     it("refuses to retire it while no walk sealed under one of them alone, naming the field and the way out", async () => {
       const adapter = adapterOf();
       const { deploy, clock } = deploys(() => adapter);
@@ -1003,6 +1055,72 @@ describe.each(adapters)(
           now: new Date(START.getTime() + 32 * 86_400_000),
         }),
       ).rejects.toThrow(unsettledNote);
+    });
+
+    it("exports a value a deploy sealed under another category than the set a walk last sealed under alone gives under its envelope's, restricted and kept by it, in a person's export and a tenant's", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      const customers = ["c-1", "c-2", "c-3"];
+      await deploy("default", async (app) => {
+        for (const customer of customers) await note(app, customer, `call ${customer}`);
+        await walked(app);
+      });
+      // Sealed as invoices as they are written, by code whose walk never catches up.
+      await deploy("invoices", async (app) => {
+        for (const customer of customers) await note(app, customer, `bill ${customer}`);
+      });
+      expect(await sealedLast(adapter)).toEqual([true, false]);
+      expect((await notes(adapter)).map((event) => categoryOf(noteOf(event) as never))).toEqual([
+        ...customers.map(() => "default"),
+        ...customers.map(() => "invoices"),
+      ]);
+
+      const { app } = await start(adapter, "retired", clock);
+      await app.restrict("c-1", { ground: "unlawful-processing", categories: ["invoices"] });
+      await app.restrict("c-2", { ground: "unlawful-processing", categories: ["default"] });
+      // Its invoices key is kept, restricted, under the legal obligation the category names.
+      await app.forget("c-3");
+
+      const told = (
+        email: string | null,
+        text: string | null,
+        category: string,
+        restricted: readonly string[],
+      ) => ({
+        type: "NoteTaken",
+        data: { email, note: text },
+        categories: { email: "default", note: category },
+        restricted,
+        redacted: [],
+      });
+      expect(await exported(app, "c-1")).toEqual([
+        told("c-1@example.com", "call c-1", "default", []),
+        told("c-1@example.com", "bill c-1", "invoices", ["note"]),
+      ]);
+      expect(await exported(app, "c-2")).toEqual([
+        told("c-2@example.com", "call c-2", "default", ["email", "note"]),
+        told("c-2@example.com", "bill c-2", "invoices", ["email"]),
+      ]);
+      expect(await exported(app, "c-3")).toEqual([
+        told(null, null, "default", []),
+        told(null, "bill c-3", "invoices", ["note"]),
+      ]);
+
+      await app.freezeTenant(DEFAULT_TENANT);
+      const events: TenantExportedEvent[] = [];
+      for await (const part of await app.exportTenant(DEFAULT_TENANT)) {
+        if (part.kind === "event" && part.event.type === "NoteTaken") events.push(part.event);
+      }
+      expect(
+        events.map(({ person, categories, restricted }) => [person, categories.note, restricted]),
+      ).toEqual([
+        ["c-1", "default", []],
+        ["c-2", "default", ["email", "note"]],
+        ["c-3", "default", []],
+        ["c-1", "invoices", ["note"]],
+        ["c-2", "invoices", ["email"]],
+        ["c-3", "invoices", ["note"]],
+      ]);
     });
   },
 );
@@ -1214,20 +1332,26 @@ describe("an app whose only personal data is of a retired type", () => {
 
 // A begin-opened stream cannot be folded without the event that began it.
 describe("retiring a type that opened streams of an aggregate whose state begin sets up", () => {
-  const ticketRegistry = (retired: boolean) =>
+  // `imported` is how `TicketImported` folds: opening a stream with `begin`, or after it with
+  // `evolve`.
+  const ticketRegistry = (retired: boolean, imported: "begin" | "evolve" = "begin") =>
     ({
       aggregates: {
         ticket: {
           state: { initialState: { status: "none" } },
           events: {
             ...(retired ? {} : { ticketOpened: { begin: () => ({ status: "open" }) } }),
-            ticketImported: { begin: () => ({ status: "imported" }) },
+            ticketImported: { [imported]: () => ({ status: "imported" }) },
           },
           ...(retired ? { retired: { ticketOpened: { retired: true } } } : {}),
           commands: {
             openTicket: command(
               ({ z, notPersonal }) => z.object({ ticketId: notPersonal(z.string()) }),
               ({ events }) => [events.ticketOpened?.(undefined)],
+            ),
+            importTicket: command(
+              ({ z, notPersonal }) => z.object({ ticketId: notPersonal(z.string()) }),
+              ({ events }) => [events.ticketImported?.(undefined)],
             ),
           },
           policies: {},
@@ -1252,5 +1376,38 @@ describe("retiring a type that opened streams of an aggregate whose state begin 
     );
     const kept = await createApp({ registry: ticketRegistry(false), config: { storage: adapter } });
     await kept.stop();
+  });
+
+  it("is refused at start when it was the one type whose begin set the state up, by what an earlier start recorded", async () => {
+    const adapter = memory();
+    const opened = await createApp({
+      registry: ticketRegistry(false, "evolve"),
+      config: { storage: adapter },
+    });
+    await send(opened, "openTicket", { ticketId: "t-1" });
+    await opened.stop();
+    await expect(
+      createApp({ registry: ticketRegistry(true, "evolve"), config: { storage: adapter } }),
+    ).rejects.toThrow(
+      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up',
+    );
+  });
+
+  it("refuses a command on a stream an instance of earlier code opened with it after this one started, instead of letting another event open it again", async () => {
+    const adapter = memory();
+    const earlier = await createApp({
+      registry: ticketRegistry(false),
+      config: { storage: adapter },
+    });
+    const later = await createApp({ registry: ticketRegistry(true), config: { storage: adapter } });
+    await send(earlier, "openTicket", { ticketId: "t-1" });
+    const refused = send(later, "importTicket", { ticketId: "t-1" });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'ticket.TicketOpened is retired, but it opened streams of "ticket", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
+    );
+    await send(later, "importTicket", { ticketId: "t-2" });
+    await later.stop();
+    await earlier.stop();
   });
 });

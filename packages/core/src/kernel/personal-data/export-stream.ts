@@ -134,8 +134,10 @@ const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => 
   };
 };
 
-// What the marks name, and every other field the store held sealed under the person, under the
-// category its envelope names: a type retired, or a field no longer marked, still holds their data.
+// What the marks name, and every other field the store held sealed under the person: a type
+// retired, or a field no longer marked, still holds their data. A sealed field is of the category
+// its envelope names, since code that marked it in another may have sealed it; the marks give the
+// category only of a value in the clear.
 const heldFields = (
   marks: PersonalMarks | null,
   payload: unknown,
@@ -146,7 +148,7 @@ const heldFields = (
   if (!isRecord(payload)) return marked;
   const enveloped = Object.entries(sealed).filter(
     ([field, { person }]) =>
-      person === personId && !(field in marked.data) && payload[field] !== undefined,
+      (field in marked.data || person === personId) && payload[field] !== undefined,
   );
   return {
     data: {

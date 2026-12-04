@@ -8,10 +8,11 @@ import {
 } from "../../modules/bounda-events.ts";
 import { toKebabCase } from "../../modules/naming.ts";
 import { fieldCategory } from "../personal-data/marks.ts";
+import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
-import type { AggregatesRuntime } from "./runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -96,6 +97,9 @@ const kindsOf = (types: readonly StoredEventType[]): readonly StoredKind[] => {
 
 export interface CheckStoredTypesArgs {
   readonly types: readonly StoredEventType[];
+  /**
+   * With the marks the store recorded, which say which types exported `begin`.
+   */
   readonly aggregates: AggregatesRuntime;
 }
 
@@ -103,17 +107,51 @@ export interface CheckStoredTypesFunction {
   (args: CheckStoredTypesArgs): StoredTypes;
 }
 
+export interface RetiredOpenerArgs {
+  /**
+   * As this code has it, if it has the aggregate.
+   */
+  readonly aggregate: AggregateRuntime | undefined;
+  readonly storedMarks: Pick<StoredMarks, "begins">;
+  readonly aggregateType: string;
+  readonly type: string;
+}
+
+export interface RetiredOpenerFunction {
+  (args: RetiredOpenerArgs): string | null;
+}
+
+/**
+ * Why an event of a retired type cannot open a stream, `null` when it can: the type's module
+ * exported `begin` in code that recorded its marks, or the aggregate's state is set up by `begin`
+ * now, so a fold, which skips a retired event, would leave the stream without what it began with,
+ * or unopened.
+ */
+export const retiredOpenerProblem: RetiredOpenerFunction = ({
+  aggregate,
+  storedMarks,
+  aggregateType,
+  type,
+}) =>
+  aggregate?.opensWithBegin === true || storedMarks.begins(aggregateType, type)
+    ? `${aggregateType}.${type} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
+    : null;
+
 const problemOf = (
   aggregates: AggregatesRuntime,
   { aggregateType, type, versions, opened }: StoredKind,
 ): string | null => {
   const aggregate = aggregates.byName[aggregateType];
   const qualified = `${aggregateType}.${type}`;
-  // A retired type is read as stored in whatever version wrote it, but a fold skips it: one that
-  // opened a stream leaves the state without what `begin` put there.
+  // A retired type is read as stored in whatever version wrote it, but a fold skips it.
   if (aggregate?.retired.has(type) === true) {
-    return opened && aggregate.opensWithBegin
-      ? `${qualified} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
+    return opened
+      ? retiredOpenerProblem({
+          aggregate,
+          storedMarks: aggregates.storedMarks,
+          aggregateType,
+          type,
+        })
       : null;
   }
   const known = knownVersionOf({ aggregates, aggregateType, type });
@@ -139,8 +177,8 @@ const problemOf = (
  * of the runtime's own aggregate, or of a process's lifecycle, this core does not know. A type of
  * an aggregate of the app that no module names, neither an event nor a retired one, refuses it
  * too, since everything that reads would skip its events, and so does a retired type that opened
- * a stream of an aggregate whose state `begin` sets up; one of an aggregate this code does not
- * know is left alone. Resolves to the kinds it checked, which tell an event read later that no
+ * a stream, as `retiredOpenerProblem` tells; one of an aggregate this code does not know is left
+ * alone. Resolves to the kinds it checked, which tell an event read later that no
  * start met from one this one did.
  */
 export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates }) => {

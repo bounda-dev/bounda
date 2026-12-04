@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
 import { choosePorts, orderRegistry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { foldState } from "./fold-state.ts";
@@ -37,6 +39,7 @@ describe("foldState over a retired event type", () => {
   it("skips its events wherever they stand, so they never open the aggregate", () => {
     expect(
       foldState({
+        storedMarks: NO_STORED_MARKS,
         aggregate: retiring,
         events: [
           stored(1, "OrderNoteAdded", { note: "ring" }),
@@ -47,13 +50,67 @@ describe("foldState over a retired event type", () => {
       }),
     ).toEqual({ state: { status: "paid", total: 5 }, created: true, openedWithout: null });
     expect(
-      foldState({ aggregate: retiring, events: [stored(1, "OrderNoteAdded", { note: "ring" })] }),
+      foldState({
+        storedMarks: NO_STORED_MARKS,
+        aggregate: retiring,
+        events: [stored(1, "OrderNoteAdded", { note: "ring" })],
+      }),
     ).toEqual({ state: { status: "new", total: 0 }, created: false, openedWithout: null });
+  });
+
+  it("refuses one a start recorded exporting begin where it opened the stream, after only the runtime's own events, and skips it anywhere else", () => {
+    const begun = storedMarksOf([
+      {
+        aggregateType: "order",
+        type: "OrderNoteAdded",
+        fingerprint: "f",
+        marks: null,
+        begins: true,
+        firstSeenAt: "2026-01-01T00:00:00.000Z",
+        sealedThrough: null,
+      },
+    ]);
+    const opening = () =>
+      foldState({
+        storedMarks: begun,
+        aggregate: retiring,
+        events: [
+          {
+            ...stored(1, "ScheduledCommandFailed", {}),
+            metadata: { ...testMetadata, system: true },
+          },
+          stored(2, "OrderNoteAdded", { note: "ring" }),
+          stored(3, "OrderPlaced", { total: 5 }),
+        ],
+      });
+    expect(opening).toThrow(ConfigurationError);
+    expect(opening).toThrow(
+      'order.OrderNoteAdded is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it',
+    );
+    expect(
+      foldState({
+        storedMarks: begun,
+        aggregate: retiring,
+        events: [stored(1, "OrderPlaced", { total: 5 }), stored(2, "OrderNoteAdded", {})],
+      }),
+    ).toMatchObject({ created: true });
+    expect(
+      foldState({
+        storedMarks: begun,
+        aggregate: retiring,
+        events: [stored(3, "OrderNoteAdded", {})],
+        from: { state: { status: "placed", total: 5 }, created: true, openedWithout: null },
+      }),
+    ).toEqual({ state: { status: "placed", total: 5 }, created: true, openedWithout: null });
   });
 
   it("refuses an event no module names that its aggregate did not retire", () => {
     expect(() =>
-      foldState({ aggregate, events: [stored(1, "OrderNoteAdded", { note: "ring" })] }),
+      foldState({
+        storedMarks: NO_STORED_MARKS,
+        aggregate,
+        events: [stored(1, "OrderNoteAdded", { note: "ring" })],
+      }),
     ).toThrow('Aggregate "order" has no event module for stored event "OrderNoteAdded"');
   });
 });
@@ -66,6 +123,7 @@ describe("foldState from a snapshot", () => {
       openedWithout: "OrderPlaced",
     };
     const folded = foldState({
+      storedMarks: NO_STORED_MARKS,
       aggregate,
       events: [stored(3, "OrderPaid", { method: "card" })],
       from,
@@ -80,6 +138,6 @@ describe("foldState from a snapshot", () => {
 
   it("is the snapshot itself when nothing came after it", () => {
     const from = { state: { status: "placed", total: 5 }, created: true, openedWithout: null };
-    expect(foldState({ aggregate, events: [], from })).toEqual(from);
+    expect(foldState({ storedMarks: NO_STORED_MARKS, aggregate, events: [], from })).toEqual(from);
   });
 });

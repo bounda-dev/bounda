@@ -13,6 +13,7 @@ import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { fenceOf } from "../personal-data/fences.ts";
+import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
 import { type FakeTelemetry, installFakeTelemetry } from "../telemetry-fake.ts";
 import { choosePorts, createRecordingLogger, orderAggregate } from "../test-support.ts";
@@ -88,7 +89,13 @@ const setUp = async ({
     clear: vi.fn(storage.snapshotStore.clear),
   };
   const { logger, entries } = createRecordingLogger();
-  const loader = createAggregateLoader({ snapshotStore, logger, strict, fenced });
+  const loader = createAggregateLoader({
+    storedMarks: NO_STORED_MARKS,
+    snapshotStore,
+    logger,
+    strict,
+    fenced,
+  });
   const append = async (...events: readonly (readonly [number, string, unknown])[]) => {
     await storage.eventStore.append({
       ...stream,

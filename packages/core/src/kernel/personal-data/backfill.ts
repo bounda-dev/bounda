@@ -342,7 +342,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     );
 
   // The rows of other marks whose lease lapsed long ago: no instance runs those marks any more.
-  const removeStale = async (at: number, listed: readonly BackfillRow[]): Promise<void> => {
+  const staleRows = (at: number, listed: readonly BackfillRow[]): readonly string[] => {
     const others = new Map<string, { lease: number; rows: string[] }>();
     for (const { subscriber, owner, name, position } of listed) {
       if (owner === marks) continue;
@@ -352,10 +352,19 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         rows: [...known.rows, subscriber],
       });
     }
-    for (const other of others.values()) {
-      if (at - other.lease < BACKFILL_EXPIRY_MS) continue;
-      for (const row of other.rows) await checkpointStore.remove(row);
-    }
+    return [...others.values()].flatMap((other) =>
+      at - other.lease < BACKFILL_EXPIRY_MS ? [] : other.rows,
+    );
+  };
+
+  // Only those still stale as the transaction reads them, which runs one at a time with those that
+  // take a lease: a start may have taken theirs since `listed` was read.
+  const removeStale = async (at: number, listed: readonly BackfillRow[]): Promise<void> => {
+    if (staleRows(at, listed).length === 0) return;
+    await storage.transact(async (transaction) => {
+      const now = backfillRowsOf(await transaction.checkpointStore.list());
+      for (const row of staleRows(at, now)) await transaction.checkpointStore.remove(row);
+    });
   };
 
   // An instance on other marks renewed its lease within a follow interval: one still running, as

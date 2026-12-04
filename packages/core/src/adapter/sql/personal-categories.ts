@@ -66,6 +66,12 @@ export interface FillNamedCategoriesStatementsArgs {
   readonly disclosures: string;
   readonly recipients: string;
   readonly forgottenRecipients: string;
+  /**
+   * The table of a forget ledger kept in the same database, already quoted, with the columns it
+   * has: none where the database keeps no ledger. The storage is migrated before the ledger, whose
+   * table may be at an earlier version.
+   */
+  readonly forgetLedger: { readonly table: string; readonly columns: ReadonlySet<string> };
 }
 
 export interface FillNamedCategoriesStatementsFunction {
@@ -121,29 +127,17 @@ const isKind = (
 const textOf = (dialect: Pick<SqlDialect, "name">, alias: string): string =>
   dialect.name === "sqlite" ? `${alias}."value"` : `${alias}."value" #>> '{}'`;
 
-/**
- * The statements that record in the catalogue every category a write the store holds names
- * without a key, for the migration that makes those writes record theirs: the runtime's events,
- * restrictions, disclosures, declared recipients and the counts of forgotten ones.
- */
-export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunction = ({
-  dialect,
-  table,
-  events,
-  restrictions,
-  disclosures,
-  recipients,
-  forgottenRecipients,
-}) => {
-  const insert = (select: string) =>
-    `INSERT INTO ${table} ("category") SELECT DISTINCT ${select} ON CONFLICT DO NOTHING`;
-  const runtime = `e."aggregate_type" = '${BOUNDA_AGGREGATE}' AND e."type" IN (${NAMING_TYPES.map((type) => `'${type}'`).join(", ")})`;
-  const payload = `e."payload"`;
+// The selects of every category a payload, `payload`, names, as `categoriesNamedBy` reads it, of
+// each row `from` gives where `where` holds.
+const namedIn = (
+  dialect: Pick<SqlDialect, "name">,
+  from: string,
+  where: string,
+  payload: string,
+): readonly string[] => {
   const listed = ["categories", "retained", "expired"].map((key) => {
     const names = arrayAt(dialect, payload, key, "n");
-    return insert(
-      `${textOf(dialect, "n")} FROM ${events} AS e, ${names.from} WHERE ${runtime} AND ${names.where} AND ${isKind(dialect, "n", "text")}`,
-    );
+    return `${textOf(dialect, "n")} FROM ${from}, ${names.from} WHERE ${where} AND ${names.where} AND ${isKind(dialect, "n", "text")}`;
   });
   const nested = (
     [
@@ -154,10 +148,67 @@ export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunctio
   ).map(([outer, key]) => {
     const entries = arrayAt(dialect, payload, outer, "o");
     const names = arrayAt(dialect, `o."value"`, key, "n");
-    return insert(
-      `${textOf(dialect, "n")} FROM ${events} AS e, ${entries.from}, ${names.from} WHERE ${runtime} AND ${entries.where} AND ${isKind(dialect, "o", "object")} AND ${names.where} AND ${isKind(dialect, "n", "text")}`,
-    );
+    return `${textOf(dialect, "n")} FROM ${from}, ${entries.from}, ${names.from} WHERE ${where} AND ${entries.where} AND ${isKind(dialect, "o", "object")} AND ${names.where} AND ${isKind(dialect, "n", "text")}`;
   });
+  return [...listed, ...nested];
+};
+
+// What the ledger's entries name, as `categoriesOfEntry` reads them, from the columns it has. Of
+// every tenant whose entries it holds: which one the store serves is not known here.
+const namedInLedger = (
+  dialect: Pick<SqlDialect, "name">,
+  { table, columns }: FillNamedCategoriesStatementsArgs["forgetLedger"],
+): readonly string[] => {
+  const from = `${table} AS l`;
+  const named = arrayAt(
+    dialect,
+    dialect.name === "sqlite" ? `l."categories"` : `l."categories"::jsonb`,
+    null,
+    "n",
+  );
+  const disclosed =
+    dialect.name === "sqlite"
+      ? `json_extract(l."disclosure", '$.category') FROM ${from} WHERE json_type(l."disclosure", '$.category') = 'text'`
+      : `l."disclosure"::jsonb->>'category' FROM ${from} WHERE jsonb_typeof(l."disclosure"::jsonb->'category') = 'string'`;
+  return [
+    ...(columns.has("categories")
+      ? [
+          `${textOf(dialect, "n")} FROM ${from}, ${named.from} WHERE ${named.where} AND ${isKind(dialect, "n", "text")}`,
+        ]
+      : []),
+    ...(columns.has("restriction")
+      ? namedIn(
+          dialect,
+          from,
+          `l."restriction" IS NOT NULL`,
+          dialect.name === "sqlite"
+            ? `json_extract(l."restriction", '$.payload')`
+            : `(l."restriction"::jsonb->'payload')`,
+        )
+      : []),
+    ...(columns.has("disclosure") ? [disclosed] : []),
+  ];
+};
+
+/**
+ * The statements that record in the catalogue every category a write the store holds names
+ * without a key, for the migration that makes those writes record theirs: the runtime's events,
+ * restrictions, disclosures, declared recipients, the counts of forgotten ones, and the entries of
+ * a forget ledger kept in the same database.
+ */
+export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunction = ({
+  dialect,
+  table,
+  events,
+  restrictions,
+  disclosures,
+  recipients,
+  forgottenRecipients,
+  forgetLedger,
+}) => {
+  const insert = (select: string) =>
+    `INSERT INTO ${table} ("category") SELECT DISTINCT ${select} ON CONFLICT DO NOTHING`;
+  const runtime = `e."aggregate_type" = '${BOUNDA_AGGREGATE}' AND e."type" IN (${NAMING_TYPES.map((type) => `'${type}'`).join(", ")})`;
   const declared = arrayAt(
     dialect,
     dialect.name === "sqlite" ? `r."categories"` : `r."categories"::jsonb`,
@@ -165,8 +216,7 @@ export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunctio
     "n",
   );
   return [
-    ...listed,
-    ...nested,
+    ...namedIn(dialect, `${events} AS e`, runtime, `e."payload"`).map(insert),
     // The whole person is restricted under `''`, which names no category.
     insert(`"category" FROM ${restrictions} WHERE "category" <> ''`),
     insert(`"category" FROM ${disclosures} WHERE TRUE`),
@@ -175,5 +225,6 @@ export const fillNamedCategoriesStatements: FillNamedCategoriesStatementsFunctio
     ),
     // A count of every category is kept under `''`.
     insert(`"category" FROM ${forgottenRecipients} WHERE "category" <> ''`),
+    ...namedInLedger(dialect, forgetLedger).map(insert),
   ];
 };

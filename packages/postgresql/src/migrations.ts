@@ -340,11 +340,11 @@ const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<voi
 
 /**
  * The seventeenth migration: the catalogue says which kinds of event opened a stream, from the
- * events at version 1 the store holds; the marks event types had get their table, which only an app
- * that starts can fill, since only it knows them; each process letter names the instance it failed
- * in, from the `ProcessFailed` that names the letter; and the catalogue of personal categories
- * names every category a write the store holds names without a key, as such writes record theirs
- * now.
+ * events that opened one the store holds; the marks event types had get their table, which only an
+ * app that starts can fill, since only it knows them; each process letter names the instance it
+ * failed in, from the `ProcessFailed` that names the letter; and the catalogue of personal
+ * categories names every category a write the store holds, or a forget ledger in the same database,
+ * names without a key, as such writes record theirs now.
  */
 const keepOpeningsMarksAndInstances = async (
   tx: SqlTransaction,
@@ -359,6 +359,7 @@ const keepOpeningsMarksAndInstances = async (
   }
   await tx.run(
     fillOpenedEventTypesStatement({
+      dialect: postgresqlDialect,
       table: tables.eventTypes,
       events: tables.events,
       schemaVersion: `("metadata"->>'schemaVersion')::integer`,
@@ -388,6 +389,10 @@ const keepOpeningsMarksAndInstances = async (
     disclosures: tables.disclosures,
     recipients: tables.recipients,
     forgottenRecipients: tables.forgottenRecipients,
+    forgetLedger: {
+      table: tables.forgetLedger,
+      columns: await columnsOf(tx, schema, tables.forgetLedger),
+    },
   })) {
     await tx.run(statement, []);
   }

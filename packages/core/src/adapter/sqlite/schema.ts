@@ -26,6 +26,8 @@ export interface StorageTables {
   readonly disclosures: string;
   readonly recipients: string;
   readonly forgottenRecipients: string;
+  // Not one of the storage's: the table of a forget ledger kept in the same database.
+  readonly forgetLedger: string;
 }
 
 export interface StorageTablesForFunction {
@@ -61,6 +63,7 @@ export const storageTablesFor: StorageTablesForFunction = (prefix) => ({
   forgottenRecipients: quoteIdentifier(
     storageTableNameFor({ prefix, table: "forgottenRecipients" }),
   ),
+  forgetLedger: quoteIdentifier(storageTableNameFor({ prefix, table: "forgetLedger" })),
 });
 
 /**
