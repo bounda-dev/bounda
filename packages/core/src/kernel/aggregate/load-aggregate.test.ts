@@ -13,6 +13,7 @@ import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { fenceOf } from "../personal-data/fences.ts";
+import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
 import { type FakeTelemetry, installFakeTelemetry } from "../telemetry-fake.ts";
 import { choosePorts, createRecordingLogger, orderAggregate } from "../test-support.ts";
@@ -88,7 +89,13 @@ const setUp = async ({
     clear: vi.fn(storage.snapshotStore.clear),
   };
   const { logger, entries } = createRecordingLogger();
-  const loader = createAggregateLoader({ snapshotStore, logger, strict, fenced });
+  const loader = createAggregateLoader({
+    storedMarks: NO_STORED_MARKS,
+    snapshotStore,
+    logger,
+    strict,
+    fenced,
+  });
   const append = async (...events: readonly (readonly [number, string, unknown])[]) => {
     await storage.eventStore.append({
       ...stream,
@@ -103,7 +110,7 @@ const setUp = async ({
     ...stream,
     version: 2,
     fingerprint: "fp:1",
-    state: serializeFold({ state: paid, created: true, openedWithout: null }),
+    state: serializeFold({ state: paid, created: true, opened: true, openedWithout: null }),
     persons: [],
     ...overrides,
   });
@@ -146,7 +153,7 @@ describe("createAggregateLoader", () => {
   it("folds an aggregate without snapshots from its first event, asking no store", async () => {
     const { snapshotStore, load, outcomes, folds } = await setUp({ snapshots: false });
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 2,
       persons: [],
       snapshot: null,
@@ -189,7 +196,7 @@ describe("createAggregateLoader", () => {
     await storage.snapshotStore.put(snapshot());
     await append([3, "OrderArchived", {}]);
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 3,
       persons: [],
       snapshot: { outcome: "used", version: 2 },
@@ -331,7 +338,7 @@ describe("createAggregateLoader", () => {
       },
     };
     expect(await load(moving)).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 2,
       persons: [],
       snapshot: { outcome: "verified", version: 2 },
@@ -346,12 +353,17 @@ describe("createAggregateLoader", () => {
     });
     await storage.snapshotStore.put(
       snapshot({
-        state: serializeFold({ state: { ...paid, total: 99 }, created: true, openedWithout: null }),
+        state: serializeFold({
+          state: { ...paid, total: 99 },
+          created: true,
+          opened: true,
+          openedWithout: null,
+        }),
       }),
     );
     await append([3, "OrderArchived", {}]);
     expect(await load()).toEqual({
-      folded: { state: paid, created: true, openedWithout: null },
+      folded: { state: paid, created: true, opened: true, openedWithout: null },
       version: 3,
       persons: [],
       snapshot: { outcome: "mismatch", version: null },
@@ -374,7 +386,12 @@ describe("createAggregateLoader", () => {
     const { storage, snapshot, load, outcomes, entries } = await setUp({ strict: true });
     await storage.snapshotStore.put(
       snapshot({
-        state: serializeFold({ state: paid, created: true, openedWithout: "OrderPlaced" }),
+        state: serializeFold({
+          state: paid,
+          created: true,
+          opened: true,
+          openedWithout: "OrderPlaced",
+        }),
       }),
     );
     await expect(load()).rejects.toThrow(

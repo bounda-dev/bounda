@@ -174,6 +174,8 @@ import type {
   RestrictOptions,
   RetentionInput,
   RetentionStatus,
+  RetiredPersonalCategoriesOf,
+  RetiredPersonalCategoryName,
   RetireTenantKeysAccess,
   RowOf,
   ScheduledDispatch,
@@ -1181,9 +1183,9 @@ describe("personal data", () => {
       readonly personId: string;
       readonly reason: PersonalDataForgottenReason;
       readonly whole: boolean;
-      readonly categories: readonly PersonalCategoryName[];
-      readonly retained: readonly PersonalCategoryName[];
-      readonly expired: readonly PersonalCategoryName[];
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
+      readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
+      readonly expired: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly fingerprints?: readonly string[];
       readonly cancelledCommands: readonly CancelledCommand[];
       readonly removedDeadLetters: readonly RemovedDeadLetter[];
@@ -1191,13 +1193,30 @@ describe("personal data", () => {
     }>();
     expectTypeOf<NotifiedRecipient>().toEqualTypeOf<{
       readonly port: string;
-      readonly categories: readonly PersonalCategoryName[];
-      readonly retained: readonly PersonalCategoryName[];
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
+      readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly presumed: boolean;
     }>();
+    // A retired category is marked and decided on by nothing, and named where what was marked in
+    // it before is forgotten, restricted, lifted or told.
     expectTypeOf<PersonalCategoryName>().toEqualTypeOf<
       "default" | "delivery" | "invoices" | "dietary"
     >();
+    expectTypeOf<RetiredPersonalCategoryName>().toEqualTypeOf<"loyalty">();
+    expectTypeOf<
+      RetiredPersonalCategoriesOf<typeof import("./fixtures/order-app/bounda.personal-data.ts")>
+    >().toEqualTypeOf<"loyalty">();
+    expectTypeOf<NonNullable<ForgetOptions["categories"]>[number]>().toEqualTypeOf<
+      "default" | "delivery" | "invoices" | "dietary" | "loyalty"
+    >();
+    expectTypeOf<NonNullable<UnrestrictOptions["categories"]>[number]>().toEqualTypeOf<
+      PersonalCategoryName | "loyalty"
+    >();
+    expectTypeOf<
+      NonNullable<
+        Exclude<RestrictOptions, { readonly ground: "objection-pending" }>["categories"]
+      >[number]
+    >().toEqualTypeOf<PersonalCategoryName | "loyalty">();
     expectTypeOf<PersonalDataForgottenReason>().toEqualTypeOf<
       "requested" | "objection" | "retention"
     >();
@@ -1249,6 +1268,7 @@ describe("personal data", () => {
       readonly criminal?: CriminalOffenceData;
       readonly processedFor?: readonly [SpecificPurpose, ...SpecificPurpose[]];
       readonly erasureExemption?: DeclaredErasureExemption;
+      readonly retired?: true;
     }>();
     expectTypeOf<SpecificPurpose>().toEqualTypeOf<
       | "direct-marketing"
@@ -1352,7 +1372,13 @@ describe("personal data", () => {
       (personId: string, options?: ForgetOptions) => Promise<StoredDispatch>
     >();
     expectTypeOf<ForgetOptions>().toEqualTypeOf<{
-      readonly categories?: readonly ("default" | "delivery" | "invoices" | "dietary")[];
+      readonly categories?: readonly (
+        | "default"
+        | "delivery"
+        | "invoices"
+        | "dietary"
+        | "loyalty"
+      )[];
       readonly objection?: boolean;
     }>();
     expectTypeOf<BoundaApp["forget"]>().toEqualTypeOf<BoundaClient["forget"]>();
@@ -1368,9 +1394,9 @@ describe("personal data", () => {
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
-    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<2>();
-    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<2>();
-    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<2>();
+    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<3>();
+    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<3>();
+    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<3>();
     expectTypeOf<PersonalDataInventory["unmarked"]>().toEqualTypeOf<
       readonly {
         readonly kind: "event" | "command" | "process-state" | "read-model";
@@ -1386,7 +1412,7 @@ describe("personal data", () => {
       }[]
     >();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
-      readonly version: 2;
+      readonly version: 3;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1414,7 +1440,7 @@ describe("personal data", () => {
       BoundaClient["streamPersonalData"]
     >();
     expectTypeOf<PersonalDataExportHeader>().toEqualTypeOf<{
-      readonly version: 2;
+      readonly version: 3;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1443,6 +1469,7 @@ describe("personal data", () => {
       (parts: AsyncIterable<PersonalDataExportPart>) => ReadableStream<Uint8Array>
     >();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
+      readonly retired: boolean;
       readonly basis: LegalBasis | null;
       readonly special: SpecialCategoryData | null;
       readonly criminal: CriminalOffenceData | null;
@@ -1504,7 +1531,7 @@ describe("personal data", () => {
       readonly transfer: RecipientTransfer | null;
       readonly status: "disclosed" | "presumed" | "declared";
       readonly categories: readonly {
-        readonly name: PersonalCategoryName;
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly basis: LegalBasis | null;
       }[];
       readonly firstDisclosedAt: string | null;
@@ -1602,7 +1629,7 @@ describe("personal data", () => {
     expectTypeOf<RestrictOptions>().toEqualTypeOf<
       | {
           readonly ground: "accuracy-contested" | "unlawful-processing" | "legal-claims";
-          readonly categories?: readonly PersonalCategoryName[];
+          readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
         }
       | { readonly ground: "objection-pending"; readonly categories: readonly "default"[] }
     >();
@@ -1620,7 +1647,7 @@ describe("personal data", () => {
     expectTypeOf<UnrestrictOptions["ground"]>().toEqualTypeOf<RestrictionGround | undefined>();
     expectTypeOf<ProcessingRestriction>().toEqualTypeOf<{
       readonly ground: RestrictionGround;
-      readonly categories: readonly PersonalCategoryName[] | null;
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly since: string;
     }>();
     // @ts-expect-error a restriction needs its ground
@@ -1634,7 +1661,7 @@ describe("personal data", () => {
     void app.unrestrict("c-1", { notice: "given" });
   });
 
-  it("lets every client redact the personal fields of a person's events, typed by event type", () => {
+  it("lets every client redact the fields of a person's events, offering those each event type marks personal", () => {
     expectTypeOf<BoundaApp<Registry>["redact"]>().toEqualTypeOf<
       (personId: string, options: RedactOptions<Registry>) => Promise<StoredDispatch>
     >();
@@ -1645,15 +1672,25 @@ describe("personal data", () => {
     expectTypeOf<RedactionTarget<Registry>>().toEqualTypeOf<
       | RedactedFields<"customer", "CustomerRegistered", "email">
       | RedactedFields<"order", "OrderPlaced", "note">
+      | RedactedFields<"order", "OrderCancelled", never>
+      | RedactedFields<"order", "OrderPaid", never>
+      | RedactedFields<"order", "OrderNoteAdded", string>
       | RedactedFields<"process:order.orderPayment", ProcessStateEventType, "contact">
     >();
+    // The fields an event type marks are offered by name, beside any other.
+    expectTypeOf<
+      Extract<RedactionTarget<Registry>, { readonly type: "OrderPlaced" }>["fields"][number]
+    >().toEqualTypeOf<"note" | (string & {})>();
+    expectTypeOf<
+      Extract<RedactionTarget<Registry>, { readonly type: "OrderPaid" }>["fields"][number]
+    >().toEqualTypeOf<string & {}>();
     expectTypeOf<RedactionTarget<AnyRegistry>>().toEqualTypeOf<RedactedFields>();
     expectTypeOf<RedactedFields>().toEqualTypeOf<{
       readonly aggregateType: string;
       readonly aggregateId: string;
       readonly type: string;
       readonly id: string;
-      readonly fields: readonly string[];
+      readonly fields: readonly (string | (string & {}))[];
     }>();
     expectTypeOf<ProcessStateEventType>().toEqualTypeOf<
       "ProcessStarted" | "ProcessHandled" | "ProcessDeadlineReached" | "ProcessTimedOut"
@@ -1664,7 +1701,7 @@ describe("personal data", () => {
     expectTypeOf<PersonalDataRedactedPayload>().toEqualTypeOf<{
       readonly personId: string;
       readonly events: readonly RedactedEvent[];
-      readonly categories: readonly PersonalCategoryName[];
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly cancelledCommands: readonly CancelledCommand[];
       readonly removedDeadLetters: readonly RemovedDeadLetter[];
       readonly recipients?: readonly NotifiedRecipient[];
@@ -1672,18 +1709,12 @@ describe("personal data", () => {
     const placed = { aggregateType: "order", aggregateId: "o-1", id: "e-1" } as const;
     // @ts-expect-error a redaction names the events to reach
     void app.redact("c-1", {});
-    // @ts-expect-error a field the event does not mark personal
+    // A field the event type marks no more, sealed under an earlier mark, of a type marking nothing
+    // now included: the stored event decides, and redact refuses one it holds in the clear.
     void app.redact("c-1", { events: [{ ...placed, type: "OrderPlaced", fields: ["total"] }] });
-    // @ts-expect-error an event type that marks no personal field
     void app.redact("c-1", { events: [{ ...placed, type: "OrderPaid", fields: ["reference"] }] });
-    const otherField = {
-      ...placed,
-      aggregateType: "customer",
-      type: "CustomerRegistered",
-      fields: ["note"],
-    } as const;
-    // @ts-expect-error a field of another event type
-    void app.redact("c-1", { events: [otherField] });
+    // @ts-expect-error an event type the aggregate does not have
+    void app.redact("c-1", { events: [{ ...placed, type: "OrderShipped", fields: ["note"] }] });
     const stateless = {
       ...placed,
       aggregateType: "process:order.orderPayment",
@@ -1733,14 +1764,14 @@ describe("personal data", () => {
     expectTypeOf<ProcessingRestrictedPayload>().toEqualTypeOf<{
       readonly personId: string;
       readonly ground: RestrictionGround;
-      readonly categories: readonly PersonalCategoryName[] | null;
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();
     expectTypeOf<ProcessingRestrictionLiftAnnouncedPayload>().toEqualTypeOf<{
       readonly personId: string;
       readonly grounds: readonly RestrictionGround[];
-      readonly categories: readonly PersonalCategoryName[] | null;
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly liftsAt: string;
       readonly recipients?: readonly NotifiedRecipient[];
     }>();
@@ -1757,7 +1788,7 @@ describe("personal data", () => {
     expectTypeOf<ProcessingRestrictionLiftedPayload>().toEqualTypeOf<{
       readonly personId: string;
       readonly grounds: readonly RestrictionGround[];
-      readonly categories: readonly PersonalCategoryName[] | null;
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();

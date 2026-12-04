@@ -64,6 +64,7 @@ const subject = {
   aggregateId: "o-1",
   person: null,
   statePerson: null,
+  instanceId: null,
   read: [],
 };
 
@@ -179,6 +180,21 @@ describe("letterOf", () => {
     );
     expect(telemetry.counts).toEqual([]);
     expect(entries).toEqual([]);
+  });
+
+  it("records the instance the step ran for, so a retry never routes the event again", async () => {
+    const { failures } = await setup();
+    const ran = await failures.letterOf(
+      orderPayment,
+      { ...subject, aggregateType: "payment", aggregateId: "p-1", instanceId: "o-1" },
+      new Error("payment refused"),
+      1,
+      "terminal",
+    );
+    expect(ran).toMatchObject({ aggregateType: "payment", aggregateId: "p-1", instanceId: "o-1" });
+    expect(
+      await failures.letterOf(orderPayment, subject, "no instance", 1, "terminal"),
+    ).not.toHaveProperty("instanceId");
   });
 
   it("gives every letter its own id and records what was thrown when it is no error, without a stack", async () => {
@@ -351,6 +367,7 @@ describe("subjectOf an event on a loaded instance", () => {
       ...subject,
       person: "c-2",
       statePerson: null,
+      instanceId: "o-1",
       read: [held],
     });
     expect(
@@ -358,7 +375,13 @@ describe("subjectOf an event on a loaded instance", () => {
         instanceId: "o-1",
         instance: loaded,
       }),
-    ).toEqual({ ...subject, person: "c-1", statePerson: "c-2", read: [held] });
+    ).toEqual({
+      ...subject,
+      person: "c-1",
+      statePerson: "c-2",
+      instanceId: "o-1",
+      read: [held],
+    });
     expect(
       failures.subjectOf(orderPayment, placed({ customerId: "c-1" }), {
         instanceId: "o-1",
@@ -366,6 +389,7 @@ describe("subjectOf an event on a loaded instance", () => {
       }),
     ).toEqual({
       ...subject,
+      instanceId: "o-1",
       read: [held],
     });
   });
@@ -390,6 +414,7 @@ describe("deadlineSubject", () => {
       aggregateId: "o-1",
       person: null,
       statePerson: null,
+      instanceId: "o-1",
       read: [],
     });
   });

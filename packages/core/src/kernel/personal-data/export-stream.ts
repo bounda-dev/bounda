@@ -30,7 +30,7 @@ import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { type OpenTextFunction, openTextWith, textPersons } from "./errors.ts";
-import { openedUnder, redactedIn } from "./event-store.ts";
+import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import {
   collectPersonalDataExport,
   countPart,
@@ -49,11 +49,13 @@ import {
   type PersonalDataExportPart,
   type PersonalDataExportRecord,
 } from "./export.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { restrictedAmong } from "./restricted-reads.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
+import { eventMarksOf } from "./stored-marks.ts";
 import { checkPersonId } from "./transact.ts";
 
 export interface StreamPersonalDataArgs {
@@ -129,6 +131,34 @@ const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => 
   return {
     data: Object.fromEntries(fields.map((field) => [field, payload[field]])),
     categories: Object.fromEntries(fields.map((field) => [field, fieldCategory(marks, field)])),
+  };
+};
+
+// What the marks name, and every other field the store held sealed under the person: a type
+// retired, or a field no longer marked, still holds their data. A sealed field is of the category
+// its envelope names, since code that marked it in another may have sealed it; the marks give the
+// category only of a value in the clear.
+const heldFields = (
+  marks: PersonalMarks | null,
+  payload: unknown,
+  sealed: Envelopes,
+  personId: string,
+): Marked => {
+  const marked = markedFields(marks, payload);
+  if (!isRecord(payload)) return marked;
+  const enveloped = Object.entries(sealed).filter(
+    ([field, { person }]) =>
+      (field in marked.data || person === personId) && payload[field] !== undefined,
+  );
+  return {
+    data: {
+      ...marked.data,
+      ...Object.fromEntries(enveloped.map(([field]) => [field, payload[field]])),
+    },
+    categories: {
+      ...marked.categories,
+      ...Object.fromEntries(enveloped.map(([field, { category }]) => [field, category])),
+    },
   };
 };
 
@@ -262,7 +292,7 @@ async function* exportedRedactions(
 // `PersonalDataChangedError`.
 export const streamPersonalData: StreamPersonalDataFunction = async ({
   storage,
-  aggregates,
+  aggregates: started,
   processes,
   readModels,
   sealing,
@@ -276,6 +306,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   onPage,
 }) => {
   checkPersonId(personId, "exportPersonalData");
+  // A retired type's values are told as the marks the store holds now say, which a walk of other
+  // code may have changed since the start; marks that no longer settle one refuse, as a start does.
+  const aggregates = await withFreshMarks({ eventStore: storage.eventStore, aggregates: started });
   const exportedAt = clock.now().toISOString();
   // The person's stream before the head: whatever it gains after this, the end finds.
   const before = await personVersion(storage, personId);
@@ -332,12 +365,14 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const eventData = (event: StoredEvent): Marked => {
     const process = processOfStream(event.aggregateType);
     if (process === null) {
-      const marks = aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal;
-      return markedFields(marks ?? null, event.payload);
+      const marks = eventMarksOf({ aggregates, event });
+      return heldFields(marks, event.payload, envelopesIn(event), personId);
     }
-    return markedFields(
+    return heldFields(
       processes.byName[process]?.personal ?? null,
       lifecycleStateOf(event.payload),
+      envelopesIn(event),
+      personId,
     );
   };
   const commandMarks = (type: string): PersonalMarks | null =>

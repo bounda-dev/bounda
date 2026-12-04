@@ -80,8 +80,8 @@ const LATEST = [
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 15,
-  postgresql: 16,
+  sqlite: 16,
+  postgresql: 17,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -102,6 +102,12 @@ const KEYED_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], num
 const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 15,
   postgresql: 16,
+};
+// The one that marks the kinds that opened a stream, adds the marks of event types and names the
+// instance of each process letter.
+const OPENINGS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 16,
+  postgresql: 17,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -570,6 +576,366 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "invoices"]);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("marks, at its own version, each kind of event that opened a stream, adds the table of marks, and names the instance of each process letter its process recorded failing in", async () => {
+      const target = await create();
+      const failure = { eventId: "e-1", errorName: "Error", letterId: "dl-1" };
+      const failed = {
+        ...pendingEvent({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-1",
+          version: 1,
+          type: "ProcessFailed",
+          payload: failure,
+        }),
+        metadata: { ...testMetadata, system: true },
+      };
+      await opened(target.adapter, async (storage) => {
+        await storage.checkpointStore.set("projection:x", 3);
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-1",
+          expectedVersion: 0,
+          events: [
+            pendingEvent({ aggregateId: "o-1", version: 1 }),
+            {
+              ...pendingEvent({ aggregateId: "o-1", version: 2 }),
+              metadata: { ...testMetadata, schemaVersion: 2 },
+            },
+            pendingEvent({ aggregateId: "o-1", version: 3, type: "OrderShipped" }),
+            pendingEvent({ aggregateId: "o-1", version: 4, type: "OrderPaid" }),
+          ],
+        });
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-2",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "o-2", version: 1, type: "OrderShipped" })],
+        });
+        // Opened by the first event the runtime did not write, after its own.
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-3",
+          expectedVersion: 0,
+          events: [
+            {
+              ...pendingEvent({ aggregateId: "o-3", version: 1, type: "ScheduledCommandFailed" }),
+              metadata: { ...testMetadata, system: true },
+            },
+            {
+              ...pendingEvent({ aggregateId: "o-3", version: 2, type: "ScheduledCommandFailed" }),
+              metadata: { ...testMetadata, system: true },
+            },
+            pendingEvent({ aggregateId: "o-3", version: 3, type: "OrderCancelled" }),
+            pendingEvent({ aggregateId: "o-3", version: 4, type: "OrderNoted" }),
+          ],
+        });
+        await storage.eventStore.append({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-1",
+          expectedVersion: 0,
+          events: [failed],
+        });
+        // Names a letter of another process.
+        await storage.eventStore.append({
+          aggregateType: "process:order.payment",
+          aggregateId: "i-2",
+          expectedVersion: 0,
+          events: [
+            {
+              ...failed,
+              id: "failed-2",
+              aggregateId: "i-2",
+              payload: { ...failure, letterId: "dl-2" },
+            },
+          ],
+        });
+        const processLetter = {
+          ...testDeadLetter("dl-1"),
+          kind: "process" as const,
+          handler: "order.payment",
+        };
+        await storage.deadLetterStore.add(processLetter);
+        // A letter of another process, one no `ProcessFailed` names, and a policy's.
+        await storage.deadLetterStore.add({
+          ...processLetter,
+          id: "dl-2",
+          handler: "order.refund",
+        });
+        await storage.deadLetterStore.add({ ...processLetter, id: "dl-3" });
+        await storage.deadLetterStore.add(testDeadLetter("dl-4"));
+      });
+      const shape = await shapeOf(target, dialect);
+      // As the version before left the tables.
+      const table = (name: string) =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      await target.execute(`DROP TABLE ${table("eventMarks")}`);
+      await target.execute(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${OPENINGS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(
+          (await storage.eventStore.types())
+            .map(
+              ({ aggregateType, type, schemaVersion, opened: opening }) =>
+                `${aggregateType}.${type}@${schemaVersion}${opening ? " opened" : ""}`,
+            )
+            .sort(),
+        ).toEqual([
+          "order.OrderCancelled@1 opened",
+          "order.OrderNoted@1",
+          "order.OrderPaid@1",
+          "order.OrderPlaced@1 opened",
+          "order.OrderPlaced@2",
+          "order.OrderShipped@1 opened",
+          "order.ScheduledCommandFailed@1 opened",
+          "process:order.payment.ProcessFailed@1 opened",
+        ]);
+        expect(await storage.deadLetterStore.get("dl-1")).toMatchObject({ instanceId: "i-1" });
+        for (const id of ["dl-2", "dl-3", "dl-4"]) {
+          expect(await storage.deadLetterStore.get(id), id).not.toHaveProperty("instanceId");
+        }
+        expect(
+          await storage.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
+        ).toEqual([]);
+        await storage.eventStore.recordMarks({
+          marks: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "f", marks: null }],
+          at: "2026-01-01T00:00:00.000Z",
+        });
+        expect(
+          await storage.eventStore.marksOf({ aggregateType: "order", type: "OrderPlaced" }),
+        ).toHaveLength(1);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("records in the catalogue, at the version that marks openings, every category the runtime's events, restrictions, disclosures, declared recipients and forgotten counts name", async () => {
+      const target = await create();
+      const runtime = (aggregateId: string, type: string, payload: unknown) => ({
+        ...pendingEvent({ aggregateType: "bounda", aggregateId, version: 1, type, payload }),
+        id: `${type}-${aggregateId}`,
+        metadata: { ...testMetadata, system: true },
+      });
+      const transfer = null;
+      await opened(target.adapter, async (storage) => {
+        for (const event of [
+          runtime("c-1", "ProcessingRestricted", {
+            personId: "c-1",
+            ground: "accuracy-contested",
+            categories: ["listed"],
+            restrictions: [
+              { ground: "accuracy-contested", categories: ["nested"] },
+              { categories: null },
+            ],
+            recipients: [{ port: "crm", categories: ["told"], retained: ["kept"] }],
+          }),
+          runtime("c-2", "PersonalDataForgotten", { retained: ["retained"], expired: ["expired"] }),
+          // Neither a kind of the runtime's that names categories, nor the runtime's aggregate.
+          runtime("c-3", "ScheduledCommandFailed", { categories: ["not-runtime-naming"] }),
+          {
+            ...pendingEvent({ aggregateId: "o-1", version: 1, payload: { categories: ["app"] } }),
+            id: "app-event",
+          },
+        ]) {
+          await storage.eventStore.append({
+            aggregateType: event.aggregateType,
+            aggregateId: event.aggregateId,
+            expectedVersion: 0,
+            events: [event],
+          });
+        }
+        const since = new Date("2026-01-01T00:00:00.000Z");
+        await storage.persons.restrict("c-1", {
+          ground: "accuracy-contested",
+          categories: ["restricted"],
+          since,
+        });
+        await storage.persons.restrict("c-2", {
+          ground: "accuracy-contested",
+          categories: null,
+          since,
+        });
+        const recipient = {
+          port: "crm",
+          recipient: "Acme",
+          kind: "processor",
+          country: "ES",
+          transfer,
+        };
+        await storage.recipients.disclose(
+          [{ person: "c-1", ...recipient, category: "disclosed" }],
+          "2026-01-01T00:00:00.000Z",
+        );
+        await storage.recipients.declare(
+          [{ port: "mailer", categories: ["declared"] }],
+          0,
+          "2026-01-01T00:00:00.000Z",
+        );
+        await storage.recipients.countForgotten([
+          { ...recipient, status: "disclosed", category: "counted", persons: 2 },
+          { ...recipient, status: "disclosed", category: null, persons: 3 },
+        ]);
+      });
+      const shape = await shapeOf(target, dialect);
+      // As the version before left the tables, where none of those writes recorded its categories.
+      const table = (name: string) =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      await target.execute(`DELETE FROM ${table("personalCategories")}`);
+      await target.execute(`DROP TABLE ${table("eventMarks")}`);
+      await target.execute(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${OPENINGS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.personalKeys.recordedCategories()).toEqual([
+          "counted",
+          "declared",
+          "disclosed",
+          "expired",
+          "kept",
+          "listed",
+          "nested",
+          "restricted",
+          "retained",
+          "told",
+        ]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("records in the catalogue, at the version that marks openings, every category the entries of a forget ledger in the same database name", async () => {
+      const target = await create();
+      await opened(target.adapter, async () => undefined);
+      const forgottenAt = "2026-01-01T00:00:00.000Z";
+      const ledger = await target.adapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      try {
+        await ledger.append([
+          {
+            personId: "c-1",
+            eventId: "e-1",
+            forgottenAt,
+            categories: ["forgotten"],
+            reason: "requested",
+          },
+          {
+            personId: "c-1",
+            eventId: "e-2",
+            forgottenAt,
+            categories: null,
+            reason: "requested",
+            restriction: {
+              type: "ProcessingRestricted",
+              payload: {
+                personId: "c-1",
+                ground: "accuracy-contested",
+                categories: ["listed"],
+                restrictions: [
+                  { ground: "accuracy-contested", categories: ["nested"], since: forgottenAt },
+                  { ground: "accuracy-contested", categories: null, since: forgottenAt },
+                ],
+                recipients: [
+                  { port: "crm", categories: ["told"], retained: ["kept"], presumed: false },
+                ],
+              },
+            },
+          },
+          {
+            personId: "c-1",
+            eventId: "e-3",
+            forgottenAt,
+            categories: null,
+            reason: "requested",
+            disclosure: {
+              port: "crm",
+              recipient: "Acme",
+              kind: "processor",
+              country: "ES",
+              transfer: null,
+              category: "disclosed",
+            },
+          },
+          {
+            personId: "c-1",
+            eventId: "e-4",
+            forgottenAt,
+            categories: null,
+            reason: "requested",
+            redaction: {
+              events: [
+                {
+                  id: "o-1",
+                  aggregateType: "order",
+                  aggregateId: "o-1",
+                  type: "OrderPlaced",
+                  fields: ["address"],
+                },
+              ],
+            },
+          },
+        ]);
+      } finally {
+        await ledger.close?.();
+      }
+      // As the version before left the storage's tables, where no entry recorded its categories.
+      const table = (name: string) =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      await target.execute(`DELETE FROM ${table("personalCategories")}`);
+      await target.execute(`DROP TABLE ${table("eventMarks")}`);
+      await target.execute(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${OPENINGS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.personalKeys.recordedCategories()).toEqual([
+          "disclosed",
+          "forgotten",
+          "kept",
+          "listed",
+          "nested",
+          "told",
+        ]);
+      });
+    });
+
+    it("records in the catalogue, at the version that marks openings, what a forget ledger in the same database names in the columns its own version has", async () => {
+      const target = await create();
+      await opened(target.adapter, async () => undefined);
+      const ledger = await target.adapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      try {
+        await ledger.append([
+          {
+            personId: "c-1",
+            eventId: "e-1",
+            forgottenAt: "2026-01-01T00:00:00.000Z",
+            categories: ["forgotten"],
+            reason: "requested",
+          },
+        ]);
+      } finally {
+        await ledger.close?.();
+      }
+      // A ledger the storage's migration meets before its own, at a version before it kept
+      // restrictions and disclosures.
+      const table = (name: string) =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      await target.execute(`ALTER TABLE ${table("forgetLedger")} DROP COLUMN "restriction"`);
+      await target.execute(`ALTER TABLE ${table("forgetLedger")} DROP COLUMN "disclosure"`);
+      await target.execute(`DELETE FROM ${table("personalCategories")}`);
+      await target.execute(`DROP TABLE ${table("eventMarks")}`);
+      await target.execute(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${OPENINGS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.personalKeys.recordedCategories()).toEqual(["forgotten"]);
+      });
     });
 
     it("adds, at its own version, the table of the forgotten persons each recipient was listed with, keeping everything else", async () => {

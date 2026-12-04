@@ -221,8 +221,12 @@ rebuilt read model "orderSummary": 48213 events, checkpoint at position 48213
 ```
 
 Use it after fixing a projection, and when a view loses a field or changes a field's type, which the
-app refuses to do on start. Exit codes: `0` rebuilt, `1` bad arguments, `2` the project could not be
-loaded, the read model is not in the registry, or a projection failed.
+app refuses to do on start. It refuses, as a start does, a store holding events this code does not
+account for, a type no module names or a retired type it cannot seal among them (see [what a start
+refuses](/guides/changing-events/#what-a-start-refuses)), or that recorded a personal-data category
+this code neither declares nor [retires](/guides/personal-data/#retiring-a-category). Exit codes: `0` rebuilt, `1` bad
+arguments, `2` the project could not be loaded, the read model is not in the registry, the store
+was refused, or a projection failed.
 
 ## `bounda dead-letters`
 
@@ -549,7 +553,7 @@ Prints the record of processing activities of article 30 of the GDPR, as far as 
 configuration say it: the categories of personal data with their basis, the special categories of
 data and the criminal data they hold, with their condition or authority, their purposes, those the
 GDPR has rules for, their sources, the ports whose calls return their data, their retention and the
-exemptions of article 17(3) that keep them past erasure, the automated decisions, with the special data they decide on and their measures, every
+exemptions of article 17(3) that keep them past erasure, a [retired](/guides/personal-data/#retiring-a-category) one printed as `name (retired)`, the automated decisions, with the special data they decide on and their measures, every
 event, command, process state and read model that holds personal data, whose and where, every
 recipient, what the runtime keeps about persons and for how long, with what a person's export holds
 back of it, the fields marked `notPersonal` and every field left unmarked. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
@@ -585,6 +589,9 @@ Categories
     for: Send the newsletter they signed up for
     from: the person
     processed for: direct-marketing
+  loyalty (retired)  consent  forgotten 2y after last activity  0 fields
+    for: Run the loyalty programme
+    from: the person
   invoices  legal-obligation  forgotten 6y after last activity  3 fields
     for: Keep the invoices tax law requires
     from: the person
@@ -717,8 +724,10 @@ JSON, each as the person's export lists it, `aggregateType`, `aggregateId`, `typ
 the `fields` to seal, and prints `redacted 2 events of c-42`; blank lines are skipped. When what it
 lists reads as `null` already it prints `nothing of c-42 left to redact: what was listed reads as
 null already`. A line that is not such an object fails before booting, naming the line and never
-what it holds; an event the store does not hold, that does not name the person, or a field its
-type does not mark `personal` fails with `VALIDATION_FAILED` and nothing is redacted. Append the
+what it holds; an event the store does not hold, that does not name the person, or a field it
+holds in the clear unmarked, sealed for another person or not at all fails with `VALIDATION_FAILED`
+and nothing is redacted (see [correcting a person's
+data](/guides/personal-data/#correcting-a-persons-data)). Append the
 corrected value with the app's own command.
 
 ## `bounda forgotten` and `bounda forget --from`
@@ -1056,8 +1065,12 @@ entry older than `keepFor` the database has yet to apply, as one a copy restored
 stopped lacks, and keeps it and every later one, so that copy is forgotten again at its next start;
 run it again after. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does. It
 opens the tenant's database as an app of the tenant does, through the tenant's keys, only when an
-entry older than `keepFor` is there, and creates no table in a database without them. Running
-instances of the tenant may run beside it.
+entry older than `keepFor` is there, and creates no table in a database without them. It refuses a
+tenant's database, as the tenant's app refuses it at start, while it holds events this code does not
+[account for](/guides/changing-events/#what-a-start-refuses), or records a personal-data category
+the code neither declares nor [retires](/guides/personal-data/#retiring-a-category): it judges what
+to prune by the categories and the marks that database recorded. Running instances of the tenant
+may run beside it.
 
 With `--all-tenants` it also prunes a tenant's entries in a store its configuration no longer
 names as its ledger, as one it named before its ledger moved, among
@@ -1124,7 +1137,8 @@ application by hand, where its reconciliation reads, or the store is among its `
 and holds it where the reconciliation reads that store; or in that ledger, from before there, unless a
 record of its application sits where the reconciliation reads. A store a definition opens only for another tenant is read
 through that tenant's ledger, as `--all-tenants` prunes it. A forgetting for inactivity is left to
-the retention. The count goes to standard error, so standard output is the list alone:
+the retention. It refuses a tenant's database as `bounda forget-ledger prune` does. The count goes
+to standard error, so standard output is the list alone:
 
 ```
 2 entries of acme no app applies

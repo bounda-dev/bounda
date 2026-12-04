@@ -16,7 +16,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import { tracer } from "../telemetry.ts";
-import { createRecordingLogger, withoutLedger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { forgetPersonalData } from "./forget.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
@@ -1381,6 +1381,7 @@ describe("the retention and the forget ledger", () => {
   const recordingIntentions = (ids: IdGenerator, clock: FixedClock) => {
     const recorded: ForgetLedgerEntry[] = [];
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: boundForgetLedger({
         ledger: {
           readMark: async () => [],

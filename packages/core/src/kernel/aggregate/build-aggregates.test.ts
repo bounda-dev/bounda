@@ -4,6 +4,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { choosePorts, orderAggregate, orderRegistry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { foldState } from "./fold-state.ts";
@@ -164,13 +165,15 @@ describe("foldState", () => {
 
   it("applies events in order from the initial state", () => {
     const { state } = foldState({
+      storedMarks: NO_STORED_MARKS,
       aggregate: order,
       events: [stored("OrderPlaced", { total: 10 }, 1), stored("OrderPaid", { method: "card" }, 2)],
     });
     expect(state).toEqual({ status: "paid", total: 10 });
-    expect(foldState({ aggregate: order, events: [] })).toEqual({
+    expect(foldState({ storedMarks: NO_STORED_MARKS, aggregate: order, events: [] })).toEqual({
       state: { status: "new", total: 0 },
       created: false,
+      opened: false,
       openedWithout: null,
     });
   });
@@ -227,6 +230,7 @@ describe("foldState", () => {
     expect(order.opensWithBegin).toBe(false);
     expect(
       foldState({
+        storedMarks: NO_STORED_MARKS,
         aggregate: ticket,
         events: [
           stored("TicketOpened", { title: "Broken login" }, 1),
@@ -237,28 +241,45 @@ describe("foldState", () => {
     ).toEqual({
       state: { status: "closed", title: "Broken login", tags: ["auth"], note: "tagged auth" },
       created: true,
+      opened: true,
       openedWithout: null,
     });
   });
 
   it("leaves the aggregate unopened by a system event, which may come first", () => {
-    expect(foldState({ aggregate: ticket, events: [system(1)] })).toEqual({
+    expect(
+      foldState({ storedMarks: NO_STORED_MARKS, aggregate: ticket, events: [system(1)] }),
+    ).toEqual({
       state: {},
       created: false,
+      opened: false,
       openedWithout: null,
     });
     expect(
       foldState({
+        storedMarks: NO_STORED_MARKS,
         aggregate: ticket,
         events: [system(1), stored("TicketOpened", { title: "A" }, 2)],
       }),
-    ).toMatchObject({ state: { status: "open", title: "A" }, created: true, openedWithout: null });
+    ).toMatchObject({
+      state: { status: "open", title: "A" },
+      created: true,
+      opened: true,
+      openedWithout: null,
+    });
   });
 
   it("applies an opening event without begin, and names it, for a stream older than begin", () => {
-    expect(foldState({ aggregate: ticket, events: [stored("TicketClosed", {}, 1)] })).toEqual({
+    expect(
+      foldState({
+        storedMarks: NO_STORED_MARKS,
+        aggregate: ticket,
+        events: [stored("TicketClosed", {}, 1)],
+      }),
+    ).toEqual({
       state: { status: "closed" },
       created: true,
+      opened: true,
       openedWithout: "TicketClosed",
     });
   });
@@ -266,6 +287,7 @@ describe("foldState", () => {
   it("folds an event that only exports begin on an aggregate that exists over its state", () => {
     expect(
       foldState({
+        storedMarks: NO_STORED_MARKS,
         aggregate: ticket,
         events: [stored("TicketOpened", { title: "A" }, 1), stored("TicketImported", {}, 2)],
       }).state,
@@ -275,6 +297,7 @@ describe("foldState", () => {
   it("fails on an evolve that returns something other than an object", () => {
     expect(() =>
       foldState({
+        storedMarks: NO_STORED_MARKS,
         aggregate: ticket,
         events: [stored("TicketOpened", { title: "A" }, 1), stored("TicketBroken", {}, 2)],
       }),
@@ -282,8 +305,12 @@ describe("foldState", () => {
   });
 
   it("fails on a stored event the aggregate no longer defines", () => {
-    expect(() => foldState({ aggregate: order, events: [stored("OrderShipped", {}, 1)] })).toThrow(
-      'Aggregate "order" has no event module for stored event "OrderShipped"',
-    );
+    expect(() =>
+      foldState({
+        storedMarks: NO_STORED_MARKS,
+        aggregate: order,
+        events: [stored("OrderShipped", {}, 1)],
+      }),
+    ).toThrow('Aggregate "order" has no event module for stored event "OrderShipped"');
   });
 });

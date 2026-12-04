@@ -1,4 +1,4 @@
-import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { EventStore, EventTypeMarksKey } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
@@ -8,9 +8,10 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { createLease, LEASE_MS } from "../shared/lease.ts";
+import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { createPause, holdAfter } from "./hold.ts";
 import {
   addSealed,
@@ -20,6 +21,7 @@ import {
   type Sealed,
 } from "./reseal-batches.ts";
 import { needsUpcastRewrite } from "./resealing.ts";
+import { currentMarkSets } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**
@@ -28,7 +30,8 @@ import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
  * the global position the walk has sealed through; `stores`, when it last went through the
  * scheduled commands and dead letters; `rewrite`, the position of the first event it left in an
  * older shape while an instance on other marks ran; `lease`, until when the instance walking
- * holds the walk; `held-until` and `attempts`, the hold of a walk that failed. Marks that change
+ * holds the walk, renewed through a hold too, since it tells instances on other marks that these
+ * still run; `held-until` and `attempts`, the hold of a walk that failed. Marks that change
  * start them all again.
  */
 export const BACKFILL_PREFIX = "personal-data:backfill:";
@@ -131,6 +134,10 @@ export interface CreatePersonalDataBackfillArgs {
    */
   readonly marks: string;
   /**
+   * The walk's lease for `marks`, as `createBackfillLease` makes it, which the start took first.
+   */
+  readonly lease: Lease;
+  /**
    * The fingerprint of the marks alone, as `marksFingerprint` names them: what a remembered
    * answer sealed under them names.
    */
@@ -151,6 +158,15 @@ export interface CreatePersonalDataBackfillFunction {
   (args: CreatePersonalDataBackfillArgs): PersonalDataBackfill;
 }
 
+const backfillRowsOf = (
+  listed: readonly { readonly subscriber: string; readonly position: number }[],
+): readonly BackfillRow[] =>
+  listed.flatMap(({ subscriber, position }) => {
+    if (!subscriber.startsWith(BACKFILL_PREFIX)) return [];
+    const [owner = "", name = ""] = subscriber.slice(BACKFILL_PREFIX.length).split(":");
+    return [{ subscriber, owner, name, position }];
+  });
+
 const rowsOf = (marks: string) => {
   const row = (name: string): string => `${BACKFILL_PREFIX}${marks}:${name}`;
   return {
@@ -162,6 +178,44 @@ const rowsOf = (marks: string) => {
     heldUntil: row("held-until"),
     attempts: row("attempts"),
   };
+};
+
+export interface CreateBackfillLeaseArgs {
+  readonly storage: Pick<GuardedStorage, "transact" | "checkpointStore">;
+  /**
+   * The fingerprint of what it walks for, as `walkFingerprint` names it.
+   */
+  readonly marks: string;
+  readonly clock: Clock;
+  readonly logger: Logger;
+}
+
+export interface CreateBackfillLeaseFunction {
+  (args: CreateBackfillLeaseArgs): Lease;
+}
+
+// Taken and renewed in a transaction, so one at a time with the one in which a walk that read no
+// lease of other marks running records its sets sealed: once this one was taken or renewed, that
+// walk records nothing. A start takes it before it reads the marks the store recorded.
+export const createBackfillLease: CreateBackfillLeaseFunction = ({
+  storage,
+  marks,
+  clock,
+  logger,
+}) => {
+  const { checkpointStore } = storage;
+  return createLease({
+    checkpoints: {
+      get: (row) => checkpointStore.get(row),
+      compareAndSet: (row, expected, position) =>
+        storage.transact((transaction) =>
+          transaction.checkpointStore.compareAndSet(row, expected, position),
+        ),
+    },
+    row: rowsOf(marks).lease,
+    clock,
+    logger,
+  });
 };
 
 /**
@@ -186,6 +240,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   processes,
   wrapping,
   marks,
+  lease,
   answerMarks,
   batchSize,
   recordsActivity,
@@ -198,7 +253,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const rows = rowsOf(marks);
   const pause = createPause();
   let restUntil = Number.NEGATIVE_INFINITY;
-  const lease = createLease({ checkpoints: checkpointStore, row: rows.lease, clock, logger });
+  // The end of the hold this instance last met: it passes before then only to renew the lease.
+  let holdEnd = Number.NEGATIVE_INFINITY;
   let caughtUp = false;
   let tally = NO_TALLY;
 
@@ -245,18 +301,26 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     return { until: new Date(until).toISOString(), attempts };
   };
 
+  // A held walk passes every follow interval all the same, to renew the lease: one that lapsed
+  // that long tells instances on other marks that these no longer run.
+  const restUntilEndOf = (at: number, until: number): void => {
+    holdEnd = until;
+    restUntil = Math.min(until, at + BACKFILL_FOLLOW_INTERVAL_MS);
+  };
+
   // A hold still running was set by another instance failing in the same round: this failure
   // waits for it rather than counting once more.
   const hold = async (at: number): Promise<void> => {
     const held = await storedHold();
     if (!isReleasedBy(held, new Date(at))) {
-      restUntil = Date.parse(held.until);
+      restUntilEndOf(at, Date.parse(held.until));
       return;
     }
     const next = holdAfter({ held, at, failed: true });
-    restUntil = Date.parse(next.until);
+    const until = Date.parse(next.until);
+    restUntilEndOf(at, until);
     await checkpointStore.set(rows.attempts, next.attempts);
-    await checkpointStore.set(rows.heldUntil, restUntil);
+    await checkpointStore.set(rows.heldUntil, until);
   };
 
   const releaseHold = async (): Promise<void> => {
@@ -267,14 +331,18 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // The backfill's rows of every set of marks, read once a pass.
   const listRows = async (): Promise<readonly BackfillRow[]> =>
-    (await checkpointStore.list()).flatMap(({ subscriber, position }) => {
-      if (!subscriber.startsWith(BACKFILL_PREFIX)) return [];
-      const [owner = "", name = ""] = subscriber.slice(BACKFILL_PREFIX.length).split(":");
-      return [{ subscriber, owner, name, position }];
-    });
+    backfillRowsOf(await checkpointStore.list());
+
+  const othersLeases = (listed: readonly BackfillRow[]): string =>
+    JSON.stringify(
+      listed
+        .filter(({ owner, name }) => owner !== marks && name === "lease")
+        .map(({ owner, position }) => [owner, position])
+        .sort(),
+    );
 
   // The rows of other marks whose lease lapsed long ago: no instance runs those marks any more.
-  const removeStale = async (at: number, listed: readonly BackfillRow[]): Promise<void> => {
+  const staleRows = (at: number, listed: readonly BackfillRow[]): readonly string[] => {
     const others = new Map<string, { lease: number; rows: string[] }>();
     for (const { subscriber, owner, name, position } of listed) {
       if (owner === marks) continue;
@@ -284,10 +352,19 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         rows: [...known.rows, subscriber],
       });
     }
-    for (const other of others.values()) {
-      if (at - other.lease < BACKFILL_EXPIRY_MS) continue;
-      for (const row of other.rows) await checkpointStore.remove(row);
-    }
+    return [...others.values()]
+      .filter((other) => at - other.lease >= BACKFILL_EXPIRY_MS)
+      .flatMap((other) => other.rows);
+  };
+
+  // Only those still stale as the transaction reads them, which runs one at a time with those that
+  // take a lease: a start may have taken theirs since `listed` was read.
+  const removeStale = async (at: number, listed: readonly BackfillRow[]): Promise<void> => {
+    if (staleRows(at, listed).length === 0) return;
+    await storage.transact(async (transaction) => {
+      const now = backfillRowsOf(await transaction.checkpointStore.list());
+      for (const row of staleRows(at, now)) await transaction.checkpointStore.remove(row);
+    });
   };
 
   // An instance on other marks renewed its lease within a follow interval: one still running, as
@@ -340,7 +417,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // first. An event left in an older shape, since `rewrite` is off, is noted to walk again from.
   // An event newer code wrote is never rewritten: the walk stops before it and rejects, so it never
   // catches up past it.
-  const walk = async (position: number, rewrite: boolean): Promise<number | "moved"> => {
+  const walk = async (
+    position: number,
+    rewrite: boolean,
+    fresh: AggregatesRuntime,
+  ): Promise<number | "moved"> => {
     const { events, unreadable } = await storage.eventStore.readReadable({
       afterPosition: position,
       limit: batchSize,
@@ -367,7 +448,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         [ATTRIBUTES.afterPosition]: position,
         [ATTRIBUTES.eventCount]: events.length,
       },
-      run: () => reseal.events(events, rewrite),
+      run: () => reseal.events(events, rewrite, fresh.storedMarks),
     });
     // An event another wrote again since this pass read it is read again from here next pass.
     if (sealed.left > 0) return "moved";
@@ -399,6 +480,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     at: number,
     started: number,
     others: boolean,
+    fresh: AggregatesRuntime,
   ): Promise<number | null> => {
     const commands = await sealPages(
       (page) => storage.scheduler.list(page),
@@ -407,7 +489,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     if (commands === null) return null;
     const letters = await sealPages(
       (page) => storage.deadLetterStore.list(page),
-      (page) => reseal.letters(page, started),
+      (page) => reseal.letters(page, started, fresh.storedMarks),
     );
     if (letters === null) return null;
     const answers = await sealPages(
@@ -445,6 +527,43 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     return { position, caughtUp: stores > 0 && rewrite === 0 };
   };
 
+  // Caught up with no instance on other marks running, every value of each type is sealed as its
+  // set says, through the walk's position: the type's set a retired type's values left in the
+  // clear later are sealed as, so this records it on each set some other walk recorded since. Only
+  // while no lease of other marks was taken or renewed since `listed` read none running: the
+  // transaction runs one at a time with those that take one.
+  const recordSealed = async (listed: readonly BackfillRow[]): Promise<void> => {
+    const stored = await storage.eventStore.marksOf();
+    const sealedLast = (set: EventTypeMarksKey): boolean => {
+      const own = stored.find(
+        (held) =>
+          held.aggregateType === set.aggregateType &&
+          held.type === set.type &&
+          held.fingerprint === set.fingerprint,
+      )?.sealedThrough;
+      return (
+        own !== undefined &&
+        own !== null &&
+        stored.every(
+          (held) =>
+            held.aggregateType !== set.aggregateType ||
+            held.type !== set.type ||
+            held.fingerprint === set.fingerprint ||
+            held.sealedThrough === null ||
+            held.sealedThrough < own,
+        )
+      );
+    };
+    const sets = currentMarkSets(aggregates).filter((set) => !sealedLast(set));
+    if (sets.length === 0) return;
+    const through = await checkpointStore.get(rows.position);
+    await storage.transact(async (transaction) => {
+      const now = backfillRowsOf(await transaction.checkpointStore.list());
+      if (othersLeases(now) !== othersLeases(listed)) return;
+      await transaction.eventStore.recordSealed({ sets, through });
+    });
+  };
+
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
   // older shape; rewriting it takes the stores back to not caught up, as any event resealed does.
   const rewind = async (position: number): Promise<number | "moved"> => {
@@ -460,10 +579,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const at = now.getTime();
     const heldUntil = await checkpointStore.get(rows.heldUntil);
     if (heldUntil > at) {
-      restUntil = heldUntil;
+      restUntilEndOf(at, heldUntil);
+      await lease.take(at);
       return 0;
     }
+    holdEnd = Number.NEGATIVE_INFINITY;
     if (!(await lease.take(at))) return 0;
+    // What a retired type's values are sealed as follows the set a walk last sealed every value
+    // under alone, which may have changed since the start: marks that no longer settle it hold.
+    const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
     const listed = await listRows();
     let started = await checkpointStore.get(rows.started);
     if (started !== 0 && walkedSince(started, listed)) {
@@ -482,17 +606,18 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       ? await checkpointStore.get(rows.position)
       : await rewind(await checkpointStore.get(rows.position));
     if (position === "moved") return 0;
-    const walked = await walk(position, !others);
+    const walked = await walk(position, !others, fresh);
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
     let stored = 0;
     if ((await checkpointStore.get(rows.stores)) === 0) {
-      const sealed = await sealStores(at, started, others);
+      const sealed = await sealStores(at, started, others, fresh);
       if (sealed === null) return walked;
       stored = sealed;
       if (!others) report();
     }
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
+    if (caughtUp) await recordSealed(listed);
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);
@@ -528,7 +653,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       caughtUp = (await status()).caughtUp;
       if (caughtUp) return null;
       return new Date(
-        pause.notBefore(Math.max(clock.now().getTime(), restUntil, lease.heldElsewhereUntil())),
+        pause.notBefore(
+          Math.max(clock.now().getTime(), restUntil, holdEnd, lease.heldElsewhereUntil()),
+        ),
       );
     },
     status,
@@ -536,6 +663,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     restored: async (first) => {
       caughtUp = false;
       restUntil = Number.NEGATIVE_INFINITY;
+      holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();
       lease.reset();
       if (!first) return;

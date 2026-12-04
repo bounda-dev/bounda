@@ -30,6 +30,7 @@ import {
 } from "./ledger-prune.ts";
 import type { ReconciledReads } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
+import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const DAY = 24 * 60 * 60_000;
 const NOW = new Date("2026-11-25T12:00:00.000Z");
@@ -90,9 +91,12 @@ const RULES: ReconciliationRules = {
             personal: { person: "customerId", fields: ["email"], categories: {} },
           },
         },
+        retired: new Set(),
       },
     },
     commandsByType: {},
+    storedMarks: NO_STORED_MARKS,
+    categories: new Set(["default"]),
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,

@@ -331,6 +331,55 @@ describe("createStagedEventStore", () => {
     expect(customers).not.toHaveProperty("basis");
   });
 
+  it("adds to the base store's sets of marks each one staged it holds none of, once, as first staged, of the aggregate type and type asked alone", async () => {
+    const { base, staged } = await setUp();
+    const marks = { person: "customerId", fields: ["email"], categories: { email: "contact" } };
+    const set = (type: string, fingerprint: string, aggregateType = "order") => ({
+      aggregateType,
+      type,
+      fingerprint,
+      marks,
+    });
+    const T1 = "2026-01-01T00:00:00.000Z";
+    const T2 = "2026-01-02T00:00:00.000Z";
+    const T3 = "2026-01-03T00:00:00.000Z";
+    await base.recordMarks({ marks: [set("OrderPlaced", "a")], at: T1 });
+    await staged.recordMarks({
+      marks: [set("OrderPlaced", "a"), set("OrderPlaced", "b"), set("OrderPaid", "x")],
+      at: T2,
+    });
+    await staged.recordMarks({
+      marks: [
+        set("OrderPlaced", "b"),
+        { ...set("OrderPlaced", "c"), begins: true },
+        set("OrderPlaced", "z", "customer"),
+        { ...set("OrderPlaced", "a"), begins: true },
+      ],
+      at: T3,
+    });
+    // A set staged with begins raises it on the one recorded, as recordMarks will at commit.
+    expect(await staged.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+      { ...set("OrderPlaced", "a"), begins: true, firstSeenAt: T1, sealedThrough: null },
+      { ...set("OrderPlaced", "b"), begins: false, firstSeenAt: T2, sealedThrough: null },
+      { ...set("OrderPlaced", "c"), begins: true, firstSeenAt: T3, sealedThrough: null },
+    ]);
+    expect(await base.marksOf({ aggregateType: "order", type: "OrderPlaced" })).toEqual([
+      { ...set("OrderPlaced", "a"), begins: false, firstSeenAt: T1, sealedThrough: null },
+    ]);
+    expect(
+      (await staged.marksOf()).map(
+        ({ aggregateType, type, fingerprint }) => `${aggregateType}.${type}:${fingerprint}`,
+      ),
+    ).toEqual([
+      "order.OrderPlaced:a",
+      "order.OrderPaid:x",
+      "order.OrderPlaced:b",
+      "customer.OrderPlaced:z",
+      "order.OrderPlaced:c",
+    ]);
+    expect(await base.marksOf()).toHaveLength(1);
+  });
+
   it("names no basis for a stream whose first append named none, whatever the later ones say", async () => {
     const { staged } = await setUp();
     await staged.append({

@@ -4,7 +4,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { createForgetIntentions } from "./intention.ts";
@@ -54,6 +54,7 @@ const setUp = (refuse: (entries: readonly ForgetLedgerEntry[]) => boolean = () =
   const clock = createFixedClock(NOW);
   const { logger, entries: logs } = createRecordingLogger();
   const intentions = createForgetIntentions({
+    categories: unrecordedCategories,
     ledger: ledger,
     ids,
     clock,
@@ -239,7 +240,13 @@ describe("the records of hand applications", () => {
     const clock = createFixedClock(NOW);
     const { logger, entries: logs } = createRecordingLogger();
     const records = createApplicationRecords({
-      intentions: createForgetIntentions({ ledger: null, ids, clock, logger }),
+      intentions: createForgetIntentions({
+        ledger: null,
+        categories: unrecordedCategories,
+        ids,
+        clock,
+        logger,
+      }),
       ledger: null,
       ids,
       clock,

@@ -170,6 +170,7 @@ describe("discloseAgain", () => {
         lastAt: at,
       },
     ]);
+    expect(await storage.personalKeys.recordedCategories()).toEqual(["contact"]);
     expect(
       await discloseAgain({
         storage,

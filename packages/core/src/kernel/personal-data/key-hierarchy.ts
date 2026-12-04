@@ -77,7 +77,8 @@ export interface OpenKeyHierarchyArgs {
   readonly claims?: boolean;
   readonly tenant: string;
   /**
-   * Whether the registry marks a field personal, anywhere: the keys are then required.
+   * Whether the registry marks a field personal, anywhere, or a set of marks the store recorded
+   * does: the keys are then required.
    */
   readonly personal: boolean;
   readonly env: AppEnv;
@@ -116,7 +117,7 @@ export const openKeyHierarchy: OpenKeyHierarchyFunction = async ({
     throw runtimeText(
       new ConfigurationError(
         personal
-          ? 'The registry marks personal fields, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper'
+          ? 'The registry marks personal fields, or an earlier deploy did for events the store holds, so runtime.personalData.keyWrapper must wrap their keys: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper'
           : 'runtime.personalData.tenantKeys needs runtime.personalData.keyWrapper, which wraps the tenant\'s key: set masterKey({ from: "BOUNDA_MASTER_KEY" }) or a wrapper from defineKeyWrapper',
       ),
     );

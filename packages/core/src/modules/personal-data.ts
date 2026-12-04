@@ -1,6 +1,10 @@
 import type { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import type { DurationInput, RetentionInput } from "../contracts/duration.ts";
-import type { AppPersonalCategory, AppRegistry } from "../register/index.ts";
+import type {
+  AppPersonalCategory,
+  AppRegistry,
+  AppRetiredPersonalCategory,
+} from "../register/index.ts";
 
 /**
  * The lawful basis of processing a category of personal data, as article 6(1) of the GDPR names
@@ -240,6 +244,14 @@ export interface PersonalDataCategory {
    * `archiving-research-or-statistics` with a purpose of article 89(1). Never on `consent`.
    */
   readonly erasureExemption?: DeclaredErasureExemption;
+  /**
+   * Retires the category: no field, call or decision names it any more, while what was marked in
+   * it before stays under its retention and exemptions, never forgotten at once, and the exports
+   * say it is retired. A category the store recorded, by a key or by any write that named it, as a
+   * restriction, a forgetting or a recipient's declaration does, is never dropped from
+   * `bounda.personal-data.ts`, which refuses the start: it is retired instead, and stays so.
+   */
+  readonly retired?: true;
 }
 
 /**
@@ -306,10 +318,21 @@ export interface PersonalDataModule {
 }
 
 /**
- * A category of personal data `forget` takes and a forgetting names: one `bounda.personal-data.ts`
- * declares, or `"default"`, that of the fields marked without one.
+ * A category of personal data a field is marked in, and that a port's calls, a recipient and an
+ * automated decision name: one `bounda.personal-data.ts` declares and has not retired, or
+ * `"default"`, that of the fields marked without one.
  */
 export type PersonalCategoryName = AppPersonalCategory | typeof DEFAULT_PERSONAL_CATEGORY;
+
+/**
+ * A category `bounda.personal-data.ts` retired: nothing marks, decides on, returns or sends it any
+ * more, while what was marked in it before is kept under its retention and exemptions and is
+ * forgotten, restricted and lifted by its name, as `forget`, `restrict`, `unrestrict` and
+ * `expectForgotten` take it beside a `PersonalCategoryName`. Every forgetting, restriction,
+ * redaction, recipient notice and export that reaches it names it. `never` without retired
+ * categories.
+ */
+export type RetiredPersonalCategoryName = AppRetiredPersonalCategory;
 
 /**
  * What `forget(personId, options)` takes besides the person.
@@ -319,9 +342,10 @@ export interface ForgetOptions {
    * Forgets these categories of the person and nothing else, as when they withdraw a consent or
    * object to direct marketing: their keys go, the rest stays readable, and the person is not
    * forgotten as a whole. Without it, every category is. A category an exemption of article 17(3)
-   * applies to is kept, restricted, until its retention ends, either way.
+   * applies to is kept, restricted, until its retention ends, either way. A retired category is
+   * named as any other.
    */
-  readonly categories?: readonly PersonalCategoryName[];
+  readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * Forgets after an objection the app upheld (article 21), recorded with `reason: "objection"`:
    * of a category an objection reaches, only a `legal-obligation` or `legal-claims` exemption keeps
@@ -347,7 +371,17 @@ type DecidedOn<Decision> = Decision extends { readonly categories: readonly (inf
 type UndeclaredIn<Module> = {
   [Name in keyof DecisionsOf<Module>]: Exclude<
     DecidedOn<DecisionsOf<Module>[Name]>,
-    PersonalCategoriesOf<Module> | typeof DEFAULT_PERSONAL_CATEGORY
+    | PersonalCategoriesOf<Module>
+    | RetiredPersonalCategoriesOf<Module>
+    | typeof DEFAULT_PERSONAL_CATEGORY
+  >;
+}[keyof DecisionsOf<Module>];
+
+// The categories the module's decisions name that it retired, `never` when none.
+type RetiredIn<Module> = {
+  [Name in keyof DecisionsOf<Module>]: Extract<
+    DecidedOn<DecisionsOf<Module>[Name]>,
+    RetiredPersonalCategoriesOf<Module>
   >;
 }[keyof DecisionsOf<Module>];
 
@@ -460,11 +494,30 @@ type Breaks<Category, Rule> = Rule extends "kept-on-consent"
               : true
         : false;
 
+// Whether a category's declaration retires it.
+type IsRetired<Category> = Category extends { readonly retired: true } ? true : false;
+
 /**
- * The names of the categories a `bounda.personal-data.ts` module declares, which the generator
- * registers so `personal({ category })` and `forget` take only those.
+ * The names of the categories a `bounda.personal-data.ts` module declares and has not retired,
+ * which the generator registers so `personal({ category })` and `forget` take only those.
  */
-export type PersonalCategoriesOf<Module> = Extract<keyof CategoriesOf<Module>, string>;
+export type PersonalCategoriesOf<Module> = {
+  [Name in keyof CategoriesOf<Module>]: IsRetired<CategoriesOf<Module>[Name]> extends true
+    ? never
+    : Name;
+}[keyof CategoriesOf<Module>] &
+  string;
+
+/**
+ * The names of the categories a `bounda.personal-data.ts` module retired, those declared with
+ * `retired: true`, which `PersonalCategoriesOf` leaves out.
+ */
+export type RetiredPersonalCategoriesOf<Module> = {
+  [Name in keyof CategoriesOf<Module>]: IsRetired<CategoriesOf<Module>[Name]> extends true
+    ? Name
+    : never;
+}[keyof CategoriesOf<Module>] &
+  string;
 
 // What the module's categories break, as its message says it, `true` when nothing.
 type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
@@ -489,18 +542,20 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
 export type DeclaresPersonalData<Module> = [CategoriesOf<Module>] extends [never]
   ? "bounda.personal-data.ts must export categories, each with its basis, retention, purposes and sources"
   : CategoriesOf<Module> extends PersonalDataCategories
-    ? typeof DEFAULT_PERSONAL_CATEGORY extends PersonalCategoriesOf<Module>
+    ? typeof DEFAULT_PERSONAL_CATEGORY extends Extract<keyof CategoriesOf<Module>, string>
       ? 'bounda.personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
       : CategoryRules<Module> extends true
         ? [DecisionsOf<Module>] extends [never]
           ? "bounda.personal-data.ts must export automatedDecisions, {} when the app decides nothing about a person by automated means alone"
           : DecisionsOf<Module> extends AutomatedDecisions<string>
             ? [UndeclaredIn<Module>] extends [never]
-              ? [UnallowedIn<Module>] extends [never]
-                ? [UnmeasuredIn<Module>] extends [never]
-                  ? true
-                  : "bounda.personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
-                : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
+              ? [RetiredIn<Module>] extends [never]
+                ? [UnallowedIn<Module>] extends [never]
+                  ? [UnmeasuredIn<Module>] extends [never]
+                    ? true
+                    : "bounda.personal-data.ts has an automated decision on special categories of data that does not say its measures (article 22(4))"
+                  : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
+                : "bounda.personal-data.ts has an automated decision on a category it retired"
               : "bounda.personal-data.ts has an automated decision on a category it does not declare"
             : "bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
         : CategoryRules<Module>
@@ -562,7 +617,7 @@ export const RESTRICTION_BASES: readonly RestrictionBasis[] = [
  */
 export interface ProcessingRestriction {
   readonly ground: RestrictionGround;
-  readonly categories: readonly PersonalCategoryName[] | null;
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
   readonly since: string;
 }
 
@@ -610,9 +665,10 @@ export type RestrictOptions =
       readonly ground: Exclude<RestrictionGround, "objection-pending">;
       /**
        * Restricts these categories of the person alone, as when they contest the accuracy of one
-       * kind of data. Without it, the person as a whole is restricted, every category included.
+       * kind of data, a retired one included. Without it, the person as a whole is restricted,
+       * every category included.
        */
-      readonly categories?: readonly PersonalCategoryName[];
+      readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
     }
   | ([Exclude<PersonalCategoryName, ObjectionPendingCategory>] extends [never]
       ? {
@@ -653,8 +709,8 @@ export interface UnrestrictOptions {
    */
   readonly ground?: RestrictionGround;
   /**
-   * Lifts these categories alone from restrictions of categories; every category when omitted. A
-   * restriction of the person as a whole is lifted as a whole.
+   * Lifts these categories alone from restrictions of categories, a retired one included; every
+   * category when omitted. A restriction of the person as a whole is lifted as a whole.
    */
-  readonly categories?: readonly PersonalCategoryName[];
+  readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
 }

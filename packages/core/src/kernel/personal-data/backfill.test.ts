@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -607,6 +608,96 @@ describe("the backfill of personal data", () => {
     await app.app.runUntilIdle();
     expect(await app.app.getLag()).toMatchObject({ personalDataBackfill: null });
     expect(await app.app.nextDueAt()).toBeNull();
+  });
+});
+
+interface Interleaved {
+  readonly adapter: Adapter;
+  // Runs `work` once, right after the storage's next read of the checkpoint `row`: what lands
+  // between that read and what acts on it.
+  readonly after: (row: string, work: () => Promise<unknown>) => void;
+}
+
+const interleaved = (inner: Adapter): Interleaved => {
+  let next: { readonly row: string; readonly work: () => Promise<unknown> } | null = null;
+  const get = async (target: CheckpointStore, row: string): Promise<number> => {
+    const read = await target.get(row);
+    const due = next;
+    if (due?.row === row) {
+      next = null;
+      await due.work();
+    }
+    return read;
+  };
+  return {
+    adapter: {
+      ...inner,
+      createStorage: async () => {
+        const storage = await inner.createStorage();
+        const checkpointStore = new Proxy(storage.checkpointStore, {
+          get: (target, property, receiver) =>
+            property === "get"
+              ? (row: string) => get(target, row)
+              : Reflect.get(target, property, receiver),
+        });
+        return { ...storage, checkpointStore };
+      },
+    },
+    after: (row, work) => {
+      next = { row, work };
+    },
+  };
+};
+
+describe("the backfill's rows of marks no instance runs any more", () => {
+  const LATER = new Date(START.getTime() + BACKFILL_EXPIRY_MS + BACKFILL_LEASE_MS);
+
+  const backfillRows = async (adapter: Adapter): Promise<readonly string[]> =>
+    (await (await adapter.createStorage()).checkpointStore.list())
+      .map(({ subscriber }) => subscriber)
+      .filter((subscriber) => subscriber.startsWith(BACKFILL_PREFIX));
+
+  // The rows of marks walked once and left long ago, and the one of their lease.
+  const leftLongAgo = async (adapter: Adapter) => {
+    const first = await start({ adapter, marks: marked });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const rows = await backfillRows(adapter);
+    return { rows, lease: rows.find((row) => row.endsWith(":lease")) ?? "" };
+  };
+
+  it("keeps them once a start of those marks took their lease after a pass of other marks read them stale", async () => {
+    const adapter = memory();
+    const { rows, lease } = await leftLongAgo(adapter);
+    const other = interleaved(adapter);
+    const walking = await start({
+      adapter: other.adapter,
+      marks: { email: true, name: true },
+      now: LATER,
+    });
+    // A pass reads its own marks' `started` once it read every row.
+    const own = (await backfillRows(adapter)).find(
+      (row) => row.endsWith(":lease") && row !== lease,
+    );
+    other.after(own?.replace(/:lease$/, ":started") ?? "", () =>
+      start({ adapter, marks: marked, now: LATER }),
+    );
+    await walking.app.runUntilIdle();
+    const storage = await adapter.createStorage();
+    expect(await storage.checkpointStore.get(lease)).toBe(LATER.getTime() + BACKFILL_LEASE_MS);
+    expect(await backfillRows(adapter)).toEqual(expect.arrayContaining([...rows]));
+  });
+
+  it("lets a start of those marks take their lease again when a pass of other marks removed it as the start read it", async () => {
+    const adapter = memory();
+    const { rows, lease } = await leftLongAgo(adapter);
+    const walking = await start({ adapter, marks: { email: true, name: true }, now: LATER });
+    const starting = interleaved(adapter);
+    starting.after(lease, () => walking.app.runUntilIdle());
+    await start({ adapter: starting.adapter, marks: marked, now: LATER });
+    const storage = await adapter.createStorage();
+    expect(await storage.checkpointStore.get(lease)).toBe(LATER.getTime() + BACKFILL_LEASE_MS);
+    expect((await backfillRows(adapter)).filter((row) => rows.includes(row))).toEqual([lease]);
   });
 });
 

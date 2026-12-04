@@ -1,8 +1,11 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
+  eventMarksTableStatement,
   eventTypesTableStatement,
   fillEventTypesStatement,
+  fillNamedCategoriesStatements,
+  fillOpenedEventTypesStatement,
   fillPersonalCategoriesStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
@@ -21,9 +24,11 @@ import {
   forgetLedgerStatements,
   forgottenRecipientsTableStatement,
   indexKeysTableStatement,
+  instancesOfEarlierLetters,
   type MigrateSchemasArgs,
   markRetiredKeys,
   migrateSchemas,
+  openedColumn,
   personalCategoriesTableStatement,
   postgresqlDialect,
   quoteIdentifier,
@@ -333,6 +338,66 @@ const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<voi
   );
 };
 
+/**
+ * The seventeenth migration: the catalogue says which kinds of event opened a stream, from the
+ * events that opened one the store holds; the marks event types had get their table, which only an
+ * app that starts can fill, since only it knows them; each process letter names the instance it
+ * failed in, from the `ProcessFailed` that names the letter; and the catalogue of personal
+ * categories names every category a write the store holds, or a forget ledger in the same database,
+ * names without a key, as such writes record theirs now.
+ */
+const keepOpeningsMarksAndInstances = async (
+  tx: SqlTransaction,
+  schema: string,
+  tables: StorageTables,
+): Promise<void> => {
+  if (!(await columnsOf(tx, schema, tables.eventTypes)).has("opened")) {
+    await tx.run(
+      `ALTER TABLE ${tables.eventTypes} ADD COLUMN ${openedColumn(postgresqlDialect)}`,
+      [],
+    );
+  }
+  await tx.run(
+    fillOpenedEventTypesStatement({
+      dialect: postgresqlDialect,
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `("metadata"->>'schemaVersion')::integer`,
+    }),
+    [],
+  );
+  await tx.run(
+    eventMarksTableStatement({ dialect: postgresqlDialect, table: tables.eventMarks }),
+    [],
+  );
+  if (!(await columnsOf(tx, schema, tables.deadLetters)).has("instance_id")) {
+    await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "instance_id" text`, []);
+  }
+  await tx.run(
+    instancesOfEarlierLetters({
+      deadLetters: tables.deadLetters,
+      events: tables.events,
+      letterId: `"payload"->>'letterId'`,
+    }),
+    [],
+  );
+  for (const statement of fillNamedCategoriesStatements({
+    dialect: postgresqlDialect,
+    table: tables.personalCategories,
+    events: tables.events,
+    restrictions: tables.restrictions,
+    disclosures: tables.disclosures,
+    recipients: tables.recipients,
+    forgottenRecipients: tables.forgottenRecipients,
+    forgetLedger: {
+      table: tables.forgetLedger,
+      columns: await columnsOf(tx, schema, tables.forgetLedger),
+    },
+  })) {
+    await tx.run(statement, []);
+  }
+};
+
 export interface PostgresqlStorageScopeArgs {
   readonly schema: string;
   readonly tables: StorageTables;
@@ -364,6 +429,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.supersededKeys,
       tables.eventTypes,
       tables.personalCategories,
+      tables.eventMarks,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -377,6 +443,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
         dialect: postgresqlDialect,
         table: tables.personalCategories,
       }),
+      eventMarksTableStatement({ dialect: postgresqlDialect, table: tables.eventMarks }),
     ],
   },
   migrations: [
@@ -467,6 +534,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
     { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
     { version: 16, migrate: (tx) => catalogue(tx, tables) },
+    { version: 17, migrate: (tx) => keepOpeningsMarksAndInstances(tx, schema, tables) },
   ],
 });
 

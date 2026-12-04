@@ -4,6 +4,7 @@ import { pendingEvent, testContext, testDeadLetter } from "../../adapter/testing
 import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ValidationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -147,6 +148,7 @@ const exportedCategories = {
     criminal: null,
     purposes: [],
     processedFor: [],
+    retired: false,
     erasureExemptions: [],
     sources: [],
     retention: "30d",
@@ -160,6 +162,7 @@ const exportedCategories = {
     criminal: null,
     purposes: ["Serve the person"],
     processedFor: [],
+    retired: false,
     erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
     sources: ["data-subject"],
     retention: "60d",
@@ -178,18 +181,41 @@ const exportedRights = [
   { right: "complaint", article: "77", categories: null },
 ];
 
-const setup = async () => {
-  const aggregates = buildAggregates({ registry, ports: {} });
+// Orders placed before their note was named a remark: an upcast renames it.
+const renamed: Registry = {
+  ...registry,
+  aggregates: {
+    ...registry.aggregates,
+    order: {
+      ...registry.aggregates.order,
+      upcasts: {
+        orderPlaced: {
+          upcasts: [
+            ({ remark, ...payload }: { readonly remark?: unknown }) => ({
+              ...payload,
+              note: remark,
+            }),
+          ],
+        },
+      },
+    },
+  },
+} as Registry;
+
+const setup = async (from: Registry = registry) => {
+  const aggregates = buildAggregates({ registry: from, ports: {} });
   // A read model of its own adapter, as `readModels` in the configuration may give it.
   const readModels = await buildReadModels({
-    registry,
+    registry: from,
     config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }),
     logger: silentLogger,
   });
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
     // The kinds of event the store held when the app started, one whose module it no longer has.
-    stored: storedTypesOf([{ aggregateType: "customer", type: "CustomerMoved", schemaVersion: 1 }]),
+    stored: storedTypesOf([
+      { aggregateType: "customer", type: "CustomerMoved", schemaVersion: 1, opened: false },
+    ]),
     storage: written,
     aggregates,
     processes: { byName: {} },
@@ -325,7 +351,7 @@ describe("exportPersonalData", () => {
         pendingEvent({
           aggregateType: "customer",
           aggregateId: "c-1",
-          version: 2,
+          version: 3,
           type: "CustomerRenamed",
           payload: { name: "Ana" },
         }),
@@ -351,7 +377,7 @@ describe("exportPersonalData", () => {
 
     const exported = await exportOf("c-1");
     expect(exported).toStrictEqual({
-      version: 2,
+      version: 3,
       personId: "c-1",
       exportedAt: "2026-01-01T00:00:00.000Z",
       position: 7,
@@ -463,6 +489,65 @@ describe("exportPersonalData", () => {
     });
     expect((await exportOf("c-1")).events.map((event) => [event.type, event.data])).toEqual([
       ["ProcessHandled", {}],
+    ]);
+  });
+
+  it("hands the person what the store holds sealed for them that no mark names, under its envelope's category, and nothing sealed for someone else", async () => {
+    const { exportOf, register, written } = await setup();
+    await register("c-1", "ana@example.com");
+    await register("c-2", "bo@example.com");
+    const [ana, bo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const envelope = (event: StoredEvent | undefined) =>
+      (event?.payload as { email: unknown } | undefined)?.email;
+    // Written past the runtime: an envelope a payload carried in may name another person.
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", contact: envelope(ana), gift: envelope(bo), total: 10 },
+        }),
+      ],
+    });
+    const order = async (personId: string) =>
+      (await exportOf(personId)).events.find(({ aggregateType }) => aggregateType === "order");
+    const placed = await order("c-1");
+    expect([placed?.data, placed?.categories]).toEqual([
+      { contact: "ana@example.com" },
+      { contact: "default" },
+    ]);
+    expect(await order("c-2")).toBeUndefined();
+  });
+
+  it("names no field an upcast took out of the payload, though the store held it sealed for the person", async () => {
+    const { exportOf, storage, written } = await setup(renamed);
+    const remark = await seal({
+      key: await storage.personalKeys.create("c-1", "default"),
+      person: "c-1",
+      category: "default",
+      value: "ring twice",
+    });
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", remark, total: 10 },
+        }),
+      ],
+    });
+    const [placed] = (await exportOf("c-1")).events;
+    expect([placed?.data, placed?.categories]).toEqual([
+      { note: "ring twice" },
+      { note: "invoices" },
     ]);
   });
 
@@ -966,6 +1051,7 @@ describe("exportPersonalData", () => {
         criminal: null,
         purposes: [],
         processedFor: [],
+        retired: false,
         erasureExemptions: [],
         sources: [],
         retention: null,

@@ -150,6 +150,8 @@ interface RegistryOptions {
   // The port name the mailer is declared under, for a rename.
   readonly mailerPort?: string;
   readonly drop?: ReadonlySet<string>;
+  // Whether `invoices` is retired, the address marked in `contact` instead.
+  readonly invoicesRetired?: boolean;
 }
 
 const registryWith = ({
@@ -158,6 +160,7 @@ const registryWith = ({
   mailer = MAILCHIMP,
   crm = BREVO,
   mailerPort = "mailer",
+  invoicesRetired = false,
 }: RegistryOptions): Registry => {
   const recipients: Record<string, unknown> = {};
   if (mailer !== null) {
@@ -179,6 +182,7 @@ const registryWith = ({
           retention: "6y",
           purposes: ["Serve the person"],
           sources: ["data-subject"],
+          ...(invoicesRetired ? { retired: true } : {}),
         },
       },
     },
@@ -189,7 +193,9 @@ const registryWith = ({
             payload: ({ z, personal }: EventPayloadArgs) =>
               z.object({
                 email: personal(z.email(), { category: "contact" }),
-                address: personal(z.string(), { category: "invoices" }).optional(),
+                address: personal(z.string(), {
+                  category: invoicesRetired ? "contact" : "invoices",
+                }).optional(),
               }),
             evolve: ({ event }: { event: { payload: object } }) => ({ ...event.payload }),
           },
@@ -890,6 +896,53 @@ describe("recipients of personal data", () => {
       ["customer.mailer", "c-1", true],
     ]);
     expect(await after.app.recipientsOf("c-1")).toEqual([]);
+  });
+
+  it("presumes a port still holds a category its declaration named once the code retires it, and tells it to erase it at a forgetting and at a retention's end", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.register("c-2", "2 Main Street");
+    await before.app.stop();
+    const declared = await start({ told, adapter, registry: registryWith({ told, mailer: null }) });
+    await declared.app.stop();
+    const retired = await start({
+      told,
+      adapter,
+      registry: registryWith({
+        told,
+        mailer: null,
+        crm: { ...BREVO, categories: ["contact"] },
+        invoicesRetired: true,
+      }),
+    });
+    await retired.app.runUntilIdle();
+    await retired.app.forget("c-1");
+    await retired.app.runUntilIdle();
+    // The contact's retention ends first, the invoices' later.
+    retired.clock.set(new Date(START.getTime() + 731 * 24 * 60 * 60_000));
+    await retired.app.runUntilIdle();
+    retired.clock.set(new Date(START.getTime() + 6 * 366 * 24 * 60 * 60_000));
+    await retired.app.runUntilIdle();
+    // The forgetting of c-1 keeps its invoices under their legal obligation, until their retention
+    // ends.
+    expect(
+      told
+        .filter(({ port }) => port === "customer.crm")
+        .map(({ type, person, categories, retained }) => [type, person, categories, retained]),
+    ).toEqual([
+      ["PersonalDataForgotten", "c-1", ["contact"], ["invoices"]],
+      ["PersonalDataForgotten", "c-2", ["contact"], []],
+      ["PersonalDataForgotten", "c-1", ["invoices"], []],
+      ["PersonalDataForgotten", "c-2", ["invoices"], []],
+    ]);
+    expect(told.every(({ presumed }) => presumed)).toBe(true);
+    await retired.app.stop();
   });
 
   it("reads the recipients a start on a frozen tenant declares once it thaws as declared already, in every reader", async () => {

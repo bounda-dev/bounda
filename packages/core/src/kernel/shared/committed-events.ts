@@ -33,6 +33,9 @@ const appendingTo = (
   loadMany: (args) => eventStore.loadMany(args),
   lastPosition: () => eventStore.lastPosition(),
   types: () => eventStore.types(),
+  recordMarks: (args) => eventStore.recordMarks(args),
+  marksOf: (args) => eventStore.marksOf(args),
+  recordSealed: (args) => eventStore.recordSealed(args),
   reseal: (events) => eventStore.reseal(events),
 });
 

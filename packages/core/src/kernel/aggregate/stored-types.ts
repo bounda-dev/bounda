@@ -6,9 +6,13 @@ import {
   RUNTIME_SCHEMA_VERSION,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "../../modules/bounda-events.ts";
+import { toKebabCase } from "../../modules/naming.ts";
+import { fieldCategory } from "../personal-data/marks.ts";
+import type { StoredMarks } from "../personal-data/stored-marks.ts";
+import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
-import type { AggregatesRuntime } from "./runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -47,10 +51,14 @@ export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType
  * The kinds of event the store's catalogue held when the app started.
  */
 export interface StoredTypes {
-  has(kind: StoredEventType): boolean;
+  has(kind: Pick<StoredEventType, "aggregateType" | "type" | "schemaVersion">): boolean;
 }
 
-const keyOf = ({ aggregateType, type, schemaVersion }: StoredEventType): string =>
+const keyOf = ({
+  aggregateType,
+  type,
+  schemaVersion,
+}: Pick<StoredEventType, "aggregateType" | "type" | "schemaVersion">): string =>
   JSON.stringify([aggregateType, type, schemaVersion]);
 
 export interface StoredTypesOfFunction {
@@ -62,8 +70,36 @@ export const storedTypesOf: StoredTypesOfFunction = (types) => {
   return { has: (kind) => keys.has(keyOf(kind)) };
 };
 
+interface StoredKind {
+  readonly aggregateType: string;
+  readonly type: string;
+  readonly versions: number[];
+  opened: boolean;
+}
+
+// Each aggregate type and type once, in code-point order, with the schema versions held of it in
+// order and whether any of them opened a stream.
+const kindsOf = (types: readonly StoredEventType[]): readonly StoredKind[] => {
+  const kinds = new Map<string, StoredKind>();
+  for (const { aggregateType, type, schemaVersion, opened } of types) {
+    const key = JSON.stringify([aggregateType, type]);
+    const kind = kinds.get(key) ?? { aggregateType, type, versions: [], opened: false };
+    kind.versions.push(schemaVersion);
+    kind.opened ||= opened;
+    kinds.set(key, kind);
+  }
+  return [...kinds.values()]
+    .map((kind) => ({ ...kind, versions: [...kind.versions].sort((a, b) => a - b) }))
+    .sort(
+      (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
+    );
+};
+
 export interface CheckStoredTypesArgs {
   readonly types: readonly StoredEventType[];
+  /**
+   * With the marks the store recorded, which say which types exported `begin`.
+   */
   readonly aggregates: AggregatesRuntime;
 }
 
@@ -71,19 +107,60 @@ export interface CheckStoredTypesFunction {
   (args: CheckStoredTypesArgs): StoredTypes;
 }
 
+export interface RetiredOpenerArgs {
+  readonly aggregate: AggregateRuntime;
+  readonly storedMarks: Pick<StoredMarks, "begins">;
+  readonly aggregateType: string;
+  readonly type: string;
+}
+
+export interface RetiredOpenerFunction {
+  (args: RetiredOpenerArgs): string | null;
+}
+
+/**
+ * Why an event of a retired type cannot open a stream, `null` when it can: the type's module
+ * exported `begin` in code that recorded its marks, or the aggregate's state is set up by `begin`
+ * now, so a fold, which skips a retired event, would leave the stream without what it began with,
+ * or unopened.
+ */
+export const retiredOpenerProblem: RetiredOpenerFunction = ({
+  aggregate,
+  storedMarks,
+  aggregateType,
+  type,
+}) =>
+  aggregate.opensWithBegin || storedMarks.begins(aggregateType, type)
+    ? `${aggregateType}.${type} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
+    : null;
+
 const problemOf = (
   aggregates: AggregatesRuntime,
-  aggregateType: string,
-  type: string,
-  versions: readonly number[],
+  { aggregateType, type, versions, opened }: StoredKind,
 ): string | null => {
-  const known = knownVersionOf({ aggregates, aggregateType, type });
+  const aggregate = aggregates.byName[aggregateType];
   const qualified = `${aggregateType}.${type}`;
+  // A retired type is read as stored in whatever version wrote it, but a fold skips it.
+  if (aggregate?.retired.has(type) === true) {
+    return opened
+      ? retiredOpenerProblem({
+          aggregate,
+          storedMarks: aggregates.storedMarks,
+          aggregateType,
+          type,
+        })
+      : null;
+  }
+  const known = knownVersionOf({ aggregates, aggregateType, type });
   const runtime = aggregateType === BOUNDA_AGGREGATE || processOfStream(aggregateType) !== null;
   if (known === null) {
-    return runtime
-      ? `${qualified} is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it`
-      : null;
+    if (runtime) {
+      return `${qualified} is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it`;
+    }
+    const file = toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
+    return aggregate === undefined
+      ? null
+      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${file}.ts to the aggregate, exporting only \`export const retired = true\``;
   }
   const ahead = versions.filter((version) => version > known);
   if (ahead.length === 0) return null;
@@ -94,35 +171,85 @@ const problemOf = (
  * Checks every kind of event the store's catalogue holds against this code, so one that newer
  * code wrote refuses the start, with a `ConfigurationError` naming each, rather than the first
  * command or subscriber that reads it: a schema version past the one this code reads, and a type
- * of the runtime's own aggregate, or of a process's lifecycle, this core does not know. A kind
- * whose module this code lacks is left alone. Resolves to the kinds it checked, which tell an
- * event read later that no start met from one this one did.
+ * of the runtime's own aggregate, or of a process's lifecycle, this core does not know. A type of
+ * an aggregate of the app that no module names, neither an event nor a retired one, refuses it
+ * too, since everything that reads would skip its events, and so does a retired type that opened
+ * a stream, as `retiredOpenerProblem` tells; one of an aggregate this code does not know is left
+ * alone. Resolves to the kinds it checked, which tell an event read later that no
+ * start met from one this one did.
  */
 export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates }) => {
-  const versions = new Map<string, { aggregateType: string; type: string; versions: number[] }>();
-  for (const { aggregateType, type, schemaVersion } of types) {
-    const key = JSON.stringify([aggregateType, type]);
-    const kind = versions.get(key) ?? { aggregateType, type, versions: [] };
-    kind.versions.push(schemaVersion);
-    versions.set(key, kind);
-  }
-  const problems = [...versions.values()]
-    .sort(
-      (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
-    )
-    .map(({ aggregateType, type, versions: held }) =>
-      problemOf(
-        aggregates,
-        aggregateType,
-        type,
-        [...held].sort((a, b) => a - b),
-      ),
-    )
+  const problems = kindsOf(types)
+    .map((kind) => problemOf(aggregates, kind))
     .filter((problem) => problem !== null);
   if (problems.length > 0) {
     throw new ConfigurationError(
-      `The store holds events this code cannot read:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+      `The store holds events this code does not account for:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
     );
   }
   return storedTypesOf(types);
+};
+
+export interface CheckRetiredMarksArgs {
+  readonly types: readonly StoredEventType[];
+  /**
+   * With the marks the store recorded.
+   */
+  readonly aggregates: AggregatesRuntime;
+}
+
+export interface CheckRetiredMarksFunction {
+  (args: CheckRetiredMarksArgs): void;
+}
+
+/**
+ * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of but
+ * no marks for: no start recorded what it marked, so its values written in the clear could never
+ * be sealed. A start records the marks of every type it has a module for, unless the tenant is
+ * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
+ * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
+ * clear is sealed under would depend on the order instances started in, and one whose recorded
+ * marks name a category `bounda.personal-data.ts` neither declares nor retires, which no retention
+ * or exemption would keep what is sealed under it by.
+ */
+export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
+  const problems = kindsOf(types)
+    .filter(({ aggregateType, type }) => aggregates.byName[aggregateType]?.retired.has(type))
+    .flatMap(({ aggregateType, type }) => {
+      const qualified = `${aggregateType}.${type}`;
+      const sets = aggregates.storedMarks.of(aggregateType, type);
+      if (sets.length === 0) {
+        return [
+          `${qualified} is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it`,
+        ];
+      }
+      const unknown = [
+        ...new Set(
+          sets.flatMap((set) =>
+            set === null ? [] : set.fields.map((field) => fieldCategory(set, field)),
+          ),
+        ),
+      ]
+        .filter((category) => !aggregates.categories.has(category))
+        .sort(codePointOrder)
+        .map(
+          (category) =>
+            `${qualified} is retired, and its recorded marks seal values in the category "${category}", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true`,
+        );
+      return [
+        ...unknown,
+        ...unsettledFields({
+          sets,
+          authority: aggregates.storedMarks.authority(aggregateType, type),
+        }).map(
+          ({ field, categories }) =>
+            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+        ),
+      ];
+    });
+  if (problems.length > 0) {
+    throw new ConfigurationError(
+      `The store holds events of retired types this code cannot seal:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+    );
+  }
 };

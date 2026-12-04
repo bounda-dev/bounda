@@ -31,6 +31,11 @@ export const declaresPersonalData: DeclaresPersonalDataFunction = ({ marks, forg
     : null;
 };
 
+// What declares personal data in an app whose registry declares none, when a set of marks the store
+// recorded marked a field `personal()` or `person()`: its events still hold that data.
+export const RECORDED_PERSONAL_DATA =
+  "The store holds events of types an earlier deploy marked personal() or person()";
+
 export interface WithForgetLedgerInForceArgs {
   readonly config: ResolvedConfig;
   // What `declaresPersonalData` said.

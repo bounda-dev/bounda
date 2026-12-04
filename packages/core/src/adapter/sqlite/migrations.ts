@@ -1,9 +1,15 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { SchemaScopeName } from "../adapter.ts";
 import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
-import { resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
+import { instancesOfEarlierLetters, resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
-import { eventTypesTableStatement, fillEventTypesStatement } from "../sql/event-types.ts";
+import { eventMarksTableStatement } from "../sql/event-marks.ts";
+import {
+  eventTypesTableStatement,
+  fillEventTypesStatement,
+  fillOpenedEventTypesStatement,
+  openedColumn,
+} from "../sql/event-types.ts";
 import {
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
@@ -33,6 +39,7 @@ import {
   schemaMigrationsTableFor,
 } from "../sql/migrations.ts";
 import {
+  fillNamedCategoriesStatements,
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "../sql/personal-categories.ts";
@@ -306,6 +313,60 @@ const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<voi
   );
 };
 
+/**
+ * The sixteenth migration: the catalogue says which kinds of event opened a stream, from the events
+ * that opened one the store holds; the marks event types had get their table, which only an app
+ * that starts can fill, since only it knows them; each process letter names the instance it failed
+ * in, from the `ProcessFailed` that names the letter; and the catalogue of personal categories
+ * names every category a write the store holds, or a forget ledger in the same database, names
+ * without a key, as such writes record theirs now.
+ */
+const keepOpeningsMarksAndInstances = async (
+  tx: SqlTransaction,
+  tables: StorageTables,
+): Promise<void> => {
+  // Each read before any write, so a libSQL server sends the writes in one request.
+  const opened = (await columnsOf(tx, tables.eventTypes)).has("opened");
+  const instances = (await columnsOf(tx, tables.deadLetters)).has("instance_id");
+  const ledger = await columnsOf(tx, tables.forgetLedger);
+  if (!opened) {
+    await tx.run(`ALTER TABLE ${tables.eventTypes} ADD COLUMN ${openedColumn(sqliteDialect)}`, []);
+  }
+  await tx.run(
+    fillOpenedEventTypesStatement({
+      dialect: sqliteDialect,
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `json_extract("metadata", '$.schemaVersion')`,
+    }),
+    [],
+  );
+  await tx.run(eventMarksTableStatement({ dialect: sqliteDialect, table: tables.eventMarks }), []);
+  if (!instances) {
+    await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "instance_id" TEXT`, []);
+  }
+  await tx.run(
+    instancesOfEarlierLetters({
+      deadLetters: tables.deadLetters,
+      events: tables.events,
+      letterId: `json_extract("payload", '$.letterId')`,
+    }),
+    [],
+  );
+  for (const statement of fillNamedCategoriesStatements({
+    dialect: sqliteDialect,
+    table: tables.personalCategories,
+    events: tables.events,
+    restrictions: tables.restrictions,
+    disclosures: tables.disclosures,
+    recipients: tables.recipients,
+    forgottenRecipients: tables.forgottenRecipients,
+    forgetLedger: { table: tables.forgetLedger, columns: ledger },
+  })) {
+    await tx.run(statement, []);
+  }
+};
+
 export interface SqliteStorageScopeFunction {
   (tables: StorageTables): SchemaScope;
 }
@@ -333,6 +394,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       tables.supersededKeys,
       tables.eventTypes,
       tables.personalCategories,
+      tables.eventMarks,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -346,6 +408,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
         dialect: sqliteDialect,
         table: tables.personalCategories,
       }),
+      eventMarksTableStatement({ dialect: sqliteDialect, table: tables.eventMarks }),
     ],
   },
   migrations: [
@@ -430,6 +493,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     { version: 13, migrate: (tx) => keepTransfers(tx, tables) },
     { version: 14, migrate: (tx) => keyDisclosuresByTransfer(tx, tables) },
     { version: 15, migrate: (tx) => catalogue(tx, tables) },
+    { version: 16, migrate: (tx) => keepOpeningsMarksAndInstances(tx, tables) },
   ],
 });
 

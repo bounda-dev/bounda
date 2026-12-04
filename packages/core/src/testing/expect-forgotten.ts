@@ -9,7 +9,10 @@ import { needlesOf } from "../kernel/shared/value-search.ts";
 import { isUnreadable } from "../kernel/status.ts";
 import type { Witness } from "../kernel/witness.ts";
 import { TENANT_FORGOTTEN_EVENT } from "../modules/bounda-events.ts";
-import type { PersonalCategoryName } from "../modules/personal-data.ts";
+import type {
+  PersonalCategoryName,
+  RetiredPersonalCategoryName,
+} from "../modules/personal-data.ts";
 import type { PersonData } from "./person-data.ts";
 import { findIn, outsidePlaces, type Place, placesOfTable } from "./places.ts";
 import { type Scope, scopesOf } from "./watched.ts";
@@ -86,10 +89,10 @@ export interface ExpectForgottenOptions {
   /**
    * Checks only these categories, as after `forget(personId, { categories })`: what was sealed or
    * kept of the person in them, and the fields of `before` in them, are looked for, and the
-   * person must hold no key in force of them. Without it, every category the person no longer
-   * holds a key of.
+   * person must hold no key in force of them; a retired category is named as any other. Without
+   * it, every category the person no longer holds a key of.
    */
-  readonly categories?: readonly PersonalCategoryName[];
+  readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
 }
 
 /**

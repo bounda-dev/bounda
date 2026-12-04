@@ -6,14 +6,20 @@ import {
   holdsResealedFrom,
   insertEventsStatements,
   kindsOfEvents,
+  marksOfRow,
+  openedEventStatement,
   type PendingEventTypes,
   pendingEventTypes,
   positionsByVersion,
   postgresqlDialect,
   recordEventTypesStatements,
+  recordMarksStatements,
+  recordSealedStatements,
   runInOrder,
   type SqlTransaction,
   selectEventTypesStatement,
+  selectMarksStatement,
+  streamHeadStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
 
@@ -29,6 +35,10 @@ export interface CreatePostgresqlEventStoreArgs {
    * and reseal records its own.
    */
   readonly pending?: PendingEventTypes;
+  /**
+   * The marks event types had, which `recordMarks` writes and `marksOf` reads.
+   */
+  readonly eventMarks: string;
   /**
    * Text hashed into the advisory lock every append takes for the duration of its transaction.
    */
@@ -90,6 +100,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
   table,
   eventTypes,
   pending,
+  eventMarks,
   lockKey,
   channel,
   personalKeys,
@@ -120,8 +131,17 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
     append: (args) =>
       db.write(async (tx) => {
         const { aggregateType, aggregateId, expectedVersion, events } = args;
+        // Whether the stream already holds an event the runtime did not write matters only to an
+        // append of one.
+        const owned = events.some(({ metadata }) => !metadata.system);
         await tx.run("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey]);
-        const actualVersion = await currentVersion(tx, aggregateType, aggregateId);
+        const [head] = await tx.all(
+          streamHeadStatement({ dialect: postgresqlDialect, events: table, held: owned }),
+          owned
+            ? [aggregateType, aggregateId, aggregateType, aggregateId]
+            : [aggregateType, aggregateId],
+        );
+        const actualVersion = Number(head?.version ?? 0);
         if (actualVersion !== expectedVersion) {
           throw new ConcurrencyError({
             streamId: `${aggregateType}:${aggregateId}`,
@@ -147,7 +167,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
-        await record(tx, kindsOfEvents(events));
+        await record(tx, kindsOfEvents(events, head?.held === true));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -243,6 +263,36 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       if (pending !== undefined) kinds.add(pending.held());
       return kinds.held();
     },
+    recordMarks: ({ marks, at }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordMarksStatements({
+          dialect: postgresqlDialect,
+          table: eventMarks,
+          marks,
+          at,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
+    marksOf: async (of) => {
+      const { sql, params } = selectMarksStatement({
+        dialect: postgresqlDialect,
+        table: eventMarks,
+        of,
+      });
+      return (await db.all(sql, params)).map(marksOfRow);
+    },
+    recordSealed: ({ sets, through }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordSealedStatements({
+          dialect: postgresqlDialect,
+          table: eventMarks,
+          sets,
+          through,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
     reseal: (events) =>
       db.write(async (tx) => {
         // Every event checked is locked, in position order, before any is written: no write comes
@@ -271,13 +321,22 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
             continue;
           }
           const rows = await tx.all(
-            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type"`,
+            `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type", "version"`,
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
-          if (rows.length === 0) left.push(position);
+          if (rows.length === 0) {
+            left.push(position);
+            continue;
+          }
           if (schemaVersion === undefined) continue;
+          const [opening] = await tx.all(
+            openedEventStatement({ dialect: postgresqlDialect, events: table }),
+            [position],
+          );
           kinds.push(
-            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+            ...rows.map((row) =>
+              eventTypeOfRow({ ...row, schema_version: schemaVersion, opened: opening?.opened }),
+            ),
           );
         }
         await record(tx, kinds);

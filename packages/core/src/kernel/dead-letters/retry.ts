@@ -260,6 +260,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
         return !(await processes.retry({
           process: letter.handler,
           event: await eventOf(letter),
+          instanceId: letter.instanceId,
           retryId,
           letter: letter.id,
           actor,

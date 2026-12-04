@@ -26,6 +26,7 @@ import {
   type ResealKeys,
   type ResealPlan,
 } from "./resealing.ts";
+import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**
@@ -68,9 +69,11 @@ export interface ResealBatches {
   /**
    * Seals in place what the events, as the store holds them, keep in the clear of fields marked
    * now; with `rewrite`, first writes in its current shape, sealed, each event of a marked type
-   * stored in an older one. An event written again since it was read is left as it is now.
+   * stored in an older one. A retired type's are sealed as `marks`, the sets the store recorded as
+   * the caller read them last. An event written again since it was read, or of a retired type whose
+   * sets the store holds otherwise by the time its person's transaction opens, is left as it is now.
    */
-  events(events: readonly StoredEvent[], rewrite: boolean): Promise<Sealed>;
+  events(events: readonly StoredEvent[], rewrite: boolean, marks: StoredMarks): Promise<Sealed>;
   /**
    * The same for the payloads of scheduled commands.
    */
@@ -78,9 +81,13 @@ export interface ResealBatches {
   /**
    * The same for dead letters: a scheduled letter's payload and its error text, and the error text
    * of a policy or process letter that failed before `started`, in milliseconds, whose work names
-   * someone now.
+   * someone now, as `marks` name them for a retired type.
    */
-  letters(letters: readonly StoredDeadLetter[], started: number): Promise<Sealed>;
+  letters(
+    letters: readonly StoredDeadLetter[],
+    started: number,
+    marks: StoredMarks,
+  ): Promise<Sealed>;
   /**
    * Erases each remembered answer sealed under other marks than these, or that no key opens any
    * more: whom it quotes, and what, the marks of its day said, so no forgetting under these
@@ -273,7 +280,33 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return sealed;
   };
 
-  const events = async (batch: readonly StoredEvent[], rewrite: boolean): Promise<Sealed> => {
+  // A retired type's events are sealed as the sets the store recorded, read before; the
+  // transaction that seals them runs one at a time with the one a walk records its sets sealed in,
+  // so it reads them again: one that sealed under another of them alone since changes how they
+  // seal, and they are left to be read again.
+  const plannedUnder = async (
+    transaction: StorageTransaction,
+    marks: StoredMarks,
+    events: readonly StoredEvent[],
+  ): Promise<boolean> => {
+    const types = new Map<string, { readonly aggregateType: string; readonly type: string }>();
+    for (const { aggregateType, type } of events) {
+      if (aggregates.byName[aggregateType]?.retired.has(type) !== true) continue;
+      types.set(JSON.stringify([aggregateType, type]), { aggregateType, type });
+    }
+    for (const { aggregateType, type } of types.values()) {
+      const now = storedMarksOf(await transaction.eventStore.marksOf({ aggregateType, type }));
+      if (!marksAgree({ read: marks, now, aggregateType, type })) return false;
+    }
+    return true;
+  };
+
+  const events = async (
+    batch: readonly StoredEvent[],
+    rewrite: boolean,
+    marks: StoredMarks,
+  ): Promise<Sealed> => {
+    const marked = { ...aggregates, storedMarks: marks };
     const owned: Owned<{
       event: StoredEvent;
       plan: ResealPlan<unknown> & { readonly schemaVersion?: number };
@@ -281,8 +314,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const nameless: StoredEvent[] = [];
     const bare: ResealedEvent[] = [];
     for (const event of batch) {
-      const upcast = rewrite ? planUpcastReseal({ event, aggregates }) : null;
-      const plan = upcast ?? planEventReseal({ event, aggregates, processes });
+      const upcast = rewrite ? planUpcastReseal({ event, aggregates: marked }) : null;
+      const plan = upcast ?? planEventReseal({ event, aggregates: marked, processes });
       if (plan === "unsealable") nameless.push(event);
       else if (plan !== null && "bare" in plan) {
         bare.push({
@@ -292,7 +325,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           schemaVersion: plan.schemaVersion,
           from: fromOf(event),
         });
-      } else if (plan !== null) owned.push({ person: plan.person, item: { event, plan } });
+      } else if (plan !== null) {
+        owned.push({ person: plan.person, item: { event, plan } });
+        if (plan.unsealable === true) nameless.push(event);
+      }
     }
     // Nobody is named: no forgetting can reach them, so no person's key is read first.
     const bareLeft =
@@ -300,6 +336,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         ? []
         : await storage.transact((transaction) => transaction.eventStore.reseal(bare));
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
+      const planned = items.map(({ event }) => event);
+      if (!(await plannedUnder(transaction, marks, planned))) {
+        return { ...NOTHING_SEALED, left: items.length };
+      }
       const discardedTypes = new Set<string>();
       const resealed = [];
       for (const { event, plan } of items) {
@@ -406,13 +446,16 @@ export const createResealBatches: CreateResealBatchesFunction = ({
 
   // Whom a policy or process letter's work names now: the person of the event it ran on, as the
   // marks of now name them.
-  const personOfWork = async (letter: StoredDeadLetter): Promise<string | null> => {
+  const personOfWork = async (
+    letter: StoredDeadLetter,
+    marked: AggregatesRuntime,
+  ): Promise<string | null> => {
     const event = await storage.eventStore.readOne({
       aggregateType: letter.aggregateType,
       aggregateId: letter.aggregateId,
       eventId: letter.eventId,
     });
-    return event === null ? null : personOfEvent({ aggregates, event });
+    return event === null ? null : personOfEvent({ aggregates: marked, event });
   };
 
   // Whom the state of a process letter's instance names, as the marks of now name them, as it
@@ -468,6 +511,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const planLetter = async (
     letter: StoredDeadLetter,
     started: number,
+    marked: AggregatesRuntime,
   ): Promise<LetterPlan | "unsealable" | null> => {
     const planned =
       letter.kind === "scheduled"
@@ -486,7 +530,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       ofState = await instanceStatePerson(letter);
     }
     if (letter.person === null && letter.kind === "scheduled") text = payload?.person ?? null;
-    else if (letter.person === null && earlier) text = (await personOfWork(letter)) ?? ofState;
+    else if (letter.person === null && earlier) {
+      text = (await personOfWork(letter, marked)) ?? ofState;
+    }
     const statePerson = ofState === (letter.person ?? text) ? null : ofState;
     const person = payload?.person ?? text ?? (statePerson === null ? null : letter.person);
     if (person === null) return planned === "unsealable" ? "unsealable" : null;
@@ -546,10 +592,17 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return discarded;
   };
 
-  const letters = async (batch: readonly StoredDeadLetter[], started: number): Promise<Sealed> => {
+  // A retired type's event a letter's work ran on is sealed before the letters are gone through,
+  // so the person its envelope names, not the sets, names whom the letter's text is sealed for.
+  const letters = async (
+    batch: readonly StoredDeadLetter[],
+    started: number,
+    marks: StoredMarks,
+  ): Promise<Sealed> => {
+    const marked = { ...aggregates, storedMarks: marks };
     const owned: Owned<LetterPlan>[] = [];
     const nameless: StoredDeadLetter[] = [];
-    const plans = await Promise.all(batch.map((letter) => planLetter(letter, started)));
+    const plans = await Promise.all(batch.map((letter) => planLetter(letter, started, marked)));
     plans.forEach((plan, index) => {
       if (plan === "unsealable") nameless.push(batch[index] as StoredDeadLetter);
       else if (plan !== null) {

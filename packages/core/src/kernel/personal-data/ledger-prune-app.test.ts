@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import type { Config, ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { DurationInput } from "../../contracts/duration.ts";
@@ -769,6 +770,82 @@ describe("pruning, with the app's registry, the intentions only the app decides"
       ).rejects.toThrow(message);
     }
     expect(await entriesOf(ledger)).toEqual(["ana"]);
+  });
+});
+
+describe("pruning, and listing what is stranded, by the categories the database recorded", () => {
+  const registered = async () => {
+    const storage = memory();
+    const ledgerAdapter = memory();
+    const config = configOf(storage, ledgerAdapter, "30d");
+    const app = await start(config);
+    await register(app, "ana");
+    await app.stop();
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    return { storage, ledgerAdapter, config, ledger };
+  };
+
+  it("keeps an intention that names a category only newer code declares, which only that code tells applied", async () => {
+    const { config, ledger } = await registered();
+    await ledger.append([intention("ana", "profile-ana", START, { categories: ["profile"] })]);
+    expect(
+      await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).toMatchObject({ before: START.toISOString(), unapplied: true });
+    expect(await entriesOf(ledger)).toEqual(["ana"]);
+  });
+
+  it("lists as stranded an entry that names a category only newer code declares, before where the reconciliation reads", async () => {
+    const { storage, config, ledger } = await registered();
+    const lost = { ...entry("ana", "lost-ana", START), categories: ["profile"] };
+    await ledger.append([lost]);
+    const landed = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await (await storage.createStorage()).checkpointStore.set(
+      await landedRowFor(ledger),
+      landed + 1,
+    );
+    expect(await listStrandedForgetLedgerEntries({ config, registry, now: LATER })).toEqual({
+      tenant: DEFAULT_TENANT,
+      entries: [lost],
+      unreached: [],
+    });
+  });
+
+  it("refuses a database that recorded keys in a category the registry neither declares nor retires, as the start does, pruning and listing nothing", async () => {
+    const { storage, config, ledger } = await registered();
+    await ledger.append([intention("ana", "e-ana", START)]);
+    await (await storage.createStorage()).personalKeys.add(
+      "ana",
+      "legacy",
+      testPersonalKey("legacy"),
+    );
+    const refusal =
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy"';
+    await expect(
+      pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+    ).rejects.toThrow(refusal);
+    await expect(listStrandedForgetLedgerEntries({ config, registry, now: LATER })).rejects.toThrow(
+      refusal,
+    );
+    expect(await entriesOf(ledger)).toEqual(["ana"]);
+    // Retired, its whole declaration kept, it is pruned as the app reconciles it.
+    const retiring = {
+      ...registry,
+      personalData: {
+        automatedDecisions: {},
+        categories: {
+          legacy: {
+            basis: "consent",
+            retention: "1y",
+            purposes: ["Serve the person"],
+            sources: ["data-subject"],
+            retired: true,
+          },
+        },
+      },
+    } as unknown as Registry;
+    await expect(
+      pruneTenantForgetLedger({ logger: silentLogger, registry: retiring, config, now: LATER }),
+    ).resolves.toMatchObject({ tenant: DEFAULT_TENANT });
   });
 });
 

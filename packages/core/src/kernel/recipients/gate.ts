@@ -200,6 +200,7 @@ export const createDisclosures: CreateDisclosuresFunction = ({
         touches: [],
         basis: run.basis,
       });
+      await transaction.personalKeys.recordCategories(disclosed.map(({ category }) => category));
       await transaction.recipients.disclose(disclosed, at);
       return through;
     });

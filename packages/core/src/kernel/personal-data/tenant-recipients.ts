@@ -1,10 +1,10 @@
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
 import { transferText } from "../../adapter/storage/recipient-transfer.ts";
-import type { LegalBasis, PersonalCategoryName } from "../../modules/personal-data.ts";
+import type { LegalBasis } from "../../modules/personal-data.ts";
 import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { recipientTransferOf } from "../recipients/transfer.ts";
-import type { PersonalCategories, PersonalCategory } from "./categories.ts";
+import type { PersonalCategories, PersonalCategory, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
 
 // The recipients the `person` parts list, summed as each page of them is built: it holds one entry
@@ -81,7 +81,7 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
         ({ recipient, categories: named, persons, first, last }) => ({
           ...recipient,
           categories: [...named.keys()].sort(byText).map((name) => ({
-            name: name as PersonalCategoryName,
+            name: name as StoredCategoryName,
             basis: named.get(name) as LegalBasis | null,
           })),
           firstDisclosedAt: first,
@@ -103,7 +103,7 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
           ...recipient,
           status: "declared",
           categories: [...declared.categories].sort(byText).map((name) => ({
-            name: name as PersonalCategoryName,
+            name: name as StoredCategoryName,
             // `buildRecipients` refuses a declaration that names a category the app lacks.
             basis: (categories.of(name) as PersonalCategory).basis,
           })),
@@ -175,7 +175,7 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       ...recipient,
       persons,
       categories: [...named.keys()].sort(byText).map((name) => ({
-        name: name as PersonalCategoryName,
+        name: name as StoredCategoryName,
         basis: categories.of(name)?.basis ?? null,
         persons: named.get(name) as number,
       })),

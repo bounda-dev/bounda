@@ -9,7 +9,7 @@ import { ON_DISK_TIMEOUT_MS } from "../../kernel/test-support.ts";
 import type { SqlDatabase } from "../sql/database.ts";
 import { DEFAULT_TABLE_PREFIX, storageTableNameFor } from "../sql/identifiers.ts";
 import { schemaMigrationsTableFor } from "../sql/migrations.ts";
-import { pendingEvent, testMetadata } from "../testing/fixtures.ts";
+import { pendingEvent, testDeadLetter, testMetadata } from "../testing/fixtures.ts";
 import { createSqliteAdapter } from "./adapter.ts";
 import {
   type NodeSqliteAdapter,
@@ -285,6 +285,78 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
         )
         .sort(),
     ).toEqual(["order.OrderPlaced@1", "order.OrderShipped@2"]);
+    await restored.close();
+  });
+
+  it("marks the kinds that opened a stream, adds the table of marks and names each process letter's instance in a copy taken before them", async () => {
+    const copy = fresh("copy");
+    const source = open(copy);
+    const stores = await source.adapter.createStorage();
+    await stores.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "o-1", version: 1 }),
+        pendingEvent({ aggregateId: "o-1", version: 2, type: "OrderShipped" }),
+      ],
+    });
+    await stores.eventStore.append({
+      aggregateType: "process:order.payment",
+      aggregateId: "i-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...pendingEvent({
+            aggregateType: "process:order.payment",
+            aggregateId: "i-1",
+            version: 1,
+            type: "ProcessFailed",
+            payload: { eventId: "e-1", errorName: "Error", letterId: "dl-1" },
+          }),
+          metadata: { ...testMetadata, system: true },
+        },
+      ],
+    });
+    const letter = {
+      ...testDeadLetter("dl-1"),
+      kind: "process" as const,
+      handler: "order.payment",
+    };
+    await stores.deadLetterStore.add(letter);
+    await stores.close();
+    // As a Bounda from before the marks left it.
+    const table = (name: string): string =>
+      `"${storageTableNameFor({ prefix: DEFAULT_TABLE_PREFIX, table: name })}"`;
+    source.db.exec(`DROP TABLE ${table("eventMarks")}`);
+    source.db.exec(`ALTER TABLE ${table("eventTypes")} DROP COLUMN "opened"`);
+    source.db.exec(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "instance_id"`);
+    source.db.exec(
+      `DELETE FROM ${schemaMigrationsTableFor(DEFAULT_TABLE_PREFIX)} WHERE "scope" = 'storage' AND "version" >= 16`,
+    );
+    const live = open(fresh("live"));
+    await (await live.adapter.createStorage()).close();
+    await live.adapter.restore?.({ copy });
+    const restored = await live.adapter.createStorage();
+    expect(
+      (await restored.eventStore.types())
+        .map(
+          ({ aggregateType, type, opened }) => `${aggregateType}.${type}${opened ? " opened" : ""}`,
+        )
+        .sort(),
+    ).toEqual([
+      "order.OrderPlaced opened",
+      "order.OrderShipped",
+      "process:order.payment.ProcessFailed opened",
+    ]);
+    expect(await restored.deadLetterStore.get("dl-1")).toMatchObject({ instanceId: "i-1" });
+    const placed = { aggregateType: "order", type: "OrderPlaced" };
+    expect(await restored.eventStore.marksOf(placed)).toEqual([]);
+    await restored.eventStore.recordMarks({
+      marks: [{ ...placed, fingerprint: "f", marks: null }],
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    expect(await restored.eventStore.marksOf(placed)).toHaveLength(1);
     await restored.close();
   });
 

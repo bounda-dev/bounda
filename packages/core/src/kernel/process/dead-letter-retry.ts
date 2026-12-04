@@ -46,6 +46,10 @@ export interface RetryProcessArgs extends RetryArgs {
   readonly process: string;
   readonly event: StoredEvent;
   /**
+   * The instance the letter records; left out, the event is routed to one as on delivery.
+   */
+  readonly instanceId?: string | undefined;
+  /**
    * Who retries, who then acts in place of the event's actor.
    */
   readonly actor?: string | undefined;
@@ -148,12 +152,13 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
   const retry = async ({
     process: name,
     event,
+    instanceId: recorded,
     retryId,
     letter,
     actor,
   }: RetryProcessArgs): Promise<boolean> => {
     const process = registered(processes, name);
-    const instanceId = process.instanceOf(event);
+    const instanceId = recorded ?? process.instanceOf(event);
     const instance = instanceId === null ? null : await load(process, instanceId);
     const failedHere =
       instance?.status === "failed" &&
@@ -278,7 +283,8 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     const process = processes.byName[letter.handler];
     if (letter.kind !== "process" || process === undefined) return null;
     const instanceId =
-      letter.eventType === PROCESS_DEADLINE_COMMAND
+      letter.instanceId ??
+      (letter.eventType === PROCESS_DEADLINE_COMMAND
         ? letter.aggregateId
         : await units.live
             .parkedEvent({
@@ -288,7 +294,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
               aggregateId: letter.aggregateId,
             })
             .then((event) => process.instanceOf(event))
-            .catch(() => null);
+            .catch(() => null));
     return instanceId === null ? null : { process, instanceId };
   };
 

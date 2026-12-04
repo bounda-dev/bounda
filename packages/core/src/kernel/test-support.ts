@@ -5,11 +5,13 @@ import type { ForgetLedger } from "../adapter/storage/forget-ledger.ts";
 import type { PersonalKeyStore, StoredPersonalKey } from "../adapter/storage/personal-key-store.ts";
 import type { TenancyStore } from "../adapter/storage/tenancy-store.ts";
 import type { TenantKeyStore } from "../adapter/storage/tenant-key-store.ts";
+import { testMetadata } from "../adapter/testing/fixtures.ts";
 import { selectImplementations } from "../config/ports.ts";
 import { resolveConfig } from "../config/schema.ts";
 import type { Config, ErrorText, PortsConfig, ResolvedConfig } from "../config/types.ts";
 import { type Clock, createFixedClock, type FixedClock } from "../contracts/clock.ts";
 import type { CommandRejection } from "../contracts/command.ts";
+import type { StoredEvent } from "../contracts/event.ts";
 import { createSequentialIdGenerator, type IdGenerator } from "../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
@@ -37,6 +39,7 @@ import { buildKeyWrapper, type CryptoKeyWrapper } from "./personal-data/key-wrap
 import { FORGET_LEDGER_STORE_MARK, landedRowIn, landedRowOf } from "./personal-data/landing.ts";
 import { ephemeralMasterKey } from "./personal-data/master-key.ts";
 import { marksFingerprint } from "./personal-data/resealing.ts";
+import { marksSetFingerprint, withStoredMarks } from "./personal-data/stored-marks.ts";
 import { openTenantKeys, type TenantKeys } from "./personal-data/tenant-keys.ts";
 import {
   type CategoryKey,
@@ -364,6 +367,7 @@ export const createKernelHarness: CreateKernelHarnessFunction = async ({
   const aggregates = buildAggregates({ registry, ports: byAggregate, config });
   const loader = createAggregateLoader({
     snapshotStore: storage.snapshotStore,
+    storedMarks: aggregates.storedMarks,
     logger,
     strict: true,
   });
@@ -663,10 +667,23 @@ export interface WithoutLedgerArgs {
 }
 
 /**
+ * Where a test that records no category in a store records the categories a ledger entry names.
+ */
+export const unrecordedCategories: Pick<PersonalKeyStore, "recordCategories"> = {
+  recordCategories: async () => undefined,
+};
+
+/**
  * The intentions of an app without a forget ledger: ids and times, nothing recorded.
  */
 export const withoutLedger = ({ ids, clock }: WithoutLedgerArgs): ForgetIntentions =>
-  createForgetIntentions({ ledger: null, ids, clock, logger: silentLogger });
+  createForgetIntentions({
+    ledger: null,
+    categories: unrecordedCategories,
+    ids,
+    clock,
+    logger: silentLogger,
+  });
 
 /**
  * What read models seal with when no person has a key: what a test of read models without
@@ -790,4 +807,68 @@ export const racedAdapter: RacedAdapterFunction = (adapter, race) => {
       }),
   });
   return { ...adapter, createStorage: async () => raced(await adapter.createStorage()) };
+};
+
+/**
+ * An order aggregate that retired `OrderNoted`, whose stored sets of marks name the note's person
+ * differently: by its `agentId`, or the order itself.
+ */
+export const retiredNoteRegistry: Registry = {
+  aggregates: {
+    order: {
+      events: { orderPlaced: { evolve: () => ({}) } },
+      commands: {},
+      retired: { orderNoted: { retired: true } },
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
+const noteSet = (person: string | null) => {
+  const marks = { person, fields: ["note"], categories: { note: "default" } };
+  return {
+    aggregateType: "order",
+    type: "OrderNoted",
+    fingerprint: marksSetFingerprint(marks),
+    marks,
+  };
+};
+
+/**
+ * A retired `OrderNoted` stored naming nobody, its note in the clear: the agent's by the set that
+ * names the agent, the order's by the one that names the order.
+ */
+export const retiredNote: StoredEvent = {
+  id: "order-o-1-1",
+  aggregateType: "order",
+  aggregateId: "o-1",
+  version: 1,
+  position: 1,
+  type: "OrderNoted",
+  payload: { agentId: "a-1", note: "call after five" },
+  timestamp: "2026-01-01T00:00:00.000Z",
+  metadata: testMetadata,
+  person: null,
+};
+
+/**
+ * Records both sets of `retiredNote`'s type in `eventStore`, the agent's sealed last, and
+ * resolves to the aggregates as a start reads them, then to what moves the authority to the
+ * order's set, as a walk of other code that catches up alone does.
+ */
+export const retiredNoteMarks = async (
+  eventStore: EventStore,
+  aggregates: AggregatesRuntime,
+): Promise<{ readonly started: AggregatesRuntime; readonly moved: () => Promise<void> }> => {
+  await eventStore.recordMarks({
+    marks: [noteSet("agentId"), noteSet(null)],
+    at: "2026-01-01T00:00:00.000Z",
+  });
+  await eventStore.recordSealed({ sets: [noteSet("agentId")], through: 1 });
+  return {
+    started: withStoredMarks(aggregates, await eventStore.marksOf()),
+    moved: () => eventStore.recordSealed({ sets: [noteSet(null)], through: 2 }),
+  };
 };

@@ -46,6 +46,10 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         expectedVersion: 0,
         events: [pendingEvent({ aggregateId: "o-1", version: 1, payload: { note: "ring twice" } })],
       });
+      await storage.eventStore.recordMarks({
+        marks: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "f-1", marks: null }],
+        at: now.toISOString(),
+      });
       await storage.personalKeys.add("c-2", DEFAULT_PERSONAL_CATEGORY, {
         key: "a2V5Mg==",
         fingerprint: "ZnAy",
@@ -102,6 +106,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       for (const [name, store] of [
         ["bounda_events", "events"],
         ["bounda_event_types", "eventTypes"],
+        ["bounda_event_marks", "eventMarks"],
         ["bounda_checkpoints", "checkpoints"],
         ["bounda_inbox", "inbox"],
         ["bounda_scheduled_commands", "scheduledCommands"],
@@ -129,6 +134,10 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       const versions = tables.find(({ name }) => name === "bounda_migrations");
       if (versions !== undefined) expect(versions.store).toBe("migrations");
       expect(tables.filter(({ store }) => store === null)).toEqual([]);
+      // What a walk sealed under each set shows with it.
+      for (const row of tableOf(tables, "bounda_event_marks").rows) {
+        expect(row).toHaveProperty("sealed_through");
+      }
       const events = tableOf(tables, "bounda_events");
       expect(events.key).toEqual(["position"]);
       expect(events.rows).toHaveLength(1);

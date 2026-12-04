@@ -42,6 +42,11 @@ export interface StoredDeadLetter {
    */
   readonly statePerson?: string;
   /**
+   * Only on process letters: the instance the failed step ran for, so a retry or a discard reaches
+   * it without routing the event again, which a type the app retired since no longer is.
+   */
+  readonly instanceId?: string;
+  /**
    * Whom else the failed work read data of, besides `person` and `statePerson`, as the aggregates
    * the commands it dispatched loaded: the error text is sealed under their keys too, around the
    * others', since it may quote what it read of them, and the letter names them as it names

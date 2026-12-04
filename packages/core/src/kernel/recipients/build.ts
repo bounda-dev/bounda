@@ -157,10 +157,15 @@ const checked = (
   if (!Array.isArray(named) || named.length === 0) {
     fail("recipient.categories must list the categories of personal data the port sends it");
   }
-  const known: ReadonlySet<unknown> = new Set(categories.all.map((category) => category.name));
   for (const category of named as readonly unknown[]) {
-    if (!known.has(category)) {
+    const known = typeof category === "string" ? categories.of(category) : undefined;
+    if (known === undefined) {
       fail(`recipient.categories names ${JSON.stringify(category)}, which the app does not have`);
+    }
+    if (known?.retired === true) {
+      fail(
+        `recipient.categories names ${JSON.stringify(category)}, which bounda.personal-data.ts retired: the port sends it no data of a retired category`,
+      );
     }
   }
   if (new Set(named as readonly string[]).size !== (named as readonly string[]).length) {

@@ -17,6 +17,7 @@ import * as orderRemindersFake from "../app/domain/order/infrastructure/reminder
 import type * as orderInventory from "../app/domain/order/inventory.ts";
 import * as orderMailer from "../app/domain/order/mailer.ts";
 import * as orderCancelled from "../app/domain/order/order-cancelled.ts";
+import * as orderNoteAdded from "../app/domain/order/order-note-added.ts";
 import * as orderPaid from "../app/domain/order/order-paid.ts";
 import * as orderPlaced from "../app/domain/order/order-placed.ts";
 import * as orderPlacedUpcasts from "../app/domain/order/order-placed.upcast.ts";
@@ -64,6 +65,7 @@ export const registry = {
       stateFingerprint: "94cf3e015d12ce1c",
       events: { orderCancelled, orderPaid, orderPlaced },
       upcasts: { orderPlaced: orderPlacedUpcasts },
+      retired: { orderNoteAdded },
       ports: {
         auditLog: {
           memory: orderAuditLogMemory satisfies ImplementationModule<orderAuditLog.AuditLog>,

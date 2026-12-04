@@ -94,6 +94,11 @@ export const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
  * activity, `null` when nothing forgets it for inactivity, and, for them, until when.
  */
 export interface ExportedCategory {
+  /**
+   * Whether the app retired it: it collects nothing in it any more, and keeps what it collected
+   * before under its retention and exemptions.
+   */
+  readonly retired: boolean;
   readonly basis: LegalBasis | null;
   readonly special: SpecialCategoryData | null;
   readonly criminal: CriminalOffenceData | null;
@@ -332,7 +337,7 @@ export interface ExportedRow {
 /**
  * The version of the format a person's export is written in, as its `version` says.
  */
-export const PERSONAL_DATA_EXPORT_VERSION: 2 = 2;
+export const PERSONAL_DATA_EXPORT_VERSION: 3 = 3;
 
 /**
  * What `exportPersonalData` answers: every record the runtime holds that names the person, with

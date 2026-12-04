@@ -16,6 +16,7 @@ import {
   type PersonRecipient,
   type ProcessingRestriction,
   type ReadTenantExportFunction,
+  type RetiredPersonalCategoryName,
   readTenantExport,
   type StoredEvent,
   TENANT_EXPORT_FORMAT,
@@ -64,10 +65,10 @@ describe("the tenant export", () => {
 
   it("names its format and version as literals a reader checks", () => {
     expectTypeOf(TENANT_EXPORT_FORMAT).toEqualTypeOf<"bounda.tenant-export">();
-    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<9>();
+    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<10>();
     expectTypeOf<TenantExportHeader>().toEqualTypeOf<{
       readonly format: "bounda.tenant-export";
-      readonly version: 9;
+      readonly version: 10;
       readonly tenant: string;
       readonly exportId: string;
       readonly exportedAt: string;
@@ -170,7 +171,7 @@ describe("the tenant export", () => {
       readonly declared: boolean;
       readonly persons: number;
       readonly categories: readonly {
-        readonly name: PersonalCategoryName;
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly basis: LegalBasis | null;
         readonly persons: number;
       }[];

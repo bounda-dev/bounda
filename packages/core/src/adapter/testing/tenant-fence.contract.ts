@@ -96,6 +96,7 @@ const writesOf = (storage: Storage): readonly (readonly [string, () => Promise<u
   ["idempotencyStore.purge", () => storage.idempotencyStore.purge({ now: at(1_000_000) })],
   ["idempotencyStore.clear", () => storage.idempotencyStore.clear()],
   ["personalKeys.touch", () => storage.personalKeys.touch("c-1", AT)],
+  ["personalKeys.recordCategories", () => storage.personalKeys.recordCategories(["contact"])],
   ["personalKeys.clear", () => storage.personalKeys.clear()],
   [
     "persons.record",

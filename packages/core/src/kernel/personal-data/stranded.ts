@@ -13,6 +13,7 @@ import {
   openForgetLedgerThrough,
 } from "./forget-ledger.ts";
 import {
+  databaseRulesOf,
   type ReconciliationRules,
   reconciliationRulesOf,
   refused,
@@ -148,9 +149,9 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       config: tenantConfig,
       env,
       tenant,
-      aggregates: () => {
-        rules ??= reconciliationRulesOf({ registry, config: resolved });
-        return rules.aggregates;
+      rules: (recorded) => {
+        rules = databaseRulesOf({ registry, config: resolved, recorded });
+        return rules;
       },
       work: async (database) => {
         const reads =
@@ -163,8 +164,9 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
         const listed = (ledger: ForgetLedger, read: ReconciledReads = reads) =>
           strandedEntries({
             storage: database,
+            // Built once the database is open; one without Bounda's tables asks for none.
             rules: () => {
-              rules ??= reconciliationRulesOf({ registry, config: resolved });
+              rules ??= reconciliationRulesOf({ registry, config: resolved, recorded: [] });
               return rules;
             },
             now,

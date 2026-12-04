@@ -64,6 +64,12 @@ const PENDING: PendingRecipientDeclaration = {
   at: "2026-03-02T00:00:00.000Z",
 };
 
+// A recipient store alone, as `writeDeclaration` writes in, where what it records goes nowhere.
+const alone = (recipients: RecipientStore) => ({
+  recipients,
+  personalKeys: { recordCategories: async () => undefined },
+});
+
 // The same rows in two stores, one of which then writes the declaration.
 const stores = async (): Promise<readonly [RecipientStore, RecipientStore]> => {
   const pair = [createKeptRecipientStore().store, createKeptRecipientStore().store] as const;
@@ -141,10 +147,26 @@ const readAll = async (store: RecipientStore) => ({
   paged: await store.personsOf({ port: "customer.newsletter", after: "p-1", limit: 1 }),
 });
 
+describe("writeDeclaration", () => {
+  it("records the categories its ports name with the declaration, or neither", async () => {
+    const storage = await memory().createStorage();
+    await expect(
+      storage.transact(async (transaction) => {
+        await writeDeclaration(transaction, PENDING);
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+    expect(await storage.recipients.declared()).toEqual([]);
+    await storage.transact((transaction) => writeDeclaration(transaction, PENDING));
+    expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "profile"]);
+  });
+});
+
 describe("the recipients a pending declaration reads", () => {
   it("are those the store holds once it is written, for every reader", async () => {
     const [pending, written] = await stores();
-    await writeDeclaration(written, PENDING);
+    await writeDeclaration(alone(written), PENDING);
     expect(await readAll(pendingRecipientsStore(pending, async () => [PENDING]))).toEqual(
       await readAll(written),
     );
@@ -180,8 +202,8 @@ describe("the recipients a pending declaration reads", () => {
       position: 9,
       at: "2026-03-03T00:00:00.000Z",
     };
-    await writeDeclaration(written, PENDING);
-    await writeDeclaration(written, LATER);
+    await writeDeclaration(alone(written), PENDING);
+    await writeDeclaration(alone(written), LATER);
     const read = await readAll(pendingRecipientsStore(pending, async () => [PENDING, LATER]));
     expect(read).toEqual(await readAll(written));
     expect(
@@ -194,6 +216,32 @@ describe("the recipients a pending declaration reads", () => {
     expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
       ["customer.crm", ["contact", "profile"]],
       ["customer.letters", ["contact"]],
+    ]);
+  });
+
+  it("keep each retired category a port's stored declaration, or that of a port renamed to it, named", async () => {
+    const [pending, written] = await stores();
+    for (const store of [pending, written]) {
+      await store.declare(
+        [
+          { port: "customer.mailer", categories: ["contact", "loyalty"] },
+          { port: "customer.crm", categories: ["contact", "history"] },
+        ],
+        3,
+        "2026-03-01T00:00:00.000Z",
+      );
+    }
+    const RETIRING: PendingRecipientDeclaration = {
+      ...PENDING,
+      retiredCategories: ["history", "loyalty"],
+    };
+    await writeDeclaration(alone(written), RETIRING);
+    expect(await readAll(pendingRecipientsStore(pending, async () => [RETIRING]))).toEqual(
+      await readAll(written),
+    );
+    expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
+      ["customer.crm", ["contact", "history"]],
+      ["customer.newsletter", ["contact", "profile", "loyalty"]],
     ]);
   });
 
@@ -336,7 +384,7 @@ describe("writePendingRecipients", () => {
     const waiting = writePendingRecipients({ storage, pending, clock, wait: true });
     // The other instance writes it meanwhile.
     await storage.transact(async (transaction) => {
-      await writeDeclaration(transaction.recipients, declaration("d-1", ["contact"]));
+      await writeDeclaration(transaction, declaration("d-1", ["contact"]));
       await transaction.inboxLedger.complete({
         handler: RECIPIENT_DECLARATION_HANDLER,
         eventId: "d-1",

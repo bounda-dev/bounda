@@ -1,3 +1,4 @@
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { SubscriberFailureStore } from "../../adapter/storage/subscriber-failure-store.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -5,7 +6,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
-import { personOfEvent } from "../personal-data/persons.ts";
+import { personOfEventNow } from "../personal-data/fresh-marks.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 
 export interface RecordLastFailureArgs {
@@ -36,6 +37,10 @@ export interface LastFailures {
 
 export interface CreateLastFailuresArgs {
   readonly store: SubscriberFailureStore;
+  /**
+   * Where the sets of marks a retired type's event names its person by are read, each time.
+   */
+  readonly eventStore: Pick<EventStore, "marksOf" | "types">;
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
   readonly logger: Logger;
@@ -47,6 +52,7 @@ export interface CreateLastFailuresFunction {
 
 export const createLastFailures: CreateLastFailuresFunction = ({
   store,
+  eventStore,
   aggregates,
   keys,
   logger,
@@ -57,7 +63,9 @@ export const createLastFailures: CreateLastFailuresFunction = ({
       // nothing any more, names nobody, and a person without a key would seal the text for good.
       // An event newer code wrote is named by marks this code does not know, so by its writer.
       const person =
-        error instanceof SchemaAheadError ? event.person : personOfEvent({ aggregates, event });
+        error instanceof SchemaAheadError
+          ? event.person
+          : await personOfEventNow({ eventStore, aggregates, event });
       await store.record({
         subscriber,
         position: event.position,

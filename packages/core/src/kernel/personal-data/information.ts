@@ -92,6 +92,7 @@ export const personalDataInformation: PersonalDataInformationFunction = ({
           ? own
           : earliest([own, whole]);
     exported[name] = {
+      retired: category.retired,
       basis,
       special,
       criminal,

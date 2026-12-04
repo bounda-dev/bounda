@@ -85,7 +85,10 @@ of those folders.
 ## Aggregates: `app/domain/<aggregate>/`
 
 A module at the root of the aggregate is an event when it exports `payload`, `begin` or `evolve`,
-and nothing else at run time: those names are an event's alone. It is a port when
+and nothing else at run time: those names are an event's alone. One that exports only
+`retired = true` is an event type the domain no longer records, whose stored events stay
+([retiring an event type](/guides/changing-events/#retiring-an-event-type)). A module there is a
+port when
 `infrastructure/` holds a directory named after it. Anything else there, files and directories
 alike, is yours: a value object, a domain service, a helper the handlers import, which the
 generator leaves alone. `state.ts` and `<event>.upcast.ts` are the only other names it reads.

@@ -128,6 +128,11 @@ export interface InventoryTransfer {
 export interface InventoryCategory {
   readonly name: string;
   /**
+   * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
+   * marked in it before is kept under its retention and exemptions.
+   */
+  readonly retired: boolean;
+  /**
    * `null` for the default category, which declares none.
    */
   readonly basis: LegalBasis | null;
@@ -293,7 +298,7 @@ export interface InventoryFinding {
 /**
  * The version of the format a `PersonalDataInventory` is written in, as its `version` says.
  */
-export const PERSONAL_DATA_INVENTORY_VERSION: 2 = 2;
+export const PERSONAL_DATA_INVENTORY_VERSION: 3 = 3;
 
 /**
  * The record of processing activities of article 30 of the GDPR, as far as the app's code and
@@ -827,6 +832,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     version: PERSONAL_DATA_INVENTORY_VERSION,
     categories: categories.all.map((category) => ({
       name: category.name,
+      retired: category.retired,
       basis: category.basis,
       special: category.special,
       criminal: category.criminal,

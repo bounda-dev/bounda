@@ -109,7 +109,13 @@ describe("expectForgotten", () => {
       readonly values?: readonly unknown[];
       readonly before?: PersonalDataExport;
       readonly places?: Readonly<Record<string, unknown>>;
-      readonly categories?: readonly ("default" | "delivery" | "invoices" | "dietary")[];
+      readonly categories?: readonly (
+        | "default"
+        | "delivery"
+        | "invoices"
+        | "dietary"
+        | "loyalty"
+      )[];
     }>();
     // @ts-expect-error a category bounda.personal-data.ts does not declare
     const misspelled: ExpectForgottenOptions = { categories: ["deliveries"] };

@@ -154,6 +154,7 @@ export const postgresql: PostgresqlFunction = (options) => {
             db: database,
             table: tables.events,
             eventTypes: tables.eventTypes,
+            eventMarks: tables.eventMarks,
             ...(pending === undefined ? {} : { pending }),
             lockKey: tables.appendLockKey,
             channel: tables.channel,
@@ -200,6 +201,11 @@ export const postgresql: PostgresqlFunction = (options) => {
             table: tables.snapshots,
             personalKeys: tables.personalKeys,
           }),
+          checkpointStore: createSqlCheckpointStore({
+            db: database,
+            table: tables.checkpoints,
+            dialect: postgresqlDialect,
+          }),
         });
         const boundTo = (tx: SqlTransaction): PostgresqlDatabase => ({
           run: tx.run,
@@ -221,11 +227,6 @@ export const postgresql: PostgresqlFunction = (options) => {
         const storageBehind = (guarded: PostgresqlDatabase): Storage => ({
           ...storesOver(guarded),
           notifier,
-          checkpointStore: createSqlCheckpointStore({
-            db: guarded,
-            table: tables.checkpoints,
-            dialect: postgresqlDialect,
-          }),
           subscriberFailures: createSqlSubscriberFailureStore({
             db: guarded,
             table: tables.subscriberFailures,

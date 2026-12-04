@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
@@ -23,8 +24,9 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
-import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
+import { canonicalMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
 export interface MarksFingerprintArgs {
@@ -48,39 +50,44 @@ const entryOf = (
     : [
         JSON.stringify([
           name,
-          marks.person,
-          // A field of the default category is named as it was before categories existed.
-          [...marks.fields].sort().map((field) => {
-            const category = fieldCategory(marks, field);
-            return category === DEFAULT_PERSONAL_CATEGORY ? field : [field, category];
-          }),
+          ...canonicalMarks(marks),
           ...(schemaVersion === 1 ? [] : [schemaVersion]),
         ]),
       ];
 
+// A retired type is named by every set the store recorded for it, which the walk seals under: one
+// set names it as it was named while current.
 const fingerprintOf = (
   { aggregates, processes }: MarksFingerprintArgs,
   versions: boolean,
 ): string | null => {
-  const marked: string[] = [];
+  const marked = new Set<string>();
+  const add = (entries: readonly string[]): void => {
+    for (const entry of entries) marked.add(entry);
+  };
   for (const aggregate of Object.values(aggregates.byName)) {
     for (const event of Object.values(aggregate.eventsByType)) {
-      marked.push(
-        ...entryOf(
+      add(
+        entryOf(
           `event:${aggregate.name}.${event.type}`,
           event.personal,
           versions ? event.schemaVersion : 1,
         ),
       );
     }
+    for (const type of aggregate.retired) {
+      for (const set of aggregates.storedMarks.of(aggregate.name, type)) {
+        add(entryOf(`event:${aggregate.name}.${type}`, set));
+      }
+    }
     for (const command of Object.values(aggregate.commands)) {
-      marked.push(...entryOf(`command:${aggregate.name}.${command.type}`, command.personal));
+      add(entryOf(`command:${aggregate.name}.${command.type}`, command.personal));
     }
   }
   for (const process of processes.all) {
-    marked.push(...entryOf(`process:${process.name}`, process.personal));
+    add(entryOf(`process:${process.name}`, process.personal));
   }
-  return marked.length === 0 ? null : digest(JSON.stringify(marked.sort()));
+  return marked.size === 0 ? null : digest(JSON.stringify([...marked].sort()));
 };
 
 /**
@@ -319,6 +326,11 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
 export interface ResealPlan<Value> {
   readonly person: string;
   /**
+   * Whether the record also holds values in the clear it cannot seal under that person, as when a
+   * set recorded for a retired type names another person for them.
+   */
+  readonly unsealable?: boolean;
+  /**
    * Opens the values sealed under a category their field is no longer in; `null` when nothing is
    * left to write, as when no key opens any of them and the record names its person already.
    */
@@ -348,9 +360,6 @@ export interface OpenSealedFunction {
  * for.
  */
 export type ResealPlanOf<Value> = ResealPlan<Value> | "unsealable" | null;
-
-const personIn = (value: unknown): string | null =>
-  (typeof value === "string" && value !== "") || typeof value === "number" ? String(value) : null;
 
 // What is still sealed after the moved values were opened stays as it is: its key is gone.
 const sealFields = async (
@@ -441,7 +450,7 @@ export const planPayloadReseal: PlanPayloadResealFunction = ({ marks, payload, a
   const clear = marks.fields.filter(
     (field) => payload[field] !== undefined && !isSealed(payload[field]),
   );
-  const person = marks.person === null ? aggregateId : personIn(payload[marks.person]);
+  const person = marks.person === null ? aggregateId : personNamedBy(payload[marks.person]);
   const moved = movedFields(marks, payload, person);
   if (clear.length === 0 && moved.length === 0) return null;
   if (person === null) return "unsealable";
@@ -472,7 +481,8 @@ export interface PlanEventResealFunction {
 const holdsValue = (value: unknown): boolean => value !== undefined && value !== null;
 
 // Clear values with nobody to seal them under, or under another person than the event names, are
-// left as they are; an event with none, and nothing moved, is left alone whatever it names.
+// left as they are; an event with none, and nothing moved, is left alone whatever it names. Values
+// sealed under another category than the field's move to it only when `moves`.
 const planned = <Value>(
   event: StoredEvent,
   marks: PersonalMarks,
@@ -485,9 +495,12 @@ const planned = <Value>(
     pending: readonly string[],
     keyOf: (category: string) => PersonalKey,
   ) => Promise<Value>,
+  moves = true,
 ): ResealPlanOf<Value> => {
   const moved =
-    event.person === null || event.person === person ? movedFields(marks, fields, person) : [];
+    moves && (event.person === null || event.person === person)
+      ? movedFields(marks, fields, person)
+      : [];
   if (clear.length === 0 && moved.length === 0 && event.person !== null) return null;
   if (person === null || (event.person !== null && event.person !== person)) {
     return clear.length === 0 ? null : "unsealable";
@@ -510,7 +523,9 @@ const planned = <Value>(
  * For an event as the store holds it: the marked fields of a domain event's payload, or of the
  * state a process lifecycle event carries, that hold a value in the clear, sealed as the event
  * store seals them as it appends, and the person the marks name, whom the event then names too.
- * An event with no value in the clear that names nobody yet gets its person all the same.
+ * An event with no value in the clear that names nobody yet gets its person all the same. A
+ * retired type is marked by every set the store recorded for it, as `retiredMarksOf` reads them,
+ * and what it holds sealed stays as it is: no schema says which category is its own any more.
  */
 export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, processes }) => {
   const process = processOfStream(event.aggregateType);
@@ -532,16 +547,34 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
       }),
     }));
   }
-  const marks = aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal ?? null;
+  const aggregate = aggregates.byName[event.aggregateType];
+  const retired = aggregate?.retired.has(event.type) === true;
+  const { marks, elsewhere } = retired
+    ? retiredMarksOf({
+        sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+        authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
+        event,
+      })
+    : { marks: aggregate?.eventsByType[event.type]?.personal ?? null, elsewhere: [] };
   const { payload } = event;
-  if (marks === null || !isRecord(payload)) return null;
+  if (!isRecord(payload)) return null;
+  const left = elsewhere.length > 0;
+  if (marks === null) return left ? "unsealable" : null;
   const clear = marks.fields.filter(
     (field) => payload[field] !== undefined && !isSealed(payload[field]),
   );
-  const person = marks.person === null ? event.aggregateId : personIn(payload[marks.person]);
-  return planned(event, marks, payload, clear, person, (named, opened, pending, keyOf) =>
-    sealFields(opened, marks, pending, named, keyOf),
+  const person = marks.person === null ? event.aggregateId : personNamedBy(payload[marks.person]);
+  const plan = planned(
+    event,
+    marks,
+    payload,
+    clear,
+    person,
+    (named, opened, pending, keyOf) => sealFields(opened, marks, pending, named, keyOf),
+    !retired,
   );
+  if (!left || plan === "unsealable") return plan;
+  return plan === null ? "unsealable" : { ...plan, unsealable: true };
 };
 
 export interface UpcastRewriteArgs {
@@ -588,12 +621,74 @@ export interface PlanUpcastResealFunction {
   (args: UpcastRewriteArgs): UpcastPlan | BareRewrite | "unsealable" | null;
 }
 
+// The keys of the current shape the schema does not declare; none unless both are objects.
+const undeclaredIn = (schema: z.ZodType | null, payload: unknown): readonly string[] => {
+  if (!isRecord(payload) || !(schema instanceof z.ZodObject)) return [];
+  return Object.keys(payload).filter((field) => !(field in schema.shape));
+};
+
+interface Undeclared {
+  readonly current: unknown;
+  readonly derived: readonly string[];
+}
+
+// A key no schema declares holds, once the upcasts ran over what was opened, an envelope they
+// passed along, which keeps it unopened, or a value they made from an opened one, which is sealed
+// again as `derived`. `unopened` is what they made of the payload as stored, `undefined` when they
+// could not read an envelope where they expected a value: then any value the stored payload did
+// not hold as it is counts as made from one.
+const undeclaredOf = (
+  schema: z.ZodType | null,
+  stored: unknown,
+  opened: unknown,
+  unopened: unknown,
+): Undeclared => {
+  if (!isRecord(opened) || !isRecord(stored) || !Object.values(stored).some(isSealed)) {
+    return { current: opened, derived: [] };
+  }
+  const current: Record<string, unknown> = { ...opened };
+  const derived: string[] = [];
+  for (const field of undeclaredIn(schema, opened)) {
+    const passed = isRecord(unopened) ? unopened[field] : stored[field];
+    if (isSealed(passed)) current[field] = passed;
+    else if (
+      holdsValue(opened[field]) &&
+      JSON.stringify(passed) !== JSON.stringify(opened[field])
+    ) {
+      derived.push(field);
+    }
+  }
+  return { current, derived };
+};
+
+const withDerived = (marks: PersonalMarks, derived: readonly string[]): PersonalMarks =>
+  derived.length === 0
+    ? marks
+    : {
+        ...marks,
+        fields: [...marks.fields, ...derived],
+        categories: {
+          ...marks.categories,
+          ...Object.fromEntries(derived.map((field) => [field, DEFAULT_PERSONAL_CATEGORY])),
+        },
+      };
+
+const unopenedShape = (shape: () => unknown): unknown => {
+  try {
+    return shape();
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * For an event of a marked type stored in an older shape: every value it holds sealed is opened,
  * `null` when no key the person holds opens it any more, as the upcasts read it; the payload is
  * brought to its current shape, and what the marks of today name in it is sealed as the event
  * store seals it as it appends, under the person it was sealed for, or else the one the current
- * shape names. `null` for any other event.
+ * shape names. Nothing it held sealed is written back in the clear under a key the current schema
+ * does not declare: an envelope the upcasts carried there keeps it, unopened, and a value they
+ * made there from an opened one is sealed in the default category. `null` for any other event.
  */
 export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
   const rewrite = rewriteOf(args);
@@ -612,7 +707,7 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
       marks.person === null
         ? event.aggregateId
         : isRecord(current)
-          ? personIn(current[marks.person])
+          ? personNamedBy(current[marks.person])
           : null;
     if (person === null) {
       return marked(current).length > 0 ? "unsealable" : { bare: current, schemaVersion };
@@ -630,13 +725,21 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
         if (!isSealed(value) || stored === null) continue;
         stored[field] = (await open(value))?.value ?? null;
       }
-      const current = shaped(stored ?? event.payload);
-      const pending = marked(current);
+      const { current, derived } = undeclaredOf(
+        runtime.schema,
+        event.payload,
+        shaped(stored ?? event.payload),
+        unopenedShape(() => shaped(event.payload)),
+      );
+      const sealing = withDerived(marks, derived);
+      const pending = isRecord(current)
+        ? sealing.fields.filter((field) => current[field] !== undefined)
+        : [];
       return {
-        categories: categoriesOf(marks, pending),
+        categories: categoriesOf(sealing, pending),
         movedFrom: [],
         seal: async (keyOf) =>
-          isRecord(current) ? sealFields(current, marks, pending, named, keyOf) : current,
+          isRecord(current) ? sealFields(current, sealing, pending, named, keyOf) : current,
       };
     },
   };

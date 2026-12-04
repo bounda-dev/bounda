@@ -154,6 +154,10 @@ const plural = (count: number, noun: string): string => `${count} ${noun}${count
 
 const basisOf = (basis: string | null): string => basis ?? "no basis declared";
 
+// A retired category marks nothing any more, while what was marked in it is kept as it says.
+const categoryNameOf = ({ name, retired }: InventoryCategory): string =>
+  retired ? `${name} (retired)` : name;
+
 const retentionOf = (retention: string | null): string =>
   retention === null ? "kept until forgotten" : `forgotten ${retention} after last activity`;
 
@@ -228,7 +232,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
   const lines: string[] = ["Personal data inventory (GDPR article 30)", "", "Categories"];
   for (const category of inventory.categories) {
     lines.push(
-      `  ${category.name}  ${basisOf(category.basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
+      `  ${categoryNameOf(category)}  ${basisOf(category.basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
       `    for: ${purposesOf(category)}`,
       `    from: ${sourcesOf(category)}`,
     );
@@ -345,7 +349,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
         "Fields",
       ],
       inventory.categories.map((category) => [
-        category.name,
+        categoryNameOf(category),
         basisOf(category.basis),
         category.special === null ? "none" : specialOf(category.special),
         category.criminal === null ? "none" : criminalOf(category.criminal),

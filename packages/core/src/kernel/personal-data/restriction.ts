@@ -17,7 +17,6 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import {
-  type PersonalCategoryName,
   type ProcessingRestriction,
   RESTRICTION_GROUNDS,
   type RestrictionGround,
@@ -36,6 +35,7 @@ import {
   type PersonalCategories,
   type PersonalCategory,
   pendsObjection,
+  type StoredCategoryName,
 } from "./categories.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
@@ -86,7 +86,7 @@ export const processingRestrictionsOf: ProcessingRestrictionsOfFunction = (rows)
     const since = of.map((row) => row.since).sort()[0] as string;
     const categories = of.some((row) => row.category === null)
       ? null
-      : (of.map((row) => row.category as PersonalCategoryName).sort() as PersonalCategoryName[]);
+      : (of.map((row) => row.category as StoredCategoryName).sort() as StoredCategoryName[]);
     return [{ ground, categories, since }];
   });
 };
@@ -470,6 +470,7 @@ const change = async ({
             }
             const event = await appendSystemEvent({
               eventStore: transaction.eventStore,
+              categories: transaction.personalKeys,
               ids,
               clock,
               aggregateType: BOUNDA_AGGREGATE,
@@ -554,7 +555,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
           payload: {
             personId,
             ground,
-            categories: categories as readonly PersonalCategoryName[] | null,
+            categories: categories as readonly StoredCategoryName[] | null,
             restrictions: processingRestrictionsOf(after),
           },
         },
@@ -592,7 +593,7 @@ const liftPlan =
     const payload = {
       personId,
       grounds: [...new Set(lifting.map((row) => row.ground))].sort(),
-      categories: categories as readonly PersonalCategoryName[] | null,
+      categories: categories as readonly StoredCategoryName[] | null,
       restrictions: processingRestrictionsOf(rows.filter((row) => !match(row))),
     };
     return {
@@ -669,7 +670,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
         payload: {
           personId,
           grounds,
-          categories: categories as readonly PersonalCategoryName[] | null,
+          categories: categories as readonly StoredCategoryName[] | null,
           liftsAt: new Date(Date.parse(at) + notice).toISOString(),
         },
       };
@@ -811,6 +812,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       if (!(await restrictionDue(transaction, entry))) return null;
       const event = await appendSystemEvent({
         eventStore: transaction.eventStore,
+        categories: transaction.personalKeys,
         ids,
         clock,
         aggregateType: BOUNDA_AGGREGATE,

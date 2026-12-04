@@ -40,7 +40,7 @@ export interface StoredDisclosure extends Disclosure {
 export interface DeclaredRecipient {
   readonly port: string;
   /**
-   * The categories its declaration names now.
+   * The categories its declaration names now, and each it named that the app retired since.
    */
   readonly categories: readonly string[];
   readonly presumedThrough: number;

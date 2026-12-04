@@ -3,6 +3,7 @@ import type { ScheduledCommand, Scheduler } from "../../adapter/storage/schedule
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import { ConfigurationError, NotFoundError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import type { Logger } from "../../contracts/logger.ts";
 import { causedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
@@ -73,7 +74,9 @@ export interface DelayedPolicies {
   isDelayedPolicy(entry: ScheduledCommand): boolean;
   /**
    * Runs the policy for `event`, as `eventOf` read it, on `within`, the worker's unit of work for
-   * the entry. A policy no longer in the registry or an event that is gone fails for good.
+   * the entry. A policy no longer in the registry or an event that is gone fails for good; a
+   * policy whose `on` no longer holds the event's type, retired or not, runs nothing, so the entry
+   * settles, with a warning.
    */
   run(entry: ScheduledCommand, event: StoredEvent | undefined, within: UnitOfWork): Promise<void>;
   /**
@@ -95,6 +98,7 @@ export interface CreateDelayedPoliciesArgs {
    */
   readonly eventStore: EventStore;
   readonly config: ResolvedConfig;
+  readonly logger: Logger;
 }
 
 export interface CreateDelayedPoliciesFunction {
@@ -109,6 +113,7 @@ export const createDelayedPolicies: CreateDelayedPoliciesFunction = ({
   executor,
   eventStore,
   config,
+  logger,
 }) => {
   const payloadOf = (entry: ScheduledCommand): DelayedPolicyPayload =>
     entry.command.payload as DelayedPolicyPayload;
@@ -143,6 +148,14 @@ export const createDelayedPolicies: CreateDelayedPoliciesFunction = ({
             `Event ${payload.eventId} of ${payload.aggregateType}:${entry.command.aggregateId} not found`,
           ),
         );
+      }
+      if (event.aggregateType !== policy.source || !policy.on.includes(event.type)) {
+        logger.warn("delayed policy run dropped: the policy no longer handles its event", {
+          policy: policy.name,
+          eventId: event.id,
+          eventType: `${event.aggregateType}.${event.type}`,
+        });
+        return;
       }
       await executor.run({ policy, event, attempt: entry.attempts + 1, within });
     },

@@ -49,6 +49,7 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
         add(joinKeys(event.key, "upcasts"), aggregate.name, event.upcasts.path);
       }
     }
+    for (const event of aggregate.retired) add(event.key, aggregate.name, event.path);
     addPorts(aggregate);
     for (const command of aggregate.commands) add(command.key, aggregate.name, command.path);
     for (const policy of aggregate.policies) add(policy.key, aggregate.name, policy.path);
@@ -218,6 +219,13 @@ const emitUpcasts = (aggregate: AggregateModel, aliases: Aliases, indent: string
   ];
 };
 
+const emitRetired = (aggregate: AggregateModel, aliases: Aliases, indent: string): string[] =>
+  aggregate.retired.length === 0
+    ? []
+    : [
+        `${indent}retired: ${record(aggregate.retired.map((event) => [event.key, aliases.of(event.path)]))},`,
+      ];
+
 const emitAggregate = (
   aggregate: AggregateModel,
   aliases: Aliases,
@@ -232,6 +240,7 @@ const emitAggregate = (
       : [`${indent}stateFingerprint: ${JSON.stringify(fingerprint)},`]),
     `${indent}events: ${record(aggregate.events.map((event) => [event.key, aliases.of(event.path)]))},`,
     ...emitUpcasts(aggregate, aliases, indent),
+    ...emitRetired(aggregate, aliases, indent),
     ...emitPorts(aggregate, aliases, indent),
     ...emitRecipients(aggregate, aliases, indent),
     ...emitReturns(aggregate, aliases, indent),

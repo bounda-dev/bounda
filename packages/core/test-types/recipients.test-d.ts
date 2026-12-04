@@ -9,6 +9,7 @@ import type {
   RecipientDeclaration,
   RecipientModule,
   Registry,
+  RetiredPersonalCategoryName,
 } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
@@ -77,7 +78,7 @@ describe("recipients", () => {
       Port.OnPersonalDataForgottenArgs["event"]
     >().toEqualTypeOf<PersonalDataForgottenEvent>();
     expectTypeOf<Port.OnPersonalDataForgottenArgs["retained"]>().toEqualTypeOf<
-      readonly PersonalCategoryName[]
+      readonly (PersonalCategoryName | RetiredPersonalCategoryName)[]
     >();
     expectTypeOf<
       Port.OnProcessingRestrictedArgs["event"]
@@ -92,7 +93,7 @@ describe("recipients", () => {
       Port.OnPersonalDataRedactedArgs["event"]
     >().toEqualTypeOf<PersonalDataRedactedEvent>();
     expectTypeOf<Port.OnPersonalDataRedactedArgs["categories"]>().toEqualTypeOf<
-      readonly PersonalCategoryName[]
+      readonly (PersonalCategoryName | RetiredPersonalCategoryName)[]
     >();
     expectTypeOf<Port.OnPersonalDataRedactedArgs["presumed"]>().toEqualTypeOf<boolean>();
     expectTypeOf<Port.OnPersonalDataRedactedArgs["idempotencyKey"]>().toEqualTypeOf<string>();

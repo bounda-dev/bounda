@@ -287,9 +287,46 @@ event types tells each instance which events it can read
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
   ([changing a category](/guides/personal-data/#changing-a-category)).
+- A deploy that [retires an event type](/guides/changing-events/#retiring-an-event-type) comes
+  after one that ran with its module: every start records what each type marks personal, and a
+  retired type's values are sealed by those marks, so a start that finds none recorded is refused.
+  Deploy the code that still has the module, start it once on every tenant that holds the type,
+  then retire it. A personal-data category is [retired](/guides/personal-data/#retiring-a-category)
+  rather than deleted, in any deploy.
 - Roll forward, never back: once the new code wrote an event, only code that reads it can serve.
   To take the change back, deploy code that still reads the events, with the upcaster or the type
   kept, rather than the code before it.
+
+### Upgrading to 0.6.0
+
+0.6.0 migrates the storage tables, so stop every instance of the previous version first, as for
+any release that migrates ([schema](#schema)). The migration adds `bounda_event_marks`, says in
+`bounda_event_types` which kinds of event opened a stream, from each event at version 1 of its
+stream and each first one there the runtime did not write after only its own, and names in each
+process's dead letter the instance it failed in, from the `ProcessFailed` that names the letter.
+Then, before the first deploy that retires anything:
+
+- **Start once with every module.** Since a retired type is sealed by the marks a start recorded,
+  deploy 0.6.0 with every event module the store holds events of, start it on every tenant that is
+  not frozen, and retire types in a later deploy.
+- **A type whose module is gone.** A store holding events of a type of one of the app's
+  aggregates that no module names refuses the start, naming it. Put its module back for that first
+  deploy, then retire it.
+- **A category dropped from `bounda.personal-data.ts`.** Before 0.6.0 the worker destroyed the keys
+  of a category the file no longer declared; now a store that recorded it, by a key given in it or a
+  write that [names it](/guides/personal-data/#changing-a-category), refuses the start, naming it.
+  The migration records every category the restrictions and their lifts, forgettings, redactions,
+  disclosures and recipient declarations the store already holds name, so the first start after
+  upgrading may refuse a category dropped earlier that only those named. Declare it again, its
+  whole declaration with `retired: true`.
+- **Redactions that did nothing.** A redaction of a field the event does not hold, holds in the
+  clear unmarked or holds sealed for another person resolved without sealing anything; it is now
+  refused with `ValidationError` ([correcting a person's
+  data](/guides/personal-data/#correcting-a-persons-data)).
+- **A start writes.** Every start records the marks of its event types the first time it meets
+  them, and one that marks personal data takes the backfill's lease, on a tenant open to writes.
+- **An adapter of your own** implements what [0.6.0 adds](/adapters/#an-adapter-of-your-own) to
+  the stores, `StorageTransaction.checkpointStore` among them.
 
 ## Rebuilding a read model
 

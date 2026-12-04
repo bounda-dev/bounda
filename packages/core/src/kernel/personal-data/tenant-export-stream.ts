@@ -27,13 +27,15 @@ import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { openTextWith, textPersons } from "./errors.ts";
-import { openedUnder, redactedIn } from "./event-store.ts";
+import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import type { ExportedCategories, ExportedRestricted, ExportedTransfer } from "./export.ts";
+import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
+import { eventMarksOf } from "./stored-marks.ts";
 import {
   countTenantRecord,
   NO_TENANT_EXPORT_RECORDS,
@@ -132,12 +134,22 @@ const NOT_RESTRICTED: PersonRestrictions = { whole: false, requested: new Set(),
 
 const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 
-const categoriesOf = (marks: PersonalMarks | null, payload: unknown): ExportedCategories => {
-  if (marks === null || !isRecord(payload)) return {};
+// What the marks name, and every other field the store held sealed: a type retired, or a field no
+// longer marked, still holds personal data. A sealed field is of the category its envelope names,
+// as the person's export tells it.
+const categoriesOf = (
+  marks: PersonalMarks | null,
+  payload: unknown,
+  sealed: Envelopes = {},
+): ExportedCategories => {
+  if (!isRecord(payload)) return {};
+  const categories: Record<string, string> = {};
+  if (marks !== null) {
+    for (const field of marks.fields) categories[field] = fieldCategory(marks, field);
+  }
+  for (const [field, { category }] of Object.entries(sealed)) categories[field] = category;
   return Object.fromEntries(
-    marks.fields
-      .filter((field) => payload[field] !== undefined)
-      .map((field) => [field, fieldCategory(marks, field)]),
+    Object.entries(categories).filter(([field]) => payload[field] !== undefined),
   );
 };
 
@@ -217,7 +229,7 @@ async function* mergedIds(
 // that moved past it by the time the last page is read rejects it with `TenantDataChangedError`.
 export const streamTenantExport: StreamTenantExportFunction = async ({
   storage,
-  aggregates,
+  aggregates: started,
   processes,
   readModels,
   sealing,
@@ -233,6 +245,8 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
   frozenAt,
   onPage,
 }) => {
+  // As the person's export does.
+  const aggregates = await withFreshMarks({ eventStore: storage.eventStore, aggregates: started });
   const exportedAt = clock.now().toISOString();
   const position = await storage.eventStore.lastPosition();
   const projected: Record<string, number> = {};
@@ -316,18 +330,42 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         person === null ? Promise.resolve(NOT_RESTRICTED) : restrictionsOf(person),
       ),
     );
+  // Each field is restricted by the person its envelope names, else the event's: one event may hold
+  // values sealed for more than one person, as an envelope a payload carried in names another.
+  const eventRestricted = async (
+    event: StoredEvent,
+    of: ExportedCategories,
+    restrictionsOf: (person: string) => Promise<PersonRestrictions>,
+  ): Promise<ExportedRestricted> => {
+    const envelopes = envelopesIn(event);
+    const ownerOf = (field: string): string | null => envelopes[field]?.person ?? event.person;
+    const owners = [...new Set(Object.keys(of).map(ownerOf))];
+    const restrictions = await restrictionsOfAll(restrictionsOf, owners);
+    const opened = openedUnder(event);
+    return Object.entries(of)
+      .filter(([field, category]) => {
+        const owner = ownerOf(field);
+        const { whole, requested, kept } = restrictions[owners.indexOf(owner)] ?? NOT_RESTRICTED;
+        const retained = opened.some(
+          ({ person, retained: held }) => person === owner && held === true,
+        );
+        return whole || requested.has(category) || (retained && kept.has(category));
+      })
+      .map(([field]) => field);
+  };
   const commandMarks = (type: string): PersonalMarks | null =>
     aggregates.commandsByType[type]?.command.personal ?? null;
   // A process's lifecycle event holds the fields its state marks, in that state.
   const eventCategories = (event: StoredEvent): ExportedCategories => {
     const process = processOfStream(event.aggregateType);
     if (process === null) {
-      const marks = aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal;
-      return categoriesOf(marks ?? null, event.payload);
+      const marks = eventMarksOf({ aggregates, event });
+      return categoriesOf(marks, event.payload, envelopesIn(event));
     }
     return categoriesOf(
       processes.byName[process]?.personal ?? null,
       lifecycleStateOf(event.payload),
+      envelopesIn(event),
     );
   };
 
@@ -401,8 +439,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       const restrictionsOf = restrictionsOfPage();
       yield await built(page, async (event) => {
         const of = eventCategories(event);
-        const restrictions = await restrictionsOfAll(restrictionsOf, [event.person]);
-        const kept = openedUnder(event).some(({ retained }) => retained === true);
+        const restricted = await eventRestricted(event, of, restrictionsOf);
         return {
           kind: "event",
           event: {
@@ -417,7 +454,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             person: event.person,
             payload: event.payload,
             categories: of,
-            restricted: restrictedOf(of, restrictions, kept),
+            restricted,
             redacted: redactedIn(event),
           },
         };

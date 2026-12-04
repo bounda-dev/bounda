@@ -5,6 +5,7 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { personOfCommand, personOfEvent, personsOf, personTouchedByEvent } from "./persons.ts";
+import { withStoredMarks } from "./stored-marks.ts";
 
 const registry: Registry = {
   aggregates: {
@@ -45,6 +46,7 @@ const registry: Registry = {
           },
         },
       },
+      retired: { orderNoted: { retired: true } },
       policies: {},
       processes: {},
     },
@@ -184,6 +186,49 @@ describe("personOfEvent", () => {
         event: { ...event(5, "OrderSigned", { signature: "x" }), aggregateType: "bounda" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("personOfEvent of a retired type", () => {
+  const sealed = (person: string) => ({ $personal: { person, key: "k", iv: "i", data: "d" } });
+
+  it("names whom the stored fields are sealed for, and nobody for an event that holds none", () => {
+    const noted = (payload: unknown) =>
+      personOfEvent({ aggregates, event: event(1, "OrderNoted", payload) });
+    expect(noted({ total: 3, note: sealed("c-1") })).toBe("c-1");
+    expect(noted({ note: "in the clear" })).toBeNull();
+    expect(noted({ note: null })).toBeNull();
+    expect(noted("note")).toBeNull();
+    expect(noted(null)).toBeNull();
+    expect(
+      personOfEvent({
+        aggregates,
+        event: { ...event(2, "OrderNoted", { note: sealed("c-1") }), aggregateType: "customer" },
+      }),
+    ).toBeNull();
+  });
+
+  it("names, with nothing sealed, whom the sets the store recorded name while one field they mark holds a value", () => {
+    const recorded = withStoredMarks(aggregates, [
+      {
+        aggregateType: "order",
+        type: "OrderNoted",
+        fingerprint: "f",
+        marks: {
+          person: "customerId",
+          fields: ["email", "note"],
+          categories: { email: "default", note: "default" },
+        },
+        firstSeenAt: "2026-01-01T00:00:00.000Z",
+        sealedThrough: null,
+        begins: false,
+      },
+    ]);
+    const noted = (payload: unknown) =>
+      personOfEvent({ aggregates: recorded, event: event(1, "OrderNoted", payload) });
+    expect(noted({ customerId: "c-1", note: "in the clear" })).toBe("c-1");
+    expect(noted({ customerId: "c-1", note: null })).toBeNull();
+    expect(noted({ customerId: "c-1" })).toBeNull();
   });
 });
 

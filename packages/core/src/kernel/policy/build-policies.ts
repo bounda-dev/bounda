@@ -5,7 +5,7 @@ import { policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
-import { eventTypesOf } from "../../modules/validate.ts";
+import { eventTypesOf, retiredTypesOf } from "../../modules/validate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 
@@ -73,9 +73,17 @@ const triggersOf = (
     );
   }
   const types = eventTypesOf(registry.aggregates, source);
+  const retired = retiredTypesOf(registry.aggregates, source);
   const known = new Set<string>(types);
-  const triggers = declaredTriggers(path, key, module, source, types);
+  // With the retired types, a name that ends with one resolves to it, to be refused, rather than
+  // to a shorter current type it also ends with.
+  const triggers = declaredTriggers(path, key, module, source, [...types, ...retired]);
   for (const trigger of triggers) {
+    if (retired.has(trigger)) {
+      throw new ConfigurationError(
+        `${path}: "${trigger}" is a retired event of the aggregate "${source}", which nothing reacts to`,
+      );
+    }
     if (!known.has(trigger)) {
       throw new ConfigurationError(
         `${path}: "${trigger}" is not an event of the aggregate "${source}"`,

@@ -7,6 +7,7 @@ import type { StreamIdentity } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { stampFence } from "../personal-data/fences.ts";
 import { personsOf } from "../personal-data/persons.ts";
+import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, METRICS, meter } from "../telemetry.ts";
 import { type FoldedState, foldState } from "./fold-state.ts";
 import type { AggregateRuntime } from "./runtime.ts";
@@ -60,6 +61,10 @@ export interface AggregateLoader {
 
 export interface CreateAggregateLoaderArgs {
   readonly snapshotStore: SnapshotStore;
+  /**
+   * What the store recorded of the event types, as the start read it.
+   */
+  readonly storedMarks: Pick<StoredMarks, "begins">;
   readonly logger: Logger;
   /**
    * For an app from `createTestApp`: every load from a snapshot is checked, and one that folds
@@ -98,6 +103,7 @@ export type SnapshotOutcome =
  */
 export const createAggregateLoader: CreateAggregateLoaderFunction = ({
   snapshotStore,
+  storedMarks,
   logger,
   strict,
   fenced = false,
@@ -136,7 +142,7 @@ export const createAggregateLoader: CreateAggregateLoaderFunction = ({
     const loaded = await eventStore.load(stream);
     const events = loaded.events.filter((event) => event.version <= through);
     return {
-      folded: foldState({ aggregate, events }),
+      folded: foldState({ aggregate, storedMarks, events }),
       version: Math.min(loaded.version, through),
       persons: personsOf({ aggregate, events, opened: loaded.opened }),
       snapshot: null,
@@ -200,7 +206,7 @@ export const createAggregateLoader: CreateAggregateLoaderFunction = ({
         { version: snapshot.version, head: loaded.version },
       );
     }
-    const folded = foldState({ aggregate, events: loaded.events, from });
+    const folded = foldState({ aggregate, storedMarks, events: loaded.events, from });
     const persons = personsOf({
       aggregate,
       events: loaded.events,

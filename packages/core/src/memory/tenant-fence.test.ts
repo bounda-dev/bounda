@@ -13,6 +13,8 @@ const READS: Readonly<Record<string, readonly string[]>> = {
     "lastPosition",
     "load",
     "loadMany",
+    "markRows",
+    "marksOf",
     "readAll",
     "readByPerson",
     "readOne",

@@ -4,6 +4,7 @@ import { quoteIdentifier, storageTableNameFor } from "../sql/index.ts";
 export interface StorageTables {
   readonly events: string;
   readonly eventTypes: string;
+  readonly eventMarks: string;
   readonly checkpoints: string;
   readonly inbox: string;
   readonly deadLetters: string;
@@ -25,6 +26,8 @@ export interface StorageTables {
   readonly disclosures: string;
   readonly recipients: string;
   readonly forgottenRecipients: string;
+  // Not one of the storage's: the table of a forget ledger kept in the same database.
+  readonly forgetLedger: string;
 }
 
 export interface StorageTablesForFunction {
@@ -34,6 +37,7 @@ export interface StorageTablesForFunction {
 export const storageTablesFor: StorageTablesForFunction = (prefix) => ({
   events: quoteIdentifier(storageTableNameFor({ prefix, table: "events" })),
   eventTypes: quoteIdentifier(storageTableNameFor({ prefix, table: "eventTypes" })),
+  eventMarks: quoteIdentifier(storageTableNameFor({ prefix, table: "eventMarks" })),
   checkpoints: quoteIdentifier(storageTableNameFor({ prefix, table: "checkpoints" })),
   inbox: quoteIdentifier(storageTableNameFor({ prefix, table: "inbox" })),
   deadLetters: quoteIdentifier(storageTableNameFor({ prefix, table: "deadLetters" })),
@@ -59,6 +63,7 @@ export const storageTablesFor: StorageTablesForFunction = (prefix) => ({
   forgottenRecipients: quoteIdentifier(
     storageTableNameFor({ prefix, table: "forgottenRecipients" }),
   ),
+  forgetLedger: quoteIdentifier(storageTableNameFor({ prefix, table: "forgetLedger" })),
 });
 
 /**
@@ -206,7 +211,8 @@ const leadingTablesStatements = (tables: StorageTables): readonly string[] => [
     "payload" TEXT,
     "persons" TEXT NOT NULL DEFAULT '[]',
     "state_person" TEXT,
-    "read_persons" TEXT NOT NULL DEFAULT '[]'
+    "read_persons" TEXT NOT NULL DEFAULT '[]',
+    "instance_id" TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "listing")} ON ${tables.deadLetters} ("status", "first_failed_at", "id")`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "person")} ON ${tables.deadLetters} ("person")`,

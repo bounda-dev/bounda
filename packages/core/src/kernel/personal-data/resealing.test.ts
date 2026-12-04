@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { keysOver, newStoredKey, openedKey } from "../test-support.ts";
-import { isSealed, seal, unseal } from "./crypto.ts";
+import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
 import {
   createResealKeys,
@@ -17,6 +18,7 @@ import {
   type ResealPlanOf,
   walkFingerprint,
 } from "./resealing.ts";
+import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 
 interface Marked {
   readonly events?: Readonly<Record<string, PersonalMarks | null>>;
@@ -32,8 +34,12 @@ const runtimes = ({ events = {}, commands = {}, process = null }: Marked) => {
     Object.entries(commands).map(([type, personal]) => [type, { type, personal }]),
   );
   const aggregates = {
-    byName: { customer: { name: "customer", eventsByType, commands: commandRuntimes } },
+    byName: {
+      customer: { name: "customer", eventsByType, retired: new Set(), commands: commandRuntimes },
+    },
     commandsByType: {},
+    storedMarks: NO_STORED_MARKS,
+    categories: new Set(["default"]),
   } as unknown as AggregatesRuntime;
   const onboarding = { name: "signup.onboarding", personal: process };
   const processes = {
@@ -333,6 +339,32 @@ describe("planEventReseal", () => {
       }),
     );
     expect(instance.person).toBe("s-1");
+  });
+
+  it("seals anew under its category's key a value the state of a process lifecycle event holds sealed under another", async () => {
+    const key = await openedKey(await newStoredKey());
+    const email = await seal({ key, person: "c-1", category: "default", value: "a@b.c" });
+    const planned = planEventReseal({
+      event: event({
+        aggregateType: "process:signup.onboarding",
+        aggregateId: "s-1",
+        type: "ProcessHandled",
+        payload: { step: "x", state: { customerId: "c-1", email } },
+        person: "c-1",
+      }),
+      ...runtimes({
+        process: { person: "customerId", fields: ["email"], categories: { email: "profile" } },
+      }),
+    });
+    if (planned === null || planned === "unsealable") throw new Error("no plan");
+    const opened = await planned.opened(async (sealed) => ({
+      value: await unseal({ key, sealed }),
+    }));
+    if (opened === null) throw new Error("nothing to seal");
+    expect(opened).toMatchObject({ categories: ["profile"], movedFrom: [key.fingerprint] });
+    const { state } = (await opened.seal(() => key)) as { state: Record<string, unknown> };
+    expect(categoryOf(state.email as never)).toBe("profile");
+    expect(await unseal({ key, sealed: state.email as never })).toBe("a@b.c");
   });
 });
 
@@ -664,6 +696,172 @@ describe("createResealKeys", () => {
   });
 });
 
+describe("marksFingerprint of a retired type", () => {
+  const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+  const retiredWith = (sets: readonly (PersonalMarks | null)[]) => {
+    const { aggregates, processes } = runtimes({});
+    const customer = aggregates.byName.customer as unknown as { retired: Set<string> };
+    customer.retired = new Set(["CustomerRegistered"]);
+    return {
+      aggregates: {
+        ...aggregates,
+        storedMarks: storedMarksOf(
+          sets.map((set) => ({
+            aggregateType: "customer",
+            type: "CustomerRegistered",
+            fingerprint: marksSetFingerprint(set),
+            marks: set,
+            firstSeenAt: "2026-01-01T00:00:00.000Z",
+            sealedThrough: null,
+            begins: false,
+          })),
+        ),
+      },
+      processes,
+    };
+  };
+
+  it("names it by the one set recorded for it as it was named while current, so retiring it walks nothing again", () => {
+    const current = runtimes({ events: { CustomerRegistered: marks } });
+    expect(marksFingerprint(retiredWith([marks]))).toEqual(marksFingerprint(current));
+    expect(marksFingerprint(retiredWith([null, marks]))).toEqual(marksFingerprint(current));
+    expect(walkFingerprint(retiredWith([marks]))).toEqual(walkFingerprint(current));
+  });
+
+  it("names it by every set recorded for it, so a set it did not have while current walks again", () => {
+    const current = runtimes({ events: { CustomerRegistered: marks } });
+    const other: PersonalMarks = {
+      person: null,
+      fields: ["email"],
+      categories: { email: "profile" },
+    };
+    expect(marksFingerprint(retiredWith([other, marks]))).not.toEqual(marksFingerprint(current));
+    expect(marksFingerprint(retiredWith([other, marks]))).toEqual(
+      marksFingerprint(retiredWith([marks, other])),
+    );
+    expect(marksFingerprint(retiredWith([null]))).toBeNull();
+    expect(marksFingerprint(retiredWith([]))).toBeNull();
+  });
+});
+
+describe("planEventReseal of a retired type", () => {
+  // `sealedLast`: the index of the set a walk last sealed every value under.
+  const retiredWith = (sets: readonly (PersonalMarks | null)[], sealedLast?: number) => {
+    const { aggregates, processes } = runtimes({});
+    const customer = aggregates.byName.customer as unknown as { retired: Set<string> };
+    customer.retired = new Set(["CustomerRegistered"]);
+    return {
+      aggregates: {
+        ...aggregates,
+        storedMarks: storedMarksOf(
+          sets.map((set, index) => ({
+            aggregateType: "customer",
+            type: "CustomerRegistered",
+            fingerprint: marksSetFingerprint(set),
+            marks: set,
+            firstSeenAt: "2026-01-01T00:00:00.000Z",
+            sealedThrough: index === sealedLast ? 1 : null,
+            begins: false,
+          })),
+        ),
+      },
+      processes,
+    };
+  };
+
+  it("seals what it holds in the clear under every set recorded for it, each field in the category of the set a walk last sealed under", async () => {
+    const { aggregates, processes } = retiredWith(
+      [
+        { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
+        null,
+        { person: null, fields: ["email"], categories: {} },
+      ],
+      0,
+    );
+    const sealed = await sealedWith(
+      planEventReseal({
+        event: event({ payload: { email: "ana@example.com", phone: "600", name: "Ana" } }),
+        aggregates,
+        processes,
+      }),
+    );
+    expect(sealed.person).toBe("c-1");
+    expect([...sealed.categories].sort()).toEqual(["default", "profile"]);
+    const value = sealed.value as Record<string, unknown>;
+    expect(value.name).toBe("Ana");
+    expect(value.email).toMatchObject({ $personal: { person: "c-1", category: "profile" } });
+    expect(value.phone).toMatchObject({ $personal: { person: "c-1" } });
+    expect(categoryOf(value.phone as never)).toBe("default");
+  });
+
+  it("leaves in the clear, unsealable, a field its sets give different categories with no walk sealed under one of them last, and the whole event when it names nobody", async () => {
+    const { aggregates, processes } = retiredWith([
+      { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
+      { person: null, fields: ["email"], categories: {} },
+    ]);
+    const payload = { email: "ana@example.com", phone: "600" };
+    const plan = planEventReseal({ event: event({ payload }), aggregates, processes });
+    expect(plan).toMatchObject({ unsealable: true });
+    const sealed = await sealedWith(plan);
+    const value = sealed.value as Record<string, unknown>;
+    expect(value.email).toBe("ana@example.com");
+    expect(value.phone).toMatchObject({ $personal: { person: "c-1" } });
+
+    const byField = retiredWith([
+      { person: "customerId", fields: ["email", "phone"], categories: { email: "profile" } },
+      { person: "customerId", fields: ["email"], categories: {} },
+    ]);
+    expect(planEventReseal({ event: event({ payload }), ...byField })).toBe("unsealable");
+  });
+
+  it("leaves what it holds sealed as it is, under whatever category, since no schema says which is its own", async () => {
+    const key = await openedKey(await newStoredKey());
+    const email = await seal({ key, person: "c-1", category: "default", value: "ana@example.com" });
+    const { aggregates, processes } = retiredWith([
+      { person: null, fields: ["email"], categories: { email: "profile" } },
+    ]);
+    expect(
+      planEventReseal({
+        event: event({ person: "c-1", payload: { email } }),
+        aggregates,
+        processes,
+      }),
+    ).toBeNull();
+  });
+
+  it("marks unsealable, after sealing what it can, a value in the clear a set marks for somebody the event does not name", async () => {
+    const { aggregates, processes } = retiredWith([
+      { person: "customerId", fields: ["address"], categories: {} },
+      { person: null, fields: ["email"], categories: {} },
+    ]);
+    const plan = planEventReseal({
+      event: event({
+        person: "c-1",
+        payload: { customerId: "c-2", address: "Bilbao", email: "a@b.c" },
+      }),
+      aggregates,
+      processes,
+    });
+    expect(plan).toMatchObject({ person: "c-1", unsealable: true });
+    const value = (await sealedWith(plan)).value as Record<string, unknown>;
+    expect(value.address).toBe("Bilbao");
+    expect(isSealed(value.email)).toBe(true);
+    expect(
+      planEventReseal({
+        event: event({ person: "c-1", payload: { customerId: "c-2", address: "Bilbao" } }),
+        aggregates,
+        processes,
+      }),
+    ).toBe("unsealable");
+    expect(
+      planEventReseal({
+        event: event({ person: "c-1", payload: { customerId: "c-2", address: "Bilbao" } }),
+        ...retiredWith([{ person: "customerId", fields: ["address"], categories: {} }]),
+      }),
+    ).toBe("unsealable");
+  });
+});
+
 describe("planUpcastReseal", () => {
   const upcasting = (marks: PersonalMarks | null) =>
     ({
@@ -683,10 +881,13 @@ describe("planUpcastReseal", () => {
               ],
             },
           },
+          retired: new Set(),
           commands: {},
         },
       },
       commandsByType: {},
+      storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
     }) as unknown as AggregatesRuntime;
   const marked: PersonalMarks = { person: "customerId", fields: ["email"], categories: {} };
   const older = (overrides: Partial<StoredEvent>) =>
@@ -766,5 +967,120 @@ describe("planUpcastReseal", () => {
     const opened = await byAggregate.opened(async () => null);
     const rewritten = (await opened?.seal(() => key)) as Record<string, unknown> | undefined;
     expect(isSealed(rewritten?.email)).toBe(true);
+  });
+
+  const reshaping = (upcast: (payload: Record<string, unknown>) => unknown, marks: PersonalMarks) =>
+    ({
+      byName: {
+        customer: {
+          name: "customer",
+          eventsByType: {
+            CustomerRegistered: {
+              type: "CustomerRegistered",
+              personal: marks,
+              schema: z.object({ customerId: z.string(), email: z.string().nullable() }),
+              schemaVersion: 2,
+              upcasts: [upcast],
+            },
+          },
+          retired: new Set(),
+          commands: {},
+        },
+      },
+      commandsByType: {},
+      storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
+    }) as unknown as AggregatesRuntime;
+
+  const rewrittenBy = async (
+    upcast: (payload: Record<string, unknown>) => unknown,
+    payload: (sealed: (value: string) => Promise<unknown>) => Promise<object>,
+    marks: PersonalMarks = marked,
+  ) => {
+    const key = await openedKey(await newStoredKey());
+    const stored = await payload((value) =>
+      seal({ key, person: "c-1", category: "default", value }),
+    );
+    const planned = plan(reshaping(upcast, marks), { person: "c-1", payload: stored });
+    if (planned === null || planned === "unsealable" || "bare" in planned) {
+      throw new Error("no plan");
+    }
+    const opened = await planned.opened(async (value) => ({
+      value: await unseal({ key, sealed: value }),
+    }));
+    if (opened === null) throw new Error("nothing to seal");
+    const rewritten = (await opened.seal(() => key)) as Record<string, unknown>;
+    return { key, stored: stored as Record<string, unknown>, opened, rewritten };
+  };
+
+  it("keeps, unopened, an envelope the upcasts carry to a key the current schema does not declare, under its own name or another", async () => {
+    const { key, stored, rewritten } = await rewrittenBy(
+      (payload) => ({ ...payload, email: payload.mail, legacy: payload.note }),
+      async (sealed) => ({
+        customerId: "c-1",
+        mail: await sealed("ana@example.com"),
+        note: await sealed("call after 5"),
+        source: "web",
+      }),
+    );
+    expect(rewritten.mail).toEqual(stored.mail);
+    expect(rewritten.note).toEqual(stored.note);
+    expect(rewritten.legacy).toEqual(stored.note);
+    expect(rewritten.source).toBe("web");
+    expect(rewritten.email).not.toEqual(stored.mail);
+    expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
+    expect(JSON.stringify(rewritten)).not.toContain("call after 5");
+  });
+
+  it("seals in the default category what the upcasts make, under a key the current schema does not declare, of a value they opened, and each marked field in its own", async () => {
+    const { key, opened, rewritten } = await rewrittenBy(
+      (payload) => ({
+        customerId: payload.customerId,
+        email: payload.mail,
+        domain: String(payload.mail).split("@")[1],
+        source: "web",
+      }),
+      async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com") }),
+      { ...marked, categories: { email: "profile" } },
+    );
+    expect(opened.categories).toEqual(["profile", "default"]);
+    expect(categoryOf(rewritten.email as never)).toBe("profile");
+    expect(rewritten.domain).toMatchObject({ $personal: { person: "c-1" } });
+    expect(categoryOf(rewritten.domain as never)).toBe("default");
+    expect(await unseal({ key, sealed: rewritten.domain as never })).toBe("example.com");
+    expect(rewritten.source).toBe("web");
+    expect(JSON.stringify(rewritten)).not.toContain("example.com");
+  });
+
+  it("seals every value under a key the current schema does not declare that the stored payload did not hold as it is, when the upcasts cannot read an envelope", async () => {
+    const { key, rewritten } = await rewrittenBy(
+      (payload) => ({
+        customerId: payload.customerId,
+        email: payload.mail,
+        domain: (payload.mail as string).split("@")[1],
+        source: "web",
+        kept: payload.kept,
+      }),
+      async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com"), kept: 7 }),
+    );
+    expect(await unseal({ key, sealed: rewritten.domain as never })).toBe("example.com");
+    expect(await unseal({ key, sealed: rewritten.source as never })).toBe("web");
+    expect(rewritten.kept).toBe(7);
+    expect(JSON.stringify(rewritten)).not.toContain("example.com");
+  });
+
+  it("seals no marked field the current shape leaves out, and writes a shape the upcasts make no object of as they make it", async () => {
+    const left = await rewrittenBy(
+      (payload) => ({ customerId: payload.customerId }),
+      async () => ({ customerId: "c-1" }),
+    );
+    expect(left.opened.categories).toEqual([]);
+    expect(left.rewritten).toEqual({ customerId: "c-1" });
+    const unshaped = await rewrittenBy(
+      () => null,
+      async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com") }),
+    );
+    expect(unshaped.opened.categories).toEqual([]);
+    expect(unshaped.rewritten).toBeNull();
   });
 });

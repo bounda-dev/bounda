@@ -7,7 +7,11 @@ import type {
   TenantForgottenEvent,
 } from "./bounda-events.ts";
 import type { LegalRegime } from "./data-location.ts";
-import type { LegalBasis, PersonalCategoryName } from "./personal-data.ts";
+import type {
+  LegalBasis,
+  PersonalCategoryName,
+  RetiredPersonalCategoryName,
+} from "./personal-data.ts";
 
 /**
  * Who a recipient is to the controller, as the GDPR tells them apart: a `processor` that processes
@@ -586,8 +590,8 @@ export type RecipientDeclaration<Category extends string = PersonalCategoryName>
  */
 export interface NotifiedRecipient {
   readonly port: string;
-  readonly categories: readonly PersonalCategoryName[];
-  readonly retained: readonly PersonalCategoryName[];
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
+  readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   readonly presumed: boolean;
 }
 
@@ -598,7 +602,7 @@ interface RecipientNoticeBase {
   /**
    * Of the categories disclosed to the recipient, those the change touches.
    */
-  readonly categories: readonly PersonalCategoryName[];
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * `true` when the disclosure is presumed rather than recorded.
    */
@@ -631,7 +635,7 @@ export type RecipientNoticeArgs<
 export type RecipientForgottenArgs<Ports extends object> = RecipientNoticeArgs<
   PersonalDataForgottenEvent,
   Ports,
-  { readonly retained: readonly PersonalCategoryName[] }
+  { readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] }
 >;
 
 export type RecipientRestrictedArgs<Ports extends object> = RecipientNoticeArgs<
@@ -753,7 +757,7 @@ export interface PersonRecipient {
    * Each category concerned, with its basis, `null` for the default category.
    */
   readonly categories: readonly {
-    readonly name: PersonalCategoryName;
+    readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
     readonly basis: LegalBasis | null;
   }[];
   /**

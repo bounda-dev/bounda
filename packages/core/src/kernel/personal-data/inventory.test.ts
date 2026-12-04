@@ -189,7 +189,7 @@ const ANSWER_HELD = [
 describe("personalDataInventory", () => {
   it("names the version of its format first, so a reader learns it before anything else", () => {
     const inventory = personalDataInventory({ registry, config });
-    expect(inventory.version).toBe(2);
+    expect(inventory.version).toBe(3);
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
@@ -209,6 +209,7 @@ describe("personalDataInventory", () => {
         criminal: null,
         purposes: [],
         processedFor: [],
+        retired: false,
         erasureExemptions: [],
         sources: [],
         ports: [],
@@ -220,6 +221,7 @@ describe("personalDataInventory", () => {
         basis: "consent",
         ...said,
         processedFor: ["direct-marketing"],
+        retired: false,
         erasureExemptions: [],
         ports: ["customer.archive", "customer.crm", "customers.lookup"],
         retention: "730d",
@@ -230,6 +232,7 @@ describe("personalDataInventory", () => {
         basis: "legal-obligation",
         ...said,
         processedFor: [],
+        retired: false,
         erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
         ports: ["customer.crm"],
         retention: "6y",
@@ -237,6 +240,42 @@ describe("personalDataInventory", () => {
       },
     ]);
     expect(inventory.automatedDecisions).toEqual([]);
+  });
+
+  it("lists a retired category with its whole declaration, saying it is retired, holding no field", () => {
+    const inventory = personalDataInventory({
+      registry: {
+        ...registry,
+        personalData: {
+          ...registry.personalData,
+          categories: {
+            ...registry.personalData?.categories,
+            leads: {
+              basis: "consent",
+              retention: "90d",
+              purposes: ["Reach people who asked to be called"],
+              sources: [{ kind: "third-party", name: "A broker" }],
+              retired: true,
+            },
+          },
+        },
+      } as Registry,
+      config,
+    });
+    expect(inventory.categories.at(-1)).toEqual({
+      name: "leads",
+      basis: "consent",
+      special: null,
+      criminal: null,
+      purposes: ["Reach people who asked to be called"],
+      processedFor: [],
+      retired: true,
+      erasureExemptions: [],
+      sources: [{ kind: "third-party", name: "A broker" }],
+      ports: [],
+      retention: "90d",
+      fields: 0,
+    });
   });
 
   it("lists the decisions the app makes about a person by automated means alone", () => {

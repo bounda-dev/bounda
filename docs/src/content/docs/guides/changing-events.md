@@ -96,9 +96,11 @@ A database written before the catalogue has it filled from its events when it mi
 
 - **At start.** An app, a [rebuild](/guides/deployment/#rebuilding-a-read-model) and the commands
   of the CLI that open the store read the catalogue, and refuse to start, with a
-  `ConfigurationError` naming each kind, while it holds an event this code cannot read: a schema
-  version past the one its upcasters reach, or a type of the runtime's own events, or of a
-  process's lifecycle, that this Bounda does not know.
+  `ConfigurationError` naming each kind, while it holds an event this code does not account for:
+  a schema version past the one its upcasters reach; a type of the runtime's own events, or of a
+  process's lifecycle, that this Bounda does not know; or a type of one of the app's aggregates
+  that no module of the aggregate names, neither an event nor a [retired](#retiring-an-event-type)
+  one. A type of an aggregate this code does not know at all is left alone.
 - **While it runs.** An event newer code wrote after the start, in a schema version past this
   code's or of a type it has no module for, is never read in a shape it does not know: every read
   that meets it rejects with a [`SchemaAheadError`](/reference/errors/#codes), `SCHEMA_AHEAD`.
@@ -116,8 +118,8 @@ A database written before the catalogue has it filled from its events when it mi
 - **An event no Bounda wrote.** One this code cannot read whose kind the catalogue does not hold
   was written by something other than Bounda: reads reject with a `ConfigurationError` instead.
 
-A kind of event the catalogue held at the start whose module the code no longer has is read as
-stored, as before the catalogue: see [what is not covered yet](#what-is-not-covered-yet).
+An event of a type its aggregate [retired](#retiring-an-event-type) is read as stored, in whatever
+schema version wrote it.
 
 ## When to write one, and when not to
 
@@ -128,6 +130,8 @@ stored, as before the catalogue: see [what is not covered yet](#what-is-not-cove
   `currency: "EUR"` above.
 - **Something that was never in the payload and cannot be derived**: not an upcaster. Introduce a
   new event type and keep handling the old one; upcasters transform, they do not invent.
+- **An event the domain no longer records**: not an upcaster either. [Retire](#retiring-an-event-type)
+  its type.
 
 Upcasters are cheap but not free: they run on every read of an old event. An aggregate with
 thousands of old events re-runs the chain on every command, unless it takes
@@ -135,11 +139,116 @@ thousands of old events re-runs the chain on every command, unless it takes
 it over the whole global stream once. Adding an upcaster retires the aggregate's snapshots, as any
 change to how its state is folded does.
 
+## Retiring an event type
+
+An event the domain no longer records stays in the store: its events are facts, and the streams
+that hold them are read for as long as the store lasts. Retiring its type says so. The module keeps
+its file name and exports nothing but `retired`:
+
+```ts
+// app/domain/order/order-noted.ts
+export const retired = true;
+```
+
+Run `bounda generate` after the change, as for any module. From then on:
+
+- **Nothing new is written.** A retired type has no builder, no `+types` and no member in the
+  aggregate's events, so no command can append it.
+- **A fold skips it.** `begin` and `evolve` never see it, so the aggregate's state is folded
+  without what it changed, and the aggregate's [snapshots](/concepts/long-streams/#snapshots) are
+  retired, as for any change to how its state is folded.
+- **It is read as stored**, in whatever schema version wrote it. Its upcasters go with it:
+  `bounda generate` refuses an `<event>.upcast.ts` next to a retired event.
+- **Nothing reacts to it.** `bounda generate` refuses a process handler named after it, and a
+  policy or a projection named after it that exports no `on`, and boot refuses an `on`, or a
+  process `config` or `correlate`, that names it
+  (see [conventions](/reference/conventions/#what-the-generator-refuses)). A
+  [rebuild](/guides/deployment/#rebuilding-a-read-model) replays the stream without it. A run of a
+  delayed policy whose policy no longer handles its event's type, retired or not, is dropped and
+  settled, and the worker logs `delayed policy run dropped: the policy no longer handles its event`.
+  A process that failed on it can still be retried or discarded: its
+  [dead letter](/guides/dead-letters/#a-failed-process) names the instance.
+- **Its personal data stays reachable.** What it holds sealed stays sealed under the person and
+  category its envelope names, and `forget`, the [export](/guides/personal-data/#exporting-a-persons-data)
+  and [`redact`](/guides/personal-data/#correcting-a-persons-data) reach it by that envelope. What it
+  still holds in the clear, written before its fields were marked, is sealed by the
+  [backfill](/guides/personal-data/#marking-a-field-later) as the type was marked when it had its
+  module, since no schema marks it any more.
+
+That last point is why a type is retired one deploy after the last one that had its module. Every
+start records what each type it has a module for marks personal, its person field and the category
+of each field, in the store's `bounda_event_marks`, once per set of marks: a retired type is sealed
+by those. A start on a [frozen tenant](/guides/personal-data/#freezing-a-tenant) records them once
+the tenant is thawed. So deploy the code that still has the module, start it once on every tenant
+that holds the type, and retire it in the next deploy; when the marks of the type changed since its
+events were written, let the backfill catch up first, as `personalDataBackfill.caughtUp` in
+`app.getLag()` says.
+
+### What a start refuses
+
+An app, a rebuild, `bounda forget-ledger prune` and `bounda forget-ledger stranded` refuse to start
+on a store they cannot account for, with a `ConfigurationError` that lists every problem, one a
+line:
+
+```
+The store holds events this code does not account for:
+- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`
+```
+
+A type of one of the app's aggregates that no module names is one whose module was deleted: retire
+it as the message says. A retired type is refused in the same list when its events opened streams of
+an aggregate whose state `begin` sets up, since a fold that skips the event that opened a stream
+leaves its state without what it began with:
+
+```
+- order.OrderOpened is retired, but it opened streams of "order", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it
+```
+
+The aggregate's state is set up by `begin` when an event of it exports `begin` now, or when a start
+recorded that the retired type's module exported it: every start on a tenant open to writes
+records, with each type's marks, whether its module exports `begin`, so retiring the one type whose
+`begin` opened the state is refused too. A start on a frozen or forgotten tenant records nothing, so
+start once on a tenant open to writes before retiring. An event opened its stream when it was the
+first one there the runtime did not write, a `ScheduledCommandFailed` at its head included. During
+a rolling deploy, an instance of the earlier code may open a stream with the type after the
+instance that retires it started: a command on that stream fails with the same
+`ConfigurationError`, whether it folds the stream from its first event or from a
+[snapshot](/concepts/long-streams/#snapshots), instead of letting another event open the stream
+again.
+
+A retired type whose events the store holds is then checked against the marks the store recorded:
+
+```
+The store holds events of retired types this code cannot seal:
+- order.OrderNoted is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it
+- order.OrderNoted is retired, and its recorded marks seal values in the category "notes", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true
+- order.OrderNoted is retired, but its recorded marks give "note" different categories (default, notes) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it
+```
+
+- **No marks recorded.** No start of this Bounda ran with the type's module, or none on a tenant
+  that was not frozen: put the module back for one deploy.
+- **A category dropped.** The marks seal values in a category `bounda.personal-data.ts` no longer
+  declares, so nothing would say how long to keep them: [retire the
+  category](/guides/personal-data/#retiring-a-category) instead of deleting it.
+- **Marks that disagree.** Different deploys marked a field in different categories, and the
+  values it still holds in the clear would be sealed under whichever the store recorded, not under
+  the one the last code meant. A set of marks under which a backfill walk last sealed the whole
+  store, with no instance on other marks running, settles it: deploy once with the module marking
+  the field in the category to keep, wait for `caughtUp`, then retire it.
+
+The backfill, an export and a redaction check a retired type again against the marks the store
+holds when they run, since a walk of other code may have recorded more since the start: on such a
+problem the backfill holds its walk and logs it, and an export or a redaction is refused with the
+same message, as the next start is.
+
 ## What is not covered yet
 
-- **Renaming or removing an event type.** Upcasters change the payload, not the type. A stored
-  event whose module is gone still fails to fold; keep the module, even if its `evolve` changes
-  nothing (`() => ({})`).
+- **Renaming an event type.** Upcasters change the payload, not the type, and a retired type is
+  skipped by every fold, so a new type that takes an old one's place does not see the events stored
+  under the old name. Keep the old module, even if its `evolve` changes nothing (`() => ({})`), for
+  as long as the state needs what those events said. The same holds for a type whose events opened
+  streams of an aggregate whose state `begin` sets up, which [cannot be
+  retired](#what-a-start-refuses).
 - **Renaming or retyping a field of a process state.** A process keeps its state in its own
   lifecycle events and parses it with its `state` schema whenever it loads an instance, so a field
   added with a default and a field taken out need nothing. A renamed or retyped field has no

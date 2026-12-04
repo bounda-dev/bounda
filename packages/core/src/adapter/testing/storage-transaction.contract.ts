@@ -309,6 +309,79 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       expect(await storage.personalKeys.recordedCategories()).toEqual(["invoices"]);
     });
 
+    it("records the categories it is told to with the rest, or not at all", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.recordCategories(["marketing", "profile"]);
+          expect(await transaction.personalKeys.recordedCategories()).toEqual([
+            "marketing",
+            "profile",
+          ]);
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.personalKeys.recordCategories(["marketing"]),
+      );
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.personalKeys.recordCategories(["marketing", "profile"]);
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(await storage.personalKeys.recordedCategories()).toEqual(["marketing"]);
+    });
+
+    it("writes checkpoints with the rest, or not at all", async () => {
+      await storage.checkpointStore.set("lease", 5);
+      await storage.checkpointStore.set("gone", 2);
+      const write = (fail: boolean) =>
+        storage.transact(async (transaction) => {
+          expect(await transaction.checkpointStore.compareAndSet("lease", 5, 9)).toBe(true);
+          expect(await transaction.checkpointStore.compareAndSet("lease", 5, 7)).toBe(false);
+          await transaction.checkpointStore.set("other", 3);
+          await transaction.checkpointStore.remove("gone");
+          if (fail) throw new Error("boom");
+        });
+      const rows = () =>
+        Promise.all(["lease", "other", "gone"].map((row) => storage.checkpointStore.get(row)));
+      await expect(write(true)).rejects.toThrow("boom");
+      expect(await rows()).toEqual([5, 0, 2]);
+      await write(false);
+      expect(await rows()).toEqual([9, 3, 0]);
+    });
+
+    it.skipIf(!concurrent)(
+      "runs one transaction at a time: a checkpoint the work reads is written by no other until it ends",
+      async () => {
+        await storage.checkpointStore.set("lease", 5);
+        let entered = (): void => {};
+        const inside = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        let go = (): void => {};
+        const gate = new Promise<void>((resolve) => {
+          go = resolve;
+        });
+        const first = storage.transact(async (transaction) => {
+          const before = await transaction.checkpointStore.get("lease");
+          entered();
+          await gate;
+          return [before, await transaction.checkpointStore.get("lease")];
+        });
+        await inside;
+        const second = storage.transact((transaction) =>
+          transaction.checkpointStore.compareAndSet("lease", 5, 9),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        go();
+        expect(await first).toEqual([5, 5]);
+        expect(await second).toBe(true);
+        expect(await storage.checkpointStore.get("lease")).toBe(9);
+      },
+    );
+
     it.skipIf(!concurrent)(
       "keeps the category a write outside it recorded meanwhile when it rolls back",
       async () => {

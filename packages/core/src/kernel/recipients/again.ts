@@ -89,6 +89,7 @@ export const discloseAgain: DiscloseAgainFunction = ({
       ) {
         return false;
       }
+      await transaction.personalKeys.recordCategories([disclosure.category]);
       const added = await transaction.recipients.disclose(
         [{ person: personId, ...disclosure }],
         forgottenAt,

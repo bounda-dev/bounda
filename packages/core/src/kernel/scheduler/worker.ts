@@ -2,6 +2,7 @@ import type {
   DeadLetterErrorType,
   NewDeadLetter,
 } from "../../adapter/storage/dead-letter-store.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -26,8 +27,8 @@ import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
+import { personOfEventNow } from "../personal-data/fresh-marks.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
-import { personOfEvent } from "../personal-data/persons.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import { REDACTION_SCRUB_COMMAND, type RedactionScrubPayload } from "../personal-data/redaction.ts";
 import { restrictedPersonOf } from "../personal-data/refusal.ts";
@@ -200,6 +201,9 @@ class RenewFailed extends Error {
     super(undefined, { cause });
   }
 }
+
+// Ends the commit that files a letter whose person the sets the store holds no longer name.
+class MarksMoved extends Error {}
 
 /**
  * Rounds a due deadline, or a restricted retry, waits for the reactive runners to catch up before
@@ -380,6 +384,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     if (aggregateType === undefined) return;
     await appendSystemEvent({
       eventStore: unit.eventStore,
+      categories: null,
       ids,
       clock,
       aggregateType,
@@ -395,16 +400,17 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   };
 
   // Whom the entry's work names: the person of the event a delayed policy ran on, as its handler
-  // read it, or the one the payload was sealed for.
-  const personOf = (
+  // read it and the sets `eventStore` holds name it, or the one the payload was sealed for.
+  const personOf = async (
     entry: ScheduledCommand,
     event: StoredEvent | undefined,
     error: unknown,
-  ): string | null => {
+    eventStore: Pick<EventStore, "marksOf" | "types">,
+  ): Promise<string | null> => {
     const refused = restrictedPersonOf(error);
     if (refused !== null) return refused;
     if (!delayedPolicies.isDelayedPolicy(entry)) return entry.persons?.[0]?.person ?? null;
-    return event === undefined ? null : personOfEvent({ aggregates, event });
+    return event === undefined ? null : personOfEventNow({ eventStore, aggregates, event });
   };
 
   const letterOf = async (
@@ -414,7 +420,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     reason: DeadLetterErrorType,
     event: StoredEvent | undefined,
   ): Promise<NewDeadLetter> => {
-    const person = personOf(entry, event, error);
+    const person = await personOf(entry, event, error, storage.eventStore);
     // A scheduled command's payload needs nothing here: a forget cancels the command, so this run
     // has lost its claim and files no letter.
     const sealed = await sealError({
@@ -521,14 +527,38 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       });
       return;
     }
-    const letter = await letterOf(entry, error, attempts, reason, event);
-    await settled(entry, async (unit) => {
-      if (!delayedPolicies.isDelayedPolicy(entry))
-        await recordFailure(unit, entry, error, attempts);
-      await unit.deadLetterStore.add(letter);
-      await unit.scheduler.fail({ claim: entry, error: errorLabel(letter) });
-    });
-    dropped(entry, letter, error);
+    dropped(entry, await fileLetter(entry, error, attempts, reason, event), error);
+  };
+
+  // The letter is sealed for whom the sets the store holds name, read before it; the transaction
+  // that files it runs one at a time with the one a walk records its sets sealed in, so it reads
+  // them again, and a letter whose person they no longer name is sealed again.
+  const fileLetter = async (
+    entry: ClaimedCommand,
+    error: unknown,
+    attempts: number,
+    reason: DeadLetterErrorType,
+    event: StoredEvent | undefined,
+  ): Promise<NewDeadLetter> => {
+    for (;;) {
+      const letter = await letterOf(entry, error, attempts, reason, event);
+      try {
+        await settled(entry, async (unit) => {
+          if (!delayedPolicies.isDelayedPolicy(entry))
+            await recordFailure(unit, entry, error, attempts);
+          await unit.deadLetterStore.add(letter);
+          await unit.scheduler.fail({ claim: entry, error: errorLabel(letter) });
+          unit.atCommit(async (transaction) => {
+            const person = await personOf(entry, event, error, transaction.eventStore);
+            if (person !== letter.person) throw new MarksMoved();
+          });
+        });
+        return letter;
+      } catch (thrown) {
+        if (!(thrown instanceof MarksMoved)) throw thrown;
+        await renew(entry);
+      }
+    }
   };
 
   const run = (

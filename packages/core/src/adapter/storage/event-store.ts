@@ -117,6 +117,89 @@ export interface StoredEventType {
   readonly aggregateType: string;
   readonly type: string;
   readonly schemaVersion: number;
+  /**
+   * Whether an event of this kind opened a stream: an event at version 1 of its stream, or the
+   * first one the runtime did not write, after only its own such as a `ScheduledCommandFailed`,
+   * was appended in it, or a `reseal` wrote one in it. Once true, never false again.
+   */
+  readonly opened: boolean;
+}
+
+/**
+ * What an event type's payload schema marked as personal data: the fields it seals, the category
+ * each is sealed under, and the field that names the person, `null` when the stream's id names
+ * them.
+ */
+export interface RecordedPersonalMarks {
+  readonly person: string | null;
+  readonly fields: readonly string[];
+  readonly categories: Readonly<Record<string, string>>;
+}
+
+/**
+ * What names one set of marks an event type had, as `recordSealed` takes it.
+ */
+export interface EventTypeMarksKey {
+  readonly aggregateType: string;
+  readonly type: string;
+  /**
+   * What tells the set from the type's other sets: the runtime derives it from the marks, so
+   * equal marks give equal fingerprints.
+   */
+  readonly fingerprint: string;
+}
+
+/**
+ * One set of marks an event type had, as `recordMarks` takes it.
+ */
+export interface EventTypeMarks extends EventTypeMarksKey {
+  /**
+   * `null` for a type whose payload marks nothing.
+   */
+  readonly marks: RecordedPersonalMarks | null;
+  /**
+   * Whether the type's module exports `begin` in the code that records the set, so an event of it
+   * that opened a stream set its state up. Left out, it does not.
+   */
+  readonly begins?: boolean;
+}
+
+/**
+ * A set of marks as the store keeps it, with when it was first recorded.
+ */
+export interface StoredEventTypeMarks extends EventTypeMarks {
+  /**
+   * Whether any call recorded the set with `begins`: once true, never false again.
+   */
+  readonly begins: boolean;
+  readonly firstSeenAt: string;
+  /**
+   * The global position through which a walk of the store under this set last sealed every
+   * value, as `recordSealed` raised it; `null` while none did, or once another set of the type
+   * sealed as far since.
+   */
+  readonly sealedThrough: number | null;
+}
+
+export interface RecordSealedArgs {
+  readonly sets: readonly EventTypeMarksKey[];
+  /**
+   * The global position the walk sealed every value through.
+   */
+  readonly through: number;
+}
+
+export interface RecordMarksArgs {
+  readonly marks: readonly EventTypeMarks[];
+  /**
+   * When the sets were seen: what each one recorded for the first time keeps as `firstSeenAt`.
+   */
+  readonly at: string;
+}
+
+export interface MarksOfArgs {
+  readonly aggregateType: string;
+  readonly type: string;
 }
 
 export interface LoadManyArgs {
@@ -162,10 +245,34 @@ export interface EventStore {
    * The store's catalogue of event types: every kind of event it holds, each once, in no order,
    * and a kind no event has any more after a `reseal` took its events to another schema version.
    * `append` records the kinds of its events in its own transaction, so a kind is there once an
-   * event of it commits and never before, and `reseal` records the kind it gives an event. Read
-   * from the store every time, never from a copy in memory.
+   * event of it commits and never before, and `reseal` records the kind it gives an event; each
+   * sets `opened` the same way. Read from the store every time, never from a copy in memory.
    */
   types(): Promise<readonly StoredEventType[]>;
+  /**
+   * Records, in one transaction, each set of marks its aggregate type, type and fingerprint have
+   * no set for yet, and leaves a set already recorded as it is, whatever the new one holds but for
+   * `begins`, which a set given with it raises: a set is written once and never removed, and only
+   * `recordSealed` and `begins` change it. Each set recorded takes the next place in the order
+   * `marksOf` reads, never by a clock; those of one call in the code-point order of their
+   * aggregate type, type and fingerprint, so two callers recording the same sets at once never
+   * wait on each other in a loop. A write, refused behind the tenant's fence as `append` is.
+   */
+  recordMarks(args: RecordMarksArgs): Promise<void>;
+  /**
+   * Every set of marks recorded for the type given, or for every type when none is given, in the
+   * order they were first recorded; none for a type never recorded. Read from the store every
+   * time.
+   */
+  marksOf(args?: MarksOfArgs): Promise<readonly StoredEventTypeMarks[]>;
+  /**
+   * Records, in one transaction, that every value of each set given is sealed through
+   * `through`: raises the set's `sealedThrough` to it, never lowers it, and clears it on the
+   * type's other sets whose `sealedThrough` is no further, so the set sealed last holds the
+   * highest. A set not recorded is left as it is. A write, refused behind the tenant's fence as
+   * `append` is.
+   */
+  recordSealed(args: RecordSealedArgs): Promise<void>;
   /**
    * Replaces the payload and `person` of the event at each position given, and its
    * `metadata.schemaVersion` when given, and nothing else of it. An event given `from` is written

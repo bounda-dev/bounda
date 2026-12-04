@@ -11,6 +11,7 @@ import type {
   LegalBasis,
   PersonalCategoryName,
   ProcessingRestriction,
+  RetiredPersonalCategoryName,
 } from "../../modules/personal-data.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import type {
@@ -30,7 +31,7 @@ export const TENANT_EXPORT_FORMAT: "bounda.tenant-export" = "bounda.tenant-expor
  * The version of the format a tenant export is written in. A version that changes what a part
  * holds, or adds a kind of part, is a new one.
  */
-export const TENANT_EXPORT_VERSION: 9 = 9;
+export const TENANT_EXPORT_VERSION: 10 = 10;
 
 /**
  * A category of the app as `bounda.personal-data.ts` declares it, as `ExportedCategory` tells a
@@ -158,7 +159,7 @@ export interface TenantExportForgottenRecipient
    * counted under the categories forgotten, and under `persons` once nothing of theirs is left.
    */
   readonly categories: readonly {
-    readonly name: PersonalCategoryName;
+    readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
     readonly basis: LegalBasis | null;
     readonly persons: number;
   }[];
@@ -180,7 +181,8 @@ export interface TenantExportedEvent {
   readonly person: string | null;
   readonly payload: unknown;
   /**
-   * The category of each field of the payload marked `personal`, by field.
+   * The category of each personal field of the payload, by field: the one its envelope names for
+   * a value the store holds sealed, else the one its marks give.
    */
   readonly categories: ExportedCategories;
   /**

@@ -31,7 +31,7 @@ export interface Lease {
 }
 
 export interface CreateLeaseArgs {
-  readonly checkpoints: CheckpointStore;
+  readonly checkpoints: Pick<CheckpointStore, "get" | "compareAndSet">;
   /**
    * The checkpoint row that keeps, in milliseconds, until when the lease is held.
    */

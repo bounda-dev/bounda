@@ -17,9 +17,28 @@ export {
   decodeErrorText,
   decodeReadPersons,
   encodeErrorText,
+  instancesOfEarlierLetters,
   resolvedAtOfEarlierLetters,
 } from "./dead-letters.ts";
 export { postgresqlDialect } from "./dialect.ts";
+export type {
+  EventMarksTableStatementArgs,
+  EventMarksTableStatementFunction,
+  MarksOfRowFunction,
+  RecordMarksStatementsArgs,
+  RecordMarksStatementsFunction,
+  RecordSealedStatementsArgs,
+  RecordSealedStatementsFunction,
+  SelectMarksStatementArgs,
+  SelectMarksStatementFunction,
+} from "./event-marks.ts";
+export {
+  eventMarksTableStatement,
+  marksOfRow,
+  recordMarksStatements,
+  recordSealedStatements,
+  selectMarksStatement,
+} from "./event-marks.ts";
 export type { InsertEventsArgs, InsertEventsFunction, InsertStatement } from "./event-rows.ts";
 export { EVENTS_PER_INSERT, insertEventsStatements, positionsByVersion } from "./event-rows.ts";
 export type {
@@ -28,21 +47,32 @@ export type {
   EventTypesTableStatementFunction,
   FillEventTypesStatementArgs,
   FillEventTypesStatementFunction,
+  FillOpenedEventTypesArgs,
+  FillOpenedEventTypesFunction,
   KindsOfEventsFunction,
+  OpenedColumnFunction,
+  OpenedEventStatementArgs,
+  OpenedEventStatementFunction,
   PendingEventTypes,
   PendingEventTypesFunction,
   RecordEventTypesArgs,
   RecordEventTypesFunction,
   SelectEventTypesFunction,
+  StreamHeadStatementArgs,
+  StreamHeadStatementFunction,
 } from "./event-types.ts";
 export {
   eventTypeOfRow,
   eventTypesTableStatement,
   fillEventTypesStatement,
+  fillOpenedEventTypesStatement,
   kindsOfEvents,
+  openedColumn,
+  openedEventStatement,
   pendingEventTypes,
   recordEventTypesStatements,
   selectEventTypesStatement,
+  streamHeadStatement,
 } from "./event-types.ts";
 export type {
   CreateSqlForgetLedgerArgs,
@@ -107,12 +137,15 @@ export {
 export type { CreateSqlPersonStoreArgs, CreateSqlPersonStoreFunction } from "./person-store.ts";
 export { createSqlPersonStore, WHOLE_PERSON } from "./person-store.ts";
 export type {
+  FillNamedCategoriesStatementsArgs,
+  FillNamedCategoriesStatementsFunction,
   FillPersonalCategoriesStatementArgs,
   FillPersonalCategoriesStatementFunction,
   PersonalCategoriesTableStatementArgs,
   PersonalCategoriesTableStatementFunction,
 } from "./personal-categories.ts";
 export {
+  fillNamedCategoriesStatements,
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "./personal-categories.ts";

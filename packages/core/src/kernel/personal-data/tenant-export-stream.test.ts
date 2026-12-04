@@ -5,6 +5,7 @@ import { pendingEvent, testContext, testDeadLetter } from "../../adapter/testing
 import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
@@ -161,7 +162,9 @@ const setup = async () => {
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
     // The kinds of event the store held when the app started, one whose module it no longer has.
-    stored: storedTypesOf([{ aggregateType: "order", type: "OrderShipped", schemaVersion: 1 }]),
+    stored: storedTypesOf([
+      { aggregateType: "order", type: "OrderShipped", schemaVersion: 1, opened: false },
+    ]),
     storage: written,
     aggregates,
     processes: { byName: {} },
@@ -327,7 +330,7 @@ describe("streamTenantExport", () => {
       kind: "header",
       header: {
         format: "bounda.tenant-export",
-        version: 9,
+        version: 10,
         tenant: "acme",
         exportId: "x-1",
         exportedAt: "2026-01-01T00:00:00.000Z",
@@ -341,6 +344,7 @@ describe("streamTenantExport", () => {
             criminal: null,
             purposes: [],
             processedFor: [],
+            retired: false,
             erasureExemptions: [],
             sources: [],
             retention: "30d",
@@ -352,6 +356,7 @@ describe("streamTenantExport", () => {
             criminal: null,
             purposes: ["Serve the person"],
             processedFor: [],
+            retired: false,
             erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
             sources: ["data-subject"],
             retention: "60d",
@@ -423,7 +428,42 @@ describe("streamTenantExport", () => {
     ]);
   });
 
-  it("names the fields of a process's lifecycle event its state marks, and none of a process it does not have", async () => {
+  it("restricts each field by the person its envelope names, as an event written past the runtime may hold values sealed for two persons", async () => {
+    const { exported, register, restrict, storage, written } = await setup();
+    await register("c-1", "ana@example.com");
+    await register("c-2", "bo@example.com");
+    const [ana, bo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const envelope = (event: StoredEvent | undefined) =>
+      (event?.payload as { email: unknown } | undefined)?.email;
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", contact: envelope(ana), gift: envelope(bo), total: 10 },
+        }),
+      ],
+    });
+    const order = async () =>
+      of(await exported(), "event").find(({ event }) => event.aggregateType === "order")?.event;
+    expect(await order()).toMatchObject({
+      person: "c-1",
+      payload: { contact: "ana@example.com", gift: "bo@example.com" },
+      categories: { contact: "default", gift: "default" },
+      restricted: [],
+    });
+    await restrict("c-2", null);
+    expect((await order())?.restricted).toEqual(["gift"]);
+    await storage.persons.unrestrict("c-2", { categories: null });
+    await restrict("c-1", null);
+    expect((await order())?.restricted).toEqual(["contact"]);
+  });
+
+  it("names the fields of a process's lifecycle event its state marks, none of one that carries no state, and none of a process it does not have", async () => {
     const { exported, written } = await setup();
     for (const process of ["customer.watch", "customer.gone"]) {
       await written.eventStore.append({
@@ -442,11 +482,26 @@ describe("streamTenantExport", () => {
         ],
       });
     }
+    await written.eventStore.append({
+      aggregateType: "process:customer.watch",
+      aggregateId: "c-1",
+      expectedVersion: 1,
+      events: [
+        pendingEvent({
+          aggregateType: "process:customer.watch",
+          aggregateId: "c-1",
+          version: 2,
+          type: "ProcessCompleted",
+          payload: { eventId: "e-1" },
+        }),
+      ],
+    });
     expect(
       of(await exported(), "event").map(({ event }) => [event.payload, event.categories]),
     ).toEqual([
       [{ state: { email: "ana@example.com", step: 1 } }, { email: "default" }],
       [{ state: { email: "ana@example.com", step: 1 } }, {}],
+      [{ eventId: "e-1" }, {}],
     ]);
   });
 
@@ -482,6 +537,46 @@ describe("streamTenantExport", () => {
         recipients: [],
       },
     ]);
+  });
+
+  it("restricts a field by a key a forgetting kept only when its own person's key that opened it was kept, whatever another person's in the event was", async () => {
+    const { exported, place, storage, written } = await setup();
+    const keep = async (person: string) => {
+      const invoiceKey = (await storage.personalKeys.list(person)).find(
+        ({ category }) => category === "invoices",
+      );
+      await storage.personalKeys.retain(person, invoiceKey?.key.fingerprint ?? "", {
+        since: "2026-01-10T00:00:00.000Z",
+        lastActiveAt: "2026-01-05T00:00:00.000Z",
+      });
+    };
+    await place("o-1", { customerId: "c-1", note: "ring twice", total: 10 });
+    await keep("c-1");
+    // Under the key ana holds in force since she came back.
+    await place("o-2", { customerId: "c-1", note: "back again", total: 20 });
+    await place("o-3", { customerId: "c-2", note: "for bo", total: 30 });
+    await keep("c-2");
+    const [, back, forBo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const envelope = (event: StoredEvent | undefined) =>
+      (event?.payload as { note: unknown } | undefined)?.note;
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-4",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-4",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", contact: envelope(back), gift: envelope(forBo), total: 40 },
+        }),
+      ],
+    });
+    const order = of(await exported(), "event").find(({ event }) => event.aggregateId === "o-4");
+    expect(order?.event).toMatchObject({
+      categories: { contact: "invoices", gift: "invoices" },
+      restricted: ["gift"],
+    });
   });
 
   it("hands out every person once, from their keys and their records, in order, a page at a time", async () => {
@@ -1321,7 +1416,7 @@ describe("recordedTenantExport", () => {
   ): StreamedTenantExport => ({
     header: {
       format: "bounda.tenant-export",
-      version: 9,
+      version: 10,
       tenant: "acme",
       exportId: "x-1",
       exportedAt: "2026-01-01T00:00:00.000Z",

@@ -6,7 +6,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
-import type { Registry } from "../../modules/registry.ts";
+import type { AggregateEntry, Registry } from "../../modules/registry.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { type PersonalMarks, personalMarksOf } from "../personal-data/marks.ts";
 import { holdsPersonalValue, statePersonOf } from "../personal-data/process-state.ts";
@@ -143,13 +143,23 @@ const compileDeadlines = (
   );
 };
 
+// The qualified event types of the app: those a process can name, and those the app retired.
+interface KnownEvents {
+  readonly current: ReadonlySet<string>;
+  readonly retired: ReadonlySet<string>;
+}
+
+const retiredEvent = (path: string, qualified: string): ConfigurationError =>
+  new ConfigurationError(`${path}: "${qualified}" is a retired event, which nothing reacts to`);
+
 const knownEvents = (
   path: string,
   names: readonly string[],
-  known: ReadonlySet<string>,
+  known: KnownEvents,
 ): ReadonlySet<string> => {
   for (const name of names) {
-    if (!known.has(name)) {
+    if (known.retired.has(name)) throw retiredEvent(path, name);
+    if (!known.current.has(name)) {
       throw new ConfigurationError(
         `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
       );
@@ -161,13 +171,16 @@ const knownEvents = (
 const compileHandlers = (
   path: string,
   entry: ProcessEntry,
-  known: ReadonlySet<string>,
+  known: KnownEvents,
 ): ProcessRuntime["handlers"] =>
   Object.fromEntries(
     Object.entries(entry.handlers).flatMap(([source, handlers]) =>
       Object.entries(handlers).map(([eventKey, handler]) => {
         const qualified = qualifiedEventType(source, capitalize(eventKey));
-        if (!known.has(qualified)) {
+        if (known.retired.has(qualified)) {
+          throw retiredEvent(`${path}.handlers.${source}.${eventKey}`, qualified);
+        }
+        if (!known.current.has(qualified)) {
           throw new ConfigurationError(
             `${path}.handlers.${source}.${eventKey}: "${qualified}" is not an event of the app`,
           );
@@ -187,6 +200,7 @@ const compileCorrelate = (
   path: string,
   entry: ProcessEntry,
   events: AppEvents,
+  known: KnownEvents,
 ): Record<string, Correlator> => {
   const { correlate } = entry.module;
   if (correlate === undefined) return {};
@@ -225,6 +239,7 @@ const compileCorrelate = (
   }
   const correlators: Record<string, Correlator> = {};
   for (const { event, correlate: correlator } of declared) {
+    if (known.retired.has(event)) throw retiredEvent(`${path}.correlate`, event);
     if (correlators[event] !== undefined) {
       throw new ConfigurationError(`${path}.correlate: "${event}" is correlated twice`);
     }
@@ -269,7 +284,7 @@ const buildProcess = (
   key: string,
   entry: ProcessEntry,
   events: AppEvents,
-  known: ReadonlySet<string>,
+  known: KnownEvents,
   config: ResolvedConfig,
   aggregates: AggregatesRuntime,
 ): ProcessRuntime => {
@@ -284,7 +299,7 @@ const buildProcess = (
   const startedBy = knownEvents(path, declared.startedBy, known);
   const completedBy = knownEvents(path, declared.completedBy ?? [], known);
   const handlers = compileHandlers(path, entry, known);
-  const correlate = compileCorrelate(path, entry, events);
+  const correlate = compileCorrelate(path, entry, events, known);
   const own = (qualified: string): boolean => qualified.startsWith(`${aggregate}.`);
   for (const qualified of new Set([...startedBy, ...completedBy, ...Object.keys(handlers)])) {
     if (own(qualified) || correlate[qualified] !== undefined) continue;
@@ -347,18 +362,31 @@ export interface BuildProcessesFunction {
  * id field names, unless `correlate` says otherwise; one with neither is a configuration error.
  */
 export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, config }) => {
-  const events = Object.fromEntries(
-    Object.entries(registry.aggregates).map(([aggregate, entry]) => [
+  const qualified = (keys: (entry: AggregateEntry) => readonly string[]): AppEvents =>
+    Object.fromEntries(
+      Object.entries(registry.aggregates).map(([aggregate, entry]) => [
+        aggregate,
+        Object.fromEntries(
+          keys(entry).map((eventKey) => [
+            capitalize(eventKey),
+            qualifiedEventType(aggregate, capitalize(eventKey)),
+          ]),
+        ),
+      ]),
+    );
+  const typesOf = (events: AppEvents): ReadonlySet<string> =>
+    new Set(Object.values(events).flatMap((byType) => Object.values(byType)));
+  const current = qualified((entry) => Object.keys(entry.events));
+  const retired = qualified((entry) => Object.keys(entry.retired ?? {}));
+  const known: KnownEvents = { current: typesOf(current), retired: typesOf(retired) };
+  // A config that names a retired event, which typing keeps it from, is told it is retired rather
+  // than handed `undefined`.
+  const events: AppEvents = Object.fromEntries(
+    Object.entries(current).map(([aggregate, byType]) => [
       aggregate,
-      Object.fromEntries(
-        Object.keys(entry.events).map((eventKey) => [
-          capitalize(eventKey),
-          qualifiedEventType(aggregate, capitalize(eventKey)),
-        ]),
-      ),
+      { ...retired[aggregate], ...byType },
     ]),
   );
-  const known = new Set(Object.values(events).flatMap((byType) => Object.values(byType)));
   const all = Object.entries(registry.aggregates).flatMap(([aggregate, entry]) =>
     Object.entries(entry.processes).map(([key, process]) =>
       buildProcess(aggregate, key, process, events, known, config, aggregates),

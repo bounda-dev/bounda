@@ -1,10 +1,12 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
+import type { PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import {
   type DeclaredRecipient,
   disclosureKey,
   type ForgottenRecipient,
   forgottenKey,
+  type RecipientPort,
   type RecipientStore,
   type StoredDisclosure,
 } from "../../adapter/storage/recipient-store.ts";
@@ -14,15 +16,24 @@ import type { TenantKeys } from "../personal-data/tenant-keys.ts";
 
 export interface WriteDeclarationFunction {
   (
-    store: Pick<RecipientStore, "rename" | "declare">,
+    transaction: {
+      readonly recipients: Pick<RecipientStore, "declared" | "rename" | "declare">;
+      readonly personalKeys: Pick<PersonalKeyStore, "recordCategories">;
+    },
     pending: Omit<PendingRecipientDeclaration, "id">,
   ): Promise<readonly DeclaredRecipient[]>;
 }
 
-// Resolves to every port declared, as `declare` does.
-export const writeDeclaration: WriteDeclarationFunction = async (store, pending) => {
-  for (const { from, to } of pending.renames) await store.rename(from, to);
-  return store.declare(pending.ports, pending.position, pending.at);
+// Resolves to every port declared, as `declare` does. A port is presumed told of its categories,
+// so each is recorded with it.
+export const writeDeclaration: WriteDeclarationFunction = async (
+  { recipients, personalKeys },
+  pending,
+) => {
+  const stored = await recipients.declared();
+  await personalKeys.recordCategories(pending.ports.flatMap(({ categories }) => categories));
+  for (const { from, to } of pending.renames) await recipients.rename(from, to);
+  return recipients.declare(portsOf(stored, pending), pending.position, pending.at);
 };
 
 // Where the declarations a frozen tenant's starts could not write wait, read alike by every
@@ -126,7 +137,7 @@ const heldElsewhere = async (
   if (claimId === null) return (await storage.inboxLedger.get(key))?.status !== "succeeded";
   try {
     await storage.transact(async (transaction) => {
-      await writeDeclaration(transaction.recipients, declaration);
+      await writeDeclaration(transaction, declaration);
       await transaction.inboxLedger.complete({ ...key, claimId });
     });
   } catch (error) {
@@ -189,6 +200,26 @@ const renamedBy =
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+// The ports `pending` declares, each also naming the retired categories its `stored` declaration,
+// or that of a port renamed to it, named: the code can name them no more, and the port is presumed
+// to hold them still.
+const portsOf = (
+  stored: readonly DeclaredRecipient[],
+  pending: Omit<PendingRecipientDeclaration, "id">,
+): RecipientPort[] => {
+  const retired = new Set(pending.retiredCategories);
+  const rename = renamedBy([pending]);
+  const held = new Map<string, readonly string[]>();
+  for (const { port, categories } of stored) {
+    const to = rename(port);
+    held.set(to, [...(held.get(to) ?? []), ...categories.filter((name) => retired.has(name))]);
+  }
+  return pending.ports.map(({ port, categories }) => ({
+    port,
+    categories: [...new Set([...categories, ...(held.get(port) ?? [])])],
+  }));
+};
+
 const COUNT_PAGE = 1_000;
 
 const declaredAfterOne = (
@@ -212,7 +243,7 @@ const declaredAfterOne = (
           },
     );
   }
-  for (const { port, categories } of pending.ports) {
+  for (const { port, categories } of portsOf(stored, pending)) {
     const held = recipients.get(port);
     recipients.set(
       port,

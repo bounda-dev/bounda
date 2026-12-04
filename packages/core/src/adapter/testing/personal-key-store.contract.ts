@@ -89,6 +89,18 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(await store.recordedCategories()).toEqual(["contact", D, "invoices"]);
     });
 
+    it("records categories no key is added in with those keys are, each once, and keeps them", async () => {
+      await store.recordCategories(["marketing", "contact", "marketing"]);
+      expect(await store.recordedCategories()).toEqual(["contact", "marketing"]);
+      await store.add("c-1", "contact", stored("contact"));
+      await Promise.all([store.recordCategories(["profile"]), store.recordCategories(["profile"])]);
+      await store.recordCategories([]);
+      expect(await store.categories()).toEqual(["contact"]);
+      expect(await store.recordedCategories()).toEqual(["contact", "marketing", "profile"]);
+      await store.clear();
+      expect(await store.recordedCategories()).toEqual(["contact", "marketing", "profile"]);
+    });
+
     it("forgets a key for good, and takes a new one for the same person afterwards", async () => {
       await store.add("c-1", D, stored("first"));
       expect(await store.remove("c-1", "f-first")).toBe(true);

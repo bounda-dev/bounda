@@ -93,9 +93,26 @@ const validateAggregate = (
     requireFolding(problems, event, `${base}.events.${key}`);
     optionalFunction(problems, event, `${base}.events.${key}`, "payload");
   }
+  for (const [key, module] of Object.entries(aggregate.retired ?? {})) {
+    const path = `${base}.retired.${key}`;
+    if (key in aggregate.events) {
+      problems.push({
+        path,
+        message: `is also ${base}.events.${key}; an event is current or retired`,
+      });
+    }
+    if (Reflect.get(module, "retired") !== true) {
+      problems.push({ path, message: 'export "retired" must be true' });
+    }
+  }
   for (const [key, module] of Object.entries(aggregate.upcasts ?? {})) {
     const path = `${base}.upcasts.${key}`;
-    if (!(key in aggregate.events)) {
+    if (key in (aggregate.retired ?? {})) {
+      problems.push({
+        path,
+        message: `"${key}" is retired, and a retired event is read as stored`,
+      });
+    } else if (!(key in aggregate.events)) {
       problems.push({ path, message: `there is no event "${key}" to upcast` });
     }
     const upcasts: unknown = Reflect.get(module, "upcasts");
@@ -162,6 +179,16 @@ export const eventTypesOf: EventTypesOfFunction = (aggregates, aggregate) =>
     ? Object.values(BOUNDA_EVENTS)
     : Object.keys(aggregates[aggregate]?.events ?? {}).map(capitalize);
 
+export interface RetiredTypesOfFunction {
+  (aggregates: Registry["aggregates"], aggregate: string): ReadonlySet<string>;
+}
+
+/**
+ * The event types an aggregate of the registry retired; none for the runtime's own.
+ */
+export const retiredTypesOf: RetiredTypesOfFunction = (aggregates, aggregate) =>
+  new Set(Object.keys(aggregates[aggregate]?.retired ?? {}).map(capitalize));
+
 const validateReadModel = (
   problems: Problem[],
   name: string,
@@ -179,6 +206,7 @@ const validateReadModel = (
       });
     }
     const events = new Set<string>(eventTypesOf(aggregates, aggregate));
+    const retired = retiredTypesOf(aggregates, aggregate);
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
       requireFunction(problems, projection, path, "project");
@@ -188,7 +216,9 @@ const validateReadModel = (
       )) {
         problems.push({
           path,
-          message: `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
+          message: retired.has(trigger)
+            ? `"${trigger}" is a retired event of the aggregate "${aggregate}", which nothing projects`
+            : `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
         });
       }
     }

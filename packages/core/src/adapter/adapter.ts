@@ -52,6 +52,12 @@ export interface StorageTransaction {
    * adapter may remove them at once rather than when the transaction commits.
    */
   readonly snapshotStore: SnapshotStore;
+  /**
+   * Checkpoints written with the rest. Transactions run one at a time, so a row the work reads is
+   * written by no other transaction until this one ends: what a lease taken in one and a write
+   * that must not follow it once it was taken agree on.
+   */
+  readonly checkpointStore: CheckpointStore;
 }
 
 /**

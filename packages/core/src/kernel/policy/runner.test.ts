@@ -915,6 +915,45 @@ describe("policies and the aggregate whose events they react to", () => {
       'aggregates.order.policies.payOnOrderShipped: there is no aggregate "billing" whose events to react to',
     );
   });
+
+  it("refuses a policy triggered by a retired event type, by its name or its on, even when its name ends with a current one too", () => {
+    const withPolicy = (
+      key: string,
+      policy: Registry["aggregates"][string]["policies"][string],
+    ): Registry => ({
+      ...twoAggregates,
+      aggregates: {
+        ...twoAggregates.aggregates,
+        order: {
+          ...orderAggregateEntry(),
+          retired: { orderPlacedAgain: { retired: true }, orderNoteAdded: { retired: true } },
+          policies: { [key]: policy },
+        },
+      },
+    });
+    expect(() =>
+      policiesOf(withPolicy("payOnOrderNoteAdded", { module: { handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.payOnOrderNoteAdded: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing reacts to',
+    );
+    expect(() =>
+      policiesOf(withPolicy("payOnOrderPlacedAgain", { module: { handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.payOnOrderPlacedAgain: "OrderPlacedAgain" is a retired event of the aggregate "order", which nothing reacts to',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicy("pay", { module: { on: ["OrderPlaced", "OrderNoteAdded"], handler: () => {} } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing reacts to',
+    );
+    expect(
+      policiesOf(withPolicy("payOnOrderPlaced", { module: { handler: () => {} } })).byName[
+        "order.payOnOrderPlaced"
+      ]?.on,
+    ).toEqual(["OrderPlaced"]);
+  });
 });
 
 describe("a policy run that fails", () => {

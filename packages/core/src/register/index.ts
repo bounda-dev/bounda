@@ -21,7 +21,8 @@ import type { Registry } from "../modules/registry.ts";
  * argument, and `defineConfig` and `createTestApp` check their `ports` against the
  * project's ports. It also registers `personalCategories`, the names of the categories
  * `bounda.personal-data.ts` declares, `never` without it, which `personal({ category })` and
- * `forget(person, { categories })` take.
+ * `forget(person, { categories })` take, and `retiredPersonalCategories`, those it retired, which
+ * `forget` takes too.
  * A host adapter may register `env`, the type of the environment implementations receive in
  * `create`: `@bounda-dev/cloudflare` registers `Cloudflare.Env`.
  */
@@ -45,6 +46,16 @@ export type AppPersonalCategory = Register extends {
 }
   ? C
   : string;
+
+/**
+ * The categories of personal data the current project retired in `bounda.personal-data.ts`, as
+ * registered through {@link Register}: none without that file, or when no project is registered.
+ */
+export type AppRetiredPersonalCategory = Register extends {
+  readonly retiredPersonalCategories: infer C extends string;
+}
+  ? C
+  : never;
 
 type ValuesOf<Entries> = Entries extends unknown ? Entries[keyof Entries] : never;
 
@@ -96,7 +107,7 @@ export type AppDeclaresPersonalData = Register extends {
 }
   ? true extends
       | RegistryDeclaresPersonalData<R>
-      | ([AppPersonalCategory] extends [never] ? false : true)
+      | ([AppPersonalCategory | AppRetiredPersonalCategory] extends [never] ? false : true)
     ? true
     : false
   : false;

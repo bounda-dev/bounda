@@ -25,6 +25,15 @@ const append = (aggregateId: string, version = 1) => ({
 });
 
 describe("withCommittedEvents", () => {
+  it("passes the marks of event types through to the store", async () => {
+    const inner = await memory().createStorage();
+    const { eventStore } = withCommittedEvents({ storage: inner, committed: () => undefined });
+    const marked = { aggregateType: "order", type: "OrderNoted", fingerprint: "f-1", marks: null };
+    await eventStore.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
+    await eventStore.recordSealed({ sets: [marked], through: 2 });
+    expect(await inner.eventStore.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
+  });
+
   it("reports the events of an append outside a transaction once it resolved", async () => {
     const { storage, committed } = await setUp();
     await storage.eventStore.append(append("o-1"));

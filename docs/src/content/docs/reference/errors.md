@@ -103,9 +103,13 @@ dead letter with `errorType: "retriable_exhausted"`.
 - **`INVALID_CONFIGURATION`** (`ConfigurationError`; terminal). `bounda.config.ts` or the registry
   is malformed: an unknown key, a port with no implementation chosen, a module missing an export.
   Thrown at boot, or when a handler reads a port a test left out. Also thrown at start by a
-  database whose Bounda tables a version before 0.2.0 created; by an app that declares personal
-  data, a field marked `personal()` or `person()`, a read model that projects
-  `PersonalDataForgotten` or a category in `bounda.personal-data.ts`, without
+  database whose Bounda tables a version before 0.2.0 created; by a store holding events this code
+  does not account for, a type no module names or a retired type it cannot seal among them ([what a
+  start refuses](/guides/changing-events/#what-a-start-refuses)), or that recorded a personal-data
+  category the app neither declares nor [retires](/guides/personal-data/#retiring-a-category); by
+  an app that declares personal data, a field marked `personal()` or `person()`, a read model that
+  projects `PersonalDataForgotten` or a category in `bounda.personal-data.ts`, or whose store holds
+  events of types an earlier deploy marked so, without
   [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
   but `memory()`, or with `formerForgetLedgers` alone; by a configuration that still sets
   `forgetLedger.strict`, which is gone: the ledger is always strict; and by a forget ledger, in

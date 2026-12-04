@@ -4,7 +4,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
-import { landedRowFor } from "../test-support.ts";
+import { landedRowFor, unrecordedCategories } from "../test-support.ts";
 import {
   type ApplyEntriesAgainArgs,
   applyEntriesAgain,
@@ -74,6 +74,7 @@ describe("applying entries again", () => {
     const clock = createFixedClock(new Date(CURSOR));
     const ids = createSequentialIdGenerator({ prefix: "r" });
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
       ids,
       clock,
@@ -106,6 +107,7 @@ describe("applying entries again", () => {
 
   it("hands what redacts the records' intentions in place of its own, and nothing without it", async () => {
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: null,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(new Date(CURSOR)),
@@ -147,6 +149,7 @@ describe("applying entries again", () => {
         storage,
         ledger,
         intentions: createForgetIntentions({
+          categories: unrecordedCategories,
           ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
           ids,
           clock,

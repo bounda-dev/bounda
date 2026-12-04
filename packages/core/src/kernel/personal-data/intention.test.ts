@@ -9,8 +9,9 @@ import {
 } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
+import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
 import { createForgetIntentions } from "./intention.ts";
@@ -23,6 +24,7 @@ const setUp = async ({ ledger }: { readonly ledger: BoundedForgetLedger | null }
   const storage = await memory().createStorage();
   const { logger, entries: logs } = createRecordingLogger();
   const intentions = createForgetIntentions({
+    categories: storage.personalKeys,
     ledger,
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(NOW),
@@ -47,6 +49,63 @@ const recordingLedger = (append: (entries: readonly ForgetLedgerEntry[]) => Prom
   });
 
 describe("the intentions of forgetting", () => {
+  it("record the categories each entry names in the store before the ledger takes it", async () => {
+    const storage = await memory().createStorage();
+    const recordedWhenTaken: (readonly string[])[] = [];
+    const intentions = createForgetIntentions({
+      categories: storage.personalKeys,
+      ledger: recordingLedger(async () => {
+        recordedWhenTaken.push(await storage.personalKeys.recordedCategories());
+      }),
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(NOW),
+      logger: createRecordingLogger().logger,
+    });
+    await intentions.intend({
+      personId: "c-1",
+      reason: "requested",
+      scope: { kind: "categories", categories: ["profile"] },
+      keys: storage.personalKeys,
+    });
+    await intentions.record({
+      personId: "c-1",
+      categories: null,
+      eventId: "e-1",
+      forgottenAt: NOW.toISOString(),
+      reason: "requested",
+      restriction: {
+        type: PROCESSING_RESTRICTED_EVENT,
+        payload: {
+          personId: "c-1",
+          ground: "accuracy-contested",
+          categories: null,
+          restrictions: [
+            { ground: "accuracy-contested", categories: ["marketing"], since: NOW.toISOString() },
+          ],
+        },
+      },
+    });
+    await intentions.disclose(
+      [
+        {
+          person: "c-1",
+          port: "crm",
+          recipient: "Acme",
+          kind: "processor",
+          country: "ES",
+          transfer: null,
+          category: "contact",
+        },
+      ],
+      NOW.toISOString(),
+    );
+    expect(recordedWhenTaken).toEqual([
+      ["profile"],
+      ["marketing", "profile"],
+      ["contact", "marketing", "profile"],
+    ]);
+  });
+
   it("record each in the ledger before they resolve, naming the keys in force their scope covers", async () => {
     const appended: ForgetLedgerEntry[] = [];
     const { storage, intentions } = await setUp({
@@ -271,6 +330,7 @@ describe("the intentions of forgetting", () => {
     };
     const storage = await memory().createStorage();
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: ledger,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(NOW),
@@ -314,6 +374,7 @@ describe("the intentions of forgetting", () => {
     const appended: ForgetLedgerEntry[] = [];
     const { logger, entries } = createRecordingLogger();
     const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
       ledger: recordingLedger(async (written) => {
         appended.push(...written);
       }),

@@ -14,11 +14,7 @@ import {
   type PersonalDataForgottenPayload,
   type PersonalDataForgottenReason,
 } from "../../modules/bounda-events.ts";
-import type {
-  ErasureExemption,
-  ForgetOptions,
-  PersonalCategoryName,
-} from "../../modules/personal-data.ts";
+import type { ErasureExemption, ForgetOptions } from "../../modules/personal-data.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { addressed } from "../recipients/addressing.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
@@ -33,6 +29,7 @@ import {
   objectable,
   type PersonalCategories,
   type PersonalCategory,
+  type StoredCategoryName,
 } from "./categories.ts";
 import {
   coveredBy,
@@ -264,11 +261,11 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     categories: named.filter(
       (category) =>
         gone.has(category) || (!retainedAfter.has(category) && !inForceAfter.has(category)),
-    ) as PersonalCategoryName[],
+    ) as StoredCategoryName[],
     retained: (scope.kind === "keys"
       ? []
-      : named.filter((category) => retainedAfter.has(category))) as PersonalCategoryName[],
-    expired: [...expired] as PersonalCategoryName[],
+      : named.filter((category) => retainedAfter.has(category))) as StoredCategoryName[],
+    expired: [...expired] as StoredCategoryName[],
     fingerprints: [...asked.map(({ key }) => key.fingerprint), ...replaced],
     cancelledCommands: cancelled.map(({ dedupeKey, command }) => ({
       commandId: scheduledCommandId(dedupeKey) ?? dedupeKey,
@@ -278,6 +275,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   };
   const event = await appendSystemEvent({
     eventStore: transaction.eventStore,
+    categories: transaction.personalKeys,
     ids,
     clock,
     aggregateType: BOUNDA_AGGREGATE,

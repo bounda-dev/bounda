@@ -449,6 +449,7 @@ describe("sqlite adapter on a file", () => {
       ["storage", 13],
       ["storage", 14],
       ["storage", 15],
+      ["storage", 16],
     ]);
   });
 
@@ -511,6 +512,7 @@ describe("sqlite adapter on a file", () => {
       "app_checkpoints",
       "app_dead_letters",
       "app_disclosures",
+      "app_event_marks",
       "app_event_types",
       "app_events",
       "app_forgotten_recipients",

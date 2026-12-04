@@ -1,0 +1,443 @@
+import { describe, expect, it } from "vitest";
+import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { PersonalMarks } from "./marks.ts";
+import {
+  canonicalMarks,
+  currentMarkSets,
+  eventMarksOf,
+  marksAgree,
+  marksSetFingerprint,
+  NO_STORED_MARKS,
+  retiredMarksOf,
+  storedMarksOf,
+  unsettledFields,
+} from "./stored-marks.ts";
+
+const set = (
+  person: string | null,
+  categories: Readonly<Record<string, string>>,
+): PersonalMarks => ({ person, fields: Object.keys(categories), categories });
+
+const stored = (
+  type: string,
+  marks: PersonalMarks | null,
+  aggregateType = "conversation",
+): StoredEventTypeMarks => ({
+  aggregateType,
+  type,
+  fingerprint: marksSetFingerprint(marks),
+  marks,
+  firstSeenAt: "2026-01-01T00:00:00.000Z",
+  sealedThrough: null,
+  begins: false,
+});
+
+const sealed = (person: string) => ({
+  $personal: { person, category: DEFAULT_PERSONAL_CATEGORY, key: "k", iv: "i", data: "d" },
+});
+
+const event = (payload: object, person: string | null = null): StoredEvent => ({
+  id: "e-1",
+  aggregateType: "conversation",
+  aggregateId: "c-1",
+  version: 1,
+  position: 1,
+  type: "MessagePosted",
+  payload,
+  timestamp: "2026-01-01T00:00:00.000Z",
+  metadata: { correlationId: "c", causationId: "c", depth: 0, schemaVersion: 1, system: false },
+  person,
+});
+
+describe("storedMarksOf", () => {
+  it("keeps every set of a type in the order recorded, apart from another type's of the same name elsewhere", () => {
+    const first = set(null, { body: "default" });
+    const second = set("authorId", { body: "invoices" });
+    const marks = storedMarksOf([
+      stored("MessagePosted", first),
+      stored("MessagePosted", null, "inbox"),
+      stored("MessagePosted", second),
+    ]);
+    expect(marks.of("conversation", "MessagePosted")).toEqual([first, second]);
+    expect(marks.of("inbox", "MessagePosted")).toEqual([null]);
+    expect(marks.of("conversation", "Other")).toEqual([]);
+  });
+
+  it("tells whether a set marks a field personal, or only whom its events name, or nothing", () => {
+    const of = (marks: PersonalMarks | null) => storedMarksOf([stored("MessagePosted", marks)]);
+    expect(of(set(null, { body: "default" }))).toMatchObject({
+      personalFields: true,
+      personalData: true,
+    });
+    expect(of(set("authorId", {}))).toMatchObject({ personalFields: false, personalData: true });
+    expect(of(null)).toMatchObject({ personalFields: false, personalData: false });
+    expect(NO_STORED_MARKS).toMatchObject({ personalFields: false, personalData: false });
+    expect(NO_STORED_MARKS.of("conversation", "MessagePosted")).toEqual([]);
+  });
+
+  it("names as authority the set sealed through the furthest, the newest of two as far, and none before a walk sealed under one", () => {
+    const first = set(null, { body: "default" });
+    const second = set(null, { body: "invoices" });
+    const third = set(null, { body: "contact" });
+    const sealedAt = (marks: PersonalMarks | null, sealedThrough: number | null) => ({
+      ...stored("MessagePosted", marks),
+      sealedThrough,
+      begins: false,
+    });
+    const authority = (...sets: StoredEventTypeMarks[]) =>
+      storedMarksOf(sets).authority("conversation", "MessagePosted");
+    expect(authority(sealedAt(first, null), sealedAt(second, null))).toBeNull();
+    expect(authority(sealedAt(first, 9), sealedAt(second, 4), sealedAt(third, null))).toBe(first);
+    expect(authority(sealedAt(first, 4), sealedAt(second, 4))).toBe(second);
+    expect(authority(sealedAt(first, 2), sealedAt(null, 4))).toBeNull();
+    expect(storedMarksOf([sealedAt(first, 9)]).authority("conversation", "Other")).toBeNull();
+    expect(NO_STORED_MARKS.authority("conversation", "MessagePosted")).toBeNull();
+  });
+});
+
+describe("unsettledFields", () => {
+  it("names each field the sets mark in different categories, whomever they name, with the categories in code points", () => {
+    const sets = [
+      set(null, { body: "invoices", phone: "default" }),
+      null,
+      set("authorId", { body: "default", phone: "default" }),
+      set(null, { body: "contact" }),
+    ];
+    expect(unsettledFields({ sets, authority: null })).toEqual([
+      { field: "body", categories: ["contact", "default", "invoices"] },
+    ]);
+    expect(unsettledFields({ sets: [], authority: null })).toEqual([]);
+  });
+
+  it("leaves out a field the set a walk sealed under last marks, whatever person field the other sets name", () => {
+    const first = set(null, { body: "default", phone: "default" });
+    const second = set(null, { body: "invoices", phone: "invoices" });
+    expect(unsettledFields({ sets: [first, second], authority: first })).toEqual([]);
+    const narrower = set(null, { body: "invoices" });
+    expect(unsettledFields({ sets: [first, second, narrower], authority: narrower })).toEqual([
+      { field: "phone", categories: ["default", "invoices"] },
+    ]);
+    const elsewhere = set("authorId", { body: "contact" });
+    expect(unsettledFields({ sets: [first, elsewhere], authority: first })).toEqual([]);
+    expect(unsettledFields({ sets: [first, elsewhere], authority: elsewhere })).toEqual([]);
+  });
+});
+
+describe("marksAgree", () => {
+  it("agrees on a type while its sets, in the order recorded, and the set a walk sealed under last are the same, whatever another type holds", () => {
+    const first = set(null, { body: "default" });
+    const second = set("authorId", { body: "invoices" });
+    const sealedAt = (
+      marks: PersonalMarks | null,
+      sealedThrough: number | null,
+      type = "MessagePosted",
+    ) => ({
+      ...stored(type, marks),
+      sealedThrough,
+      begins: false,
+    });
+    const agree = (read: readonly StoredEventTypeMarks[], now: readonly StoredEventTypeMarks[]) =>
+      marksAgree({
+        read: storedMarksOf(read),
+        now: storedMarksOf(now),
+        aggregateType: "conversation",
+        type: "MessagePosted",
+      });
+    const recorded = [sealedAt(first, null), sealedAt(second, 4)];
+    expect(agree(recorded, [sealedAt(first, null), sealedAt(second, 9)])).toBe(true);
+    expect(agree(recorded, [...recorded, sealedAt(null, null, "Other")])).toBe(true);
+    expect(agree(recorded, [sealedAt(first, null)])).toBe(false);
+    expect(agree(recorded, [...recorded, sealedAt(null, null)])).toBe(false);
+    expect(agree(recorded, [sealedAt(second, 4), sealedAt(first, null)])).toBe(false);
+    expect(agree(recorded, [sealedAt(first, 9), sealedAt(second, 4)])).toBe(false);
+    expect(agree(recorded, [sealedAt(first, null), sealedAt(second, null)])).toBe(false);
+  });
+});
+
+describe("canonicalMarks", () => {
+  it("names whom the marks name and each field in order, one of the default category bare, as before categories existed", () => {
+    expect(
+      canonicalMarks(set("authorId", { phone: "invoices", body: DEFAULT_PERSONAL_CATEGORY })),
+    ).toEqual(["authorId", ["body", ["phone", "invoices"]]]);
+  });
+});
+
+describe("marksSetFingerprint", () => {
+  it("is equal for equal marks in any order of fields, and tells a category, a person and no marks apart", () => {
+    const fingerprint = marksSetFingerprint(set(null, { body: "default", phone: "invoices" }));
+    expect(marksSetFingerprint(set(null, { phone: "invoices", body: "default" }))).toBe(
+      fingerprint,
+    );
+    expect(
+      marksSetFingerprint({
+        person: null,
+        fields: ["body", "phone"],
+        categories: { phone: "invoices" },
+      }),
+    ).toBe(fingerprint);
+    const others = [
+      marksSetFingerprint(set(null, { body: "invoices", phone: "invoices" })),
+      marksSetFingerprint(set("authorId", { body: "default", phone: "invoices" })),
+      marksSetFingerprint(set(null, {})),
+      marksSetFingerprint(null),
+    ];
+    expect(new Set([fingerprint, ...others]).size).toBe(5);
+  });
+});
+
+describe("currentMarkSets", () => {
+  it("lists every event type of every aggregate, one that marks nothing too, its fields sorted with their categories, and whether its module exports begin", () => {
+    const aggregates = {
+      byName: {
+        conversation: {
+          name: "conversation",
+          eventsByType: {
+            MessagePosted: {
+              type: "MessagePosted",
+              begin: null,
+              personal: {
+                person: "authorId",
+                fields: ["phone", "body"],
+                categories: { phone: "invoices" },
+              },
+            },
+            ConversationOpened: {
+              type: "ConversationOpened",
+              begin: () => ({}),
+              personal: null,
+            },
+          },
+        },
+        inbox: { name: "inbox", eventsByType: {} },
+      },
+    } as unknown as AggregatesRuntime;
+    expect(currentMarkSets(aggregates)).toEqual([
+      {
+        aggregateType: "conversation",
+        type: "MessagePosted",
+        fingerprint: marksSetFingerprint(set("authorId", { body: "default", phone: "invoices" })),
+        marks: {
+          person: "authorId",
+          fields: ["body", "phone"],
+          categories: { body: DEFAULT_PERSONAL_CATEGORY, phone: "invoices" },
+        },
+        begins: false,
+      },
+      {
+        aggregateType: "conversation",
+        type: "ConversationOpened",
+        fingerprint: marksSetFingerprint(null),
+        marks: null,
+        begins: true,
+      },
+    ]);
+  });
+});
+
+describe("retiredMarksOf", () => {
+  it("marks nothing of a type no set marked anything of", () => {
+    expect(retiredMarksOf({ sets: [], authority: null, event: event({ body: "hi" }) })).toEqual({
+      marks: null,
+      elsewhere: [],
+    });
+    expect(
+      retiredMarksOf({ sets: [null, null], authority: null, event: event({ body: "hi" }) }),
+    ).toEqual({
+      marks: null,
+      elsewhere: [],
+    });
+  });
+
+  it("marks every field the sets give one category in it, and leaves in the clear one they give different categories, whatever order instances started in", () => {
+    const sets = [
+      set(null, { body: "default" }),
+      null,
+      set(null, { body: "invoices", phone: "invoices" }),
+      set(null, { topic: "default" }),
+    ];
+    const posted = event({ body: "hi", topic: "lunch" });
+    expect(retiredMarksOf({ sets, authority: null, event: posted })).toEqual({
+      marks: {
+        person: null,
+        fields: ["topic", "phone"],
+        categories: { topic: "default", phone: "invoices" },
+      },
+      elsewhere: ["body"],
+    });
+    expect(
+      retiredMarksOf({ sets, authority: null, event: event({ body: sealed("c-1") }) }).elsewhere,
+    ).toEqual([]);
+  });
+
+  it("takes a field's category from the set a walk last sealed every value under, not the newest recorded, so marks that went A, B and back to A seal as A", () => {
+    const a = set(null, { body: "default", phone: "invoices" });
+    const b = set(null, { body: "invoices" });
+    const posted = event({ body: "hi", phone: "555" });
+    expect(retiredMarksOf({ sets: [a, b], authority: a, event: posted })).toEqual({
+      marks: a,
+      elsewhere: [],
+    });
+    expect(retiredMarksOf({ sets: [a, b], authority: b, event: posted })).toEqual({
+      marks: {
+        person: null,
+        fields: ["body", "phone"],
+        categories: { body: "invoices", phone: "invoices" },
+      },
+      elsewhere: [],
+    });
+    // One that marks nothing settles no field.
+    expect(retiredMarksOf({ sets: [a, b, null], authority: null, event: posted })).toEqual({
+      marks: { person: null, fields: ["phone"], categories: { phone: "invoices" } },
+      elsewhere: ["body"],
+    });
+  });
+
+  it("leaves in the clear a field the set a walk sealed under last marks for another person than the event names, whatever its own sets give", () => {
+    const own = set("authorId", { body: "default", phone: "default" });
+    const other = set(null, { body: "invoices" });
+    const again = set("authorId", { body: "default" });
+    const posted = event({ authorId: "ana", body: "hi", phone: "555" }, "ana");
+    expect(retiredMarksOf({ sets: [own, other, again], authority: other, event: posted })).toEqual({
+      marks: { person: "authorId", fields: ["phone"], categories: { phone: "default" } },
+      elsewhere: ["body"],
+    });
+    expect(retiredMarksOf({ sets: [own, other, again], authority: own, event: posted })).toEqual({
+      marks: {
+        person: "authorId",
+        fields: ["body", "phone"],
+        categories: { body: "default", phone: "default" },
+      },
+      elsewhere: [],
+    });
+  });
+
+  it("names, for an event stored naming nobody, the person the set a walk sealed under last names, before the newest set's", () => {
+    const other = set(null, { body: "invoices" });
+    const own = set("authorId", { body: "default" });
+    const posted = event({ authorId: "ana", body: "hi" });
+    expect(retiredMarksOf({ sets: [other, own], authority: other, event: posted })).toEqual({
+      marks: { person: null, fields: ["body"], categories: { body: "invoices" } },
+      elsewhere: [],
+    });
+    expect(retiredMarksOf({ sets: [other, own], authority: null, event: posted })).toEqual({
+      marks: { person: "authorId", fields: ["body"], categories: { body: "default" } },
+      elsewhere: [],
+    });
+    // It names nobody in this event: the newest set that names somebody decides.
+    const absent = set("reviewerId", { body: "contact" });
+    expect(retiredMarksOf({ sets: [own, absent], authority: absent, event: posted })).toEqual({
+      marks: { person: "authorId", fields: [], categories: {} },
+      elsewhere: ["body"],
+    });
+  });
+
+  it("keeps the person the event names, and tells apart the fields a set marks for somebody else that hold a value in the clear", () => {
+    const sets = [
+      set(null, { motto: "default" }),
+      set("authorId", { body: "default", phone: "invoices" }),
+    ];
+    const payload = { authorId: "ana", body: "hi", phone: sealed("ana"), motto: "carpe diem" };
+    expect(retiredMarksOf({ sets, authority: null, event: event(payload, "ana") })).toEqual({
+      marks: {
+        person: "authorId",
+        fields: ["body", "phone"],
+        categories: { body: "default", phone: "invoices" },
+      },
+      elsewhere: ["motto"],
+    });
+    const sealedMotto = { ...payload, motto: sealed("c-1") };
+    expect(
+      retiredMarksOf({ sets, authority: null, event: event(sealedMotto, "ana") }).elsewhere,
+    ).toEqual([]);
+    for (const noMotto of [
+      { authorId: "ana", body: "hi", motto: null },
+      { authorId: "ana", body: "hi" },
+    ]) {
+      expect(
+        retiredMarksOf({ sets, authority: null, event: event(noMotto, "ana") }).elsewhere,
+      ).toEqual([]);
+    }
+  });
+
+  it("names, for an event stored naming nobody, the person of the newest set that names somebody", () => {
+    const sets = [set(null, { motto: "default" }), set("authorId", { body: "default" })];
+    expect(
+      retiredMarksOf({ sets, authority: null, event: event({ body: "hi", motto: "carpe" }) }),
+    ).toEqual({
+      marks: { person: null, fields: ["motto"], categories: { motto: "default" } },
+      elsewhere: ["body"],
+    });
+    expect(
+      retiredMarksOf({
+        sets,
+        authority: null,
+        event: event({ authorId: "bo", body: "hi", motto: "carpe" }),
+      }),
+    ).toEqual({
+      marks: { person: "authorId", fields: ["body"], categories: { body: "default" } },
+      elsewhere: ["motto"],
+    });
+  });
+
+  it("marks, of an event that names nobody whom no set names either, what every set settles, leaving in the clear what they give different categories", () => {
+    const sets = [
+      set("authorId", { body: "default", phone: "invoices" }),
+      set("authorId", { body: "invoices", phone: "invoices" }),
+    ];
+    const settledPhone = {
+      person: "authorId",
+      fields: ["phone"],
+      categories: { phone: "invoices" },
+    };
+    expect(
+      retiredMarksOf({ sets, authority: null, event: event({ body: "hi", phone: "555" }) }),
+    ).toEqual({ marks: settledPhone, elsewhere: ["body"] });
+    expect(retiredMarksOf({ sets, authority: null, event: event({ phone: "555" }) })).toEqual({
+      marks: settledPhone,
+      elsewhere: [],
+    });
+  });
+
+  it("marks nothing of an event whose person no set names, leaving every clear field it marks elsewhere", () => {
+    const sets = [set("authorId", { body: "default" })];
+    expect(
+      retiredMarksOf({
+        sets,
+        authority: null,
+        event: event({ authorId: "bo", body: "hi" }, "ana"),
+      }),
+    ).toEqual({
+      marks: null,
+      elsewhere: ["body"],
+    });
+  });
+});
+
+describe("eventMarksOf", () => {
+  const current = set("authorId", { body: "default" });
+  const aggregates = {
+    byName: {
+      conversation: {
+        retired: new Set(["MessagePosted"]),
+        eventsByType: { ParticipantJoined: { personal: current } },
+      },
+    },
+    storedMarks: storedMarksOf([stored("MessagePosted", set(null, { body: "invoices" }))]),
+  } as unknown as AggregatesRuntime;
+
+  it("is the schema's marks for a current type, the stored sets' for a retired one, and none for a type or an aggregate the runtime does not know", () => {
+    expect(
+      eventMarksOf({ aggregates, event: { ...event({}), type: "ParticipantJoined" } }),
+    ).toEqual(current);
+    expect(eventMarksOf({ aggregates, event: event({ body: "hi" }) })).toEqual(
+      set(null, { body: "invoices" }),
+    );
+    expect(eventMarksOf({ aggregates, event: { ...event({}), type: "Unknown" } })).toBeNull();
+    expect(
+      eventMarksOf({ aggregates, event: { ...event({}), aggregateType: "elsewhere" } }),
+    ).toBeNull();
+  });
+});

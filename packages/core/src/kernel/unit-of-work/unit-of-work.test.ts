@@ -316,6 +316,30 @@ describe("createUnitOfWork", () => {
     ).toMatchObject([{ payload: { total: 9 } }]);
   });
 
+  it("writes the marks it records, and the sets it records sealed, at commit, each staged alone, and nothing before", async () => {
+    const storage = await memory().createStorage();
+    const set = {
+      aggregateType: "order",
+      type: "OrderNoted",
+      fingerprint: "noted",
+      marks: { person: null, fields: ["note"], categories: { note: "default" } },
+    };
+    const marking = createUnitOfWork({ storage });
+    await marking.eventStore.recordMarks({ marks: [set], at: now.toISOString() });
+    expect(await storage.eventStore.marksOf()).toEqual([]);
+    await marking.commit();
+    expect(await storage.eventStore.marksOf()).toMatchObject([
+      { fingerprint: "noted", sealedThrough: null },
+    ]);
+    const sealing = createUnitOfWork({ storage });
+    await sealing.eventStore.recordSealed({ sets: [set], through: 3 });
+    expect(await storage.eventStore.marksOf()).toMatchObject([{ sealedThrough: null }]);
+    await sealing.commit();
+    expect(await storage.eventStore.marksOf()).toMatchObject([
+      { fingerprint: "noted", sealedThrough: 3 },
+    ]);
+  });
+
   it("opens no transaction when nothing was staged", async () => {
     const storage = await memory().createStorage();
     const transact = storage.transact.bind(storage);

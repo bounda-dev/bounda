@@ -79,6 +79,13 @@ field naming whose each row is with `.person()`, or its view exports `holdsPerso
 when it keeps nothing of the person's: see
 [Personal data](/guides/personal-data/#personal-data-in-read-models).
 
+An event type its aggregate [retired](/guides/changing-events/#retiring-an-event-type) is projected
+by nothing: `bounda generate` refuses a projection named after it that exports no `on`, and boot
+refuses an `on` that names it, so its projections go with it. What they wrote stays in the table
+until the read model is [rebuilt](/guides/deployment/#rebuilding-a-read-model), which replays the
+stream without the retired events; a rebuild is refused, as a start is, on a store holding a type no
+module names.
+
 ## The table
 
 Projections and queries receive `table`, typed from the view. `upsert` and `insert` take a whole

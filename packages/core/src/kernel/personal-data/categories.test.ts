@@ -6,7 +6,9 @@ import { createTestApp } from "../../testing/index.ts";
 import {
   buildPersonalCategories,
   checkCategory,
+  checkCategoryNames,
   checkMarkedCategories,
+  checkRecordedCategories,
   formatRetention,
 } from "./categories.ts";
 
@@ -67,6 +69,7 @@ describe("buildPersonalCategories", () => {
         criminal: null,
         processedFor: [],
         exemptions: [],
+        retired: false,
       },
       {
         name: "profile",
@@ -74,6 +77,7 @@ describe("buildPersonalCategories", () => {
         retention: { months: 0, ms: 2_592_000_000 },
         ...said,
         exemptions: [],
+        retired: false,
       },
       {
         name: "invoices",
@@ -81,6 +85,7 @@ describe("buildPersonalCategories", () => {
         retention: { months: 72, ms: 0 },
         ...said,
         exemptions: ["legal-obligation"],
+        retired: false,
       },
     ]);
     expect(categories.decisions).toEqual([]);
@@ -103,6 +108,7 @@ describe("buildPersonalCategories", () => {
         criminal: null,
         processedFor: [],
         exemptions: [],
+        retired: false,
       },
     ]);
     expect(categories.declared).toEqual([]);
@@ -751,6 +757,145 @@ describe("checkMarkedCategories", () => {
     expect(() => checkCategory({ categories, category: "default", at: "x" })).not.toThrow();
     expect(() => checkCategory({ categories, category: "nope", at: "x" })).toThrow(
       ConfigurationError,
+    );
+  });
+});
+
+describe("a retired category", () => {
+  const declaration = {
+    basis: "legal-obligation",
+    retention: "6y",
+    purposes: ["Bill the person"],
+    sources: ["data-subject"],
+  };
+  const categories = buildPersonalCategories({
+    module: module({
+      profile: { ...declaration, basis: "consent", retention: "30d" },
+      invoices: { ...declaration, retired: true },
+    }),
+    retention: null,
+    recorded: ["default", "profile", "invoices"],
+  });
+
+  it("keeps its whole declaration, its retention and exemptions, among the declared ones", () => {
+    expect(categories.of("invoices")).toEqual({
+      name: "invoices",
+      basis: "legal-obligation",
+      retention: { months: 72, ms: 0 },
+      purposes: ["Bill the person"],
+      sources: ["data-subject"],
+      special: null,
+      criminal: null,
+      processedFor: [],
+      exemptions: ["legal-obligation"],
+      retired: true,
+    });
+    expect(categories.declared.map(({ name, retired }) => [name, retired])).toEqual([
+      ["profile", false],
+      ["invoices", true],
+    ]);
+    expect(categories.ahead("invoices")).toBe(false);
+  });
+
+  it("is retired with true alone", () => {
+    expect(refusal({ invoices: { ...declaration, retired: false } })).toBe(
+      'bounda.personal-data.ts: category "invoices" must give retired as true, or leave it out',
+    );
+    expect(refusal({ invoices: { ...declaration, retired: "yes" } })).toBe(
+      'bounda.personal-data.ts: category "invoices" must give retired as true, or leave it out',
+    );
+  });
+
+  it("is decided on by no automated decision", () => {
+    expect(
+      refusal(
+        { invoices: { ...declaration, retired: true } },
+        {
+          dunning: {
+            categories: ["default", "invoices"],
+            logic: "Overdue invoices are sent to collection",
+            significance: "A debt collection",
+            consequences: "A collector calls",
+            profiling: false,
+            ground: "contract",
+          },
+        },
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "dunning" decides on "invoices", which bounda.personal-data.ts retired: no decision is made on a retired category',
+    );
+  });
+
+  it("marks no field", () => {
+    expect(() =>
+      checkCategory({
+        categories,
+        category: "invoices",
+        at: 'Event order.OrderPaid, field "iban"',
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        'Event order.OrderPaid, field "iban" is marked personal in the category "invoices", which bounda.personal-data.ts retired: mark it in a category in use',
+      ),
+    );
+    expect(() =>
+      checkMarkedCategories({
+        categories,
+        aggregates: { byName: {} },
+        processes: { all: [] },
+        readModels: { ledger: { fields: { iban: { category: "invoices" } } } },
+      }),
+    ).toThrow(
+      'Read model ledger, field "iban" is marked personal in the category "invoices", which bounda.personal-data.ts retired',
+    );
+  });
+
+  it("is named by a call, which may forget, restrict or lift what was marked in it", () => {
+    expect(checkCategoryNames({ categories, asked: ["invoices"], operation: "forget" })).toEqual([
+      "invoices",
+    ]);
+  });
+});
+
+describe("checkRecordedCategories", () => {
+  const categories = buildPersonalCategories({
+    module: {
+      automatedDecisions: {},
+      categories: {
+        profile: {
+          basis: "consent",
+          retention: "30d",
+          purposes: ["Serve the person"],
+          sources: ["data-subject"],
+        },
+        invoices: {
+          basis: "legal-obligation",
+          retention: "6y",
+          purposes: ["Bill the person"],
+          sources: ["data-subject"],
+          retired: true,
+        },
+      },
+    },
+    retention: null,
+  });
+
+  it("accepts the default category, and those the app declares or retired", () => {
+    expect(() =>
+      checkRecordedCategories({ categories, recorded: ["default", "profile", "invoices"] }),
+    ).not.toThrow();
+    expect(() => checkRecordedCategories({ categories, recorded: [] })).not.toThrow();
+  });
+
+  it("refuses those it neither declares nor retires, naming each, never saying the store holds keys of them", () => {
+    const check = () =>
+      checkRecordedCategories({
+        categories,
+        recorded: ["default", "legacy", "profile", "marketing"],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
     );
   });
 });

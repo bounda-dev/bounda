@@ -34,7 +34,10 @@ export type UnitStores = Pick<
  * store holds under that id already.
  */
 export interface UnitOfWork
-  extends Omit<StorageTransaction, "personalKeys" | "snapshotStore" | "recipients"> {
+  extends Omit<
+    StorageTransaction,
+    "personalKeys" | "snapshotStore" | "recipients" | "checkpointStore"
+  > {
   commit(): Promise<void>;
   /**
    * Runs `step` before the commit's transaction opens, in the order given, for what has to happen
@@ -89,11 +92,22 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
     commit: async () => {
       const batches = staged.batches();
       const reseals = staged.reseals();
-      if (batches.length > 0 || reseals.length > 0 || pending() || atCommit.length > 0) {
+      const markings = staged.markings();
+      const sealings = staged.sealings();
+      if (
+        batches.length > 0 ||
+        reseals.length > 0 ||
+        markings.length > 0 ||
+        sealings.length > 0 ||
+        pending() ||
+        atCommit.length > 0
+      ) {
         for (const step of beforeCommit) await step(storage);
         await storage.transact(async (transaction) => {
           for (const batch of batches) await transaction.eventStore.append(batch);
           if (reseals.length > 0) await transaction.eventStore.reseal(reseals);
+          for (const marks of markings) await transaction.eventStore.recordMarks(marks);
+          for (const sealed of sealings) await transaction.eventStore.recordSealed(sealed);
           await flush(transaction);
           for (const write of atCommit) await write(transaction);
         });
