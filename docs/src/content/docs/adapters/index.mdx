@@ -193,6 +193,11 @@ of its own also implements:
 - **Which kinds opened a stream.** `StoredEventType.opened`, set once an event of the kind is
   appended at version 1 of its stream, or a `reseal` writes one there, and never taken back.
 - **The instance of a process letter.** `StoredDeadLetter.instanceId`, kept and read back as given.
+- **Categories a write names.** `PersonalKeyStore.recordCategories` records categories in the
+  catalogue `recordedCategories` reads, as `add` records a key's, in the transaction when called
+  inside one, and refused behind the tenant's fence as any write is; recording one again changes
+  nothing. A migration over SQL records those the writes a store already holds name with
+  `fillNamedCategoriesStatements`, from `@bounda-dev/core/adapter/sql`.
 - **Checkpoints in a transaction.** `StorageTransaction.checkpointStore` writes checkpoints with
   the transaction's other writes, or not at all. Transactions run one at a time, so a checkpoint the
   work reads is written by no other transaction until it ends: the runtime takes the backfill's

@@ -312,8 +312,11 @@ that names the letter. Then, before the first deploy that retires anything:
   aggregates that no module names refuses the start, naming it. Put its module back for that first
   deploy, then retire it.
 - **A category dropped from `bounda.personal-data.ts`.** Before 0.6.0 the worker destroyed the keys
-  of a category the file no longer declared; now a store that recorded it, by a key given in it or
-  a forgetting or a restriction that named it, refuses the start, naming it. Declare it again, its
+  of a category the file no longer declared; now a store that recorded it, by a key given in it or a
+  write that [names it](/guides/personal-data/#changing-a-category), refuses the start, naming it.
+  The migration records every category the restrictions and their lifts, forgettings, redactions,
+  disclosures and recipient declarations the store already holds name, so the first start after
+  upgrading may refuse a category dropped earlier that only those named. Declare it again, its
   whole declaration with `retired: true`.
 - **Redactions that did nothing.** A redaction of a field the event does not hold, holds in the
   clear unmarked or holds sealed for another person resolved without sealing anything; it is now

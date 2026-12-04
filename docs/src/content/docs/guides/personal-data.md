@@ -377,10 +377,11 @@ holds sealed stays in the category it was sealed under.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
-category a key was ever given in, and every category a forgetting or a restriction named, and an
-instance reads that record when it starts: a category recorded then that the app neither declares
-nor retires refuses the start, as [below](#retiring-a-category), and one recorded after the start
-is the new code's. Its keys are never taken by the previous code: a forget of a
+category a key was ever given in, and every category a write it holds names: a restriction and its
+lifts, a forgetting of a person or of a tenant, a redaction, a disclosure, a recipient's
+declaration and an entry of the forget ledger. An instance reads that record when it starts: a
+category recorded then that the app neither declares nor retires refuses the start, as
+[below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
 nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
@@ -430,8 +431,9 @@ export const categories = {
   types](/guides/changing-events/#retiring-an-event-type) sealed in it.
 
 The entry stays in the file for good, as a retired event type's module does. The store records every
-category a key was given in and every category a forgetting or a restriction named, and an app, a
-`bounda forget-ledger prune` and a `bounda forget-ledger stranded` refuse to start on a database
+category a key was given in and every category a write it holds names, [as
+above](#changing-a-category), and an app, a [rebuild](/guides/deployment/#rebuilding-a-read-model),
+a `bounda forget-ledger prune` and a `bounda forget-ledger stranded` refuse to start on a database
 that recorded one the file neither declares nor retires, with a `ConfigurationError` that names
 each, forgetting nothing:
 
@@ -441,8 +443,8 @@ bounda.personal-data.ts neither declares nor retires categories the store has re
 
 This code cannot tell a category it dropped, whose keys forgetting at once would destroy before
 their retention and past their exemptions, from one that newer code in a rolling deploy declares and
-keeps. A category the store never recorded, which no key, forgetting or restriction ever named, may
-be deleted from the file. A [retired event type](/guides/changing-events/#what-a-start-refuses)
+keeps. A category the store never recorded, which no key and no write it holds ever named, may be
+deleted from the file. A [retired event type](/guides/changing-events/#what-a-start-refuses)
 whose recorded marks seal in a category the file neither declares nor retires is refused the same
 way.
 
