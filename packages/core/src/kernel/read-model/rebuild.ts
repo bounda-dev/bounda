@@ -1,5 +1,6 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { checkConfigNames } from "../../config/names.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
@@ -40,6 +41,7 @@ import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import { buildProcesses } from "../process/build-processes.ts";
 import { projectBatch, projectionSubscriberName, withKeys } from "../projection/runner.ts";
+import { pendingCategories } from "../recipients/pending.ts";
 import { actedBy } from "../shared/causation.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -296,6 +298,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
         config: files.config,
         wrapping: hierarchy?.wrapping ?? keylessWrapping(),
         storage,
+        pendingRecipients: hierarchy?.tenantKeys.pendingRecipients() ?? [],
       });
     } finally {
       await hierarchy?.close();
@@ -317,6 +320,9 @@ export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "en
    * here as an app's start does.
    */
   readonly stored?: StoredTypes;
+  // The declarations a frozen tenant's starts left in its tenant key record, which name their
+  // categories in the catalogue as if written.
+  readonly pendingRecipients?: readonly PendingRecipientDeclaration[];
 }
 
 // The store's catalogues of types and categories checked as an app's start checks them: a tenant
@@ -326,12 +332,18 @@ const checkedTypes = async (
   aggregates: AggregatesRuntime,
   registry: Registry,
   retention: BuildPersonalCategoriesArgs["retention"],
+  pending: readonly PendingRecipientDeclaration[],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
   const recordedMarks = withStoredMarks(aggregates, await storage.eventStore.marksOf());
   const stored = checkStoredTypes({ types, aggregates: recordedMarks });
   checkRetiredMarks({ types, aggregates: recordedMarks });
-  const recorded = await storage.personalKeys.recordedCategories();
+  const recorded = [
+    ...new Set([
+      ...(await storage.personalKeys.recordedCategories()),
+      ...pendingCategories(pending),
+    ]),
+  ];
   checkRecordedCategories({
     categories: buildPersonalCategories({ module: registry.personalData, retention, recorded }),
     recorded,
@@ -355,6 +367,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
   actor,
   storage: given,
   stored: started,
+  pendingRecipients = [],
 }) => {
   if (actor !== undefined) checkActor(actor);
   validateRegistry(registry);
@@ -390,7 +403,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       wrapping,
       stored:
         started ??
-        (await checkedTypes(storage, aggregates, registry, config.runtime.personalData.retention)),
+        (await checkedTypes(
+          storage,
+          aggregates,
+          registry,
+          config.runtime.personalData.retention,
+          pendingRecipients,
+        )),
     });
     const layout = sealedLayoutOf({
       readModel: name,

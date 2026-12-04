@@ -2,18 +2,24 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
+import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { ledgerFor } from "../test-support.ts";
+import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { masterKey } from "./master-key.ts";
+import { defineTenantKeyStore } from "./tenant-key-source.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
 
@@ -127,26 +133,45 @@ afterEach(async () => {
 
 let starts = 0;
 
-const configOf = (adapter: Adapter): Config => ({
+const START = new Date("2026-03-01T00:00:00.000Z");
+
+const env = {
+  BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+};
+
+// With `keys`, the tenant's keys and its record kept there, as a frozen tenant's needs.
+const configOf = (adapter: Adapter, keys?: TenantKeyStore): Config => ({
   storage: adapter,
-  runtime: { personalData: { retention: "1y", forgetLedger: { store: ledgerFor(adapter) } } },
+  runtime: {
+    personalData: {
+      retention: "1y",
+      forgetLedger: { store: ledgerFor(adapter), keepFor: "30d" },
+      ...(keys === undefined
+        ? {}
+        : {
+            keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+            tenantKeys: defineTenantKeyStore(() => keys),
+          }),
+    },
+  },
 });
 
-const started = async (adapter: Adapter, deploy: Deploy) => {
+const started = async (adapter: Adapter, deploy: Deploy, keys?: TenantKeyStore) => {
   starts += 1;
   const app = await createApp({
     registry: registryOf(deploy),
-    config: configOf(adapter),
+    config: configOf(adapter, keys),
+    env,
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
-    clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+    clock: createFixedClock(START),
   });
   stops.push(() => app.stop());
   return app;
 };
 
 // A person who holds a key in `contact` alone, never one in `marketing`.
-const noted = async (adapter: Adapter, deploy: Deploy) => {
-  const app = await started(adapter, deploy);
+const noted = async (adapter: Adapter, deploy: Deploy, keys?: TenantKeyStore) => {
+  const app = await started(adapter, deploy, keys);
   await (
     app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>
   ).takeNote?.({ customerId: "c-1", note: "call after five" });
@@ -213,5 +238,49 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     await app.stop();
 
     await expect(started(adapter, { marketing: false })).rejects.toThrow(DROPPED);
+  });
+
+  it("refuses the start, a rebuild and a prune of code that dropped it once a start on the frozen tenant declared a recipient told of it, before the thaw writes that declaration", async () => {
+    const adapter = adapterOf();
+    const keys = createMemoryTenantKeyStore();
+    const app = await noted(adapter, { marketing: true }, keys);
+    // An intention left in the ledger, which only the database tells whether it was applied: the
+    // freeze commits it first, naming `contact` alone.
+    await (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: ["contact"],
+        eventId: "e-c-1",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+        committed: false,
+      },
+    ]);
+    await app.freezeTenant(DEFAULT_TENANT);
+    await app.stop();
+    await (await started(adapter, { marketing: true, mailer: true }, keys)).stop();
+    expect((await keys.get(DEFAULT_TENANT))?.pendingRecipients).toHaveLength(1);
+    expect(await (await adapter.createStorage()).personalKeys.recordedCategories()).toEqual([
+      "contact",
+    ]);
+
+    await expect(started(adapter, { marketing: false }, keys)).rejects.toThrow(DROPPED);
+    const rebuild = (deploy: Deploy) =>
+      rebuildReadModel({
+        registry: registryOf(deploy),
+        config: configOf(adapter, keys),
+        env,
+        name: "notes",
+      });
+    await expect(rebuild({ marketing: false })).rejects.toThrow(DROPPED);
+    const prune = (deploy: Deploy) =>
+      pruneTenantForgetLedger({
+        registry: registryOf(deploy),
+        config: configOf(adapter, keys),
+        env,
+        now: new Date(START.getTime() + 32 * 86_400_000),
+      });
+    await expect(prune({ marketing: false })).rejects.toThrow(DROPPED);
+    await expect(started(adapter, { marketing: true }, keys)).resolves.toBeDefined();
   });
 });

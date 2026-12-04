@@ -234,6 +234,7 @@ import {
 import {
   localPendingRecipients,
   type PendingRecipients,
+  pendingCategories,
   pendingRecipientsStore,
   recordedPendingRecipients,
   unwritten,
@@ -1398,10 +1399,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await freezeKeeper.keep();
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
+    // What a frozen tenant's pending declarations name is in the catalogue as if they were
+    // written, which records it.
+    const catalogued = [
+      ...new Set([...recordedCategories, ...pendingCategories(pendingDeclarations.held())]),
+    ];
     const personalCategories = buildPersonalCategories({
       module: registry.personalData,
       retention: config.runtime.personalData.retention,
-      recorded: recordedCategories,
+      recorded: catalogued,
     });
     checkMarkedCategories({
       categories: personalCategories,
@@ -1416,7 +1422,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       checkRetiredMarks({ types: storedTypes, aggregates });
     }
     // Before anything forgets: what a dropped category recorded would go at once.
-    checkRecordedCategories({ categories: personalCategories, recorded: recordedCategories });
+    checkRecordedCategories({ categories: personalCategories, recorded: catalogued });
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await unlessFrozen(() =>
         adapted.eventStore.recordMarks({

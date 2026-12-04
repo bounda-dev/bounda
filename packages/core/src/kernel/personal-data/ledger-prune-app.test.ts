@@ -452,7 +452,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     expect(await entriesOf(inner)).toEqual([]);
   });
 
-  it("asks the tenant key store whether the tenant was forgotten, and closes it", async () => {
+  it("asks the tenant key store whether the tenant was forgotten and which declarations it holds, and closes it each time", async () => {
     const closed: string[] = [];
     const store = createMemoryTenantKeyStore();
     const ledgerAdapter = memory();
@@ -479,7 +479,7 @@ describe("pruning a tenant's forget ledger with no app running", () => {
     ).toMatchObject({
       unapplied: true,
     });
-    expect(closed).toEqual(["tenant keys"]);
+    expect(closed).toEqual(["tenant keys", "tenant keys"]);
   });
 
   it("keeps what a database without keys has not applied, with no tenant key store to ask", async () => {

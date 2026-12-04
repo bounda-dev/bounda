@@ -5,6 +5,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerPosition,
 } from "../../adapter/storage/forget-ledger.ts";
+import type { TenantKeyRecord } from "../../adapter/storage/tenant-key-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ErrorText, ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -22,6 +23,7 @@ import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.t
 import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
+import { pendingCategories } from "../recipients/pending.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { RESTORE_COVERED } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -841,19 +843,8 @@ const pruneOpened = async ({
         rules ??= reconciliationRulesOf({ registry, config: resolved, recorded: [] });
         return rules;
       },
-      forgotten: async () => {
-        const { tenantKeys } = keySourcesOf({
-          storage,
-          personalData: resolved.runtime.personalData,
-        });
-        if (tenantKeys === null) return false;
-        const keys = await openTenantKeyStore({ source: tenantKeys, storage, env });
-        try {
-          return ((await keys.get(tenant))?.forgotten ?? null) !== null;
-        } finally {
-          await keys.close?.();
-        }
-      },
+      forgotten: async () =>
+        ((await tenantRecordOf({ config: resolved, env, tenant }))?.forgotten ?? null) !== null,
       withStorage: (work) =>
         withTenantStorage({
           config,
@@ -880,6 +871,29 @@ const pruneOpened = async ({
       const own = await named?.catch(() => undefined);
       await own?.close?.();
     }
+  }
+};
+
+// The tenant key store's record of the tenant, `null` for none or for a configuration that keeps
+// none.
+const tenantRecordOf = async ({
+  config,
+  env,
+  tenant,
+}: {
+  readonly config: ResolvedConfig;
+  readonly env: AppEnv;
+  readonly tenant: string;
+}): Promise<TenantKeyRecord | null> => {
+  const { storage } = config;
+  if (!isAdapter(storage)) return null;
+  const { tenantKeys } = keySourcesOf({ storage, personalData: config.runtime.personalData });
+  if (tenantKeys === null) return null;
+  const keys = await openTenantKeyStore({ source: tenantKeys, storage, env });
+  try {
+    return await keys.get(tenant);
+  } finally {
+    await keys.close?.();
   }
 };
 
@@ -924,7 +938,15 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       }
       const created = await adapter.createStorage();
       try {
-        const recorded = await created.personalKeys.recordedCategories();
+        // What a frozen tenant's pending declarations name, as if they were written.
+        const pending = (await tenantRecordOf({ config: resolveConfig(config), env, tenant }))
+          ?.pendingRecipients;
+        const recorded = [
+          ...new Set([
+            ...(await created.personalKeys.recordedCategories()),
+            ...pendingCategories(pending ?? []),
+          ]),
+        ];
         const { aggregates: built, categories } = rules({
           marks: await created.eventStore.marksOf(),
           categories: recorded,
