@@ -1002,7 +1002,7 @@ const checkRetiredTriggers = async (
   for (const aggregate of aggregates) {
     for (const policy of aggregate.policies) {
       const source = byName.get(policy.source ?? aggregate.name);
-      if (source === undefined || source.retired.length === 0) continue;
+      if (source === undefined) continue;
       const type = policyTrigger({
         key: policy.key,
         events: [...source.events, ...source.retired].map((event) => event.typeName),

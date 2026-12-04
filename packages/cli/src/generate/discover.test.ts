@@ -476,11 +476,13 @@ describe("discoverProject and retired event types", () => {
       "app/domain/order/order-placed.ts",
       ["app/domain/order/order-note-added.ts", RETIRED],
       ["app/domain/order/order-lost.ts", "const retired = true;\nexport { retired };\n"],
+      ["app/domain/order/order2-lost.ts", RETIRED],
     ]);
     const model = await discoverProject({ root });
     const [order] = model.aggregates;
     expect(order?.events.map((event) => event.key)).toEqual(["orderPlaced"]);
     expect(order?.retired.map((event) => [event.key, event.typeName, event.relativePath])).toEqual([
+      ["order2Lost", "Order2Lost", "app/domain/order/order2-lost.ts"],
       ["orderLost", "OrderLost", "app/domain/order/order-lost.ts"],
       ["orderNoteAdded", "OrderNoteAdded", "app/domain/order/order-note-added.ts"],
     ]);
@@ -531,6 +533,7 @@ describe("discoverProject and retired event types", () => {
       "app/domain/order/processes/checkout/on-order-placed.ts",
       "app/domain/order/processes/checkout/on-order-note-added.ts",
       "app/domain/order/processes/checkout/payment/on-payment-captured.ts",
+      "app/domain/order/processes/checkout/payment/on-payment-lost.ts",
       "app/read/orders/view.ts",
       ["app/read/orders/projections/order/order-placed.ts", "export const project = () => {};\n"],
       [
@@ -545,6 +548,7 @@ describe("discoverProject and retired event types", () => {
     expect(await problemsOf(root)).toEqual([
       'app/domain/order/processes/checkout/on-order-note-added.ts: "orderNoteAdded" is a retired event of this aggregate, which nothing reacts to; delete the handler',
       'app/domain/order/processes/checkout/payment/on-payment-captured.ts: "paymentCaptured" is a retired event of the aggregate "payment", which nothing reacts to; delete the handler',
+      'app/domain/order/processes/checkout/payment/on-payment-lost.ts: "paymentLost" is not an event of the aggregate "payment"',
       'app/domain/order/policies/payment/chase-on-payment-captured.ts: its name ends with "paymentCaptured", a retired event of "payment", which nothing reacts to; delete the policy or export "on"',
       'app/domain/order/policies/remind-on-order-note-added.ts: its name ends with "orderNoteAdded", a retired event of "order", which nothing reacts to; delete the policy or export "on"',
       'app/read/orders/projections/order/order-note-added.ts: "orderNoteAdded" is a retired event of "order", which nothing projects; delete the projection or export "on"',
