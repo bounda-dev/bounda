@@ -778,6 +778,52 @@ describe("redact, in detail", () => {
     expect(logged.filter(({ level }) => level === "warn")).toEqual([]);
   });
 
+  it("settles an old value an instance of earlier code wrote after the redaction in a stream of an aggregate this code no longer has", async () => {
+    const adapter = memory();
+    const mailing = (id: string, version: number, person: string, email: unknown) => ({
+      aggregateType: "mailing",
+      aggregateId: "m-1",
+      expectedVersion: version - 1,
+      events: [
+        pendingEvent({
+          aggregateType: "mailing",
+          aggregateId: "m-1",
+          version,
+          type: "RecipientAdded",
+          payload: { email },
+          id,
+          person,
+        }),
+      ],
+    });
+    // Earlier code wrote the kind before this code started, so this code reads it as stored.
+    await (await adapter.createStorage()).eventStore.append(mailing("mailing-1", 1, "bob", "b"));
+    const { app, storage, register, target, redactions } = await setUp(undefined, adapter);
+    const registered = await register("ana", "ana@old.example");
+    const stored = await storage.eventStore.readOne({
+      aggregateType: "customer",
+      aggregateId: "ana",
+      eventId: registered.id,
+    });
+    const old = (stored?.payload as { readonly email: unknown } | undefined)?.email;
+    expect(isSealed(old)).toBe(true);
+    await app.redact("ana", { events: [target(registered, ["email"])] });
+    await storage.eventStore.append(mailing("mailing-2", 2, "ana", old));
+    await app.runUntilIdle();
+    const [, followUp] = await redactions();
+    const reached =
+      (followUp?.payload as { events: readonly RedactedFields[] } | undefined)?.events ?? [];
+    expect(reached.map(({ aggregateType, type, fields }) => [aggregateType, type, fields])).toEqual(
+      [["mailing", "RecipientAdded", ["email"]]],
+    );
+    const copied = await storage.eventStore.readOne({
+      aggregateType: "mailing",
+      aggregateId: "m-1",
+      eventId: "mailing-2",
+    });
+    expect((copied?.payload as { readonly email: unknown } | undefined)?.email).not.toEqual(old);
+  });
+
   it("cancels, and logs by id, a command holding an old value that work running at the redaction scheduled after it", async () => {
     const { app, storage, commands, register, target, logged, redactions } = await setUp();
     const registered = await register("ana", "ana@old.example");

@@ -35,7 +35,7 @@ import {
   redactWithin,
   scrubStores,
 } from "./redaction.ts";
-import { checkRedactionTargets, redactionReach } from "./redaction-targets.ts";
+import { checkRedactionTargets } from "./redaction-targets.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -283,7 +283,8 @@ const openValues = async (
 
 // The person's events appended after the redaction whose sealed fields hold an old value: a
 // command or a reaction that read it just before the redaction committed wrote it after, or an
-// instance not yet upgraded wrote it in a type now retired.
+// instance not yet upgraded wrote it in a type now retired, or of an aggregate or a process this
+// code no longer has. Each is reached by its envelopes, whatever its type marks.
 const writtenSince = async (
   redactions: Redactions,
   keys: PersonalKeys,
@@ -291,7 +292,7 @@ const writtenSince = async (
   equal: (value: unknown) => boolean,
   batchSize: number,
 ): Promise<readonly RedactedEvent[]> => {
-  const { storage, aggregates, processes } = redactions;
+  const { storage } = redactions;
   const found: RedactedEvent[] = [];
   const keyOf = sealedKeys(keys);
   for (let after = payload.position; ; ) {
@@ -301,17 +302,11 @@ const writtenSince = async (
       limit: batchSize,
     });
     for (const event of batch) {
-      const reach = redactionReach({
-        aggregates,
-        processes,
-        aggregateType: event.aggregateType,
-        type: event.type,
-      });
       const holder =
         processOfStream(event.aggregateType) === null
           ? event.payload
           : lifecycleStateOf(event.payload);
-      if (reach === null || !isRecord(holder)) continue;
+      if (!isRecord(holder)) continue;
       const fields: string[] = [];
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
