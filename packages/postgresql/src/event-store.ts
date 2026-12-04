@@ -319,8 +319,11 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
             `UPDATE ${table} SET "payload" = $1, "person" = $2, "metadata" = CASE WHEN $4::integer IS NULL THEN "metadata" ELSE jsonb_set("metadata", '{schemaVersion}', to_jsonb($4::integer)) END WHERE "position" = $3 RETURNING "aggregate_type", "type", "version"`,
             [postgresqlDialect.encode("json", payload), person, position, schemaVersion ?? null],
           );
-          if (rows.length === 0) left.push(position);
-          if (schemaVersion === undefined || rows.length === 0) continue;
+          if (rows.length === 0) {
+            left.push(position);
+            continue;
+          }
+          if (schemaVersion === undefined) continue;
           const [opening] = await tx.all(
             openedEventStatement({ dialect: postgresqlDialect, events: table }),
             [position],

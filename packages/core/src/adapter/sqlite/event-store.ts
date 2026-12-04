@@ -274,8 +274,11 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
               position,
             ],
           );
-          if (rows.length === 0) left.push(position);
-          if (schemaVersion === undefined || rows.length === 0) continue;
+          if (rows.length === 0) {
+            left.push(position);
+            continue;
+          }
+          if (schemaVersion === undefined) continue;
           const [opening] = await tx.all(
             openedEventStatement({ dialect: sqliteDialect, events: table }),
             [position],
