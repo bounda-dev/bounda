@@ -17,7 +17,9 @@ import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { ledgerFor } from "../test-support.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS, BACKFILL_LEASE_MS } from "./backfill.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
@@ -507,7 +509,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await expect(prune()).resolves.toBeDefined();
   });
 
-  it("refuses to retire a type and drop the category its recorded marks seal in, in one deploy, naming both, and starts once the category is retired", async () => {
+  it("refuses to retire a type and drop the category its recorded marks seal in, in one deploy, naming both, at start, prune and rebuild, and starts once the category is retired", async () => {
     const adapter = adapterOf();
     const first = await start(adapter, "invoices");
     await send(first.app, "registerCustomer", { customerId: "c-1", name: "Ana" });
@@ -542,6 +544,23 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
           },
         } as Config,
         now: new Date(START.getTime() + 32 * 86_400_000),
+      }),
+    ).rejects.toThrow(refusal);
+    const customers = {
+      view: {
+        fields: ({ f }: FieldsArgs) => ({ customerId: f.string().primaryKey().notPersonal() }),
+      },
+      projections: { customer: { customerRegistered: { project: () => undefined } } },
+      queries: {},
+    };
+    await expect(
+      rebuildReadModel({
+        registry: { ...registryOf("retired", "dropped"), readModels: { customers } } as never,
+        config: {
+          storage: adapter,
+          runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
+        } as Config,
+        name: "customers",
       }),
     ).rejects.toThrow(refusal);
 
