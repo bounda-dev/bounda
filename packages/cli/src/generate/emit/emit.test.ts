@@ -283,6 +283,41 @@ describe("emitRegistry", () => {
     );
   });
 
+  it("checks the upcast chain in the +types of an event that has an upcast module, and only there", () => {
+    const shipment = model.aggregates[1] as ProjectModel["aggregates"][number];
+    const created = shipment.events[0] as ProjectModel["aggregates"][number]["events"][number];
+    const withUpcasts: ProjectModel = {
+      ...model,
+      aggregates: [
+        model.aggregates[0] as ProjectModel["aggregates"][number],
+        {
+          ...shipment,
+          events: [
+            {
+              ...created,
+              upcasts: {
+                path: "/project/app/domain/shipment/created.upcast.ts",
+                relativePath: "app/domain/shipment/created.upcast.ts",
+              },
+            },
+          ],
+        },
+        model.aggregates[2] as ProjectModel["aggregates"][number],
+      ],
+    };
+    const typesOf = (project: ProjectModel) =>
+      emitProject({ model: project }).find((file) =>
+        slashed(file.path).endsWith("shipment/+types/created.ts"),
+      )?.content ?? "";
+    const content = typesOf(withUpcasts);
+    expect(content).toContain('type UpcastModule = typeof import("../created.upcast.ts");');
+    expect(content).toContain(
+      "  type UpcastsCheck = core.UpcastsCheck<core.PayloadOf<Module>, UpcastModule>;",
+    );
+    expect(typesOf(model)).not.toContain("UpcastsCheck");
+    expect(typesOf(model)).not.toContain("UpcastModule");
+  });
+
   it("checks every implementation of every port against its interface, quoting file names that are not identifiers", () => {
     const { content } = emitRegistry({
       model: withPorts,

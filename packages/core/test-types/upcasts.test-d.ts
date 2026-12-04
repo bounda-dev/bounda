@@ -1,4 +1,4 @@
-import type { Upcast, UpcastContext, Upcasts, UpcastsCheck } from "@bounda-dev/core";
+import type { PayloadOf, Upcast, UpcastContext, Upcasts, UpcastsCheck } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
 import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order/+types/order-placed.ts";
 import { upcasts } from "./fixtures/order-app/app/domain/order/order-placed.upcast.ts";
@@ -125,6 +125,19 @@ describe("UpcastsCheck", () => {
     // @ts-expect-error `Mid` lacks `customerId`
     type Wrong = UpcastsCheck<Current, typeof wrong>;
     expectTypeOf<Wrong>().not.toBeAny();
+  });
+
+  it("checks the line the generator emits against real modules", () => {
+    type Module = typeof import("./fixtures/order-app/app/domain/order/order-placed.ts");
+    type Good = typeof import("./fixtures/order-app/app/domain/order/order-placed.upcast.ts");
+    expectTypeOf<UpcastsCheck<PayloadOf<Module>, Good>>().toEqualTypeOf<Good>();
+    type BrokenModule = typeof import("./fixtures/broken-order-placed.upcast.ts");
+    type PlainModule = { readonly upcasts: BrokenModule["plainUpcasts"] };
+    // @ts-expect-error the second link wants `{ amount }`, which the first does not return
+    type Broken = UpcastsCheck<PayloadOf<Module>, BrokenModule>;
+    // @ts-expect-error a plain array is no tuple, so the chain cannot be checked
+    type BrokenPlain = UpcastsCheck<PayloadOf<Module>, PlainModule>;
+    expectTypeOf<[Broken, BrokenPlain]>().not.toBeAny();
   });
 
   it("refuses a plain array and an empty chain", () => {
