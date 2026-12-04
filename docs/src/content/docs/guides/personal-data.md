@@ -1300,7 +1300,8 @@ the scheduler that names nobody, until every read model with personal fields, an
 one under way, has projected the redaction and every read model to rebuild has been rebuilt from
 after it, each on its own database included; the worker then removes it, and makes unreadable what
 work that read the old value just before the redaction committed wrote of it after: an event of the
-person holding it gets a redaction of its own, a scheduled command or a dead letter goes as above,
+person holding it sealed, whatever its type marks, one of a retired type or of an aggregate or a
+process this code no longer has included, gets a redaction of its own, a scheduled command or a dead letter goes as above,
 and a subscriber's last failure on an event of theirs, or kept in the clear, that quotes it has its
 text sealed for good. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
