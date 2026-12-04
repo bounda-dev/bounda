@@ -1,3 +1,4 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   EventTypeMarks,
   RecordedPersonalMarks,
@@ -21,6 +22,12 @@ export interface StoredMarks {
    */
   of(aggregateType: string, type: string): readonly (PersonalMarks | null)[];
   /**
+   * Of the sets `of` gives, the one a walk of the store last sealed every value under while no
+   * instance on other marks ran, the highest `sealedThrough`, the newest of two as high; `null`
+   * when no walk did, or when that set marks nothing.
+   */
+  authority(aggregateType: string, type: string): PersonalMarks | null;
+  /**
    * Whether a set of any type marks a field `personal`: its events may hold values sealed under
    * keys, whatever the registry marks now.
    */
@@ -33,6 +40,7 @@ export interface StoredMarks {
 
 export const NO_STORED_MARKS: StoredMarks = {
   of: () => [],
+  authority: () => null,
   personalFields: false,
   personalData: false,
 };
@@ -43,12 +51,19 @@ export interface StoredMarksOfFunction {
 
 export const storedMarksOf: StoredMarksOfFunction = (sets) => {
   const byType = new Map<string, (PersonalMarks | null)[]>();
-  for (const { aggregateType, type, marks } of sets) {
+  const sealedLast = new Map<string, { marks: PersonalMarks | null; through: number }>();
+  for (const { aggregateType, type, marks, sealedThrough } of sets) {
     const key = JSON.stringify([aggregateType, type]);
     byType.set(key, [...(byType.get(key) ?? []), marks]);
+    const last = sealedLast.get(key);
+    if (sealedThrough !== null && (last === undefined || sealedThrough >= last.through)) {
+      sealedLast.set(key, { marks, through: sealedThrough });
+    }
   }
   return {
     of: (aggregateType, type) => byType.get(JSON.stringify([aggregateType, type])) ?? [],
+    authority: (aggregateType, type) =>
+      sealedLast.get(JSON.stringify([aggregateType, type]))?.marks ?? null,
     personalFields: sets.some(({ marks }) => (marks?.fields.length ?? 0) > 0),
     personalData: sets.some(({ marks }) => marks !== null),
   };
@@ -120,8 +135,9 @@ export const withStoredMarks: WithStoredMarksFunction = (aggregates, sets) => ({
 
 /**
  * What the sets recorded for a retired type mark of one of its events: `marks`, under the one
- * person the event names, and `elsewhere`, the fields a set marks for another person, or for none,
- * that hold a value in the clear.
+ * person the event names, and `elsewhere`, the fields that hold a value in the clear no set gives
+ * one category for that person: those a set marks for another person, or for none, and those its
+ * own sets give different categories with no walk sealed under one of them last.
  */
 export interface RetiredMarks {
   readonly marks: PersonalMarks | null;
@@ -130,6 +146,10 @@ export interface RetiredMarks {
 
 export interface RetiredMarksOfArgs {
   readonly sets: readonly (PersonalMarks | null)[];
+  /**
+   * As `StoredMarks.authority` gives it for the type: one of `sets`, or `null`.
+   */
+  readonly authority: PersonalMarks | null;
   /**
    * As the store holds it, or as it was handed out: its person field is never sealed.
    */
@@ -140,51 +160,111 @@ export interface RetiredMarksOfFunction {
   (args: RetiredMarksOfArgs): RetiredMarks;
 }
 
-const merged = (sets: readonly PersonalMarks[]): PersonalMarks => {
+const categoryAmong = (
+  sets: readonly PersonalMarks[],
+  authority: PersonalMarks | null,
+  field: string,
+): string | null => {
+  if (authority !== null && sets.includes(authority) && authority.fields.includes(field)) {
+    return fieldCategory(authority, field);
+  }
+  const given = new Set(
+    sets.filter((set) => set.fields.includes(field)).map((set) => fieldCategory(set, field)),
+  );
+  return given.size === 1 ? ([...given][0] ?? null) : null;
+};
+
+const settled = (
+  sets: readonly PersonalMarks[],
+  authority: PersonalMarks | null,
+): { readonly marks: PersonalMarks; readonly unsettled: readonly string[] } => {
   const fields: string[] = [];
   const categories: Record<string, string> = {};
-  for (const set of sets) {
-    for (const field of set.fields) {
-      if (fields.includes(field)) continue;
-      fields.push(field);
-      categories[field] = fieldCategory(set, field);
+  const unsettled: string[] = [];
+  for (const field of new Set(sets.flatMap((set) => set.fields))) {
+    const category = categoryAmong(sets, authority, field);
+    if (category === null) {
+      unsettled.push(field);
+      continue;
     }
+    fields.push(field);
+    categories[field] = category;
   }
-  return { person: sets[0]?.person ?? null, fields, categories };
+  return { marks: { person: sets[0]?.person ?? null, fields, categories }, unsettled };
 };
 
 /**
  * Every set counts, so none is lost to the order instances started in. The event keeps the one
- * person it names, or else the one the newest set that names somebody names; a field takes its
- * category from the newest set that marks it for that person, since the order sets were recorded
- * in is the order deploys rolled forward in. `marks.person` is the field of the newest of them.
+ * person it names, or else the one the newest set that names somebody names. A field takes the
+ * category of the set a walk last sealed every value under, when that set marks it for that
+ * person, since what it left in the clear was written after; or else the one every set that marks
+ * it for that person gives. `marks.person` is the field of the newest of them.
  */
-export const retiredMarksOf: RetiredMarksOfFunction = ({ sets, event }) => {
+export const retiredMarksOf: RetiredMarksOfFunction = ({ sets, authority, event }) => {
   const newestFirst = sets.filter((set) => set !== null).reverse();
   if (newestFirst.length === 0) return { marks: null, elsewhere: [] };
   const payload = isRecord(event.payload) ? event.payload : {};
+  const clear = (field: string): boolean =>
+    payload[field] !== undefined && payload[field] !== null && !isSealed(payload[field]);
   const named = (set: PersonalMarks): string | null =>
     set.person === null ? event.aggregateId : personNamedBy(payload[set.person]);
   const person =
     event.person ?? newestFirst.map(named).find((candidate) => candidate !== null) ?? null;
-  if (person === null) return { marks: merged(newestFirst), elsewhere: [] };
+  if (person === null) {
+    const { marks, unsettled } = settled(newestFirst, authority);
+    return { marks, elsewhere: unsettled.filter(clear) };
+  }
   const own = newestFirst.filter((set) => named(set) === person);
-  const marks = own.length === 0 ? null : merged(own);
+  const { marks, unsettled } =
+    own.length === 0 ? { marks: null, unsettled: [] } : settled(own, authority);
   const elsewhere = [
-    ...new Set(
-      newestFirst
+    ...new Set([
+      ...unsettled,
+      ...newestFirst
         .filter((set) => !own.includes(set))
         .flatMap((set) => set.fields)
-        .filter(
-          (field) =>
-            marks?.fields.includes(field) !== true &&
-            payload[field] !== undefined &&
-            payload[field] !== null &&
-            !isSealed(payload[field]),
-        ),
-    ),
-  ];
+        .filter((field) => marks?.fields.includes(field) !== true),
+    ]),
+  ].filter(clear);
   return { marks, elsewhere };
+};
+
+export interface UnsettledField {
+  readonly field: string;
+  /**
+   * In code-point order.
+   */
+  readonly categories: readonly string[];
+}
+
+export interface UnsettledFieldsArgs {
+  readonly sets: readonly (PersonalMarks | null)[];
+  readonly authority: PersonalMarks | null;
+}
+
+export interface UnsettledFieldsFunction {
+  (args: UnsettledFieldsArgs): readonly UnsettledField[];
+}
+
+/**
+ * The fields the sets of a retired type mark in different categories, whomever they name, that
+ * the set a walk last sealed every value under does not settle: it does not mark the field, or
+ * a set marks it for another person field. A value of one still in the clear has no category
+ * every instance would seal it under, so `retiredMarksOf` leaves it in the clear.
+ */
+export const unsettledFields: UnsettledFieldsFunction = ({ sets, authority }) => {
+  const marking = sets.filter((set) => set !== null);
+  return [...new Set(marking.flatMap((set) => set.fields))].flatMap((field) => {
+    const markedBy = marking.filter((set) => set.fields.includes(field));
+    const categories = [...new Set(markedBy.map((set) => fieldCategory(set, field)))].sort(
+      codePointOrder,
+    );
+    if (categories.length < 2) return [];
+    const settles =
+      authority?.fields.includes(field) === true &&
+      markedBy.every((set) => set.person === authority.person);
+    return settles ? [] : [{ field, categories }];
+  });
 };
 
 export interface EventMarksOfArgs {
@@ -207,6 +287,7 @@ export const eventMarksOf: EventMarksOfFunction = ({ aggregates, event }) => {
   if (aggregate.retired.has(event.type)) {
     return retiredMarksOf({
       sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+      authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
       event,
     }).marks;
   }

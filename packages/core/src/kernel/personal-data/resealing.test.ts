@@ -717,7 +717,8 @@ describe("marksFingerprint of a retired type", () => {
 });
 
 describe("planEventReseal of a retired type", () => {
-  const retiredWith = (sets: readonly (PersonalMarks | null)[]) => {
+  // `sealedLast`: the index of the set a walk last sealed every value under.
+  const retiredWith = (sets: readonly (PersonalMarks | null)[], sealedLast?: number) => {
     const { aggregates, processes } = runtimes({});
     const customer = aggregates.byName.customer as unknown as { retired: Set<string> };
     customer.retired = new Set(["CustomerRegistered"]);
@@ -725,13 +726,13 @@ describe("planEventReseal of a retired type", () => {
       aggregates: {
         ...aggregates,
         storedMarks: storedMarksOf(
-          sets.map((set) => ({
+          sets.map((set, index) => ({
             aggregateType: "customer",
             type: "CustomerRegistered",
             fingerprint: marksSetFingerprint(set),
             marks: set,
             firstSeenAt: "2026-01-01T00:00:00.000Z",
-            sealedThrough: null,
+            sealedThrough: index === sealedLast ? 1 : null,
           })),
         ),
       },
@@ -739,12 +740,15 @@ describe("planEventReseal of a retired type", () => {
     };
   };
 
-  it("seals what it holds in the clear under every set recorded for it, each field in the newest set's category", async () => {
-    const { aggregates, processes } = retiredWith([
-      { person: null, fields: ["email"], categories: {} },
-      null,
-      { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
-    ]);
+  it("seals what it holds in the clear under every set recorded for it, each field in the category of the set a walk last sealed under", async () => {
+    const { aggregates, processes } = retiredWith(
+      [
+        { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
+        null,
+        { person: null, fields: ["email"], categories: {} },
+      ],
+      0,
+    );
     const sealed = await sealedWith(
       planEventReseal({
         event: event({ payload: { email: "ana@example.com", phone: "600", name: "Ana" } }),
@@ -759,6 +763,23 @@ describe("planEventReseal of a retired type", () => {
     expect(value.email).toMatchObject({ $personal: { person: "c-1", category: "profile" } });
     expect(value.phone).toMatchObject({ $personal: { person: "c-1" } });
     expect(categoryOf(value.phone as never)).toBe("default");
+  });
+
+  it("leaves in the clear, unsealable, a field its sets give different categories with no walk sealed under one of them last", async () => {
+    const { aggregates, processes } = retiredWith([
+      { person: null, fields: ["email", "phone"], categories: { email: "profile" } },
+      { person: null, fields: ["email"], categories: {} },
+    ]);
+    const plan = planEventReseal({
+      event: event({ payload: { email: "ana@example.com", phone: "600" } }),
+      aggregates,
+      processes,
+    });
+    expect(plan).toMatchObject({ unsealable: true });
+    const sealed = await sealedWith(plan);
+    const value = sealed.value as Record<string, unknown>;
+    expect(value.email).toBe("ana@example.com");
+    expect(value.phone).toMatchObject({ $personal: { person: "c-1" } });
   });
 
   it("leaves what it holds sealed as it is, under whatever category, since no schema says which is its own", async () => {

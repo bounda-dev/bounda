@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
@@ -283,6 +284,65 @@ describe("checkRetiredMarks", () => {
         aggregates: { ...beginning, storedMarks: NO_STORED_MARKS },
         types: [kind("order", "OrderPlaced", 1)],
       }),
+    ).not.toThrow();
+  });
+});
+
+describe("checkRetiredMarks of marks that disagree", () => {
+  const noted = (
+    categories: Readonly<Record<string, string>>,
+    sealedThrough: number | null,
+    person: string | null = null,
+  ) => ({
+    aggregateType: "order",
+    type: "OrderNoteAdded",
+    fingerprint: JSON.stringify([person, categories]),
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    sealedThrough,
+    marks: { person, fields: Object.keys(categories), categories },
+  });
+  const check =
+    (...sets: StoredEventTypeMarks[]) =>
+    () =>
+      checkRetiredMarks({
+        aggregates: { ...beginning, storedMarks: storedMarksOf(sets) },
+        types: [kind("order", "OrderNoteAdded", 1)],
+      });
+  const refusal = (field: string, categories: string) =>
+    [
+      "The store holds events of retired types this code cannot seal:",
+      `- order.OrderNoteAdded is retired, but its recorded marks give "${field}" different categories (${categories}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+    ].join("\n");
+
+  it("refuses a field the sets give different categories that no walk sealed under one of them, naming each", () => {
+    const refused = check(
+      noted({ note: "invoices", phone: "default" }, null),
+      noted({ note: "default", phone: "invoices" }, null),
+    );
+    expect(refused).toThrow(ConfigurationError);
+    expect(refused).toThrow(
+      `${refusal("note", "default, invoices")}\n${refusal("phone", "default, invoices").split("\n")[1]}`,
+    );
+  });
+
+  it("refuses one the set a walk sealed under last does not mark, or that a set marks for another person field", () => {
+    expect(
+      check(
+        noted({ note: "invoices" }, null),
+        noted({ note: "default" }, null),
+        noted({ topic: "default" }, 7),
+      ),
+    ).toThrow(refusal("note", "default, invoices"));
+    expect(
+      check(noted({ note: "invoices" }, 7), noted({ note: "default" }, null, "authorId")),
+    ).toThrow(refusal("note", "default, invoices"));
+  });
+
+  it("accepts them once a walk sealed under one that marks the field last, and sets that agree with none", () => {
+    expect(check(noted({ note: "invoices" }, null), noted({ note: "default" }, 3))).not.toThrow();
+    expect(check(noted({ note: "invoices" }, 3), noted({ note: "default" }, null))).not.toThrow();
+    expect(
+      check(noted({ note: "invoices" }, null), noted({ note: "invoices", phone: "default" }, null)),
     ).not.toThrow();
   });
 });

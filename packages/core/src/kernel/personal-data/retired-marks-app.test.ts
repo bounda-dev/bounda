@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { Config } from "../../config/types.ts";
-import { createFixedClock } from "../../contracts/clock.ts";
+import { type Clock, createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
@@ -18,6 +18,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
+import { BACKFILL_FOLLOW_INTERVAL_MS } from "./backfill.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import type { ExportedEvent } from "./export.ts";
 import { RECORDED_PERSONAL_DATA } from "./ledger-in-force.ts";
@@ -133,7 +134,7 @@ afterEach(async () => {
 
 let starts = 0;
 
-const start = async (adapter: Adapter, deploy: Deploy) => {
+const start = async (adapter: Adapter, deploy: Deploy, clock = createFixedClock(START)) => {
   starts += 1;
   const app = await createApp({
     registry: registryOf(deploy),
@@ -142,7 +143,7 @@ const start = async (adapter: Adapter, deploy: Deploy) => {
       runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
-    clock: createFixedClock(START),
+    clock,
     logger: silentLogger,
   });
   let stopped = false;
@@ -498,6 +499,201 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await (await start(adapter, "invoices")).stop();
     await (await start(adapter, "retired")).stop();
     expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual(before);
+  });
+});
+
+// One deploy after another, each started once the last stopped for longer than the backfill
+// counts an instance as running: what `act` does, then stopped.
+const deploys = (adapter: () => Adapter, clock = createFixedClock(START)) => ({
+  clock,
+  deploy: async (deploy: Deploy, act: (app: BoundaApp) => unknown = () => undefined) => {
+    const started = await start(adapter(), deploy, clock);
+    await act(started.app);
+    await started.stop();
+    clock.advance(2 * BACKFILL_FOLLOW_INTERVAL_MS);
+  },
+});
+
+const walked = (app: BoundaApp) => app.runUntilIdle();
+
+const sealedLast = async (adapter: Adapter) =>
+  (
+    await (
+      await storageOf(adapter)
+    ).eventStore.marksOf({
+      aggregateType: "customer",
+      type: "NoteTaken",
+    })
+  ).map(({ sealedThrough }) => sealedThrough !== null);
+
+const unsettledNote = [
+  "The store holds events of retired types this code cannot seal:",
+  `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it`,
+].join("\n");
+
+describe.each(adapters)(
+  "retiring a type whose recorded marks give a field different categories, on %s",
+  (_name, adapterOf) => {
+    it("seals what was left in the clear as the set a walk last sealed under alone marks it, once marks went A, B, C and back to A", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", async (app) => {
+        await note(app, "c-1", "call after five");
+        await walked(app);
+      });
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      await deploy("invoices", walked);
+      expect(await sealedLast(adapter)).toEqual([false, false, true]);
+      // Back to A, which walks every event again and catches up as far as B did.
+      await deploy("default", walked);
+      expect(await sealedLast(adapter)).toEqual([true, false, false]);
+      await deploy("clear", (app) => note(app, "c-3", "ring twice"));
+      expect(await setsOf(adapter)).toEqual([asDefault, emailOnly, asInvoice]);
+
+      const retired = await start(adapter, "retired", clock);
+      await retired.app.runUntilIdle();
+
+      // A's walk sealed again as A marks it what B's had sealed as B marks it.
+      const [first, second, late] = await notes(adapter);
+      expect(categoryOf(noteOf(first) as never)).toBe("default");
+      expect(categoryOf(noteOf(second) as never)).toBe("default");
+      expect(isSealed(noteOf(late))).toBe(true);
+      expect(categoryOf(noteOf(late) as never)).toBe("default");
+      expect(await exported(retired.app, "c-3")).toEqual([
+        expect.objectContaining({
+          data: { email: "c-3@example.com", note: "ring twice" },
+          categories: { email: "default", note: "default" },
+        }),
+      ]);
+    });
+
+    it("refuses to retire it while no walk sealed under one of them alone, naming the field and the way out", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("default", (app) => note(app, "c-1", "call after five"));
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      await deploy("invoices");
+      const refused = start(adapter, "retired", clock);
+      await expect(refused).rejects.toThrow(ConfigurationError);
+      await expect(refused).rejects.toThrow(unsettledNote);
+
+      // A walk alone under a set that marks no note settles nothing.
+      await deploy("clear", walked);
+      expect(await sealedLast(adapter)).toEqual([false, true, false]);
+      await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledNote);
+
+      await deploy("invoices", walked);
+      const { app } = await start(adapter, "retired", clock);
+      await app.runUntilIdle();
+      const [first, second] = await notes(adapter);
+      expect(categoryOf(noteOf(first) as never)).toBe("invoices");
+      expect(categoryOf(noteOf(second) as never)).toBe("invoices");
+    });
+
+    it("refuses to prune the forget ledger of such a store, as the start does", async () => {
+      const adapter = adapterOf();
+      const { deploy } = deploys(() => adapter);
+      await deploy("default", (app) => note(app, "c-1", "call after five"));
+      await deploy("invoices");
+      // An intention left in the ledger, which only the database tells whether it was applied.
+      await (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+        {
+          personId: "c-1",
+          categories: null,
+          eventId: "e-c-1",
+          forgottenAt: START.toISOString(),
+          reason: "requested",
+          committed: false,
+        },
+      ]);
+      await expect(
+        pruneTenantForgetLedger({
+          logger: silentLogger,
+          registry: registryOf("retired"),
+          config: {
+            storage: adapter,
+            runtime: {
+              personalData: { forgetLedger: { store: ledgerFor(adapter), keepFor: "30d" } },
+            },
+          } as Config,
+          now: new Date(START.getTime() + 32 * 86_400_000),
+        }),
+      ).rejects.toThrow(unsettledNote);
+    });
+  },
+);
+
+describe("restoring a copy of a store whose recorded marks give a field different categories", () => {
+  const onFile = () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-retired-marks-"));
+    directories.push(directory);
+    const opened = (file: string) => {
+      const sqlite = createNodeSqliteAdapter(file);
+      const close = (): void => {
+        if (sqlite.db.isOpen) sqlite.db.close();
+      };
+      stops.push(async () => close());
+      return { adapter: sqlite.adapter, close };
+    };
+    const tenantKeys = createMemoryTenantKeyStore();
+    const ledger = memory();
+    const env = {
+      BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+    };
+    const startOn = async (adapter: Adapter, deploy: Deploy, clock: Clock) => {
+      starts += 1;
+      const app = await createApp({
+        registry: registryOf(deploy),
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+              tenantKeys: defineTenantKeyStore(() => tenantKeys),
+              forgetLedger: { store: ledger, keepFor: "30d" },
+            },
+          },
+        } as Config,
+        env,
+        clock,
+        ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+        logger: silentLogger,
+      });
+      stops.unshift(() => app.stop());
+      return app;
+    };
+    return { file: (name: string) => join(directory, name), opened, startOn };
+  };
+
+  it("refuses to retire it on a copy taken before a walk sealed under one of them alone, and seals by that walk on one taken after", async () => {
+    const at = onFile();
+    const clock = createFixedClock(START);
+    const deploy = async (deploy: Deploy, act: (app: BoundaApp) => unknown = () => undefined) => {
+      const { adapter, close } = at.opened(at.file("store.db"));
+      const app = await at.startOn(adapter, deploy, clock);
+      await act(app);
+      await app.stop();
+      close();
+      clock.advance(2 * BACKFILL_FOLLOW_INTERVAL_MS);
+    };
+    await deploy("default", (app) => note(app, "c-1", "call after five"));
+    await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+    await deploy("invoices");
+    copyFileSync(at.file("store.db"), at.file("before.db"));
+    await deploy("invoices", walked);
+    await deploy("clear", (app) => note(app, "c-3", "ring twice"));
+    copyFileSync(at.file("store.db"), at.file("after.db"));
+
+    await expect(
+      at.startOn(at.opened(at.file("before.db")).adapter, "retired", clock),
+    ).rejects.toThrow(unsettledNote);
+
+    const after = at.opened(at.file("after.db")).adapter;
+    const app = await at.startOn(after, "retired", clock);
+    await app.runUntilIdle();
+    const [, , late] = await notes(after);
+    expect(isSealed(noteOf(late))).toBe(true);
+    expect(categoryOf(noteOf(late) as never)).toBe("invoices");
   });
 });
 

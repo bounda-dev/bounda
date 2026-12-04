@@ -550,7 +550,11 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
   const aggregate = aggregates.byName[event.aggregateType];
   const retired = aggregate?.retired.has(event.type) === true;
   const { marks, elsewhere } = retired
-    ? retiredMarksOf({ sets: aggregates.storedMarks.of(event.aggregateType, event.type), event })
+    ? retiredMarksOf({
+        sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+        authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
+        event,
+      })
     : { marks: aggregate?.eventsByType[event.type]?.personal ?? null, elsewhere: [] };
   const { payload } = event;
   if (!isRecord(payload)) return null;

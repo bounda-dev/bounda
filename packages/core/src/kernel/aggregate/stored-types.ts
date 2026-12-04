@@ -7,6 +7,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { toKebabCase } from "../../modules/naming.ts";
+import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
@@ -169,19 +170,29 @@ export interface CheckRetiredMarksFunction {
  * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of but
  * no marks for: no start recorded what it marked, so its values written in the clear could never
  * be sealed. A start records the marks of every type it has a module for, unless the tenant is
- * frozen, until it thaws.
+ * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
+ * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
+ * clear is sealed under would depend on the order instances started in.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
   const problems = kindsOf(types)
-    .filter(
-      ({ aggregateType, type }) =>
-        aggregates.byName[aggregateType]?.retired.has(type) === true &&
-        aggregates.storedMarks.of(aggregateType, type).length === 0,
-    )
-    .map(
-      ({ aggregateType, type }) =>
-        `${aggregateType}.${type} is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it`,
-    );
+    .filter(({ aggregateType, type }) => aggregates.byName[aggregateType]?.retired.has(type))
+    .flatMap(({ aggregateType, type }) => {
+      const qualified = `${aggregateType}.${type}`;
+      const sets = aggregates.storedMarks.of(aggregateType, type);
+      if (sets.length === 0) {
+        return [
+          `${qualified} is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it`,
+        ];
+      }
+      return unsettledFields({
+        sets,
+        authority: aggregates.storedMarks.authority(aggregateType, type),
+      }).map(
+        ({ field, categories }) =>
+          `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+      );
+    });
   if (problems.length > 0) {
     throw new ConfigurationError(
       `The store holds events of retired types this code cannot seal:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,

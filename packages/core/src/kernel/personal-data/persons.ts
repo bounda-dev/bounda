@@ -71,6 +71,7 @@ const retiredPerson = (aggregates: AggregatesRuntime, event: StoredEvent): strin
   if (sealed !== undefined) return sealed;
   const { marks } = retiredMarksOf({
     sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+    authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
     event,
   });
   if (marks === null) return null;

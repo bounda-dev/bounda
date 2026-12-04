@@ -1,4 +1,4 @@
-import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { EventStore, EventTypeMarksKey } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
@@ -20,6 +20,7 @@ import {
   type Sealed,
 } from "./reseal-batches.ts";
 import { needsUpcastRewrite } from "./resealing.ts";
+import { currentMarkSets } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**
@@ -456,6 +457,37 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     return { position, caughtUp: stores > 0 && rewrite === 0 };
   };
 
+  // Caught up with no instance on other marks running, every value of each type is sealed as its
+  // set says, through the walk's position: the type's set a retired type's values left in the
+  // clear later are sealed as, so this records it on each set some other walk recorded since.
+  const recordSealed = async (): Promise<void> => {
+    const stored = await storage.eventStore.marksOf();
+    const sealedLast = (set: EventTypeMarksKey): boolean => {
+      const own = stored.find(
+        (held) =>
+          held.aggregateType === set.aggregateType &&
+          held.type === set.type &&
+          held.fingerprint === set.fingerprint,
+      )?.sealedThrough;
+      return (
+        own !== undefined &&
+        own !== null &&
+        stored.every(
+          (held) =>
+            held.aggregateType !== set.aggregateType ||
+            held.type !== set.type ||
+            held.fingerprint === set.fingerprint ||
+            held.sealedThrough === null ||
+            held.sealedThrough < own,
+        )
+      );
+    };
+    const sets = currentMarkSets(aggregates).filter((set) => !sealedLast(set));
+    if (sets.length === 0) return;
+    const through = await checkpointStore.get(rows.position);
+    await storage.eventStore.recordSealed({ sets, through });
+  };
+
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
   // older shape; rewriting it takes the stores back to not caught up, as any event resealed does.
   const rewind = async (position: number): Promise<number | "moved"> => {
@@ -506,6 +538,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       if (!others) report();
     }
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
+    if (caughtUp) await recordSealed();
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);
