@@ -1,4 +1,6 @@
+import type { Storage } from "../../adapter/adapter.ts";
 import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-store.ts";
+import type { DeclaredRecipient } from "../../adapter/storage/recipient-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
@@ -67,22 +69,25 @@ export const noticesOf: NoticesOfFunction = (event) =>
     : [];
 
 export interface PresumedNoticeFunction {
-  (recipient: RecipientRuntime, event: StoredEvent): NotifiedRecipient | undefined;
+  (
+    declared: Pick<DeclaredRecipient, "port" | "categories">,
+    event: StoredEvent,
+  ): NotifiedRecipient | undefined;
 }
 
 /**
- * What a recipient declared after an event of the runtime's is told of it, presumed to hold every
- * category it declares; `undefined` when the event touches none of them.
+ * What a port declared after an event of the runtime's is told of it, presumed to hold every
+ * category its stored declaration names; `undefined` when the event touches none of them.
  */
-export const presumedNotice: PresumedNoticeFunction = (recipient, event) => {
+export const presumedNotice: PresumedNoticeFunction = (declared, event) => {
   if (HANDLER_OF[event.type] === undefined) return undefined;
   const touched = touchedBy(event as unknown as RecipientEvent);
-  const declared = new Set(recipient.categories);
-  const categories = within(declared, touched.categories);
-  const retained = within(declared, touched.retained);
+  const held = new Set(declared.categories);
+  const categories = within(held, touched.categories);
+  const retained = within(held, touched.retained);
   if (categories.length === 0 && retained.length === 0) return undefined;
   return {
-    port: recipient.port,
+    port: declared.port,
     categories: categories as StoredCategoryName[],
     retained: retained as StoredCategoryName[],
     presumed: true,
@@ -157,6 +162,20 @@ const superseded = async (
   );
 };
 
+// What `port`, as a letter names it, is presumed to hold: its stored declaration's categories, or
+// those of the port that took it over once the two became one.
+const presumptionOf = async (
+  storage: Pick<AppStorage, "recipients">,
+  recipient: RecipientRuntime,
+  port: string,
+): Promise<Pick<DeclaredRecipient, "port" | "categories">> => {
+  const declared = await storage.recipients.declared();
+  const row =
+    declared.find((each) => each.port === port) ??
+    declared.find((each) => each.port === recipient.port);
+  return { port, categories: row?.categories ?? recipient.categories };
+};
+
 // How many persons a page of `onTenantForgotten`'s `persons` reads at once.
 const PERSONS_PAGE = 500;
 
@@ -192,7 +211,9 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
     const told =
       given ??
       noticesOf(event).find((notice) => notice.port === port) ??
-      (recipient === undefined ? undefined : presumedNotice(recipient, event));
+      (recipient === undefined
+        ? undefined
+        : presumedNotice(await presumptionOf(storage, recipient, port), event));
     if (told === undefined) return;
     if (recipient === undefined) {
       throw new ConfigurationError(
@@ -413,7 +434,7 @@ export const createRecipientSubscriber: CreateRecipientSubscriberFunction = ({
       behind ??= new Set(
         (await storage.recipients.declared())
           .filter(({ caughtUpThrough, presumedThrough }) => caughtUpThrough < presumedThrough)
-          .map(({ port }) => port),
+          .map(({ port }) => portOf(recipients, port)),
       );
       for (const { port } of notices) {
         const key = portOf(recipients, port);
@@ -434,7 +455,7 @@ export interface CreateRecipientCatchUpArgs {
   /**
    * The store as written, whose runtime events hold nothing sealed.
    */
-  readonly storage: Pick<AppStorage, "recipients" | "eventStore">;
+  readonly storage: Pick<AppStorage, "recipients" | "eventStore"> & Pick<Storage, "transact">;
   readonly batchSize: number;
 }
 
@@ -453,7 +474,9 @@ export interface CreateRecipientCatchUpFunction {
 /**
  * A recipient declared after data already existed is presumed to hold it, and so to hold what a
  * forgetting, a restriction or a redaction before it was declared touched: each such event is told
- * to it, presumed, in order, before any later one is; one it holds stops it for this pass.
+ * to it, presumed, in order, before any later one is; one it holds stops it for this pass. A port
+ * renamed to one declared already is told under its former key, of what its own declaration names,
+ * until the store joins the two.
  */
 export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
   recipients,
@@ -463,10 +486,11 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
 }) => ({
   sweep: async () => {
     let told = 0;
-    for (const declared of await storage.recipients.declared()) {
+    const declarations = await storage.recipients.declared();
+    for (const declared of declarations) {
       if (declared.caughtUpThrough >= declared.presumedThrough) continue;
       const recipient = recipients.byPort[declared.port];
-      if (recipient === undefined || recipient.port !== declared.port) continue;
+      if (recipient === undefined) continue;
       const { events, unreadable } = await storage.eventStore.readReadable({
         afterPosition: declared.caughtUpThrough,
         limit: batchSize,
@@ -484,9 +508,9 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
           break;
         }
         const notice =
-          event.aggregateType === BOUNDA_AGGREGATE ? presumedNotice(recipient, event) : undefined;
+          event.aggregateType === BOUNDA_AGGREGATE ? presumedNotice(declared, event) : undefined;
         if (notice !== undefined) {
-          if ((await delivery.deliver(recipient.port, event, notice)) === "hold") {
+          if ((await delivery.deliver(declared.port, event, notice)) === "hold") {
             through = event.position - 1;
             break;
           }
@@ -494,7 +518,13 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
         }
         if (events.length === batchSize) through = event.position;
       }
-      await storage.recipients.caughtUp(recipient.port, through);
+      await storage.recipients.caughtUp(declared.port, through);
+    }
+    // The store joins a former port's declaration to its successor's once neither is behind.
+    for (const { port } of declarations) {
+      const successor = recipients.byPort[port]?.port;
+      if (successor === undefined || successor === port) continue;
+      await storage.transact((transaction) => transaction.recipients.rename(port, successor));
     }
     return told;
   },

@@ -6,13 +6,15 @@ import {
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
-import type {
-  DeclaredRecipient,
-  Disclosure,
-  ForgottenRecipient,
-  ForgottenRecipientStatus,
-  RecipientStore,
-  StoredDisclosure,
+import {
+  type DeclaredRecipient,
+  type Disclosure,
+  declaredCategories,
+  type ForgottenRecipient,
+  type ForgottenRecipientStatus,
+  mergedDeclaration,
+  type RecipientStore,
+  type StoredDisclosure,
 } from "../storage/recipient-store.ts";
 import { storedTransferOf, transferText } from "../storage/recipient-transfer.ts";
 import type { SqlDialect } from "./dialect.ts";
@@ -197,10 +199,12 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       }
     },
     declare: async (ports, position, at) => {
+      const held = new Map((await declared()).map((row) => [row.port, row.categories]));
       for (const { port, categories } of ports) {
+        const named = JSON.stringify(declaredCategories(held.get(port) ?? [], categories));
         await db.run(
           `INSERT INTO ${recipients} ("port", "categories", "presumed_through", "caught_up_through", "declared_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, 0, ${p(4)}) ON CONFLICT ("port") DO UPDATE SET "categories" = ${p(5)}`,
-          [port, JSON.stringify(categories), position, at, JSON.stringify(categories)],
+          [port, named, position, at, named],
         );
       }
       return declared();
@@ -222,11 +226,29 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
         [to, from],
       );
       await db.run(`DELETE FROM ${disclosures} WHERE "port" = ${p(1)}`, [from]);
-      await db.run(
-        `INSERT INTO ${recipients} ("port", "categories", "presumed_through", "caught_up_through", "declared_at") SELECT ${p(1)}, "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} WHERE "port" = ${p(2)} ON CONFLICT ("port") DO UPDATE SET "presumed_through" = ${later("presumed_through", recipients)}, "caught_up_through" = ${later("caught_up_through", recipients)}`,
-        [to, from],
-      );
-      await db.run(`DELETE FROM ${recipients} WHERE "port" = ${p(1)}`, [from]);
+      const rows = (
+        await db.all(
+          `SELECT "port", "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} WHERE "port" IN (${p(1)}, ${p(2)})`,
+          [from, to],
+        )
+      ).map(declaredRecipient);
+      const former = rows.find(({ port }) => port === from);
+      const held = rows.find(({ port }) => port === to);
+      if (former !== undefined && held === undefined) {
+        await db.run(`UPDATE ${recipients} SET "port" = ${p(1)} WHERE "port" = ${p(2)}`, [
+          to,
+          from,
+        ]);
+      } else if (former !== undefined && held !== undefined) {
+        const merged = mergedDeclaration(former, held);
+        if (merged !== null) {
+          await db.run(
+            `UPDATE ${recipients} SET "categories" = ${p(1)}, "presumed_through" = ${p(2)}, "caught_up_through" = ${p(3)} WHERE "port" = ${p(4)}`,
+            [JSON.stringify(merged.categories), merged.presumedThrough, merged.caughtUpThrough, to],
+          );
+          await db.run(`DELETE FROM ${recipients} WHERE "port" = ${p(1)}`, [from]);
+        }
+      }
       await db.run(
         `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE "port" = ${p(2)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
         [to, from],

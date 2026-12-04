@@ -378,7 +378,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-2")).toHaveLength(1);
     });
 
-    it("declares a port once, at the position it was first seen, with its categories as now", async () => {
+    it("declares a port once, at the position it was first seen, with every category its declarations named", async () => {
       expect(
         await storage.recipients.declare(
           [
@@ -408,6 +408,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         await storage.recipients.declare(
           [
             { port: "order.mailer", categories: ["invoices"] },
+            { port: "customer.crm", categories: ["contact", "history"] },
             { port: "customer.ads", categories: ["marketing"] },
           ],
           9,
@@ -423,14 +424,14 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         },
         {
           port: "customer.crm",
-          categories: ["profile", "contact"],
+          categories: ["profile", "contact", "history"],
           presumedThrough: 4,
           caughtUpThrough: 0,
           declaredAt: at(1),
         },
         {
           port: "order.mailer",
-          categories: ["invoices"],
+          categories: ["contact", "invoices"],
           presumedThrough: 4,
           caughtUpThrough: 0,
           declaredAt: at(1),
@@ -486,16 +487,17 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       await storage.recipients.disclose([disclosure({ category: "invoices" })], at(2));
       await storage.recipients.disclose([disclosure({ port: "customer.crm" })], at(4));
       await storage.recipients.declare(
-        [{ port: "customer.mailer", categories: ["contact"] }],
+        [{ port: "customer.mailer", categories: ["contact", "invoices"] }],
         7,
         at(1),
       );
-      await storage.recipients.caughtUp("customer.mailer", 6);
+      await storage.recipients.caughtUp("customer.mailer", 7);
       await storage.recipients.declare(
         [{ port: "customer.newsletter", categories: ["contact", "profile"] }],
         2,
         at(2),
       );
+      await storage.recipients.caughtUp("customer.newsletter", 2);
       await storage.recipients.rename("customer.mailer", "customer.newsletter");
       expect(await storage.recipients.disclosures("c-1")).toEqual([
         { ...disclosure({ port: "customer.crm" }), firstAt: at(4), lastAt: at(4) },
@@ -514,9 +516,9 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.declared()).toEqual([
         {
           port: "customer.newsletter",
-          categories: ["contact", "profile"],
+          categories: ["contact", "profile", "invoices"],
           presumedThrough: 7,
-          caughtUpThrough: 6,
+          caughtUpThrough: 7,
           declaredAt: at(2),
         },
       ]);
@@ -524,14 +526,71 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.declared()).toEqual([
         {
           port: "customer.mail",
-          categories: ["contact", "profile"],
+          categories: ["contact", "profile", "invoices"],
           presumedThrough: 7,
-          caughtUpThrough: 6,
+          caughtUpThrough: 7,
           declaredAt: at(2),
         },
       ]);
       await storage.recipients.rename("customer.gone", "customer.mail");
       expect(await storage.recipients.disclosures("c-1")).toHaveLength(4);
+    });
+
+    it("keeps a port renamed to one declared already apart while either is behind what it is presumed to hold, and joins them once neither is", async () => {
+      await storage.recipients.disclose([disclosure({ port: "customer.newsletter" })], at(1));
+      await storage.recipients.declare(
+        [{ port: "customer.newsletter", categories: ["contact"] }],
+        7,
+        at(1),
+      );
+      await storage.recipients.caughtUp("customer.newsletter", 3);
+      await storage.recipients.declare(
+        [{ port: "customer.mailer", categories: ["profile"] }],
+        5,
+        at(2),
+      );
+      await storage.recipients.caughtUp("customer.mailer", 5);
+      const apart = [
+        {
+          port: "customer.mailer",
+          categories: ["profile"],
+          presumedThrough: 5,
+          caughtUpThrough: 5,
+          declaredAt: at(2),
+        },
+        {
+          port: "customer.newsletter",
+          categories: ["contact"],
+          presumedThrough: 7,
+          caughtUpThrough: 3,
+          declaredAt: at(1),
+        },
+      ];
+      await storage.recipients.rename("customer.newsletter", "customer.mailer");
+      expect(await storage.recipients.declared()).toEqual(apart);
+      expect(await storage.recipients.disclosures("c-1")).toEqual([
+        { ...disclosure(), firstAt: at(1), lastAt: at(1) },
+      ]);
+      await storage.recipients.caughtUp("customer.newsletter", 7);
+      await storage.recipients.presumeThrough(6);
+      await storage.recipients.rename("customer.newsletter", "customer.mailer");
+      expect(await storage.recipients.declared()).toEqual([
+        { ...apart[0], presumedThrough: 6 },
+        { ...apart[1], caughtUpThrough: 7 },
+      ]);
+      await storage.recipients.caughtUp("customer.mailer", 6);
+      await storage.transact((transaction) =>
+        transaction.recipients.rename("customer.newsletter", "customer.mailer"),
+      );
+      expect(await storage.recipients.declared()).toEqual([
+        {
+          port: "customer.mailer",
+          categories: ["profile", "contact"],
+          presumedThrough: 7,
+          caughtUpThrough: 7,
+          declaredAt: at(2),
+        },
+      ]);
     });
 
     it("moves a disclosure with its transfer, each transfer apart, and one held under both keys once", async () => {

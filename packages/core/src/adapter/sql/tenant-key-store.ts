@@ -180,13 +180,6 @@ const pendingDeclarationOf = (value: unknown): PendingRecipientDeclaration => {
     }),
     position: declaration.position,
     at: textOf(declaration.at, "at"),
-    ...(declaration.retiredCategories === undefined
-      ? {}
-      : {
-          retiredCategories: listOf(declaration.retiredCategories, "retiredCategories").map(
-            (name) => textOf(name, "retiredCategories"),
-          ),
-        }),
   };
 };
 
@@ -203,14 +196,12 @@ const pendingDeclarationText = ({
   ports,
   position,
   at,
-  retiredCategories,
 }: PendingRecipientDeclaration) => ({
   id,
   renames: renames.map(({ from, to }) => ({ from, to })),
   ports: ports.map(({ port, categories }) => ({ port, categories: [...categories] })),
   position,
   at,
-  ...(retiredCategories === undefined ? {} : { retiredCategories: [...retiredCategories] }),
 });
 
 export interface ParseTenantKeyRecordFunction {

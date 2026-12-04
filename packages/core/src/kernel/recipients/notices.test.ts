@@ -683,14 +683,14 @@ describe("createRecipientCatchUp", () => {
   const caughtUp = async (port: string) =>
     (await storage.recipients.declared()).find((row) => row.port === port)?.caughtUpThrough;
 
-  it("tells a recipient declared late, a batch a pass, of what touches it, through the position it was declared at", async () => {
+  it("tells a recipient declared late, a batch a pass, of what its declaration names, through the position it was declared at, a former port under its own key until the store joins the two", async () => {
     await append("ProcessingRestricted", { categories: ["contact"] });
     await append("Note", {}, "c-1", "customer");
     await append("ProcessingRestricted", { categories: ["invoices"] });
     await append("PersonalDataRedacted", { categories: ["profile"] });
     await append("PersonalDataRedacted", { categories: ["profile"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
       4,
       "t",
     );
@@ -702,17 +702,27 @@ describe("createRecipientCatchUp", () => {
     );
     const { delivered, delivery } = recorded();
     const catchUp = catchUpOf(delivery);
-    expect(await catchUp.sweep()).toBe(1);
+    expect(await catchUp.sweep()).toBe(2);
     expect(await caughtUp("customer.mailer")).toBe(2);
+    expect(await caughtUp("customer.newsletter")).toBe(2);
     expect(await catchUp.sweep()).toBe(1);
-    expect(await caughtUp("customer.mailer")).toBe(4);
     expect(await catchUp.sweep()).toBe(0);
     expect(delivered).toEqual([
       ["customer.mailer", "ProcessingRestricted", true],
+      ["customer.newsletter", "ProcessingRestricted", true],
       ["customer.mailer", "PersonalDataRedacted", true],
     ]);
     expect(await caughtUp("order.gone")).toBe(0);
-    expect(await caughtUp("customer.newsletter")).toBe(0);
+    expect(
+      (await storage.recipients.declared()).map(({ port, categories, caughtUpThrough }) => [
+        port,
+        categories,
+        caughtUpThrough,
+      ]),
+    ).toEqual([
+      ["customer.mailer", ["contact", "profile"], 4],
+      ["order.gone", ["contact"], 0],
+    ]);
   });
 
   it("stops before an event it holds, and is done at once with a store that ends before the position", async () => {

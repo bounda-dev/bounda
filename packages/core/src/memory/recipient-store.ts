@@ -1,9 +1,11 @@
 import {
   type DeclaredRecipient,
   type Disclosure,
+  declaredCategories,
   disclosureKey,
   type ForgottenRecipient,
   forgottenKey,
+  mergedDeclaration,
   type RecipientStore,
   type StoredDisclosure,
 } from "../adapter/storage/recipient-store.ts";
@@ -90,8 +92,14 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
           recipients.set(
             port,
             held === undefined
-              ? { port, categories, presumedThrough: position, caughtUpThrough: 0, declaredAt: at }
-              : { ...held, categories },
+              ? {
+                  port,
+                  categories: declaredCategories([], categories),
+                  presumedThrough: position,
+                  caughtUpThrough: 0,
+                  declaredAt: at,
+                }
+              : { ...held, categories: declaredCategories(held.categories, categories) },
           );
         }
         return declared();
@@ -128,18 +136,12 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         }
         const former = recipients.get(from);
         if (former === undefined) return;
-        recipients.delete(from);
         const held = recipients.get(to);
-        recipients.set(
-          to,
-          held === undefined
-            ? { ...former, port: to }
-            : {
-                ...held,
-                presumedThrough: Math.max(held.presumedThrough, former.presumedThrough),
-                caughtUpThrough: Math.max(held.caughtUpThrough, former.caughtUpThrough),
-              },
-        );
+        const merged =
+          held === undefined ? { ...former, port: to } : mergedDeclaration(former, held);
+        if (merged === null) return;
+        recipients.delete(from);
+        recipients.set(to, merged);
       },
       caughtUp: async (port, position) => {
         const held = recipients.get(port);

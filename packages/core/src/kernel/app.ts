@@ -1846,9 +1846,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
       position: await written.eventStore.lastPosition(),
       at: clock.now().toISOString(),
-      retiredCategories: personalCategories.declared
-        .filter(({ retired }) => retired)
-        .map(({ name }) => name),
     };
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by

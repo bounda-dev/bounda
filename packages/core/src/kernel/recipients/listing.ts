@@ -259,17 +259,19 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
     storage.recipients.declared(),
     storage.recipients.summary(),
   ]);
+  // A former port's declaration, until the store joins it to its successor's, is the successor's.
+  const portOf = (port: string): string => recipients.byPort[port]?.port ?? port;
   const ports = [
     ...new Set([
       ...recipients.all.map(({ port }) => port),
-      ...declared.map(({ port }) => port),
+      ...declared.map(({ port }) => portOf(port)),
       ...summary.map(({ port }) => port),
     ]),
   ].sort(byText);
   return Promise.all(
     ports.map(async (port): Promise<RecipientStatus> => {
       const recipient = recipients.byPort[port];
-      const row = declared.find((each) => each.port === port);
+      const rows = declared.filter((each) => portOf(each.port) === port);
       return {
         port,
         declared:
@@ -283,7 +285,7 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
                 categories: recipient.categories,
               },
         persons: summary.find((each) => each.port === port)?.persons ?? 0,
-        catchingUp: row !== undefined && row.caughtUpThrough < row.presumedThrough,
+        catchingUp: rows.some((row) => row.caughtUpThrough < row.presumedThrough),
         // A notice of an event that named a former key is filed under that key.
         failedNotices: (
           await Promise.all(

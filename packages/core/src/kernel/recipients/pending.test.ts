@@ -84,7 +84,8 @@ const stores = async (): Promise<readonly [RecipientStore, RecipientStore]> => {
       5,
       "2026-03-01T00:00:00.000Z",
     );
-    await store.caughtUp("customer.mailer", 2);
+    await store.caughtUp("customer.mailer", 3);
+    await store.caughtUp("customer.newsletter", 5);
     await store.disclose(
       [
         disclosure("p-1", "customer.mailer", "contact"),
@@ -215,11 +216,11 @@ describe("the recipients a pending declaration reads", () => {
     ).toEqual(await written.personsOf({ port: "customer.letters", after: null, limit: 10 }));
     expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
       ["customer.crm", ["contact", "profile"]],
-      ["customer.letters", ["contact"]],
+      ["customer.letters", ["contact", "profile"]],
     ]);
   });
 
-  it("keep each retired category a port's stored declaration, or that of a port renamed to it, named", async () => {
+  it("keep every category a port's stored declaration, or that of a port renamed to it, named", async () => {
     const [pending, written] = await stores();
     for (const store of [pending, written]) {
       await store.declare(
@@ -231,17 +232,33 @@ describe("the recipients a pending declaration reads", () => {
         "2026-03-01T00:00:00.000Z",
       );
     }
-    const RETIRING: PendingRecipientDeclaration = {
-      ...PENDING,
-      retiredCategories: ["history", "loyalty"],
-    };
-    await writeDeclaration(alone(written), RETIRING);
-    expect(await readAll(pendingRecipientsStore(pending, async () => [RETIRING]))).toEqual(
+    await writeDeclaration(alone(written), PENDING);
+    expect(await readAll(pendingRecipientsStore(pending, async () => [PENDING]))).toEqual(
       await readAll(written),
     );
     expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
       ["customer.crm", ["contact", "history"]],
-      ["customer.newsletter", ["contact", "profile", "loyalty"]],
+      ["customer.newsletter", ["contact", "loyalty", "profile"]],
+    ]);
+  });
+
+  it("keep a port renamed to one declared already apart while either is behind what it is presumed to hold", async () => {
+    const [pending, written] = await stores();
+    for (const store of [pending, written]) await store.presumeThrough(8);
+    await writeDeclaration(alone(written), PENDING);
+    expect(await readAll(pendingRecipientsStore(pending, async () => [PENDING]))).toEqual(
+      await readAll(written),
+    );
+    expect(
+      (await written.declared()).map(({ port, categories, caughtUpThrough }) => [
+        port,
+        categories,
+        caughtUpThrough,
+      ]),
+    ).toEqual([
+      ["customer.crm", ["contact"], 0],
+      ["customer.mailer", ["contact"], 3],
+      ["customer.newsletter", ["contact", "profile"], 5],
     ]);
   });
 
@@ -423,7 +440,7 @@ describe("writePendingRecipients", () => {
       await storage.inboxLedger.get({ handler: RECIPIENT_DECLARATION_HANDLER, eventId: "d-2" }),
     ).toMatchObject({ status: "failed", lastError: DECLARATION_FAILED });
     expect(await writePendingRecipients({ storage, pending, clock, wait: false })).toBe(true);
-    expect(await categoriesOf(storage)).toEqual([["customer.crm", ["profile"]]]);
+    expect(await categoriesOf(storage)).toEqual([["customer.crm", ["contact", "profile"]]]);
   });
 
   it("reads through a storage only those it has not written, in its transactions too", async () => {
@@ -435,27 +452,27 @@ describe("writePendingRecipients", () => {
     const first = localPendingRecipients();
     await first.add(held[0] as PendingRecipientDeclaration);
     await writePendingRecipients({ storage, pending: first, clock, wait: false });
-    await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["invoices"] }],
-      4,
-      "2026-03-03T00:00:00.000Z",
-    );
-    // The first written, then overwritten by a later declaration: it reads no more.
+    await storage.recipients.rename("customer.crm", "customer.kept");
+    // The first written, then renamed: it declares the port no more.
     expect(
       await categoriesOf(
         withPendingDeclarations(storage, () => [held[0] as PendingRecipientDeclaration]),
       ),
-    ).toEqual([["customer.crm", ["invoices"]]]);
-    expect(await categoriesOf(reading)).toEqual([["customer.crm", ["contact", "profile"]]]);
+    ).toEqual([["customer.kept", ["contact"]]]);
+    const both = [
+      ["customer.crm", ["contact", "profile"]],
+      ["customer.kept", ["contact"]],
+    ];
+    expect(await categoriesOf(reading)).toEqual(both);
     expect(
       await reading.transact(async (transaction) =>
         (await transaction.recipients.declared()).map(({ categories }) => categories),
       ),
-    ).toEqual([["contact", "profile"]]);
+    ).toEqual(both.map(([, categories]) => categories));
     const all = localPendingRecipients();
     for (const each of held) await all.add(each);
     await writePendingRecipients({ storage, pending: all, clock, wait: false });
-    expect(await categoriesOf(reading)).toEqual([["customer.crm", ["contact", "profile"]]]);
+    expect(await categoriesOf(reading)).toEqual(both);
     expect(await categoriesOf(withPendingDeclarations(storage, () => []))).toEqual(
       await categoriesOf(reading),
     );

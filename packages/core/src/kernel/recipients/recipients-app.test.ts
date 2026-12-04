@@ -1197,7 +1197,11 @@ describe("recipients of personal data", () => {
     const earlier = await start({ told, adapter, registry: registryWith({ told, crm: null }) });
     await earlier.register("c-1", "1 Main Street");
     await earlier.app.freezeTenant("default");
-    const later = await start({ told, adapter });
+    const later = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, crm: { ...BREVO, categories: ["contact"] } }),
+    });
     const crm = async (
       parts: AsyncIterable<TenantExportPart> | AsyncIterator<TenantExportPart>,
     ) => {
@@ -1213,16 +1217,11 @@ describe("recipients of personal data", () => {
     };
     const parts = (await later.app.exportTenant("default"))[Symbol.asyncIterator]();
     expect((await parts.next()).value).toMatchObject({ kind: "header" });
-    // A start declares the CRM for fewer categories while the export is under way.
-    await start({
-      told,
-      adapter,
-      registry: registryWith({ told, crm: { ...BREVO, categories: ["contact"] } }),
-    });
-    expect(await crm(parts)).toEqual([["presumed", ["contact", "invoices"]]]);
+    // A start declares the CRM for more categories while the export is under way.
+    await start({ told, adapter });
+    expect(await crm(parts)).toEqual([["presumed", ["contact"]]]);
     expect(await crm(await later.app.exportTenant("default"))).toEqual([
-      ["presumed", ["contact"]],
-      ["declared", ["invoices"]],
+      ["presumed", ["contact", "invoices"]],
     ]);
   });
 
@@ -2903,7 +2902,11 @@ describe("the recipients a start on a frozen tenant declares, across instances",
     expect((await store.get("default"))?.pendingRecipients).toBeUndefined();
     expect(await crmCategories(adapter)).toEqual(["contact"]);
 
-    const LATER = { ...EARLIER, id: "later", ports: [{ port: "customer.crm", categories: [] }] };
+    const LATER = {
+      ...EARLIER,
+      id: "later",
+      ports: [{ port: "customer.crm", categories: ["invoices"] }],
+    };
     await withPending(store, [LATER]);
     await holding(adapter, LATER.id);
     clock.advance(TENANT_CHECK_INTERVAL_MS);
@@ -2917,7 +2920,7 @@ describe("the recipients a start on a frozen tenant declares, across instances",
     expect(errors).toEqual([
       'the declarations of recipients the freeze held could not be written yet: {"errorName":"Error"}',
     ]);
-    expect(await crmCategories(adapter)).toEqual([]);
+    expect(await crmCategories(adapter)).toEqual(["contact", "invoices"]);
   });
 });
 
