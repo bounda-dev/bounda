@@ -379,7 +379,8 @@ A category a deploy adds is one the previous code does not know while the deploy
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
 category a key was ever given in, and every category a write it holds names: a restriction and its
 lifts, a forgetting of a person or of a tenant, a redaction, a disclosure, a recipient's
-declaration and an entry of the forget ledger. An instance reads that record when it starts: a
+declaration, one that waits in the tenant key store's record while the tenant is
+[frozen](#freezing-a-tenant) included, and an entry of the forget ledger. An instance reads that record when it starts: a
 category recorded then that the app neither declares nor retires refuses the start, as
 [below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
@@ -1926,8 +1927,10 @@ of a restriction outlives the person's forgetting, and retrying it afterwards ch
 ### Recipients declared late, renamed or removed
 
 A port declared after the store already held events may have sent data no one recorded. Its
-recipient is presumed to hold every category it declares of every person whose data existed then:
-each event of theirs names it with `presumed: true`, until a forgetting told it to erase them; and
+recipient is presumed to hold every category its declarations ever named, one the code names no
+more or retired included, of every person whose data existed then: each event of theirs names it
+with `presumed: true`, until a forgetting told it to erase them since, which one told before a
+restore presumed it again does not do; and
 the worker tells it, presumed, in order, of every forgetting, restriction, lift and redaction the
 store recorded before it was declared, a batch of events per pass, while its later notices wait.
 `bounda status` says so for as long as it lasts. What a presumed recipient holds is read from the
@@ -1938,7 +1941,11 @@ waits, giving up nothing, until that code runs.
 
 A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
 read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to the new port when it
-starts, and an event that named the old one tells the new one. A port whose recipient holds data and
+starts, an event that named the old one tells the new one, and a forgetting that told the old one
+counts for the new one. Renamed to a port the app declares already, the two are one recipient,
+presumed to hold what either was and told once of each event: what the old one was still to be told
+of what came before it was declared is told first, under the old key, and the store joins the two
+declarations once neither has anything left to be told. A port whose recipient holds data and
 that the app no longer declares is logged at start; whatever it should be told of is filed at once
 as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
 recipient by hand and discard the letter.

@@ -439,7 +439,8 @@ its name, its kind, its country and the categories it receives. Bounda records w
 discloses to it, and tells it of every forgetting, restriction, announced lift, lift and
 redaction that touches data it received, through handlers the port module must export, once at
 least and in order, with a [dead letter](/guides/dead-letters/) when it keeps failing. A port
-declared late is presumed to hold what existed before, and told of the past. A tenant's forgetting
+declared late is presumed to hold what existed before, in every category any of its declarations
+named, under every key it had, and told of the past. A tenant's forgetting
 tells every recipient of any of its persons' data, those of disclosures a restored copy of the
 database lost included, which the forget ledger keeps until then; when the ledger cannot be read
 to say which, a copy restored before the forgetting tells every recipient the app declares,
