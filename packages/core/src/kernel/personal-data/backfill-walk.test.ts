@@ -523,10 +523,15 @@ describe("the backfill's walk", () => {
     expect(await one.backfill.nextDueAt()).toEqual(new Date(START.getTime() + HOLD_MS));
     expect(await one.backfill.sweep(new Date(START.getTime() + HOLD_MS - 1))).toBe(0);
 
+    // Waiting, it takes the lease that lapsed, and walks nothing until it gives it back.
     const other = walker({ storage });
     await base.checkpointStore.remove(`${BACKFILL_PREFIX}m1:lease`);
     expect(await other.backfill.sweep(new Date(START.getTime() + 1))).toBe(0);
-    expect(await rows(base)).toMatchObject({ "m1:attempts": 1 });
+    expect(await rows(base)).toMatchObject({
+      "m1:attempts": 1,
+      "m1:lease": START.getTime() + 1 + BACKFILL_LEASE_MS,
+    });
+    await other.backfill.release();
 
     const due = new Date(START.getTime() + HOLD_MS);
     expect(await one.backfill.sweep(due)).toBe(0);
@@ -900,6 +905,35 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
+  });
+
+  it("counts as running an instance whose walk is held, which renews its lease through the hold", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const failing: Storage = {
+      ...storage,
+      transact: () => Promise.reject(new Error("store is down")),
+    };
+    const held = walker({ storage: failing, marks: "m0" });
+    expect(await held.backfill.sweep(START)).toBe(0);
+    // Held far longer than a lease, as after failures in a row.
+    const holdEnd = START.getTime() + 30 * BACKFILL_FOLLOW_INTERVAL_MS;
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m0:held-until`, holdEnd);
+    expect(await held.backfill.nextDueAt()).toEqual(new Date(START.getTime() + HOLD_MS));
+
+    const { backfill } = walker({ storage });
+    for (let interval = 1; interval <= 20; interval += 1) {
+      const at = new Date(START.getTime() + interval * BACKFILL_FOLLOW_INTERVAL_MS);
+      await held.backfill.sweep(at);
+      await backfill.sweep(at);
+    }
+    expect(await held.backfill.nextDueAt()).toEqual(new Date(holdEnd));
+    expect(await backfill.status()).toMatchObject({ caughtUp: false });
+    expect(await rows(storage)).toMatchObject({
+      "m0:held-until": holdEnd,
+      "m0:attempts": 1,
+      "m1:rewrite": 1,
+    });
   });
 
   it("is not caught up while a rewrite is left, and goes through the stores again after walking back", async () => {

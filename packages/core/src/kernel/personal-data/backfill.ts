@@ -28,7 +28,8 @@ import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
  * the global position the walk has sealed through; `stores`, when it last went through the
  * scheduled commands and dead letters; `rewrite`, the position of the first event it left in an
  * older shape while an instance on other marks ran; `lease`, until when the instance walking
- * holds the walk; `held-until` and `attempts`, the hold of a walk that failed. Marks that change
+ * holds the walk, renewed through a hold too, since it tells instances on other marks that these
+ * still run; `held-until` and `attempts`, the hold of a walk that failed. Marks that change
  * start them all again.
  */
 export const BACKFILL_PREFIX = "personal-data:backfill:";
@@ -198,6 +199,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const rows = rowsOf(marks);
   const pause = createPause();
   let restUntil = Number.NEGATIVE_INFINITY;
+  // The end of the hold this instance last met: it passes before then only to renew the lease.
+  let holdEnd = Number.NEGATIVE_INFINITY;
   const lease = createLease({ checkpoints: checkpointStore, row: rows.lease, clock, logger });
   let caughtUp = false;
   let tally = NO_TALLY;
@@ -245,18 +248,26 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     return { until: new Date(until).toISOString(), attempts };
   };
 
+  // A held walk passes every follow interval all the same, to renew the lease: one that lapsed
+  // that long tells instances on other marks that these no longer run.
+  const restUntilEndOf = (at: number, until: number): void => {
+    holdEnd = until;
+    restUntil = Math.min(until, at + BACKFILL_FOLLOW_INTERVAL_MS);
+  };
+
   // A hold still running was set by another instance failing in the same round: this failure
   // waits for it rather than counting once more.
   const hold = async (at: number): Promise<void> => {
     const held = await storedHold();
     if (!isReleasedBy(held, new Date(at))) {
-      restUntil = Date.parse(held.until);
+      restUntilEndOf(at, Date.parse(held.until));
       return;
     }
     const next = holdAfter({ held, at, failed: true });
-    restUntil = Date.parse(next.until);
+    const until = Date.parse(next.until);
+    restUntilEndOf(at, until);
     await checkpointStore.set(rows.attempts, next.attempts);
-    await checkpointStore.set(rows.heldUntil, restUntil);
+    await checkpointStore.set(rows.heldUntil, until);
   };
 
   const releaseHold = async (): Promise<void> => {
@@ -460,9 +471,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const at = now.getTime();
     const heldUntil = await checkpointStore.get(rows.heldUntil);
     if (heldUntil > at) {
-      restUntil = heldUntil;
+      restUntilEndOf(at, heldUntil);
+      await lease.take(at);
       return 0;
     }
+    holdEnd = Number.NEGATIVE_INFINITY;
     if (!(await lease.take(at))) return 0;
     const listed = await listRows();
     let started = await checkpointStore.get(rows.started);
@@ -528,7 +541,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       caughtUp = (await status()).caughtUp;
       if (caughtUp) return null;
       return new Date(
-        pause.notBefore(Math.max(clock.now().getTime(), restUntil, lease.heldElsewhereUntil())),
+        pause.notBefore(
+          Math.max(clock.now().getTime(), restUntil, holdEnd, lease.heldElsewhereUntil()),
+        ),
       );
     },
     status,
@@ -536,6 +551,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     restored: async (first) => {
       caughtUp = false;
       restUntil = Number.NEGATIVE_INFINITY;
+      holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();
       lease.reset();
       if (!first) return;
