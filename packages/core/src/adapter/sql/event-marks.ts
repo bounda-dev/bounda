@@ -112,9 +112,9 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
   const statements: InsertStatement[] = [];
   for (let start = 0; start < sets.length; start += SETS_PER_INSERT) {
     const slice = sets.slice(start, start + SETS_PER_INSERT);
-    const rows = slice.map((_, row) => {
+    const rows = slice.map((set, row) => {
       const first = row * PARAMETERS_PER_SET + 1;
-      return `(${Array.from({ length: PARAMETERS_PER_SET }, (_, index) => dialect.placeholder(first + index)).join(", ")}, ${slice[row]?.begins === true ? "TRUE" : "FALSE"})`;
+      return `(${Array.from({ length: PARAMETERS_PER_SET }, (_, index) => dialect.placeholder(first + index)).join(", ")}, ${set.begins === true ? "TRUE" : "FALSE"})`;
     });
     statements.push({
       sql: `INSERT INTO ${table} ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "begins") VALUES ${rows.join(", ")} ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING`,

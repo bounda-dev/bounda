@@ -352,9 +352,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         rows: [...known.rows, subscriber],
       });
     }
-    return [...others.values()].flatMap((other) =>
-      at - other.lease < BACKFILL_EXPIRY_MS ? [] : other.rows,
-    );
+    return [...others.values()]
+      .filter((other) => at - other.lease >= BACKFILL_EXPIRY_MS)
+      .flatMap((other) => other.rows);
   };
 
   // Only those still stale as the transaction reads them, which runs one at a time with those that

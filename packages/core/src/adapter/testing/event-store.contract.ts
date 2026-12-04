@@ -1073,30 +1073,54 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
           pendingEvent({ aggregateId: "2", version: 4, type: "OrderNoted" }),
         ],
       });
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 3,
+        events: [
+          failed("1", 4),
+          pendingEvent({ aggregateId: "1", version: 5, type: "OrderRefunded" }),
+        ],
+      });
       expect(await kindsIn()).toEqual([
         { aggregateType: "order", type: "OrderNoted", schemaVersion: 1, opened: false },
         { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: true },
         { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderRefunded", schemaVersion: 1, opened: false },
         { aggregateType: "order", type: "OrderShipped", schemaVersion: 1, opened: true },
         { aggregateType: "order", type: "ScheduledCommandFailed", schemaVersion: 1, opened: true },
       ]);
     });
 
     it("shows a transaction, and records once it commits, the first event of a stream the runtime did not write as opening it", async () => {
+      const failed = (aggregateId: string): PendingEvent => ({
+        ...pendingEvent({ aggregateId, version: 1, type: "ScheduledCommandFailed" }),
+        metadata: { ...testMetadata, system: true },
+      });
       await store.append({
         aggregateType: "order",
         aggregateId: "1",
         expectedVersion: 0,
-        events: [
-          {
-            ...pendingEvent({ aggregateId: "1", version: 1, type: "ScheduledCommandFailed" }),
-            metadata: { ...testMetadata, system: true },
-          },
-        ],
+        events: [failed("1")],
       });
+      for (const [aggregateId, type] of [
+        ["2", "OrderNoted"],
+        ["3", "OrderShipped"],
+      ] as const) {
+        await store.append({
+          aggregateType: "order",
+          aggregateId,
+          expectedVersion: 0,
+          events: [failed(aggregateId), pendingEvent({ aggregateId, version: 2, type })],
+        });
+      }
       const written = [
+        { aggregateType: "order", type: "OrderNoted", schemaVersion: 1, opened: true },
         { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: true },
         { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderRefunded", schemaVersion: 1, opened: false },
+        { aggregateType: "order", type: "OrderShipped", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "OrderShipped", schemaVersion: 2, opened: true },
         { aggregateType: "order", type: "ScheduledCommandFailed", schemaVersion: 1, opened: true },
       ];
       await storage.transact(async (transaction) => {
@@ -1109,6 +1133,18 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
             pendingEvent({ aggregateId: "1", version: 3 }),
           ],
         });
+        await transaction.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "2",
+          expectedVersion: 2,
+          events: [pendingEvent({ aggregateId: "2", version: 3, type: "OrderRefunded" })],
+        });
+        const [shipped] = (
+          await transaction.eventStore.load({ aggregateType: "order", aggregateId: "3" })
+        ).events.filter(({ type }) => type === "OrderShipped");
+        await transaction.eventStore.reseal([
+          { position: shipped?.position ?? 0, payload: {}, person: null, schemaVersion: 2 },
+        ]);
         expect(sorted(await transaction.eventStore.types())).toEqual(written);
       });
       expect(await kindsIn()).toEqual(written);
@@ -1348,6 +1384,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       await store.reseal([
         { position: 3, payload: {}, person: null, schemaVersion: 2 },
         { position: 2, payload: {}, person: null, schemaVersion: 2 },
+        { position: 1, payload: {}, person: null, schemaVersion: 2 },
       ]);
       expect(await kindsIn()).toEqual([
         { aggregateType: "order", type: "OrderPaid", schemaVersion: 1, opened: false },
@@ -1355,7 +1392,27 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true },
         { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2, opened: true },
         { aggregateType: "order", type: "ScheduledCommandFailed", schemaVersion: 1, opened: true },
+        { aggregateType: "order", type: "ScheduledCommandFailed", schemaVersion: 2, opened: true },
       ]);
+    });
+
+    it("records no kind for a reseal that keeps the event's schema version, in a transaction or not", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" }),
+        ],
+      });
+      const kinds = await kindsIn();
+      await store.reseal([{ position: 1, payload: {}, person: null }]);
+      await storage.transact(async (transaction) => {
+        await transaction.eventStore.reseal([{ position: 2, payload: {}, person: null }]);
+        expect(sorted(await transaction.eventStore.types())).toEqual(kinds);
+      });
+      expect(await kindsIn()).toEqual(kinds);
     });
 
     const MARKS = {

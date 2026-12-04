@@ -1843,9 +1843,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
-    const retiredCategories = personalCategories.declared
-      .filter(({ retired }) => retired)
-      .map(({ name }) => name);
     // What was disclosed under a port's former key is the renamed port's, presumption included.
     const declaration: Omit<PendingRecipientDeclaration, "id"> = {
       renames: recipients.all.flatMap(({ port, formerly }) =>
@@ -1854,7 +1851,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
       position: await written.eventStore.lastPosition(),
       at: clock.now().toISOString(),
-      ...(retiredCategories.length === 0 ? {} : { retiredCategories }),
+      retiredCategories: personalCategories.declared
+        .filter(({ retired }) => retired)
+        .map(({ name }) => name),
     };
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by

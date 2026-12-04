@@ -40,17 +40,41 @@ describe("eventTypesTableStatement", () => {
 describe("kindsOfEvents", () => {
   it("takes each event's aggregate type, type and the schema version its metadata names, opened when the event is at version 1 of its stream", () => {
     expect(
-      kindsOfEvents([
-        {
-          ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 1, type: "A" }),
-          metadata: { ...testMetadata, schemaVersion: 3 },
-        },
-        {
-          ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 2, type: "B" }),
-          metadata: { ...testMetadata, schemaVersion: 3 },
-        },
-      ]),
+      kindsOfEvents(
+        [
+          {
+            ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 1, type: "A" }),
+            metadata: { ...testMetadata, schemaVersion: 3 },
+          },
+          {
+            ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 2, type: "B" }),
+            metadata: { ...testMetadata, schemaVersion: 3 },
+          },
+        ],
+        false,
+      ),
     ).toEqual([ofKind("order", "A", 3, true), ofKind("order", "B", 3)]);
+  });
+
+  it("opens with the first event the runtime did not write, unless the stream already held one", () => {
+    const events = [
+      {
+        ...pendingEvent({ aggregateType: "order", aggregateId: "1", version: 2, type: "S" }),
+        metadata: { ...testMetadata, system: true },
+      },
+      pendingEvent({ aggregateType: "order", aggregateId: "1", version: 3, type: "A" }),
+      pendingEvent({ aggregateType: "order", aggregateId: "1", version: 4, type: "B" }),
+    ];
+    expect(kindsOfEvents(events, false)).toEqual([
+      ofKind("order", "S", 1),
+      ofKind("order", "A", 1, true),
+      ofKind("order", "B", 1),
+    ]);
+    expect(kindsOfEvents(events, true)).toEqual([
+      ofKind("order", "S", 1),
+      ofKind("order", "A", 1),
+      ofKind("order", "B", 1),
+    ]);
   });
 });
 

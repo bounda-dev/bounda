@@ -108,10 +108,7 @@ export interface CheckStoredTypesFunction {
 }
 
 export interface RetiredOpenerArgs {
-  /**
-   * As this code has it, if it has the aggregate.
-   */
-  readonly aggregate: AggregateRuntime | undefined;
+  readonly aggregate: AggregateRuntime;
   readonly storedMarks: Pick<StoredMarks, "begins">;
   readonly aggregateType: string;
   readonly type: string;
@@ -133,7 +130,7 @@ export const retiredOpenerProblem: RetiredOpenerFunction = ({
   aggregateType,
   type,
 }) =>
-  aggregate?.opensWithBegin === true || storedMarks.begins(aggregateType, type)
+  aggregate.opensWithBegin || storedMarks.begins(aggregateType, type)
     ? `${aggregateType}.${type} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
     : null;
 

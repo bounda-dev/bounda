@@ -71,7 +71,7 @@ export interface KindsOfEventsFunction {
     /**
      * Whether the stream already holds an event the runtime did not write, before `events`.
      */
-    held?: boolean,
+    held: boolean,
   ): readonly StoredEventType[];
 }
 
@@ -81,7 +81,7 @@ export interface KindsOfEventsFunction {
  * write, after only events of its own, such as a `ScheduledCommandFailed` for a stream no command
  * had written yet.
  */
-export const kindsOfEvents: KindsOfEventsFunction = (events, held = false) => {
+export const kindsOfEvents: KindsOfEventsFunction = (events, held) => {
   let before = held;
   return events.map(({ aggregateType, type, metadata, version }) => {
     const opened = version === 1 || (!before && !metadata.system);
