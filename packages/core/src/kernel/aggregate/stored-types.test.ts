@@ -325,7 +325,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     );
   });
 
-  it("refuses one the set a walk sealed under last does not mark, or that a set marks for another person field", () => {
+  it("refuses one the set a walk sealed under last does not mark", () => {
     expect(
       check(
         noted({ note: "invoices" }, null),
@@ -333,14 +333,14 @@ describe("checkRetiredMarks of marks that disagree", () => {
         noted({ topic: "default" }, 7),
       ),
     ).toThrow(refusal("note", "default, invoices"));
-    expect(
-      check(noted({ note: "invoices" }, 7), noted({ note: "default" }, null, "authorId")),
-    ).toThrow(refusal("note", "default, invoices"));
   });
 
-  it("accepts them once a walk sealed under one that marks the field last, and sets that agree with none", () => {
+  it("accepts them once a walk sealed under one that marks the field last, whatever person field the others name, and sets that agree with none", () => {
     expect(check(noted({ note: "invoices" }, null), noted({ note: "default" }, 3))).not.toThrow();
     expect(check(noted({ note: "invoices" }, 3), noted({ note: "default" }, null))).not.toThrow();
+    expect(
+      check(noted({ note: "invoices" }, 7), noted({ note: "default" }, null, "authorId")),
+    ).not.toThrow();
     expect(
       check(noted({ note: "invoices" }, null), noted({ note: "invoices", phone: "default" }, null)),
     ).not.toThrow();

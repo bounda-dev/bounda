@@ -136,8 +136,9 @@ export const withStoredMarks: WithStoredMarksFunction = (aggregates, sets) => ({
 /**
  * What the sets recorded for a retired type mark of one of its events: `marks`, under the one
  * person the event names, and `elsewhere`, the fields that hold a value in the clear no set gives
- * one category for that person: those a set marks for another person, or for none, and those its
- * own sets give different categories with no walk sealed under one of them last.
+ * one category for that person: those a set marks for another person, or for none, those the set a
+ * walk last sealed every value under marks for another person, and those its own sets give
+ * different categories with no walk sealed under one of them last.
  */
 export interface RetiredMarks {
   readonly marks: PersonalMarks | null;
@@ -165,8 +166,8 @@ const categoryAmong = (
   authority: PersonalMarks | null,
   field: string,
 ): string | null => {
-  if (authority !== null && sets.includes(authority) && authority.fields.includes(field)) {
-    return fieldCategory(authority, field);
+  if (authority?.fields.includes(field) === true) {
+    return sets.includes(authority) ? fieldCategory(authority, field) : null;
   }
   const given = new Set(
     sets.filter((set) => set.fields.includes(field)).map((set) => fieldCategory(set, field)),
@@ -194,11 +195,13 @@ const settled = (
 };
 
 /**
- * Every set counts, so none is lost to the order instances started in. The event keeps the one
- * person it names, or else the one the newest set that names somebody names. A field takes the
- * category of the set a walk last sealed every value under, when that set marks it for that
- * person, since what it left in the clear was written after; or else the one every set that marks
- * it for that person gives. `marks.person` is the field of the newest of them.
+ * Every set counts, so none is lost to the order instances started in. A field the set a walk last
+ * sealed every value under marks is sealed as that walk sealed it, since what it left in the clear
+ * was written after: under its category, for the person it names; an event that names another
+ * keeps its person and the value its clearness, as that walk left them. Any other field takes the
+ * one category every set that marks it for the event's person gives. The event keeps the person it
+ * names, or else takes the one that set names, or else the newest set that names somebody names.
+ * `marks.person` is the field of the newest set that names it.
  */
 export const retiredMarksOf: RetiredMarksOfFunction = ({ sets, authority, event }) => {
   const newestFirst = sets.filter((set) => set !== null).reverse();
@@ -209,7 +212,10 @@ export const retiredMarksOf: RetiredMarksOfFunction = ({ sets, authority, event 
   const named = (set: PersonalMarks): string | null =>
     set.person === null ? event.aggregateId : personNamedBy(payload[set.person]);
   const person =
-    event.person ?? newestFirst.map(named).find((candidate) => candidate !== null) ?? null;
+    event.person ??
+    (authority === null ? null : named(authority)) ??
+    newestFirst.map(named).find((candidate) => candidate !== null) ??
+    null;
   if (person === null) {
     const { marks, unsettled } = settled(newestFirst, authority);
     return { marks, elsewhere: unsettled.filter(clear) };
@@ -248,9 +254,8 @@ export interface UnsettledFieldsFunction {
 
 /**
  * The fields the sets of a retired type mark in different categories, whomever they name, that
- * the set a walk last sealed every value under does not settle: it does not mark the field, or
- * a set marks it for another person field. A value of one still in the clear has no category
- * every instance would seal it under, so `retiredMarksOf` leaves it in the clear.
+ * the set a walk last sealed every value under does not mark. A value of one still in the clear
+ * has no category every instance would seal it under, so `retiredMarksOf` leaves it in the clear.
  */
 export const unsettledFields: UnsettledFieldsFunction = ({ sets, authority }) => {
   const marking = sets.filter((set) => set !== null);
@@ -260,10 +265,7 @@ export const unsettledFields: UnsettledFieldsFunction = ({ sets, authority }) =>
       codePointOrder,
     );
     if (categories.length < 2) return [];
-    const settles =
-      authority?.fields.includes(field) === true &&
-      markedBy.every((set) => set.person === authority.person);
-    return settles ? [] : [{ field, categories }];
+    return authority?.fields.includes(field) === true ? [] : [{ field, categories }];
   });
 };
 

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, createFixedClock } from "../../contracts/clock.ts";
@@ -29,10 +30,11 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 
-// What a deploy marks of a note: nothing, the note in the default category or as an invoice, the
-// note's field dropped from its schema by an upcast that keeps it, or the note's type retired. The
-// email is always marked, so every note names its customer.
-type Deploy = "clear" | "default" | "invoices" | "dropped" | "retired";
+// What a deploy marks of a note: nothing, the note in the default category or as an invoice, as an
+// invoice of the agent who took it, the note's field dropped from its schema by an upcast that keeps
+// it, or the note's type retired. The email is always marked, so every note names its customer, or
+// its agent.
+type Deploy = "clear" | "default" | "invoices" | "agent" | "dropped" | "retired";
 
 const personalData = {
   automatedDecisions: {},
@@ -69,14 +71,25 @@ const takeNote = command(
       customerId: notPersonal(z.string()),
       email: notPersonal(z.string()),
       note: notPersonal(z.string()),
+      agentId: notPersonal(z.string()).optional(),
     }),
   ({ command: { payload }, events }) => [
-    events.noteTaken?.({ email: payload.email, note: payload.note, topic: "support" }),
+    events.noteTaken?.({
+      email: payload.email,
+      note: payload.note,
+      topic: "support",
+      ...(payload.agentId === undefined ? {} : { agentId: payload.agentId }),
+    }),
   ],
 );
 
-const noteOfDeploy = ({ z, personal, notPersonal }: EventPayloadArgs, deploy: Deploy) => {
+const noteOfDeploy = ({ z, personal, person, notPersonal }: EventPayloadArgs, deploy: Deploy) => {
   if (deploy === "clear") return { note: notPersonal(z.string()) };
+  if (deploy === "agent")
+    return {
+      agentId: person(z.string()),
+      note: personal(z.string(), { category: "invoices" as never }),
+    };
   if (deploy === "default") return { note: personal(z.string()) };
   if (deploy === "invoices")
     return { note: personal(z.string(), { category: "invoices" as never }) };
@@ -161,8 +174,13 @@ const send = (app: BoundaApp, type: string, payload: object) =>
     payload,
   );
 
-const note = (app: BoundaApp, customerId: string, text: string) =>
-  send(app, "takeNote", { customerId, email: `${customerId}@example.com`, note: text });
+const note = (app: BoundaApp, customerId: string, text: string, agentId?: string) =>
+  send(app, "takeNote", {
+    customerId,
+    email: `${customerId}@example.com`,
+    note: text,
+    ...(agentId === undefined ? {} : { agentId }),
+  });
 
 const storageOf = (adapter: Adapter) => adapter.createStorage();
 
@@ -563,6 +581,39 @@ describe.each(adapters)(
         expect.objectContaining({
           data: { email: "c-3@example.com", note: "ring twice" },
           categories: { email: "default", note: "default" },
+        }),
+      ]);
+    });
+
+    it("seals what was left in the clear for the person the set a walk last sealed under alone names, whatever person another set named, and leaves what that set sealed with its own person", async () => {
+      const adapter = adapterOf();
+      const { deploy, clock } = deploys(() => adapter);
+      await deploy("agent", (app) => note(app, "c-1", "call after five", "a-1"));
+      await deploy("clear", (app) => note(app, "c-2", "prefers email"));
+      await deploy("default", walked);
+      await deploy("clear", (app) => note(app, "c-3", "ring twice"));
+
+      const { app } = await start(adapter, "retired", clock);
+      await app.runUntilIdle();
+
+      const sealedAs = (event: StoredEvent | undefined) => {
+        const sealedNote = noteOf(event) as SealedValue;
+        return [event?.person, sealedNote.$personal.person, categoryOf(sealedNote)];
+      };
+      const [byAgent, walkedOver, late] = await notes(adapter);
+      expect(sealedAs(byAgent)).toEqual(["a-1", "a-1", "invoices"]);
+      expect(sealedAs(walkedOver)).toEqual(["c-2", "c-2", "default"]);
+      expect(sealedAs(late)).toEqual(["c-3", "c-3", "default"]);
+      expect(await exported(app, "c-3")).toEqual([
+        expect.objectContaining({
+          data: { email: "c-3@example.com", note: "ring twice" },
+          categories: { email: "default", note: "default" },
+        }),
+      ]);
+      expect(await exported(app, "a-1")).toEqual([
+        expect.objectContaining({
+          data: { email: "c-1@example.com", note: "call after five" },
+          categories: { email: "default", note: "invoices" },
         }),
       ]);
     });
