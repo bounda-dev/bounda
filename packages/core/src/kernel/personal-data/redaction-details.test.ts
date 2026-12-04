@@ -697,6 +697,70 @@ describe("redact, in detail", () => {
     ).toEqual([untouched?.dedupeKey, "command:gone"]);
   });
 
+  it("cancels a command, and removes a letter, that holds an old value sealed for the person, though no mark names the field or the app no longer has the command", async () => {
+    const { app, storage, commands, register, target, redactions } = await setUp();
+    const registered = await register("ana", "ana@old.example");
+    await commands.remindCustomer?.(
+      { customerId: "ana", email: "ana@old.example", note: "n" },
+      { delay: "1d" },
+    );
+    await commands.remindCustomer?.(
+      { customerId: "ana", email: "ana@new.example", note: "n" },
+      { delay: "2d" },
+    );
+    const [old, current] = await storage.scheduler.list();
+    const sealed = old?.command.payload as Record<string, unknown>;
+    const persons = old?.persons ?? [];
+    const scheduled = (dedupeKey: string, type: string, payload: unknown) =>
+      storage.scheduler.schedule({
+        dedupeKey,
+        command: { type, aggregateId: "ana", payload },
+        executeAt: new Date("2030-01-01T00:00:00.000Z"),
+        scheduledAt: new Date("2030-01-01T00:00:00.000Z"),
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+        persons,
+      });
+    // Sealed by code that had the command, or that marked one more field.
+    await scheduled("command:gone", "Gone", sealed);
+    await scheduled("command:former", "RemindCustomer", {
+      ...(current?.command.payload as Record<string, unknown>),
+      formerEmail: sealed.email,
+    });
+    await storage.deadLetterStore.add({
+      id: "gone-letter",
+      kind: "scheduled",
+      handler: "Gone",
+      eventId: "e-0",
+      eventType: "Gone",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      person: "ana",
+      persons,
+      payload: sealed,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "refused",
+      attempts: 1,
+      firstFailedAt: "2026-01-01T00:00:00.000Z",
+      lastFailedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    await app.redact("ana", { events: [target(registered, ["email"])] });
+
+    expect(await storage.deadLetterStore.get("gone-letter")).toBeNull();
+    const { cancelledCommands = [] } = ((await redactions())[0]?.payload ?? {}) as {
+      readonly cancelledCommands?: readonly { readonly commandId: string }[];
+    };
+    expect(cancelledCommands.map(({ commandId }) => commandId).toSorted()).toEqual(
+      [scheduledCommandId(old?.dedupeKey ?? ""), "gone", "former"].toSorted(),
+    );
+    expect(
+      (await storage.scheduler.list())
+        .map(({ dedupeKey }) => dedupeKey)
+        .filter((key) => key.startsWith("command:")),
+    ).toEqual([current?.dedupeKey]);
+  });
+
   it("seals for good a letter's text that quotes an old value, its message or its stack, and keeps the rest of it", async () => {
     const { app, storage, register, target } = await setUp();
     const registered = await register("ana", "ana@old.example");

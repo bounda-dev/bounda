@@ -740,6 +740,55 @@ describe("streamTenantExport", () => {
     ]);
   });
 
+  it("names a scheduled command's fields and its letter's by the category their envelopes name, the fields no mark names any more included", async () => {
+    const { exported, storage, restrict } = await setup();
+    // Sealed by code that marked the email in `invoices`, and the phone too.
+    const { payload, persons } = await sealCommandPayload({
+      type: "RemindCustomer",
+      aggregateId: "c-1",
+      payload: { customerId: "c-1", email: "ana@example.com", phone: "555 0100" },
+      marks: {
+        person: "customerId",
+        fields: ["email", "phone"],
+        categories: { email: "invoices", phone: "default" },
+      },
+      keys: keysOver(storage.personalKeys),
+    });
+    await storage.scheduler.schedule({
+      dedupeKey: "command:a",
+      command: { type: "RemindCustomer", aggregateId: "c-1", payload },
+      executeAt: new Date("2026-01-02T00:00:00.000Z"),
+      scheduledAt: new Date("2026-01-01T00:00:00.000Z"),
+      context: testContext,
+      persons,
+    });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("dl-1"),
+      kind: "scheduled",
+      handler: "RemindCustomer",
+      eventType: "RemindCustomer",
+      person: "c-1",
+      payload,
+      persons,
+    });
+    await restrict("c-1", ["invoices"]);
+
+    const parts = await exported();
+    const named = { email: "invoices", phone: "default" };
+    expect(
+      of(parts, "scheduledCommand").map(({ scheduledCommand }) => [
+        scheduledCommand.categories,
+        scheduledCommand.restricted,
+      ]),
+    ).toEqual([[named, ["email"]]]);
+    expect(
+      of(parts, "deadLetter").map(({ deadLetter }) => [
+        deadLetter.categories,
+        deadLetter.restricted,
+      ]),
+    ).toEqual([[named, ["email", "errorMessage"]]]);
+  });
+
   it("hands out every subscriber's last failure, its text opened, marked while one it is sealed under is restricted", async () => {
     const { exported, storage, failure, restrict, keyed } = await setup();
     await keyed("c-1");

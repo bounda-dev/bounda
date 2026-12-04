@@ -477,13 +477,13 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         const keyOf = sealedKeys(storage.personalKeys);
         const restrictionsOf = restrictionsOfPage();
         return built(entries, async (entry) => {
-          const { payload } = await openCommandPayload({
+          const { payload, envelopes } = await openCommandPayload({
             payload: entry.command.payload,
             keys: storage.personalKeys,
             keyOf,
           });
           const persons = distinct(entry.persons);
-          const of = categoriesOf(commandMarks(entry.command.type), payload);
+          const of = categoriesOf(commandMarks(entry.command.type), payload, envelopes);
           return {
             kind: "scheduledCommand",
             scheduledCommand: {
@@ -539,13 +539,13 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             persons: _persons,
             ...rest
           } = letter;
-          const { payload: opened } = await openCommandPayload({
+          const { payload: opened, envelopes } = await openCommandPayload({
             payload: stored,
             keys: storage.personalKeys,
             keyOf,
           });
           const persons = distinct(letter.persons);
-          const of = categoriesOf(commandMarks(letter.eventType), opened);
+          const of = categoriesOf(commandMarks(letter.eventType), opened, envelopes);
           const restricted = [
             ...restrictedOf(of, await restrictionsOfAll(restrictionsOf, persons), true),
             ...textRestricted(await restrictionsOfAll(restrictionsOf, textPersons(letter)), letter),
