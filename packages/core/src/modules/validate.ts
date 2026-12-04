@@ -1,5 +1,9 @@
 import { ConfigurationError } from "../contracts/errors.ts";
-import { BOUNDA_AGGREGATE, BOUNDA_EVENTS } from "./bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  BOUNDA_EVENTS,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "./bounda-events.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
 import { projectionTriggers } from "./projection.ts";
@@ -80,6 +84,12 @@ const validateAggregate = (
     problems.push({ path: `${base}.stateFingerprint`, message: "must not be empty" });
   }
   for (const [key, event] of Object.entries(aggregate.events)) {
+    if (capitalize(key) === SCHEDULED_COMMAND_FAILED_EVENT) {
+      problems.push({
+        path: `${base}.events.${key}`,
+        message: `"${SCHEDULED_COMMAND_FAILED_EVENT}" is the runtime's own event; give yours another name`,
+      });
+    }
     requireFolding(problems, event, `${base}.events.${key}`);
     optionalFunction(problems, event, `${base}.events.${key}`, "payload");
   }

@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { ClaimedCommand } from "../../adapter/storage/scheduler.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
+import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
-import { SCHEDULED_COMMAND_FAILED_EVENT } from "../system-events.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
 import {

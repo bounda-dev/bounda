@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import type { Storage } from "../adapter.ts";
 import { ForgottenSinceLoadError } from "../storage/append-checks.ts";
-import type { AppendArgs, EventStore } from "../storage/event-store.ts";
+import type {
+  AppendArgs,
+  EventStore,
+  PendingEvent,
+  StoredEventType,
+} from "../storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY as D } from "../storage/personal-key-store.ts";
 import { pendingEvent, testPersonalKey } from "./fixtures.ts";
 
@@ -746,11 +751,13 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         limit: 10,
       });
       const sealed = { $personal: { person: "c-1", key: "k", iv: "iv", data: "data" } };
-      await store.reseal([
-        { position: 1, payload: { email: sealed }, person: "c-1" },
-        { position: 2, payload: { city: "Bilbao" }, person: null },
-        { position: 99, payload: { lost: true }, person: "c-1" },
-      ]);
+      expect(
+        await store.reseal([
+          { position: 1, payload: { email: sealed }, person: "c-1" },
+          { position: 2, payload: { city: "Bilbao" }, person: null },
+          { position: 99, payload: { lost: true }, person: "c-1" },
+        ]),
+      ).toEqual([99]);
 
       const written = await store.readAll({ afterPosition: 0, limit: 10 });
       expect(written).toEqual([
@@ -844,13 +851,326 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
     it("reseals nothing for an empty list", async () => {
       await naming(1, {});
       const before = await store.readAll({ afterPosition: 0, limit: 10 });
-      await store.reseal([]);
+      expect(await store.reseal([])).toEqual([]);
       expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual(before);
     });
+
+    it("writes an event given what it was read as only while it still holds that, in that schema version, and answers the positions it left", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1, payload: { a: 1, b: { c: [1, 2] } } }),
+          pendingEvent({ aggregateId: "1", version: 2, payload: { note: "x" } }),
+        ],
+      });
+      const [first, second] = await store.readAll({ afterPosition: 0, limit: 10 });
+      expect(
+        await store.reseal([
+          {
+            position: 1,
+            payload: { a: "sealed" },
+            person: "c-1",
+            from: { payload: { b: { c: [1, 2] }, a: 1 }, schemaVersion: 1 },
+          },
+          {
+            position: 2,
+            payload: { note: "y" },
+            person: null,
+            from: { payload: { note: "other" }, schemaVersion: 1 },
+          },
+          { position: 3, payload: {}, person: null, from: { payload: {}, schemaVersion: 1 } },
+        ]),
+      ).toEqual([2, 3]);
+      expect(
+        await store.reseal([
+          {
+            position: 1,
+            payload: { a: "again" },
+            person: null,
+            from: { payload: first?.payload, schemaVersion: 1 },
+          },
+          {
+            position: 2,
+            payload: { note: "y" },
+            person: "c-2",
+            schemaVersion: 2,
+            from: { payload: second?.payload, schemaVersion: 2 },
+          },
+        ]),
+      ).toEqual([1, 2]);
+      expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual([
+        { ...first, payload: { a: "sealed" }, person: "c-1" },
+        second,
+      ]);
+      expect((await store.types()).map(({ schemaVersion }) => schemaVersion)).toEqual([1]);
+    });
+
+    it("leaves, inside a transaction, an event written again since it was read", async () => {
+      await naming(1, {});
+      const [read] = await store.readAll({ afterPosition: 0, limit: 10 });
+      const from = { payload: read?.payload, schemaVersion: 1 };
+      await store.reseal([{ position: 1, payload: { other: true }, person: null }]);
+      expect(
+        await storage.transact((transaction) =>
+          transaction.eventStore.reseal([
+            { position: 1, payload: { mine: true }, person: null, from },
+          ]),
+        ),
+      ).toEqual([1]);
+      const [written] = await store.readAll({ afterPosition: 0, limit: 10 });
+      expect(written?.payload).toEqual({ other: true });
+    });
+
+    it.skipIf(!concurrent)(
+      "leaves an event a transaction holds written again from what both read, once it commits",
+      async () => {
+        await naming(1, {});
+        const [read] = await store.readAll({ afterPosition: 0, limit: 10 });
+        const from = { payload: read?.payload, schemaVersion: 1 };
+        const { held, release } = holding();
+        let resealed = (): void => {};
+        const resealing = new Promise<void>((resolve) => {
+          resealed = resolve;
+        });
+        const first = storage.transact(async (transaction) => {
+          const left = await transaction.eventStore.reseal([
+            { position: 1, payload: { by: "first" }, person: null, from },
+          ]);
+          resealed();
+          await held;
+          return left;
+        });
+        await resealing;
+        const second = store.reseal([
+          { position: 1, payload: { by: "second" }, person: null, from },
+          { position: 9, payload: {}, person: null },
+        ]);
+        release();
+        expect(await first).toEqual([]);
+        expect(await second).toEqual([1, 9]);
+        const [written] = await store.readAll({ afterPosition: 0, limit: 10 });
+        expect(written?.payload).toEqual({ by: "first" });
+      },
+    );
 
     it("starts the global stream at position 0", async () => {
       expect(await store.lastPosition()).toBe(0);
       expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual([]);
+    });
+
+    const sorted = (kinds: readonly StoredEventType[]) =>
+      [...kinds].sort(
+        (a, b) =>
+          a.aggregateType.localeCompare(b.aggregateType) ||
+          a.type.localeCompare(b.type) ||
+          a.schemaVersion - b.schemaVersion,
+      );
+    const kindsIn = async () => sorted(await store.types());
+
+    const inVersion = (event: PendingEvent, schemaVersion: number): PendingEvent => ({
+      ...event,
+      metadata: { ...event.metadata, schemaVersion },
+    });
+
+    it("holds no kind of event in a new store", async () => {
+      expect(await store.types()).toEqual([]);
+    });
+
+    it("records each kind of event an append writes once, by aggregate type, type and schema version", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2 }),
+          inVersion(pendingEvent({ aggregateId: "1", version: 3 }), 2),
+          pendingEvent({ aggregateId: "1", version: 4, type: "OrderPaid" }),
+        ],
+      });
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "2", version: 1 })],
+      });
+      await store.append({
+        aggregateType: "customer",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateType: "customer", aggregateId: "1", version: 1 })],
+      });
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "customer", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+      ]);
+    });
+
+    it("records more kinds in one append than one statement carries", async () => {
+      const count = 120;
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: Array.from({ length: count }, (_, index) =>
+          pendingEvent({ aggregateId: "1", version: index + 1, type: `Happened${index}` }),
+        ),
+      });
+      expect(await store.types()).toHaveLength(count);
+    });
+
+    it("records no kind for an append that fails", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+      });
+      await expect(
+        store.append({
+          aggregateType: "order",
+          aggregateId: "1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1, type: "OrderPaid" })],
+        }),
+      ).rejects.toBeInstanceOf(ConcurrencyError);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("records the kinds a transaction appends when it commits, and none when it rolls back", async () => {
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.append({
+            aggregateType: "order",
+            aggregateId: "1",
+            expectedVersion: 0,
+            events: [pendingEvent({ aggregateId: "1", version: 1, type: "OrderPaid" })],
+          });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await store.types()).toEqual([]);
+      await storage.transact((transaction) =>
+        transaction.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1 })],
+        }),
+      );
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("shows a transaction the kinds its appends and reseals write before it commits, and nobody once it rolls back", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+      });
+      const written = [
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+        { aggregateType: "payment", type: "PaymentRequested", schemaVersion: 1 },
+      ];
+      const writing = (fail: boolean) =>
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.append({
+            aggregateType: "payment",
+            aggregateId: "9",
+            expectedVersion: 0,
+            events: [
+              pendingEvent({
+                aggregateType: "payment",
+                aggregateId: "9",
+                version: 1,
+                type: "PaymentRequested",
+              }),
+            ],
+          });
+          await transaction.eventStore.reseal([
+            { position: 1, payload: {}, person: null, schemaVersion: 3 },
+          ]);
+          expect(sorted(await transaction.eventStore.types())).toEqual(written);
+          if (fail) throw new Error("undone");
+        });
+      await expect(writing(true)).rejects.toThrow("undone");
+      expect(await kindsIn()).toEqual([written[0]]);
+      await writing(false);
+      expect(await kindsIn()).toEqual(written);
+    });
+
+    it("commits two transactions that first write the same new kinds in opposite orders, recording each once", async () => {
+      const writing = (aggregateId: string, types: readonly string[]) =>
+        storage.transact(async (transaction) => {
+          for (const [index, type] of types.entries()) {
+            await transaction.eventStore.append({
+              aggregateType: "order",
+              aggregateId,
+              expectedVersion: index,
+              events: [pendingEvent({ aggregateId, version: index + 1, type })],
+            });
+          }
+        });
+      await Promise.all([
+        writing("1", ["OrderPaid", "OrderPlaced"]),
+        writing("2", ["OrderPlaced", "OrderPaid"]),
+      ]);
+      expect(await store.lastPosition()).toBe(4);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+      ]);
+    });
+
+    it("lets two writers of the same new kind both append, recording it once", async () => {
+      const appended = await Promise.all(
+        ["1", "2"].map((aggregateId) =>
+          store.append({
+            aggregateType: "order",
+            aggregateId,
+            expectedVersion: 0,
+            events: [
+              inVersion(pendingEvent({ aggregateId, version: 1 }), 2),
+              pendingEvent({ aggregateId, version: 2, type: "OrderPaid" }),
+            ],
+          }),
+        ),
+      );
+      expect(appended.map(({ version }) => version)).toEqual([2, 2]);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 2 },
+      ]);
+    });
+
+    it("records the kind a reseal gives an event by rewriting its schema version, and keeps the one it had", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateId: "1", version: 1 }),
+          pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" }),
+        ],
+      });
+      await store.reseal([
+        { position: 1, payload: {}, person: null, schemaVersion: 3 },
+        { position: 2, payload: {}, person: null },
+      ]);
+      expect(await kindsIn()).toEqual([
+        { aggregateType: "order", type: "OrderPaid", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 1 },
+        { aggregateType: "order", type: "OrderPlaced", schemaVersion: 3 },
+      ]);
     });
   });
 };

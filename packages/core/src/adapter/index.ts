@@ -75,6 +75,8 @@ export type {
   ReadByPersonArgs,
   ReadOneArgs,
   ResealedEvent,
+  ResealedFrom,
+  StoredEventType,
 } from "./storage/event-store.ts";
 export type {
   AppendForgetLedgerOptions,
@@ -127,6 +129,7 @@ export type {
   ClaimStatus,
   FailClaimArgs,
   InboxLedger,
+  ReleaseClaimArgs,
   RenewClaimArgs,
   SettleClaimArgs,
 } from "./storage/inbox-ledger.ts";

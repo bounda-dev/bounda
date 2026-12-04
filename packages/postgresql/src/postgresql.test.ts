@@ -910,6 +910,171 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     expect(steps).toHaveLength(3);
   });
 
+  it("records a transaction's new kinds once its work is done, so a reseal that takes no append lock never deadlocks with it", async () => {
+    const storage = await openStorage();
+    const atVersion2 = (aggregateId: string, type: string) => {
+      const event = pendingEvent({ aggregateId, version: 1, type });
+      return { ...event, metadata: { ...event.metadata, schemaVersion: 2 } };
+    };
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "1", version: 1, type: "A" }),
+        pendingEvent({ aggregateId: "1", version: 2, type: "B" }),
+      ],
+    });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const transaction = storage.transact(async (tx) => {
+      await tx.eventStore.append({
+        aggregateType: "order",
+        aggregateId: "2",
+        expectedVersion: 0,
+        events: [atVersion2("2", "B")],
+      });
+      wrote();
+      await held;
+      await tx.eventStore.append({
+        aggregateType: "order",
+        aggregateId: "3",
+        expectedVersion: 0,
+        events: [atVersion2("3", "A")],
+      });
+    });
+    await writing;
+    let resealed = false;
+    const reseal = storage.eventStore
+      .reseal([
+        { position: 1, payload: {}, person: null, schemaVersion: 2 },
+        { position: 2, payload: {}, person: null, schemaVersion: 2 },
+      ])
+      .finally(() => {
+        resealed = true;
+      });
+    // Written as it appends, the transaction's kind would hold the reseal on a row lock until it
+    // took the reseal's other kind itself.
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      if (resealed) return;
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    await Promise.all([transaction, reseal]);
+    expect(
+      (await storage.eventStore.types())
+        .map(({ type, schemaVersion }) => `${type}@${schemaVersion}`)
+        .sort(),
+    ).toEqual(["A@1", "A@2", "B@1", "B@2"]);
+  });
+
+  it("leaves an event a transaction wrote again from what both read, once the reseal waiting on its row sees it commit", async () => {
+    const storage = await openStorage();
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [pendingEvent({ aggregateId: "1", version: 1 })],
+    });
+    const [read] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    const from = { payload: read?.payload, schemaVersion: 1 };
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const first = storage.transact(async (tx) => {
+      const left = await tx.eventStore.reseal([
+        { position: 1, payload: { by: "first" }, person: null, from },
+      ]);
+      wrote();
+      await held;
+      return left;
+    });
+    await writing;
+    const second = storage.eventStore.reseal([
+      { position: 1, payload: { by: "second" }, person: null, from },
+    ]);
+    // Checked before the row was locked, the reseal would write over the transaction once it commits.
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    expect(await first).toEqual([]);
+    expect(await second).toEqual([1]);
+    const [written] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    expect(written?.payload).toEqual({ by: "first" });
+  });
+
+  it("locks the events a reseal checks in position order, so it never deadlocks with a transaction that reseals them in turn", async () => {
+    const storage = await openStorage();
+    await storage.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateId: "1", version: 1 }),
+        pendingEvent({ aggregateId: "1", version: 2 }),
+      ],
+    });
+    const read = await storage.eventStore.readAll({ afterPosition: 0, limit: 2 });
+    const again = (position: number, by: string) => ({
+      position,
+      payload: { by },
+      person: null,
+      from: { payload: read[position - 1]?.payload, schemaVersion: 1 },
+    });
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let wrote = (): void => {};
+    const writing = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    const transaction = storage.transact(async (tx) => {
+      const first = await tx.eventStore.reseal([again(1, "transaction")]);
+      wrote();
+      await held;
+      return [...first, ...(await tx.eventStore.reseal([again(2, "transaction")]))];
+    });
+    await writing;
+    // Given the second event first, it would hold it while it waits for the first.
+    const reseal = storage.eventStore.reseal([again(2, "reseal"), again(1, "reseal")]);
+    const sql = postgres(url, { max: 1, onnotice: () => undefined });
+    closers.push(() => sql.end({ timeout: 5 }));
+    await vi.waitFor(async () => {
+      const [row] =
+        await sql`SELECT count(*)::int AS "waiting" FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`;
+      expect(row?.waiting).toBeGreaterThan(0);
+    });
+    release();
+    expect(await transaction).toEqual([]);
+    expect(await reseal).toEqual([2, 1]);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 2 })).map(
+        ({ payload }) => payload,
+      ),
+    ).toEqual([{ by: "transaction" }, { by: "transaction" }]);
+  });
+
   it("never reports a version past the events a load from a later version returns", async () => {
     const adapter = fresh();
     const storage = await openStorage(adapter);
@@ -941,6 +1106,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         },
       },
       table: `"${tablePrefix}events"`,
+      eventTypes: "unused",
       lockKey: "unused",
       channel: "unused",
       personalKeys: "unused",
@@ -972,12 +1138,14 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       "checkpoints",
       "dead_letters",
       "disclosures",
+      "event_types",
       "events",
       "forgotten_recipients",
       "idempotency_keys",
       "inbox",
       "index_keys",
       "migrations",
+      "personal_categories",
       "personal_keys",
       "persons",
       "recipients",
@@ -1270,6 +1438,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         "CREATE INDEX dead_letters_resolved_idx ON public.dead_letters USING btree (resolved_at, id) WHERE (resolved_at IS NOT NULL)",
         "CREATE INDEX dead_letters_state_person_idx ON public.dead_letters USING btree (state_person) WHERE (state_person IS NOT NULL)",
         "CREATE UNIQUE INDEX disclosures_pkey ON public.disclosures USING btree (person, port, recipient, kind, country, transfer, category)",
+        "CREATE UNIQUE INDEX event_types_pkey ON public.event_types USING btree (aggregate_type, type, schema_version)",
         "CREATE UNIQUE INDEX events_aggregate_type_aggregate_id_version_key ON public.events USING btree (aggregate_type, aggregate_id, version)",
         "CREATE UNIQUE INDEX events_id_key ON public.events USING btree (id)",
         'CREATE INDEX events_person_idx ON public.events USING btree (person, "position")',
@@ -1282,6 +1451,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         "CREATE UNIQUE INDEX inbox_pkey ON public.inbox USING btree (handler, event_id)",
         "CREATE UNIQUE INDEX index_keys_pkey ON public.index_keys USING btree (scope)",
         "CREATE UNIQUE INDEX migrations_pkey ON public.migrations USING btree (scope, version)",
+        "CREATE UNIQUE INDEX personal_categories_pkey ON public.personal_categories USING btree (category)",
         "CREATE INDEX personal_keys_due_idx ON public.personal_keys USING btree (category, last_active_at) WHERE (last_active_at IS NOT NULL)",
         "CREATE INDEX personal_keys_held_idx ON public.personal_keys USING btree (held_until) WHERE (held_until IS NOT NULL)",
         "CREATE UNIQUE INDEX personal_keys_in_force_idx ON public.personal_keys USING btree (person, category) WHERE (retained_since IS NULL)",

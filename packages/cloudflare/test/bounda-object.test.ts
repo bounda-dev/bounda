@@ -985,7 +985,7 @@ describe("a Bounda Durable Object", () => {
     outage.projection = false;
     const status = await store.status();
     expect(status.schema).toEqual([
-      { database: "storage", scope: "storage", version: 14, latest: 14 },
+      { database: "storage", scope: "storage", version: 15, latest: 15 },
       { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
     ]);
     expect(status.subscriberFailures).toContainEqual(

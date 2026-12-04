@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import { createMemoryEventStore } from "../memory/event-store.ts";
 import { createStagedEventStore } from "./staged-event-store.ts";
+import type { EventStore } from "./storage/event-store.ts";
 import { testKeyedPerson as held, pendingEvent } from "./testing/fixtures.ts";
 
 const order = { aggregateType: "order", aggregateId: "1" };
@@ -30,6 +31,50 @@ const setUp = async () => {
 };
 
 describe("createStagedEventStore", () => {
+  it("adds to the base store's kinds those its appends and reseals stage, none for a reseal that gives no version or of a position the base does not hold", async () => {
+    const { base, staged } = await setUp();
+    const kinds = async (store: Pick<EventStore, "types">) =>
+      (await store.types())
+        .map(
+          ({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`,
+        )
+        .sort();
+    await staged.append({
+      ...order,
+      expectedVersion: 1,
+      events: [pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" })],
+    });
+    await staged.reseal([
+      { position: 1, payload: {}, person: null, schemaVersion: 2 },
+      { position: 2, payload: {}, person: null },
+      { position: 0, payload: {}, person: null, schemaVersion: 3 },
+      { position: 9, payload: {}, person: null, schemaVersion: 4 },
+    ]);
+    expect(await kinds(staged)).toEqual([
+      "customer.CustomerRegistered@1",
+      "order.OrderPaid@1",
+      "order.OrderPlaced@1",
+      "order.OrderPlaced@2",
+    ]);
+    expect(await kinds(base)).toEqual(["customer.CustomerRegistered@1", "order.OrderPlaced@1"]);
+  });
+
+  it("stages a reseal given what it read only while the base holds the event as read, answering the positions it left", async () => {
+    const { base, staged } = await setUp();
+    const [placed, registered] = await base.readAll({ afterPosition: 0, limit: 10 });
+    const as = (payload: unknown, schemaVersion = 1) => ({ payload, schemaVersion });
+    expect(
+      await staged.reseal([
+        { position: 1, payload: { sealed: 1 }, person: null, from: as(placed?.payload) },
+        { position: 2, payload: { sealed: 2 }, person: null, from: as(registered?.payload, 2) },
+        { position: 1, payload: { sealed: 3 }, person: null, from: as({ other: true }) },
+        { position: 3, payload: { sealed: 4 }, person: null, from: as({}) },
+        { position: 9, payload: { sealed: 5 }, person: null },
+      ]),
+    ).toEqual([2, 1, 3]);
+    expect(staged.reseals().map(({ payload }) => payload)).toEqual([{ sealed: 1 }, { sealed: 5 }]);
+  });
+
   it("reads a person's events, their first position and many streams from the base store alone, as it reads the global stream", async () => {
     const { base, staged } = await setUp();
     await base.append({

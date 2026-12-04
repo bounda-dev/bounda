@@ -12,6 +12,7 @@ import { rebuildFencing } from "../adapter/rebuild-fencing.ts";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "../adapter/sql/identifiers.ts";
 import { rebuildTablesFor } from "../adapter/sql/read-model-schema.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
+import type { ResealedEvent } from "../adapter/storage/event-store.ts";
 import { type InspectedTable, opaqueColumnsOf } from "../adapter/storage/inspection.ts";
 import type { StoredRestriction } from "../adapter/storage/person-store.ts";
 import {
@@ -215,11 +216,26 @@ export const memory: MemoryFunction = (options = {}) => {
       const indexKeys = createMemoryIndexKeyStore();
       const tenancy = createMemoryTenancyStore();
       const recipients = createKeptRecipientStore();
+      const events = createMemoryEventStore({
+        onAppend: notifier.notify,
+        checks: { keyOf: personalKeys.keyOf, restrictionsOf: persons.restrictionsOf },
+      });
+      const writers = createMemoryLocks();
       const stores = {
-        eventStore: createMemoryEventStore({
-          onAppend: notifier.notify,
-          checks: { keyOf: personalKeys.keyOf, restrictionsOf: persons.restrictionsOf },
-        }),
+        eventStore: {
+          ...events,
+          // One that checks what it writes over waits for a transaction's commit, as a database's
+          // check waits on the rows a transaction locked; one that does not writes at once.
+          reseal: async (resealed: readonly ResealedEvent[]) => {
+            if (resealed.every(({ from }) => from === undefined)) return events.reseal(resealed);
+            const release = (await writers.acquire("writer", true)) as () => void;
+            try {
+              return await events.reseal(resealed);
+            } finally {
+              release();
+            }
+          },
+        },
         inboxLedger: inboxLedger.store,
         deadLetterStore: deadLetterStore.store,
         scheduler: scheduler.store,
@@ -232,6 +248,11 @@ export const memory: MemoryFunction = (options = {}) => {
       if (storage === null) {
         storageTables = () => [
           storageTable({ table: "events", key: ["position"], rows: stores.eventStore.rows() }),
+          storageTable({
+            table: "eventTypes",
+            key: ["aggregate_type", "type", "schema_version"],
+            rows: stores.eventStore.kindRows(),
+          }),
           storageTable({
             table: "snapshots",
             key: ["aggregateType", "aggregateId"],
@@ -267,6 +288,11 @@ export const memory: MemoryFunction = (options = {}) => {
             table: "supersededKeys",
             key: ["person", "fingerprint"],
             rows: personalKeys.supersededRows(),
+          }),
+          storageTable({
+            table: "personalCategories",
+            key: ["category"],
+            rows: personalKeys.categoryRows(),
           }),
           storageTable({ table: "indexKeys", key: ["scope"], rows: indexKeys.rows() }),
           storageTable({ table: "tenancy", key: ["scope"], rows: tenancy.rows() }),
@@ -312,6 +338,8 @@ export const memory: MemoryFunction = (options = {}) => {
       };
       const transact = createMemoryStorageTransaction({
         ...stores,
+        eventStore: events,
+        writers,
         recipients,
         entries: {
           inboxLedger: inboxLedger.entries,
@@ -321,6 +349,7 @@ export const memory: MemoryFunction = (options = {}) => {
           personalKeys: personalKeys.entries,
           persons: persons.entries,
         },
+        unrecordCategory: personalKeys.unrecord,
       });
       const behind = (pass?: "forgotten"): Storage => ({
         eventStore: fence.guard(raw.eventStore, FENCED_WRITES.eventStore, pass),

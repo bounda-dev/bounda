@@ -159,6 +159,16 @@ describe("validateRegistry", () => {
     ).not.toThrow();
   });
 
+  it("rejects an event named after the runtime's own", () => {
+    expect(() =>
+      validateRegistry(
+        withOrder({ events: { ...order.events, scheduledCommandFailed: { evolve: noop } } }),
+      ),
+    ).toThrow(
+      `aggregates.order.events.scheduledCommandFailed: "ScheduledCommandFailed" is the runtime's own event; give yours another name`,
+    );
+  });
+
   it("accepts a well-formed registry", () => {
     expect(() => validateRegistry(validRegistry)).not.toThrow();
   });

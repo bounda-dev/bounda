@@ -27,6 +27,7 @@ export type {
 export { asDuration, parseDuration } from "./duration.ts";
 export {
   BoundaError,
+  CategoryAheadError,
   ChainDepthExceededError,
   ClaimLostError,
   ConcurrencyError,
@@ -52,6 +53,8 @@ export {
   type Rejection,
   RestoreUnreconciledError,
   ScheduledClaimLostError,
+  SchemaAheadError,
+  type SchemaAheadErrorArgs,
   SnapshotError,
   StorageSchemaTooNewError,
   type StorageSchemaTooNewErrorArgs,

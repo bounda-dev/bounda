@@ -1,15 +1,27 @@
 import { ConcurrencyError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { EventMetadata } from "../../contracts/metadata.ts";
-import type { EventStore } from "../index.ts";
+import type { EventStore, StoredEventType } from "../index.ts";
 import { checkSqlAppend } from "../sql/append-checks.ts";
-import type { SqlDatabase } from "../sql/database.ts";
+import { runInOrder, type SqlDatabase, type SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
 import { insertEventsStatements, positionsByVersion } from "../sql/event-rows.ts";
+import {
+  eventTypeOfRow,
+  kindsOfEvents,
+  recordEventTypesStatements,
+  selectEventTypesStatement,
+} from "../sql/event-types.ts";
+import { holdsResealedFrom } from "../sql/resealed-from.ts";
 
 export interface CreateSqliteEventStoreArgs {
   readonly db: SqlDatabase;
   readonly table: string;
+  /**
+   * The catalogue of event types, which every append and reseal records in. SQLite runs one
+   * write transaction at a time, so the order they record in can hold no lock against another.
+   */
+  readonly eventTypes: string;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -53,9 +65,15 @@ const placeholders = (chunk: readonly string[]): string => chunk.map(() => "?").
 export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   db,
   table,
+  eventTypes,
   personalKeys,
   restrictions,
 }) => {
+  const record = (tx: SqlTransaction, kinds: readonly StoredEventType[]): Promise<void> =>
+    runInOrder(
+      tx,
+      recordEventTypesStatements({ dialect: sqliteDialect, table: eventTypes, kinds }),
+    );
   const currentVersion = async (
     executor: Pick<SqlDatabase, "all">,
     aggregateType: string,
@@ -96,6 +114,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
         })) {
           rows.push(...(await tx.all(sql, params)));
         }
+        await record(tx, kindsOfEvents(events));
         const positions = positionsByVersion(rows);
         const stored = events.map((event) => ({
           ...event,
@@ -181,11 +200,25 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       );
       return Number(row?.position ?? 0);
     },
+    types: async () =>
+      (await db.all(selectEventTypesStatement(eventTypes), [])).map(eventTypeOfRow),
     reseal: (events) =>
       db.write(async (tx) => {
-        for (const { position, payload, person, schemaVersion } of events) {
-          await tx.run(
-            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ?`,
+        const kinds: StoredEventType[] = [];
+        const left: number[] = [];
+        for (const resealed of events) {
+          const { position, payload, person, schemaVersion } = resealed;
+          if (resealed.from !== undefined) {
+            const [row] = await tx.all(`SELECT ${COLUMNS} FROM ${table} WHERE "position" = ?`, [
+              position,
+            ]);
+            if (row === undefined || !holdsResealedFrom(toStoredEvent(row), resealed)) {
+              left.push(position);
+              continue;
+            }
+          }
+          const rows = await tx.all(
+            `UPDATE ${table} SET "payload" = ?, "person" = ?, "metadata" = CASE WHEN ? IS NULL THEN "metadata" ELSE json_set("metadata", '$.schemaVersion', ?) END WHERE "position" = ? RETURNING "aggregate_type", "type"`,
             [
               JSON.stringify(payload),
               person,
@@ -194,7 +227,14 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
               position,
             ],
           );
+          if (rows.length === 0) left.push(position);
+          if (schemaVersion === undefined) continue;
+          kinds.push(
+            ...rows.map((row) => eventTypeOfRow({ ...row, schema_version: schemaVersion })),
+          );
         }
+        await record(tx, kinds);
+        return left;
       }),
   };
 };

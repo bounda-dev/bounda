@@ -4,7 +4,7 @@ import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { tracer } from "../telemetry.ts";
-import { createRecordingLogger, eventually } from "../test-support.ts";
+import { createRecordingLogger, eventually, readingAll } from "../test-support.ts";
 import type { CheckpointedSubscriber, Delivery } from "./delivery.ts";
 import { createDispatcher, type DispatcherCatchUp, type Subscriber } from "./dispatcher.ts";
 
@@ -72,7 +72,7 @@ const setUp = async (
   const dispatcher = createDispatcher({
     tracer,
     clock,
-    eventStore,
+    eventStore: readingAll(eventStore),
     checkpointStore,
     subscribers,
     batchSize: 10,

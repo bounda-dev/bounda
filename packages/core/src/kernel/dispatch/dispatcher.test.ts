@@ -13,6 +13,7 @@ import {
   createRecordingLogger,
   drained,
   eventually,
+  readingAll,
 } from "../test-support.ts";
 import { createDispatcher, type Subscriber } from "./dispatcher.ts";
 
@@ -65,7 +66,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [subscriber],
       batchSize: 1,
@@ -94,7 +95,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a, b],
       batchSize: 2,
@@ -138,7 +139,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore: {
         ...checkpointStore,
         get: async (name) => {
@@ -191,13 +192,13 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore: {
+      eventStore: readingAll({
         ...eventStore,
         readAll: (args) => {
           if (down) throw new Error("the events cannot be read");
           return eventStore.readAll(args);
         },
-      },
+      }),
       checkpointStore,
       subscribers: [handling("a"), handling("b")],
       batchSize: 10,
@@ -218,7 +219,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [projection, policies],
       batchSize: 2,
@@ -246,7 +247,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [recorder("projection:orders"), recorder("policies", "policy")],
       batchSize: 2,
@@ -286,7 +287,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [flaky],
       batchSize: 10,
@@ -346,7 +347,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [subscriber],
       batchSize: 10,
@@ -379,7 +380,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [recorder("a")],
       batchSize: 10,
@@ -414,7 +415,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [partial],
       batchSize: 10,
@@ -459,7 +460,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [orders],
       batchSize: 2,
@@ -524,7 +525,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [slow],
       batchSize: 1,
@@ -562,7 +563,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [
         {
@@ -595,7 +596,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock: createFixedClock(),
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [recorder("a"), recorder("b")],
       batchSize: 10,
@@ -633,7 +634,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [gated],
       batchSize: 1,
@@ -679,7 +680,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,
@@ -714,7 +715,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,
@@ -765,7 +766,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 1,
@@ -819,7 +820,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [gated],
       batchSize: 10,
@@ -873,7 +874,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [gated],
       batchSize: 10,
@@ -908,7 +909,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,
@@ -949,7 +950,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,
@@ -986,7 +987,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,
@@ -1013,7 +1014,7 @@ describe("createDispatcher", () => {
     const dispatcher = createDispatcher({
       tracer,
       clock,
-      eventStore,
+      eventStore: readingAll(eventStore),
       checkpointStore,
       subscribers: [a],
       batchSize: 10,

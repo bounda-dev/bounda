@@ -3,6 +3,7 @@ import type { SchemaScopeName } from "../adapter.ts";
 import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
+import { eventTypesTableStatement, fillEventTypesStatement } from "../sql/event-types.ts";
 import {
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
@@ -31,6 +32,10 @@ import {
   type SchemaScope,
   schemaMigrationsTableFor,
 } from "../sql/migrations.ts";
+import {
+  fillPersonalCategoriesStatement,
+  personalCategoriesTableStatement,
+} from "../sql/personal-categories.ts";
 import { supersededKeysTableStatements } from "../sql/personal-key-store.ts";
 import {
   disclosuresTableStatement,
@@ -274,6 +279,33 @@ const keyDisclosuresByTransfer = async (
   await tx.run(`ALTER TABLE ${next} RENAME TO ${disclosures}`, []);
 };
 
+/**
+ * The fifteenth migration: the catalogues of event types and of personal categories, filled with
+ * every kind of event and every category of key the store already holds.
+ */
+const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  await tx.run(eventTypesTableStatement({ dialect: sqliteDialect, table: tables.eventTypes }), []);
+  await tx.run(
+    fillEventTypesStatement({
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `json_extract("metadata", '$.schemaVersion')`,
+    }),
+    [],
+  );
+  await tx.run(
+    personalCategoriesTableStatement({ dialect: sqliteDialect, table: tables.personalCategories }),
+    [],
+  );
+  await tx.run(
+    fillPersonalCategoriesStatement({
+      table: tables.personalCategories,
+      keys: tables.personalKeys,
+    }),
+    [],
+  );
+};
+
 export interface SqliteStorageScopeFunction {
   (tables: StorageTables): SchemaScope;
 }
@@ -299,6 +331,8 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       tables.forgottenRecipients,
       tables.tenancy,
       tables.supersededKeys,
+      tables.eventTypes,
+      tables.personalCategories,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -307,6 +341,11 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       forgottenRecipientsTableStatement(tables.forgottenRecipients),
       tenancyTableStatement(tables.tenancy),
       ...supersededKeysTableStatements(tables.supersededKeys),
+      eventTypesTableStatement({ dialect: sqliteDialect, table: tables.eventTypes }),
+      personalCategoriesTableStatement({
+        dialect: sqliteDialect,
+        table: tables.personalCategories,
+      }),
     ],
   },
   migrations: [
@@ -390,6 +429,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     },
     { version: 13, migrate: (tx) => keepTransfers(tx, tables) },
     { version: 14, migrate: (tx) => keyDisclosuresByTransfer(tx, tables) },
+    { version: 15, migrate: (tx) => catalogue(tx, tables) },
   ],
 });
 

@@ -148,6 +148,10 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       config: tenantConfig,
       env,
       tenant,
+      aggregates: () => {
+        rules ??= reconciliationRulesOf({ registry, config: resolved });
+        return rules.aggregates;
+      },
       work: async (database) => {
         const reads =
           named === null

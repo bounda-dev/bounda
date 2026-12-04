@@ -56,6 +56,16 @@ export const createKeptInboxLedger: CreateKeptInboxLedgerFunction = () => {
       if (existing !== undefined)
         claims.set(key, { ...existing, status: "failed", lastError: error });
     },
+    release: async ({ handler, eventId, claimId, error }) => {
+      const existing = claims.get(keyOf(handler, eventId));
+      if (existing?.claimId !== claimId) throw new ClaimLostError({ handler, eventId });
+      claims.set(keyOf(handler, eventId), {
+        ...existing,
+        status: "failed",
+        attempts: existing.attempts - 1,
+        lastError: error,
+      });
+    },
     renew: async ({ handler, eventId, claimId, now }) => {
       const key = keyOf(handler, eventId);
       const existing = claims.get(key);

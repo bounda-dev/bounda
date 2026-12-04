@@ -1,4 +1,5 @@
 import type { SubscriberFailureStore } from "../../adapter/storage/subscriber-failure-store.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -54,7 +55,9 @@ export const createLastFailures: CreateLastFailuresFunction = ({
     try {
       // Whom the marks name, as a dead letter's: an event whose marked fields hold nothing, or
       // nothing any more, names nobody, and a person without a key would seal the text for good.
-      const person = personOfEvent({ aggregates, event });
+      // An event newer code wrote is named by marks this code does not know, so by its writer.
+      const person =
+        error instanceof SchemaAheadError ? event.person : personOfEvent({ aggregates, event });
       await store.record({
         subscriber,
         position: event.position,

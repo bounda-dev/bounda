@@ -277,9 +277,9 @@ describe("presumedOf", () => {
       ...transaction,
       eventStore: {
         ...transaction.eventStore,
-        readByPerson: (args: Parameters<typeof transaction.eventStore.readByPerson>[0]) => {
-          reads.push("readByPerson");
-          return transaction.eventStore.readByPerson(args);
+        firstPositions: (persons: readonly string[]) => {
+          reads.push("firstPositions");
+          return transaction.eventStore.firstPositions(persons);
         },
         load: (args: Parameters<typeof transaction.eventStore.load>[0]) => {
           reads.push("load");
@@ -296,7 +296,7 @@ describe("presumedOf", () => {
     expect(
       await storage.transact((transaction) => presumedOf(counted(transaction), "c-2")),
     ).toEqual(new Map());
-    expect(reads).toEqual(["readByPerson"]);
+    expect(reads).toEqual(["firstPositions"]);
   });
 
   it("drops what a forgetting told a port to erase, and nothing other events named", async () => {

@@ -4,7 +4,11 @@ import { checkConfigNames } from "../../config/names.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { systemClock } from "../../contracts/clock.ts";
-import { ConfigurationError, TenantForgottenError } from "../../contracts/errors.ts";
+import {
+  ConfigurationError,
+  SchemaAheadError,
+  TenantForgottenError,
+} from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
@@ -13,6 +17,7 @@ import { validateRegistry } from "../../modules/validate.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkStoredTypes, type StoredTypes } from "../aggregate/stored-types.ts";
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
@@ -202,7 +207,9 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
  * to where it stopped, so every event reaches the new table exactly once, even with a worker
  * running. A projection that throws aborts the rebuild, leaves the live table as it was, forgets
  * the progress and rejects with the projection's error; a rebuild another call took over rejects
- * with `RebuildSupersededError`.
+ * with `RebuildSupersededError`. An event newer code wrote pauses it instead, rejecting with
+ * `SchemaAheadError`, and the next call, once that code runs, resumes it; a store that held such an
+ * event before the call refuses it with a `ConfigurationError`, as an app's start does.
  *
  * A rebuild that stops, because `maxEvents` ran out or the process died, resumes where it was on
  * the next call, unless the read model's fields or projections changed meanwhile: then it starts
@@ -292,6 +299,11 @@ export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "en
    * The storage, open already, which the caller closes; opened and closed here when omitted.
    */
   readonly storage?: Storage;
+  /**
+   * The kinds of event the catalogue held when the app started; when omitted, read and checked
+   * here as an app's start does.
+   */
+  readonly stored?: StoredTypes;
 }
 
 export interface RebuildReadModelWithFunction {
@@ -309,6 +321,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
   maxEvents,
   actor,
   storage: given,
+  stored: started,
 }) => {
   if (actor !== undefined) checkActor(actor);
   validateRegistry(registry);
@@ -336,11 +349,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
   try {
     // A rebuild runs no handler, so it builds no implementation, and writes no lifecycle event,
     // whose state opens by its shape: it needs no process.
+    const aggregates = buildAggregates({ registry, ports: {} });
     const { eventStore, personalKeys } = appStorage({
       storage,
-      aggregates: buildAggregates({ registry, ports: {} }),
+      aggregates,
       processes: { byName: {} },
       wrapping,
+      stored: started ?? checkStoredTypes({ types: await storage.eventStore.types(), aggregates }),
     });
     const layout = sealedLayoutOf({
       readModel: name,
@@ -465,8 +480,12 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       );
       await rebuild.checkpointStore.remove(startedMark(name));
     } catch (error) {
-      await rebuild.abort().catch(() => undefined);
-      throw error instanceof PartialBatchError ? error.cause : error;
+      const cause = error instanceof PartialBatchError ? error.cause : error;
+      // An event newer code wrote waits for that code, so the shadow is kept for the next rebuild.
+      await (cause instanceof SchemaAheadError ? rebuild.pause() : rebuild.abort()).catch(
+        () => undefined,
+      );
+      throw cause;
     }
     logger.info("read model rebuilt", { readModel: name, events, position, ...actedBy(actor) });
     return { events, position, done: true };

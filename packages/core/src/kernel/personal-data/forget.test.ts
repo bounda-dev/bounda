@@ -11,7 +11,7 @@ import {
   testPersonalKey,
 } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
+import { CategoryAheadError, ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { ForgetOptions, PersonalDataModule } from "../../modules/personal-data.ts";
@@ -732,6 +732,43 @@ describe("forgetIntended", () => {
       event: { id: "id-2", payload: { fingerprints: ["f-2"] } },
     });
     expect(await base.personalKeys.get("c-1", "default")).toBeNull();
+  });
+
+  it("refuses a forget by category or as a whole that would take a key of a category only newer code declares, and takes it by its key", async () => {
+    const base = await memory().createStorage();
+    await base.personalKeys.add("c-1", "default", testPersonalKey("1"));
+    await base.personalKeys.add("c-1", "profile", testPersonalKey("2"));
+    const { intentions, ids, clock } = recordingIntentions();
+    const forget = (scope: Parameters<typeof forgetIntended>[0]["scope"]) =>
+      forgetIntended({
+        recipients: NO_RECIPIENTS,
+        storage: base,
+        intentions,
+        ids,
+        clock,
+        concurrencyRetries: 0,
+        categories: buildPersonalCategories({
+          module: undefined,
+          retention: null,
+          recorded: ["default"],
+        }),
+        batchSize: 10,
+        personId: "c-1",
+        scope,
+        reason: "retention",
+        context: testContext,
+      });
+    for (const scope of [
+      { kind: "whole" },
+      { kind: "categories", categories: ["profile"] },
+    ] as const) {
+      await expect(forget(scope)).rejects.toEqual(new CategoryAheadError("profile"));
+    }
+    expect(await base.personalKeys.list("c-1")).toHaveLength(2);
+    await forget({ kind: "keys", fingerprints: [testPersonalKey("2").fingerprint] });
+    expect((await base.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
+      "default",
+    ]);
   });
 
   it("forgets a person whose key went since the intention, naming none", async () => {

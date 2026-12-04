@@ -17,6 +17,8 @@ import { validateRegistry } from "../../modules/validate.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { checkStoredTypes } from "../aggregate/stored-types.ts";
+import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
@@ -185,6 +187,8 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
     });
   }
   if (restriction !== undefined) return restrictionDue(storage, { ...entry, restriction });
+  // Only the newer code that declares the category can tell whether it holds the forgetting.
+  if (entry.categories?.some((category) => rules.categories.ahead(category))) return true;
   const coverage = coverageOf(entry, rules.categories);
   if (coverage === null) return false;
   const retentionDue = appRetentionDue({
@@ -806,7 +810,17 @@ const pruneOpened = async ({
           await keys.close?.();
         }
       },
-      withStorage: (work) => withTenantStorage({ config, env, tenant, work }),
+      withStorage: (work) =>
+        withTenantStorage({
+          config,
+          env,
+          tenant,
+          aggregates: () => {
+            rules ??= reconciliationRulesOf({ registry, config: resolved });
+            return rules.aggregates;
+          },
+          work,
+        }),
     });
     return {
       tenant,
@@ -829,6 +843,8 @@ export interface WithTenantStorageArgs<T> {
   readonly config: Config;
   readonly env: AppEnv;
   readonly tenant: string;
+  // Asked once the database is open, to check what its catalogue holds as an app's start does.
+  readonly aggregates: () => AggregatesRuntime;
   // `null` for a database that holds no table yet.
   readonly work: (storage: AppliedStorage | null) => Promise<T>;
 }
@@ -839,7 +855,13 @@ export interface WithTenantStorageFunction {
 
 // The tenant's database, opened as `migrateTables` opens it, through the tenant's keys, and closed
 // after `work`; a database without Bounda's tables has applied nothing, and stays without them.
-export const withTenantStorage: WithTenantStorageFunction = ({ config, env, tenant, work }) =>
+export const withTenantStorage: WithTenantStorageFunction = ({
+  config,
+  env,
+  tenant,
+  aggregates,
+  work,
+}) =>
   withEncryptedFiles({
     config,
     env,
@@ -852,7 +874,12 @@ export const withTenantStorage: WithTenantStorageFunction = ({ config, env, tena
       }
       const created = await adapter.createStorage();
       try {
-        return await work(created);
+        const built = aggregates();
+        const stored = checkStoredTypes({
+          types: await created.eventStore.types(),
+          aggregates: built,
+        });
+        return await work(withEventGuard({ storage: created, aggregates: built, stored }));
       } finally {
         await created.close();
       }

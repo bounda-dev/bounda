@@ -18,7 +18,7 @@ import { createForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
 import { unreadableParts } from "./status.ts";
 import { tracer } from "./telemetry.ts";
-import { createRecordingLogger } from "./test-support.ts";
+import { createRecordingLogger, readingAll } from "./test-support.ts";
 
 // One personal field, and a command that writes it.
 const registry = {
@@ -311,7 +311,7 @@ describe("the runner of a forgotten tenant", () => {
     const recording = createRecordingLogger();
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
@@ -367,6 +367,7 @@ describe("the runner of a forgotten tenant", () => {
       tracer,
       storage: {
         ...storage,
+        eventStore: readingAll(storage.eventStore),
         deadLetterStore: {
           ...storage.deadLetterStore,
           count: async (args: unknown) => {
@@ -436,7 +437,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharged = 0;
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
@@ -478,7 +479,7 @@ describe("the runner of a forgotten tenant", () => {
     const retained: string[] = [];
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
@@ -536,7 +537,7 @@ describe("the runner of a forgotten tenant", () => {
     const tried: string[] = [];
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
@@ -588,7 +589,7 @@ describe("the runner of a forgotten tenant", () => {
     const storage = await adapter.createStorage();
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
@@ -625,7 +626,7 @@ describe("the runner of a forgotten tenant", () => {
     let retains = 0;
     const runner = createForgottenRunner({
       tracer,
-      storage: storage as never,
+      storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,

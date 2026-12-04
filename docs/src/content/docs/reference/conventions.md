@@ -51,7 +51,8 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - a command or a policy that is a directory, a process that is a file, a process directory without
   `index.ts`, a read model without `view.ts`, a projection or a query that is a directory;
 - a projection outside a folder named after an aggregate of the app, or after `bounda` with a
-  name that is no event of the runtime's; an aggregate named `bounda`;
+  name that is no event of the runtime's; an aggregate named `bounda`; an event named
+  `ScheduledCommandFailed`, which the runtime appends to a stream itself;
 - a process handler not named `on-<event>.ts` or `at-<deadline>.ts`, or one for an event its
   aggregate does not have;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)

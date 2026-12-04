@@ -4,8 +4,10 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { RetryConfig } from "../../config/types.ts";
 import {
+  CategoryAheadError,
   ConcurrencyError,
   ProcessingRestrictedError,
+  SchemaAheadError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
@@ -588,6 +590,35 @@ describe("createUnitOfWork", () => {
     }).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ProcessingRestrictedError);
     expect(await storage.eventStore.lastPosition()).toBe(0);
+  });
+
+  it("throws what newer code wrote, met by a write at commit, as the work itself would have, writing nothing", async () => {
+    const storage = await memory().createStorage();
+    for (const met of [
+      new CategoryAheadError("profile"),
+      new SchemaAheadError({
+        eventId: "e-1",
+        aggregateType: "order",
+        aggregateId: "1",
+        type: "OrderPlaced",
+        position: 1,
+        schemaVersion: 2,
+        known: 1,
+      }),
+    ]) {
+      const thrown = await commitAttempt({
+        storage,
+        concurrencyRetries: 3,
+        work: async (unit) => {
+          await unit.scheduler.schedule(entry("command:c1"));
+          unit.atCommit(async () => {
+            throw met;
+          });
+        },
+      }).catch((error: unknown) => error);
+      expect(thrown).toBe(met);
+    }
+    expect(await storage.scheduler.list()).toEqual([]);
   });
 
   it("notes on what the work throws whose data it read, adding to what was noted on it before", async () => {

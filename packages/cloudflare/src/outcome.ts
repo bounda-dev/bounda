@@ -1,4 +1,11 @@
-import { BoundaError, TenantForgottenError, TenantFrozenError } from "@bounda-dev/core";
+import {
+  BoundaError,
+  CategoryAheadError,
+  SchemaAheadError,
+  type SchemaAheadErrorArgs,
+  TenantForgottenError,
+  TenantFrozenError,
+} from "@bounda-dev/core";
 
 /**
  * A refusal as it crosses RPC: what a `BoundaError` carries, as plain data. Workers before the
@@ -19,6 +26,15 @@ export interface RpcRefusal {
    * `TenantForgottenError`, which come back as themselves.
    */
   readonly fenced?: { readonly tenant: string; readonly since: string };
+  /**
+   * The event newer code wrote, set on a `SchemaAheadError`, which comes back as itself.
+   */
+  readonly ahead?: SchemaAheadErrorArgs;
+  /**
+   * The category only newer code declares, set on a `CategoryAheadError`, which comes back as
+   * itself.
+   */
+  readonly aheadCategory?: string;
 }
 
 /**
@@ -46,6 +62,18 @@ export const refusalOf: RefusalOfFunction = (error) => {
       : error instanceof TenantForgottenError
         ? { tenant: error.tenant, since: error.forgottenAt }
         : undefined;
+  const ahead: SchemaAheadErrorArgs | undefined =
+    error instanceof SchemaAheadError
+      ? {
+          eventId: error.eventId,
+          aggregateType: error.aggregateType,
+          aggregateId: error.aggregateId,
+          type: error.type,
+          position: error.position,
+          schemaVersion: error.schemaVersion,
+          known: error.known,
+        }
+      : undefined;
   return {
     name: error.name,
     code: error.code,
@@ -53,6 +81,8 @@ export const refusalOf: RefusalOfFunction = (error) => {
     ...(issues === undefined ? {} : { issues }),
     ...(typeof rejected === "string" ? { rejected } : {}),
     ...(fenced === undefined ? {} : { fenced }),
+    ...(ahead === undefined ? {} : { ahead }),
+    ...(error instanceof CategoryAheadError ? { aheadCategory: error.category } : {}),
   };
 };
 
@@ -77,7 +107,20 @@ export interface RefusedFunction {
   (refusal: RpcRefusal): Error;
 }
 
-export const refused: RefusedFunction = ({ name, code, message, issues, rejected, fenced }) => {
+export const refused: RefusedFunction = ({
+  name,
+  code,
+  message,
+  issues,
+  rejected,
+  fenced,
+  ahead,
+  aheadCategory,
+}) => {
+  if (ahead !== undefined && code === "SCHEMA_AHEAD") return new SchemaAheadError(ahead);
+  if (aheadCategory !== undefined && code === "SCHEMA_AHEAD") {
+    return new CategoryAheadError(aheadCategory);
+  }
   if (fenced !== undefined && code === "TENANT_FROZEN") {
     return new TenantFrozenError(fenced.tenant, fenced.since);
   }

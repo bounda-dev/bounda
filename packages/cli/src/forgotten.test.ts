@@ -1,4 +1,9 @@
-import type { GlobalStream, ReadEventsArgs, StoredEvent } from "@bounda-dev/core";
+import {
+  type GlobalStream,
+  type ReadEventsArgs,
+  SchemaAheadError,
+  type StoredEvent,
+} from "@bounda-dev/core";
 import { InvalidArgumentError } from "commander";
 import { describe, expect, it } from "vitest";
 import { parseForgetList, parseSince, readForgotten } from "./forgotten.ts";
@@ -131,6 +136,30 @@ describe("readForgotten", () => {
       (await readForgotten({ events: stream, since })).map(({ personId }) => personId),
     ).toEqual(["c-2", "c-3"]);
     expect(reads).toEqual([{ after: 0, limit: 1_000 }]);
+  });
+
+  it("refuses a PersonalDataForgotten a newer Bounda wrote, naming it, rather than read its payload, and passes one it skips", async () => {
+    const newer = (position: number, timestamp: string): StoredEvent => {
+      const written = event(position, "bounda", "c-2", "PersonalDataForgotten", timestamp);
+      return { ...written, metadata: { ...written.metadata, schemaVersion: 2, system: true } };
+    };
+    const { stream } = streamOf([
+      newer(1, "2026-10-01T00:00:00.000Z"),
+      event(2, "bounda", "c-1", "PersonalDataForgotten"),
+      newer(3, "2026-11-02T00:00:00.000Z"),
+    ]);
+    const reading = readForgotten({ events: stream, since: parseSince("2026-11-01") });
+    await expect(reading).rejects.toBeInstanceOf(SchemaAheadError);
+    await expect(reading).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      eventId: "e-3",
+      aggregateType: "bounda",
+      aggregateId: "c-2",
+      type: "PersonalDataForgotten",
+      position: 3,
+      schemaVersion: 2,
+      known: 1,
+    });
   });
 });
 

@@ -332,6 +332,7 @@ export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
         storage,
         key: { handler: `recipient:${port}`, eventId: event.id },
         retry: policies.retry,
+        backoff: config.runtime.dispatcher.backoff,
         leaseMs: policies.timeoutMs * 2,
         concurrencyRetries: config.runtime.commands.concurrencyRetries,
         clock,
@@ -466,13 +467,17 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
       if (declared.caughtUpThrough >= declared.presumedThrough) continue;
       const recipient = recipients.byPort[declared.port];
       if (recipient === undefined || recipient.port !== declared.port) continue;
-      const events = await storage.eventStore.readAll({
+      const { events, unreadable } = await storage.eventStore.readReadable({
         afterPosition: declared.caughtUpThrough,
         limit: batchSize,
       });
-      // Done through the position presumed when the stream ends before it; a full batch is done
+      // Done through the position presumed when the stream ends before it, and short of an event
+      // this code cannot read, which waits for the code that wrote it; a full batch is done
       // through its last event.
-      let through = declared.presumedThrough;
+      let through =
+        unreadable === undefined
+          ? declared.presumedThrough
+          : Math.min(declared.presumedThrough, unreadable.event.position - 1);
       for (const event of events) {
         if (event.position > declared.presumedThrough) {
           through = declared.presumedThrough;

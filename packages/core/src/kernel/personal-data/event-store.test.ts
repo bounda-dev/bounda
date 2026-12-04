@@ -18,6 +18,7 @@ import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { withUpcasting } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { keysOver, newStoredKey, removeKeys } from "../test-support.ts";
@@ -475,7 +476,7 @@ describe("withPersonalData", () => {
       processes: { byName: {} },
       keys: keysOver(storage.personalKeys),
     });
-    const store = withUpcasting({ eventStore: sealing, aggregates });
+    const store = withUpcasting({ eventStore: sealing, aggregates, stored: storedTypesOf([]) });
     await sealing.append({
       aggregateType: "customer",
       aggregateId: "c-1",
@@ -562,7 +563,7 @@ describe("withPersonalData", () => {
       processes: { byName: {} },
       keys: keysOver(storage.personalKeys),
     });
-    const store = withUpcasting({ eventStore: sealing, aggregates });
+    const store = withUpcasting({ eventStore: sealing, aggregates, stored: storedTypesOf([]) });
     const billed = (version: number) =>
       pendingEvent({
         aggregateType: "customer",

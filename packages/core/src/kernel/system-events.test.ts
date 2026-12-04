@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { pendingEvent } from "../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../contracts/clock.ts";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import { memory } from "../memory/index.ts";
-import { appendSystemEvent, SCHEDULED_COMMAND_FAILED_EVENT } from "./system-events.ts";
+import {
+  RUNTIME_SCHEMA_VERSION,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "../modules/bounda-events.ts";
+import {
+  type AppendSystemEventArgs,
+  appendSystemEvent,
+  RUNTIME_EVENT_TYPES,
+} from "./system-events.ts";
 
 const context = { correlationId: "corr", causationId: "cause", depth: 2 };
 
@@ -47,6 +55,19 @@ describe("appendSystemEvent", () => {
       person: null,
     });
     expect(SCHEDULED_COMMAND_FAILED_EVENT).toBe("ScheduledCommandFailed");
+  });
+
+  it("writes only a kind of event on the runtime's list, in the runtime's schema version", async () => {
+    expectTypeOf<AppendSystemEventArgs["type"]>().toEqualTypeOf<
+      (typeof RUNTIME_EVENT_TYPES)[number]
+    >();
+    // @ts-expect-error: an app's event is not the runtime's to write
+    const other: AppendSystemEventArgs["type"] = "OrderPlaced";
+    expect(RUNTIME_EVENT_TYPES).not.toContain(other);
+    const { append } = await setup();
+    const appended = await append();
+    expect(RUNTIME_EVENT_TYPES).toContain(appended.type);
+    expect(appended.metadata.schemaVersion).toBe(RUNTIME_SCHEMA_VERSION);
   });
 
   it("names the person it is given", async () => {

@@ -4,6 +4,7 @@ import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import { noteReads } from "../personal-data/reads.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { asError } from "../shared/retry.ts";
 
 /**
@@ -148,8 +149,8 @@ export interface CommitAttemptFunction {
  * work again on another fresh unit, up to `concurrencyRetries` times, then lets the
  * `ConcurrencyError` through. What the work throws carries what it read, for `readUnder`, a value
  * that is no error wrapped in a `ThrownValue` to carry it. A commit refused because a person its
- * events touch was restricted meanwhile throws the refusal, as the work's own dispatch would have;
- * any other failure of the commit is thrown as `CommitFailed`.
+ * events touch was restricted meanwhile, or whose writes met what newer code wrote, throws that as
+ * the work itself would have; any other failure of the commit is thrown as `CommitFailed`.
  */
 export const commitAttempt: CommitAttemptFunction = async ({
   storage,
@@ -171,7 +172,7 @@ export const commitAttempt: CommitAttemptFunction = async ({
       await unit.commit();
       return;
     } catch (error) {
-      if (error instanceof ProcessingRestrictedError) throw error;
+      if (error instanceof ProcessingRestrictedError || metNewerCode(error)) throw error;
       if (!(error instanceof ConcurrencyError)) throw new CommitFailed(error);
       if (race >= concurrencyRetries) throw error;
     }

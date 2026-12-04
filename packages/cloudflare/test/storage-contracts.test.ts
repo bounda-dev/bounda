@@ -69,7 +69,7 @@ describe("the Durable Object adapter", () => {
   schedulerContract({ create: async () => (await freshStorage()).scheduler });
   idempotencyStoreContract({ create: freshStorage });
   snapshotStoreContract({ create: freshStorage });
-  storageTransactionContract({ create: freshStorage });
+  storageTransactionContract({ create: freshStorage, concurrent: false });
   personalKeyStoreContract({ create: async () => freshStorage() });
   personStoreContract({ create: async () => (await freshStorage()).persons });
   recipientStoreContract({ create: freshStorage });

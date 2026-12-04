@@ -71,6 +71,12 @@ export const createPostgresqlInboxLedger: CreatePostgresqlInboxLedgerFunction = 
     },
     complete: (args) => settle(`"status" = 'succeeded'`, [], args),
     fail: (args) => settle(`"status" = 'failed', "last_error" = $1`, [args.error], args),
+    release: (args) =>
+      settle(
+        `"status" = 'failed', "attempts" = "attempts" - 1, "last_error" = $1`,
+        [args.error],
+        args,
+      ),
     renew: (args) => settle(`"claimed_at" = $1`, [args.now.toISOString()], args),
     get: async ({ handler, eventId }) => {
       const [row] = await db.all(

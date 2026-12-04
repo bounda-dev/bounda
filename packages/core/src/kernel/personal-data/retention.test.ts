@@ -5,6 +5,7 @@ import type { StoredPerson } from "../../adapter/storage/person-store.ts";
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import { retentionEnd } from "../../contracts/duration.ts";
+import { CategoryAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator, type IdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -69,10 +70,12 @@ const day = (position: number): string =>
 const categoriesOf = (
   retentionMs: number | null,
   module?: PersonalDataModule,
+  recorded?: readonly string[],
 ): PersonalCategories =>
   buildPersonalCategories({
     module,
     retention: retentionMs === null ? null : { months: 0, ms: retentionMs },
+    ...(recorded === undefined ? {} : { recorded }),
   });
 
 const noKeys = { touch: async () => undefined };
@@ -190,14 +193,21 @@ describe("createRetentionSubscriber", () => {
 interface SetUpOptions {
   readonly retentionMs?: number | null;
   readonly module?: PersonalDataModule;
+  /**
+   * The categories the store recorded when the app started.
+   */
+  readonly recorded?: readonly string[];
 }
 
-const setUp = async (storage?: Storage, { retentionMs = 30 * DAY, module }: SetUpOptions = {}) => {
+const setUp = async (
+  storage?: Storage,
+  { retentionMs = 30 * DAY, module, recorded }: SetUpOptions = {},
+) => {
   const live = storage ?? (await memory().createStorage());
   const clock = createFixedClock(new Date(day(0)));
   const ids = createSequentialIdGenerator();
   const { logger, entries } = createRecordingLogger();
-  const categories = categoriesOf(retentionMs, module);
+  const categories = categoriesOf(retentionMs, module, recorded);
   const sweepOver = (storage: Storage) =>
     createRetentionSweep({
       recipients: NO_RECIPIENTS,
@@ -659,6 +669,33 @@ describe("createRetentionSweep", () => {
     ]);
   });
 
+  it("never lists a kept key of a category only newer code declares, while one of a category the store held at the start goes", async () => {
+    const live = await memory().createStorage();
+    const { sweep, clock, forgettings, entries } = await setUp(live, {
+      retentionMs: null,
+      module: { automatedDecisions: {}, categories: {} },
+      recorded: ["legacy"],
+    });
+    for (const [category, name] of [
+      ["legacy", "1"],
+      ["profile", "2"],
+    ] as const) {
+      await live.personalKeys.add("c-1", category, testPersonalKey(name));
+      await live.personalKeys.retain("c-1", testPersonalKey(name).fingerprint, {
+        since: day(0),
+        lastActiveAt: day(0),
+      });
+    }
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect((await live.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
+      "profile",
+    ]);
+    expect(await forgettings()).toHaveLength(1);
+    expect(await sweep.nextDueAt()).toBeNull();
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    expect(entries.filter(({ level }) => level === "error")).toEqual([]);
+  });
+
   it("leaves a kept key a legal obligation keeps again, or whose person was restricted, after the list", async () => {
     const live = await memory().createStorage();
     let change: (() => Promise<void>) | undefined;
@@ -752,6 +789,41 @@ describe("createRetentionSweep", () => {
     await record();
     expect(await sweep.nextDueAt()).toEqual(new Date(clock.now().getTime() + HOLD_MS));
     expect(await sweep.sweep(clock.now())).toBe(0);
+    clock.set(new Date(clock.now().getTime() + HOLD_MS));
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await forgottenFor()).toEqual([
+      ["c-2", "retention"],
+      ["c-1", "retention"],
+    ]);
+  });
+
+  it("holds a person whose forget meets newer code with a warning, spending no attempt, and goes on with the next", async () => {
+    const live = await memory().createStorage();
+    let ahead = true;
+    const { sweep, record, touch, forgottenFor, advance, clock, entries } = await setUp({
+      ...live,
+      transact: async (work) => {
+        if (ahead) {
+          ahead = false;
+          throw new CategoryAheadError("profile");
+        }
+        return live.transact(work);
+      },
+    });
+    await touch("c-1");
+    await touch("c-2");
+    await record();
+    advance(31);
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await forgottenFor()).toEqual([["c-2", "retention"]]);
+    expect(entries.filter(({ level }) => level !== "info")).toEqual([
+      {
+        level: "warn",
+        message: "personal data past the retention waits for code that knows what newer code wrote",
+        fields: expect.objectContaining({ personId: "c-1", errorName: "CategoryAheadError" }),
+      },
+    ]);
+    expect((await live.persons.get("c-1"))?.hold?.attempts).toBe(0);
     clock.set(new Date(clock.now().getTime() + HOLD_MS));
     expect(await sweep.sweep(clock.now())).toBe(1);
     expect(await forgottenFor()).toEqual([

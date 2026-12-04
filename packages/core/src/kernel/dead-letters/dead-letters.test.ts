@@ -5,6 +5,7 @@ import {
   NotFoundError,
   ValidationError,
 } from "../../contracts/errors.ts";
+import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -12,7 +13,6 @@ import { PROCESS_DEADLINE_COMMAND } from "../process/deadlines.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
-import { SCHEDULED_COMMAND_FAILED_EVENT } from "../system-events.ts";
 import { ATTRIBUTES, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
 import {

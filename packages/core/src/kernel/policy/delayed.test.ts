@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { PendingEvent } from "../../adapter/storage/event-store.ts";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import { ValidationError } from "../../contracts/errors.ts";
+import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { createTestApp } from "../../testing/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createDeadLetters } from "../dead-letters/dead-letters.ts";
 import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness.ts";
+import { causedBy } from "../shared/causation.ts";
 import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import { ATTRIBUTES, METRICS, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
@@ -392,6 +397,143 @@ describe("delayed policies", () => {
       ["order.renamedAway", "terminal", 'Policy "order.renamedAway" is no longer in the registry'],
     ]);
     expect(runs).toEqual([]);
+  });
+
+  it("defer a run whose event newer code wrote, or whose command meets such an event, by the dispatcher's base delay, counting no attempt, and run it once that code runs", async () => {
+    runs.length = 0;
+    failures = { left: 0, error: () => new Error("network") };
+    const adapter = memory();
+    const ports = { order: { notifier: "silent", mailer: "memory" } } as const;
+    // Policies retry nothing, so one failure counted would dead-letter the run.
+    const config = { runtime: { policies: { retry: { strategy: "none" as const } } } };
+    const { logger, entries } = createRecordingLogger("omit");
+    const { app, clock } = await createTestApp({
+      registry: registryWith(),
+      adapter,
+      ports,
+      config,
+      logger,
+    });
+    await app.commands.placeOrder?.({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    const raw = await adapter.createStorage();
+    const load = (aggregateId: string) =>
+      raw.eventStore.load({ aggregateType: "order", aggregateId });
+    const [placed] = (await load("o-1")).events;
+    // Newer code, running beside this one, pays that order and places another, each in a shape
+    // this code does not read, and schedules the run of the policy on the one it placed.
+    const ahead = (
+      id: string,
+      aggregateId: string,
+      version: number,
+      type: string,
+      payload: object,
+    ): PendingEvent => ({
+      id,
+      aggregateType: "order",
+      aggregateId,
+      version,
+      type,
+      payload,
+      timestamp: clock.now().toISOString(),
+      metadata: { correlationId: "c", causationId: "c", depth: 0, schemaVersion: 2, system: false },
+      person: null,
+    });
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 1,
+      events: [ahead("paid-ahead", "o-1", 2, "OrderPaid", { method: "card" })],
+    });
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-2",
+      expectedVersion: 0,
+      events: [ahead("placed-ahead", "o-2", 1, "OrderPlaced", { total: 5 })],
+    });
+    const [placedAhead] = (await load("o-2")).events;
+    if (placed === undefined || placedAhead === undefined) throw new Error("no order placed");
+    await raw.scheduler.schedule({
+      dedupeKey: `policy:order.remindOnOrderPlaced:${placedAhead.id}`,
+      command: {
+        type: DELAYED_POLICY_COMMAND,
+        aggregateId: "o-2",
+        payload: {
+          policy: "order.remindOnOrderPlaced",
+          eventId: placedAhead.id,
+          eventType: "OrderPlaced",
+          aggregateType: "order",
+          position: placedAhead.position,
+        },
+      },
+      executeAt: new Date(clock.now().getTime() + 60_000),
+      scheduledAt: clock.now(),
+      context: causedBy(placedAhead),
+    });
+    const head = await raw.eventStore.lastPosition();
+    clock.advance(60_000);
+    const due = clock.now().getTime();
+    await app.runUntilIdle();
+
+    // The run on this code's order met the payment archiving it, after its handler mailed; the
+    // run on the other met its event before its handler. Each waits the dispatcher's first
+    // back-off, its attempts untouched, with nothing written and nothing given up.
+    expect(runs.map(({ total }) => total)).toEqual([10]);
+    const executeAt = new Date(due + DEFAULT_BACKOFF_BASE_DELAY_MS).toISOString();
+    const keys = [
+      `policy:order.remindOnOrderPlaced:${placed.id}`,
+      `policy:order.remindOnOrderPlaced:${placedAhead.id}`,
+    ];
+    expect(await raw.scheduler.list()).toMatchObject(
+      keys.map((dedupeKey) => ({ dedupeKey, attempts: 0, executeAt })),
+    );
+    expect(await raw.eventStore.lastPosition()).toBe(head);
+    expect(await app.deadLetters.list()).toEqual([]);
+    for (const dedupeKey of keys) {
+      expect(entries).toContainEqual({
+        level: "warn",
+        message: "scheduled command waits for code that knows what newer code wrote",
+        fields: expect.objectContaining({
+          command: DELAYED_POLICY_COMMAND,
+          dedupeKey,
+          executeAt,
+          errorName: "SchemaAheadError",
+          errorCode: "SCHEMA_AHEAD",
+        }),
+      });
+    }
+    await app.stop();
+
+    // The code that reads them runs both.
+    const order = registryWith().aggregates.order;
+    const newer = {
+      ...registryWith(),
+      aggregates: {
+        order: {
+          ...order,
+          upcasts: {
+            orderPlaced: { upcasts: [(payload: unknown) => payload] },
+            orderPaid: { upcasts: [(payload: unknown) => payload] },
+          },
+        },
+      },
+    } as unknown as Registry;
+    const deployed = await createTestApp({
+      registry: newer,
+      adapter,
+      ports,
+      config,
+      now: clock.now(),
+    });
+    deployed.clock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await deployed.app.runUntilIdle();
+    expect(runs.map(({ total }) => total).sort((a, b) => a - b)).toEqual([5, 10, 10]);
+    for (const aggregateId of ["o-1", "o-2"]) {
+      expect((await load(aggregateId)).events.at(-1)?.type).toBe("OrderArchived");
+    }
+    expect(await raw.scheduler.list()).toEqual([]);
+    expect(await deployed.app.deadLetters.list()).toEqual([]);
+    await deployed.app.stop();
   });
 
   it("refuse a delay that is not a duration at boot, naming the policy", () => {

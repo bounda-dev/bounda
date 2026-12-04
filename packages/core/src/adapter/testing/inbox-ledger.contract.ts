@@ -124,6 +124,44 @@ export const inboxLedgerContract: InboxLedgerContractFunction = ({ create }) => 
       });
     });
 
+    it("hands out a released claim again without counting the attempt its claim counted", async () => {
+      const first = await ledger.tryClaim({ ...key, now, leaseMs: 60_000 });
+      if (first === null) throw new Error("nothing claimed");
+      await ledger.fail({ ...key, error: "boom", claimId: first });
+      const second = await ledger.tryClaim({ ...key, now: later(1_000), leaseMs: 60_000 });
+      if (second === null) throw new Error("nothing claimed");
+      await ledger.release({ ...key, error: "ahead", claimId: second });
+      expect(await ledger.get(key)).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        claimedAt: later(1_000).toISOString(),
+        lastError: "ahead",
+      });
+      const third = await ledger.tryClaim({ ...key, now: later(2_000), leaseMs: 60_000 });
+      expect(third).toBeTypeOf("string");
+      expect(await ledger.get(key)).toMatchObject({ status: "pending", attempts: 2 });
+    });
+
+    it("rejects releasing a claim handed out again, or never handed out, and keeps the holder's", async () => {
+      const stale = await ledger.tryClaim({ ...key, now, leaseMs: 60_000 });
+      const current = await ledger.tryClaim({ ...key, now: later(60_001), leaseMs: 60_000 });
+      if (stale === null || current === null) throw new Error("nothing claimed");
+      const lost = await ledger
+        .release({ ...key, error: "late", claimId: stale })
+        .catch((error: unknown) => error);
+      expect(lost).toBeInstanceOf(ClaimLostError);
+      expect(lost).toMatchObject({ code: "CLAIM_LOST", ...key });
+      await expect(
+        ledger.release({ handler: "nobody", eventId: "evt-1", error: "late", claimId: stale }),
+      ).rejects.toBeInstanceOf(ClaimLostError);
+      expect(await ledger.get(key)).toMatchObject({
+        status: "pending",
+        attempts: 2,
+        claimId: current,
+      });
+      expect(await ledger.get({ handler: "nobody", eventId: "evt-1" })).toBeNull();
+    });
+
     it("ignores completions and failures of claims it never handed out, unless a claim id is named", async () => {
       await expect(ledger.complete(key)).resolves.toBeUndefined();
       await expect(ledger.fail({ ...key, error: "late" })).resolves.toBeUndefined();

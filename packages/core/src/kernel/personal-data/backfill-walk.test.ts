@@ -2,14 +2,16 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { PendingEvent } from "../../adapter/storage/event-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { GuardedEventStore } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { ATTRIBUTES, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
-import { newStoredKey, openedKey, testWrapping } from "../test-support.ts";
+import { newStoredKey, openedKey, readingAll, testWrapping } from "../test-support.ts";
 import {
   BACKFILL_EXPIRY_MS,
   BACKFILL_FOLLOW_INTERVAL_MS,
@@ -103,16 +105,25 @@ interface WalkerArgs {
   readonly marks?: string;
   readonly batchSize?: number;
   readonly logger?: Logger;
+  readonly eventStore?: GuardedEventStore;
+  readonly code?: AggregatesRuntime;
 }
 
-const walker = ({ storage, marks = "m1", batchSize = 10, logger = silentLogger }: WalkerArgs) => {
+const walker = ({
+  storage,
+  marks = "m1",
+  batchSize = 10,
+  logger = silentLogger,
+  eventStore = readingAll(storage.eventStore),
+  code = aggregates,
+}: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
     tracer,
-    storage,
+    storage: { ...storage, eventStore },
     reading: storage.eventStore,
     atRest: null,
-    aggregates,
+    aggregates: code,
     processes,
     wrapping: testWrapping(clock),
     marks,
@@ -525,6 +536,68 @@ describe("the backfill's walk", () => {
     expect(left).not.toHaveProperty("m1:held-until");
   });
 
+  it("seals up to an event newer code wrote, then holds the walk before it, warning, until the code that reads it walks on", async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("customer", "c-1", "CustomerRegistered", { email: "a" }),
+      pending("customer", "c-2", "CustomerRegistered", { email: "b" }),
+      pending("customer", "c-3", "CustomerRegistered", { email: "c" }),
+    );
+    const error = new SchemaAheadError({
+      eventId: "customer-c-2-CustomerRegistered",
+      aggregateType: "customer",
+      aggregateId: "c-2",
+      type: "CustomerRegistered",
+      position: 2,
+      schemaVersion: 2,
+      known: 1,
+    });
+    let ahead = true;
+    const older: GuardedEventStore = {
+      ...readingAll(storage.eventStore),
+      readReadable: async (args) => {
+        const events = await storage.eventStore.readAll(args);
+        const at = ahead ? events.findIndex((event) => event.position === 2) : -1;
+        const unreadable = events[at];
+        return unreadable === undefined
+          ? { events }
+          : { events: events.slice(0, at), unreadable: { event: unreadable, error } };
+      },
+    };
+    const { logs, logger } = recording();
+    const { backfill } = walker({ storage, logger, eventStore: older });
+    expect(await backfill.sweep(START)).toBe(0);
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: false });
+    expect(await rows(storage)).toMatchObject({
+      "m1:attempts": 1,
+      "m1:held-until": START.getTime() + HOLD_MS,
+    });
+    const due = new Date(START.getTime() + HOLD_MS);
+    expect(await backfill.sweep(due)).toBe(0);
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: false });
+    expect(await rows(storage)).toMatchObject({
+      "m1:attempts": 2,
+      "m1:held-until": due.getTime() + 2 * HOLD_MS,
+    });
+    const waiting = [
+      "warn",
+      "personal data backfill waits at an event newer code wrote",
+      { error },
+    ];
+    expect(logs.filter(([level]) => level === "warn" || level === "error")).toEqual([
+      waiting,
+      waiting,
+    ]);
+
+    ahead = false;
+    expect(await backfill.sweep(new Date(due.getTime() + 2 * HOLD_MS))).toBe(2);
+    expect(await backfill.status()).toEqual({ position: 3, caughtUp: true });
+    const left = await rows(storage);
+    expect(left).not.toHaveProperty("m1:attempts");
+    expect(left).not.toHaveProperty("m1:held-until");
+  });
+
   it("waits for the hold another instance set while this one was failing, counting no failure more", async () => {
     const base = await memory().createStorage();
     await append(base, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
@@ -688,6 +761,49 @@ describe("the backfill's walk", () => {
 });
 
 describe("the backfill's walk beside an instance on other marks", () => {
+  it("leaves an event newer code rewrote while this pass read it, walking no further than it", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "ada@example.com" }));
+    // The code before the event's shape changed, which seals the field by its old name.
+    const older = {
+      ...aggregates,
+      byName: {
+        ...aggregates.byName,
+        contact: {
+          name: "contact",
+          snapshot: null,
+          eventsByType: {
+            ContactAdded: { personal: { person: null, fields: ["mail"], categories: {} } },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    // Newer code takes the walk once this pass has outlasted its lease and a follow interval.
+    const newer = walker({ storage, marks: "m2" });
+    const later = new Date(START.getTime() + BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    const read = readingAll(storage.eventStore);
+    const { backfill } = walker({
+      storage,
+      code: older,
+      eventStore: {
+        ...read,
+        readReadable: async (args) => {
+          const batch = await read.readReadable(args);
+          await newer.backfill.sweep(later);
+          return batch;
+        },
+      },
+    });
+
+    expect(await backfill.sweep(START)).toBe(0);
+
+    const [rewritten] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    expect(rewritten?.metadata.schemaVersion).toBe(2);
+    expect(Object.keys(rewritten?.payload as object)).toEqual(["email"]);
+    expect(await rows(storage)).toMatchObject({ "m2:position": 1 });
+    expect(await rows(storage)).not.toHaveProperty("m1:position");
+  });
+
   it("leaves older shapes while that instance runs, goes through the stores on each pass, and walks back once it stops", async () => {
     const storage = await memory().createStorage();
     await append(

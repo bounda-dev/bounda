@@ -352,6 +352,16 @@ describe("discoverProject on the order-app fixture", () => {
     ]);
   });
 
+  it("refuses an event named after the runtime's own", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/scheduled-command-failed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/scheduled-command-failed.ts: "ScheduledCommandFailed" is the runtime\'s own event; give yours another name',
+    ]);
+  });
+
   it("ignores +types, tests, declarations and underscored files", async () => {
     const root = await project([
       "app/domain/order/order-placed.ts",

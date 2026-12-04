@@ -32,6 +32,14 @@ export interface FailClaimArgs extends SettleClaimArgs {
   readonly error: string;
 }
 
+export interface ReleaseClaimArgs extends ClaimKey {
+  /**
+   * The id of the claim released, as `tryClaim` handed it out.
+   */
+  readonly claimId: string;
+  readonly error: string;
+}
+
 export interface RenewClaimArgs extends ClaimKey {
   readonly claimId: string;
   /**
@@ -56,7 +64,7 @@ export interface ClaimRecord extends ClaimKey {
  * once the runner claims `(handler, eventId)`. `tryClaim` must be atomic: of two racing
  * claimers exactly one gets `true`. A `succeeded` claim is never handed out again, a `failed` one
  * is, a `pending` one only once its lease expires. Claiming again counts an attempt and keeps
- * `lastError`.
+ * `lastError`; `release` takes back the attempt a claim counted.
  */
 export interface InboxLedger {
   /**
@@ -65,6 +73,12 @@ export interface InboxLedger {
   tryClaim(args: ClaimArgs): Promise<string | null>;
   complete(args: SettleClaimArgs): Promise<void>;
   fail(args: FailClaimArgs): Promise<void>;
+  /**
+   * Settles the claim as `fail` does, with `error` its last error, but takes back the attempt
+   * claiming it counted: for an attempt that could not run, as one that met an event newer code
+   * wrote. Rejects with `ClaimLostError` when the key does not hold `claimId`.
+   */
+  release(args: ReleaseClaimArgs): Promise<void>;
   /**
    * Restarts the claim's lease at `now`, for a runner about to run the handler again after a
    * conflict; nothing else of the claim changes. Rejects with `ClaimLostError` when the key does

@@ -18,8 +18,12 @@ import {
   createSqlTenantFence,
   createSqlTenantKeyStore,
   inspectSqlTable,
+  type PendingEventTypes,
+  pendingEventTypes,
   postgresqlDialect,
   quoteName,
+  recordEventTypesStatements,
+  runInOrder,
   type SqlTransaction,
 } from "@bounda-dev/core/adapter/sql";
 import postgres, { type Sql } from "postgres";
@@ -142,10 +146,15 @@ export const postgresql: PostgresqlFunction = (options) => {
           prefix: tablePrefix,
           scopes: [scopes.storage, scopes.checkpoints],
         });
-        const storesOver = (database: PostgresqlDatabase): StorageTransaction => ({
+        const storesOver = (
+          database: PostgresqlDatabase,
+          pending?: PendingEventTypes,
+        ): StorageTransaction => ({
           eventStore: createPostgresqlEventStore({
             db: database,
             table: tables.events,
+            eventTypes: tables.eventTypes,
+            ...(pending === undefined ? {} : { pending }),
             lockKey: tables.appendLockKey,
             channel: tables.channel,
             personalKeys: tables.personalKeys,
@@ -171,6 +180,7 @@ export const postgresql: PostgresqlFunction = (options) => {
             persons: tables.persons,
             restrictions: tables.restrictions,
             superseded: tables.supersededKeys,
+            categories: tables.personalCategories,
           }),
           persons: createSqlPersonStore({
             dialect: postgresqlDialect,
@@ -235,7 +245,17 @@ export const postgresql: PostgresqlFunction = (options) => {
           transact: (work) =>
             guarded.write(async (tx) => {
               await tx.run("SELECT pg_advisory_xact_lock(hashtext($1))", [tables.appendLockKey]);
-              return work(storesOver(boundTo(tx)));
+              const pending = pendingEventTypes();
+              const result = await work(storesOver(boundTo(tx), pending));
+              await runInOrder(
+                tx,
+                recordEventTypesStatements({
+                  dialect: postgresqlDialect,
+                  table: tables.eventTypes,
+                  kinds: pending.held(),
+                }),
+              );
+              return result;
             }),
           close: release,
         });

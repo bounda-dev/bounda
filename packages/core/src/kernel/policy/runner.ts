@@ -110,6 +110,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
       storage,
       key: { handler: policy.name, eventId: event.id },
       retry: settings.retry,
+      backoff: config.runtime.dispatcher.backoff,
       leaseMs: settings.timeoutMs * 2,
       concurrencyRetries: config.runtime.commands.concurrencyRetries,
       clock,

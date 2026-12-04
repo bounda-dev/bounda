@@ -217,6 +217,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           eventStore: createSqliteEventStore({
             db: database,
             table: tables.events,
+            eventTypes: tables.eventTypes,
             personalKeys: tables.personalKeys,
             restrictions: tables.restrictions,
           }),
@@ -244,6 +245,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
             persons: tables.persons,
             restrictions: tables.restrictions,
             superseded: tables.supersededKeys,
+            categories: tables.personalCategories,
             dialect: sqliteDialect,
           }),
           persons: createSqlPersonStore({

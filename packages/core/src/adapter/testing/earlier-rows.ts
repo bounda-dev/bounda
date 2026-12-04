@@ -162,6 +162,17 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
     },
   ]);
   expect(events[0]?.metadata).toEqual(testMetadata);
+  // Recorded by the migration that creates the catalogue, from the events it finds.
+  expect(
+    (await storage.eventStore.types())
+      .map(({ aggregateType, type, schemaVersion }) => `${aggregateType}.${type}@${schemaVersion}`)
+      .sort(),
+  ).toEqual([
+    "bounda.PersonalDataForgotten@1",
+    "order.OrderPlaced@1",
+    "order.ScheduledCommandFailed@1",
+    "process:order.payment.ProcessFailed@1",
+  ]);
   expect(await storage.deadLetterStore.get("dl-process")).toMatchObject({
     status: "failed",
     person: null,
@@ -216,6 +227,8 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
     (await storage.scheduler.listByPerson({ person: "p-2" })).map(({ dedupeKey }) => dedupeKey),
   ).toEqual(["s-1"]);
   expect(await storage.personalKeys.get("p-2", D)).toEqual(testPersonalKey("1"));
+  // Recorded by the migration that creates the catalogue, from the keys it finds.
+  expect(await storage.personalKeys.recordedCategories()).toEqual([D]);
   expect(await storage.personalKeys.find("p-2", testPersonalKey("1").fingerprint)).toEqual({
     category: D,
     key: testPersonalKey("1"),

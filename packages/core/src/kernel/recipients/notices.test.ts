@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
@@ -745,6 +745,56 @@ describe("createRecipientCatchUp", () => {
     expect(await catchUpOf(delivery, 5).sweep()).toBe(1);
     expect(delivered).toHaveLength(1);
     expect(await caughtUp("customer.mailer")).toBe(2);
+  });
+
+  it("tells up to an event newer code wrote and waits before it, passing it only once this code reads it", async () => {
+    const first = await append("ProcessingRestricted", { categories: ["contact"] });
+    const ahead = await append("ProcessingRestricted", { categories: ["contact"] });
+    await append("ProcessingRestricted", { categories: ["contact"] });
+    await storage.recipients.declare(
+      [{ port: "customer.mailer", categories: ["contact"] }],
+      9,
+      "t",
+    );
+    const error = new SchemaAheadError({
+      eventId: ahead.id,
+      aggregateType: ahead.aggregateType,
+      aggregateId: ahead.aggregateId,
+      type: ahead.type,
+      position: ahead.position,
+      schemaVersion: 2,
+      known: 1,
+    });
+    let reads = false;
+    const older: AppStorage = {
+      ...storage,
+      eventStore: {
+        ...storage.eventStore,
+        readReadable: async (args) => {
+          const { events } = await storage.eventStore.readReadable(args);
+          const at = reads ? -1 : events.findIndex(({ id }) => id === ahead.id);
+          const unreadable = events[at];
+          return unreadable === undefined
+            ? { events }
+            : { events: events.slice(0, at), unreadable: { event: unreadable, error } };
+        },
+      },
+    };
+    const { delivered, delivery } = recorded();
+    const catchUp = createRecipientCatchUp({
+      recipients: runtime,
+      delivery,
+      storage: older,
+      batchSize: 5,
+    });
+    expect(await catchUp.sweep()).toBe(1);
+    expect(await caughtUp("customer.mailer")).toBe(first.position);
+    expect(await catchUp.sweep()).toBe(0);
+    expect(await caughtUp("customer.mailer")).toBe(first.position);
+    reads = true;
+    expect(await catchUp.sweep()).toBe(2);
+    expect(await caughtUp("customer.mailer")).toBe(9);
+    expect(delivered).toHaveLength(3);
   });
 
   it("stops before the first event it holds in a full batch", async () => {

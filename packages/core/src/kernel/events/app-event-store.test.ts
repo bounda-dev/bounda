@@ -3,6 +3,7 @@ import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-st
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { createPersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import { testMaster, testTenantKeys } from "../test-support.ts";
 import { appStorage } from "./app-event-store.ts";
@@ -22,6 +23,7 @@ const setUp = async () => {
     clock: createFixedClock(),
   });
   const storage = appStorage({
+    stored: storedTypesOf([]),
     storage: written,
     aggregates: buildAggregates({ registry: { aggregates: {}, readModels: {} }, ports: {} }),
     processes: { byName: {} },

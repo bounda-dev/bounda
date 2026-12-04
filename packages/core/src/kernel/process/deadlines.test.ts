@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -30,6 +31,7 @@ import {
   deadlineAt,
   deadlineFieldsOf,
   nextDeadline,
+  PROCESS_DEADLINE_COMMAND,
   processStateArgs,
   reachedKey,
 } from "./deadlines.ts";
@@ -1448,5 +1450,112 @@ describe("process deadlines in an app", () => {
     expect(calls).toEqual([`reminder:${at(DAY)}`]);
     expect((await app.getLag()).waitingDeadlines).toBe(0);
     await app.stop();
+  });
+
+  it("defer a deadline that meets an event newer code wrote by the dispatcher's base delay, counting no attempt, and run it once that code runs", async () => {
+    reset();
+    paidKeeps = true;
+    const storage = memory();
+    // Deadlines retry nothing, so one failure counted would fail the process.
+    const config = {
+      storage,
+      ports: { order: { notifier: "memory" } },
+      runtime: { processes: { retry: { strategy: "none" as const } } },
+    };
+    const { logger, entries } = createRecordingLogger("omit");
+    const clock = createFixedClock();
+    const app = await createApp({
+      registry,
+      config,
+      ids: createSequentialIdGenerator(),
+      clock,
+      logger,
+    });
+    await app.commands.placeOrder?.({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    // Newer code, running beside this one, pays the order in a shape this code does not read.
+    const raw = await storage.createStorage();
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 1,
+      events: [
+        {
+          id: "paid-ahead",
+          aggregateType: "order",
+          aggregateId: "o-1",
+          version: 2,
+          type: "OrderPaid",
+          payload: { method: "card" },
+          timestamp: at(HOUR),
+          metadata: {
+            correlationId: "c",
+            causationId: "c",
+            depth: 0,
+            schemaVersion: 2,
+            system: false,
+          },
+          person: null,
+        },
+      ],
+    });
+    const head = await raw.eventStore.lastPosition();
+    clock.advance(DAY);
+    await app.runUntilIdle();
+
+    // Its handler met the event touching the order: the deadline waits the dispatcher's first
+    // back-off, its attempts untouched, with nothing written and nothing given up.
+    expect(calls).toEqual([`reminder:${at(DAY)}`]);
+    const executeAt = at(DAY + DEFAULT_BACKOFF_BASE_DELAY_MS);
+    expect(await raw.scheduler.list()).toMatchObject([
+      { dedupeKey: "process-deadline:order.reminders:o-1", attempts: 0, executeAt },
+    ]);
+    expect(await raw.eventStore.lastPosition()).toBe(head);
+    expect((await raw.eventStore.load(stream)).events.map(({ type }) => type)).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+    expect(entries).toContainEqual({
+      level: "warn",
+      message: "scheduled command waits for code that knows what newer code wrote",
+      fields: expect.objectContaining({
+        command: PROCESS_DEADLINE_COMMAND,
+        dedupeKey: "process-deadline:order.reminders:o-1",
+        executeAt,
+        errorName: "SchemaAheadError",
+        errorCode: "SCHEMA_AHEAD",
+      }),
+    });
+    await app.stop();
+
+    // The code that reads it runs the deadline, as it would have run.
+    const newer = {
+      ...registry,
+      aggregates: {
+        order: {
+          ...registry.aggregates.order,
+          upcasts: { orderPaid: { upcasts: [(payload: unknown) => payload] } },
+        },
+      },
+    } as unknown as Registry;
+    const newerClock = createFixedClock(clock.now());
+    const deployed = await createApp({
+      registry: newer,
+      config,
+      ids: createSequentialIdGenerator({ prefix: "newer" }),
+      clock: newerClock,
+    });
+    newerClock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await deployed.runUntilIdle();
+    expect(calls).toEqual([`reminder:${at(DAY)}`, `reminder:${at(DAY)}`]);
+    expect(
+      (await raw.eventStore.load(stream)).events
+        .filter(({ type }) => type === PROCESS_EVENTS.deadlineReached)
+        .map(({ payload }) => payload),
+    ).toMatchObject([{ field: "nextReminder", at: at(DAY), state: { reminders: 1 } }]);
+    expect(await raw.scheduler.list()).toMatchObject([{ executeAt: at(2 * DAY), attempts: 0 }]);
+    expect(await deployed.deadLetters.list()).toEqual([]);
+    await deployed.stop();
   });
 });

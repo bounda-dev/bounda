@@ -1,6 +1,9 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
+  eventTypesTableStatement,
+  fillEventTypesStatement,
+  fillPersonalCategoriesStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
@@ -21,6 +24,7 @@ import {
   type MigrateSchemasArgs,
   markRetiredKeys,
   migrateSchemas,
+  personalCategoriesTableStatement,
   postgresqlDialect,
   quoteIdentifier,
   readSchemaVersions,
@@ -296,6 +300,39 @@ const keyDisclosuresByTransfer = async (
   for (const statement of statements) await tx.run(statement, []);
 };
 
+/**
+ * The sixteenth migration: the catalogues of event types and of personal categories, filled with
+ * every kind of event and every category of key the store already holds.
+ */
+const catalogue = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  await tx.run(
+    eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
+    [],
+  );
+  await tx.run(
+    fillEventTypesStatement({
+      table: tables.eventTypes,
+      events: tables.events,
+      schemaVersion: `("metadata"->>'schemaVersion')::integer`,
+    }),
+    [],
+  );
+  await tx.run(
+    personalCategoriesTableStatement({
+      dialect: postgresqlDialect,
+      table: tables.personalCategories,
+    }),
+    [],
+  );
+  await tx.run(
+    fillPersonalCategoriesStatement({
+      table: tables.personalCategories,
+      keys: tables.personalKeys,
+    }),
+    [],
+  );
+};
+
 export interface PostgresqlStorageScopeArgs {
   readonly schema: string;
   readonly tables: StorageTables;
@@ -325,6 +362,8 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.forgottenRecipients,
       tables.tenancy,
       tables.supersededKeys,
+      tables.eventTypes,
+      tables.personalCategories,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -333,6 +372,11 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       forgottenRecipientsTableStatement(tables.forgottenRecipients),
       tenancyTableStatement(tables.tenancy),
       ...supersededKeysTableStatements(tables.supersededKeys),
+      eventTypesTableStatement({ dialect: postgresqlDialect, table: tables.eventTypes }),
+      personalCategoriesTableStatement({
+        dialect: postgresqlDialect,
+        table: tables.personalCategories,
+      }),
     ],
   },
   migrations: [
@@ -422,6 +466,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     },
     { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
     { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
+    { version: 16, migrate: (tx) => catalogue(tx, tables) },
   ],
 });
 

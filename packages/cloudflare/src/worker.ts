@@ -98,6 +98,8 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // What a restore found keeps from serving until it is settled: the same request succeeds then.
   READ_MODEL_RESTORING: 503,
   RESTORE_UNRECONCILED: 503,
+  // An event newer code wrote: the same request succeeds once this code is replaced.
+  SCHEMA_AHEAD: 503,
   HANDLER_TIMEOUT: 504,
 };
 

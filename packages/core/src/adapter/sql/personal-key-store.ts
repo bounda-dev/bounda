@@ -23,6 +23,10 @@ export interface CreateSqlPersonalKeyStoreArgs {
    * Already quoted: the keys a reseal superseded.
    */
   readonly superseded: string;
+  /**
+   * Already quoted: the catalogue of categories every add records in.
+   */
+  readonly categories: string;
   readonly dialect: Pick<SqlDialect, "placeholder" | "name">;
 }
 
@@ -89,6 +93,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
   persons,
   restrictions,
   superseded,
+  categories,
   dialect,
 }) => {
   const p = dialect.placeholder;
@@ -175,8 +180,13 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       ).map((row) => String(row.person)),
     // Whichever writer inserted first, every one answers with the key in force. A new key starts
     // from the person's last activity recorded since their last forgetting as a whole, so a key
-    // made for an inactive person, as the backfill makes, still comes due.
+    // made for an inactive person, as the backfill makes, still comes due. The category is
+    // recorded first, so outside a transaction too no key holds one the catalogue lacks.
     add: async (person, category, key) => {
+      await db.run(
+        `INSERT INTO ${categories} ("category") VALUES (${p(1)}) ON CONFLICT DO NOTHING`,
+        [category],
+      );
       await db.run(
         `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, (SELECT "last_active_at" FROM ${persons} WHERE "person" = ${p(6)} AND "forgotten_at" IS NULL)) ON CONFLICT ("person", "category") WHERE ${IN_FORCE} DO NOTHING`,
         [person, category, key.key, key.fingerprint, key.kid, person],
@@ -192,6 +202,10 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       ).map(({ kid }) => (kid === null ? null : String(kid))),
     categories: async () =>
       (await db.all(`SELECT DISTINCT "category" FROM ${table} ORDER BY "category"`, [])).map(
+        ({ category }) => String(category),
+      ),
+    recordedCategories: async () =>
+      (await db.all(`SELECT "category" FROM ${categories} ORDER BY "category"${byCode}`, [])).map(
         ({ category }) => String(category),
       ),
     clear: async () => {

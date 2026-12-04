@@ -384,6 +384,85 @@ export class StorageSchemaTooNewError extends BoundaError {
   }
 }
 
+export interface SchemaAheadErrorArgs {
+  readonly eventId: string;
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly type: string;
+  readonly position: number;
+  readonly schemaVersion: number;
+  /**
+   * The schema version this code reads the event's type up to; `null` when it has no module for
+   * the type at all.
+   */
+  readonly known: number | null;
+}
+
+/**
+ * Thrown when reading an event that newer code wrote after this app started: its schema version is
+ * past the one this code knows, or its type is one this code has no module for, and a Bounda writer
+ * recorded it in the store's catalogue of event types. It goes away once that code runs on every
+ * instance; roll forward, never back. A command that loads such a stream fails with it; a policy,
+ * process, scheduled command or deadline waits with back-off and is never dead-lettered; a read
+ * model, and every subscriber, stops right before the event; a rebuild pauses, to go on once that
+ * code runs, and an export fails whole. A host answers it with 503, for the client to try again.
+ */
+export class SchemaAheadError extends BoundaError {
+  readonly eventId: string;
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly type: string;
+  readonly position: number;
+  readonly schemaVersion: number;
+  readonly known: number | null;
+
+  constructor({
+    eventId,
+    aggregateType,
+    aggregateId,
+    type,
+    position,
+    schemaVersion,
+    known,
+  }: SchemaAheadErrorArgs) {
+    const knows =
+      known === null
+        ? `this code has no module for ${aggregateType}.${type}`
+        : `this code reads ${aggregateType}.${type} up to schema version ${known}`;
+    super(
+      "SCHEMA_AHEAD",
+      `Event ${eventId} (${aggregateType}.${type} of ${aggregateType}:${aggregateId}, position ${position}) was written with schema version ${schemaVersion} by newer code, and ${knows}. Deploy that code on every instance; roll forward, never back`,
+    );
+    this.eventId = eventId;
+    this.aggregateType = aggregateType;
+    this.aggregateId = aggregateId;
+    this.type = type;
+    this.position = position;
+    this.schemaVersion = schemaVersion;
+    this.known = known;
+  }
+}
+
+/**
+ * Thrown when forgetting would remove keys of a personal category this code neither declares nor
+ * found in the store when the app started: newer code declares it, and may keep what it holds, so
+ * nothing is forgotten in part. It goes away once that code runs on every instance; roll forward,
+ * never back. A forget, a tenant's forgetting and a reaction that forgets fail with it, and wait
+ * as `SchemaAheadError` makes them; the retention leaves such keys alone. A host answers it with
+ * 503, for the client to try again.
+ */
+export class CategoryAheadError extends BoundaError {
+  readonly category: string;
+
+  constructor(category: string) {
+    super(
+      "SCHEMA_AHEAD",
+      `Personal data of the category "${category}" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back`,
+    );
+    this.category = category;
+  }
+}
+
 /**
  * Thrown when a command handler returns events that do not fit whether its aggregate exists: an
  * aggregate one of whose events exports `begin` starts with such an event, and an event that only

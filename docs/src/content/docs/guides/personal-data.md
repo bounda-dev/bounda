@@ -371,6 +371,19 @@ value no key opens any more, its
 person forgotten in its old category, stays as it is: it was forgotten already. Going back to
 earlier marks walks the stream again too.
 
+A category a deploy adds is one the previous code does not know while the deploy rolls across
+instances, so it cannot tell whether the new code keeps a key given in it. The store records every
+category a key was ever given in, and an instance reads that record when it starts: a category
+recorded then that the app does not declare is one removed, forgotten as above, and one recorded
+after the start is the new code's. Its keys are never taken by the previous code: a forget of a
+person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
+[`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
+nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
+[retention](#retention) holds the person to try again later and keeps what a forgetting kept in
+that category; and the forget ledger's reconciliation waits for the new code to forget again what
+it forgot in that category, all spending none of their attempts. A forget of other categories goes
+ahead. Once the new code runs on every instance, the forget goes through: roll forward, never back.
+
 ## In a command's payload
 
 A command is stored too when it waits: dispatched with `delay`, retried by the scheduler after a
@@ -525,6 +538,8 @@ running the previous code in a rolling deploy, which may not know the current ve
 left in their stored shape and sealed as their marks say, and the walk goes back to the first it
 left once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
 previous code refuses those events, as it refuses the events a newer deploy writes: roll forward.
+An event another instance wrote again while a walk read it, in its current shape or sealed, is
+never written over: the walk stops before it and reads it again on its next pass.
 
 An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) is sealed under the
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks
@@ -1800,7 +1815,11 @@ recipient is presumed to hold every category it declares of every person whose d
 each event of theirs names it with `presumed: true`, until a forgetting told it to erase them; and
 the worker tells it, presumed, in order, of every forgetting, restriction, lift and redaction the
 store recorded before it was declared, a batch of events per pass, while its later notices wait.
-`bounda status` says so for as long as it lasts.
+`bounda status` says so for as long as it lasts. What a presumed recipient holds is read from the
+person's stream: while that stream holds an event a newer Bounda wrote, a forgetting, restriction,
+lift or redaction of the person that would tell one fails with
+[`SCHEMA_AHEAD`](/reference/errors/#codes), writing nothing, and what the worker would tell it
+waits, giving up nothing, until that code runs.
 
 A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
 read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to the new port when it

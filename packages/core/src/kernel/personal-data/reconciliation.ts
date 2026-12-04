@@ -8,6 +8,7 @@ import type {
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { CategoryAheadError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
@@ -15,6 +16,7 @@ import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../module
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
@@ -280,7 +282,8 @@ export const standsShortOf: StandsShortOfFunction = (stand, reached) =>
  * transaction that forgets them, so of two instances doing it at once, the one whose append
  * conflicts finds it done on its retry. An entry that reads as applied takes no transaction. A
  * complete entry is committed under its own id, time and reason; any other takes an intention of
- * its own, as a request. A category the app no longer has has no key to forget. Resolves `null`
+ * its own, as a request. A category the app no longer has has no key to forget; one only newer code
+ * declares throws `CategoryAheadError`, for that code to forget it again. Resolves `null`
  * when it forgot nobody. `storage` is the store as written: nothing here reads a personal field.
  */
 export const forgetAgain: ForgetAgainFunction = async ({
@@ -306,6 +309,9 @@ export const forgetAgain: ForgetAgainFunction = async ({
   ) {
     return null;
   }
+  // Newer code forgot a category this code does not know yet: only that code can forget it again.
+  const ahead = asked?.find((category) => categories.ahead(category));
+  if (ahead !== undefined) throw new CategoryAheadError(ahead);
   const coverage = coverageOf(entry, categories);
   if (coverage === null) return null;
   const { scope: asScope } = coverage;
@@ -981,14 +987,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // waits for it rather than counting once more. The attempts are written first and cleared
   // first, so a hold half written counts one failure more than there was, and one half cleared
   // leaves only its end, which the next failure outlasts or waits for.
-  const hold = async (at: number): Promise<void> => {
+  const hold = async (at: number, failed: boolean): Promise<void> => {
     const held = await storedHold().catch(() => local);
     if (held !== null && !isReleasedBy(held, new Date(at))) {
       local = held;
       dueAt = Date.parse(held.until);
       return;
     }
-    local = holdAfter({ held, at, failed: true });
+    local = holdAfter({ held, at, failed });
     dueAt = Date.parse(local.until);
     await checkpointStore.set(FORGET_LEDGER_ATTEMPTS, local.attempts);
     await checkpointStore.set(FORGET_LEDGER_HELD_UNTIL, dueAt);
@@ -1011,11 +1017,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       ({ forgotten, intended, young } = await run(at));
     } catch (error) {
       done = false;
-      logger.error(
-        "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
-        { error },
-      );
-      await hold(at).catch((holdError: unknown) =>
+      // What newer code wrote waits for that code, spending no attempt.
+      const ahead = metNewerCode(error);
+      if (ahead) {
+        logger.warn(
+          "forget ledger's reconciliation waits for code that knows what newer code wrote; persons a restored backup brought back are not forgotten yet",
+          { error },
+        );
+      } else {
+        logger.error(
+          "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet",
+          { error },
+        );
+      }
+      await hold(at, !ahead).catch((holdError: unknown) =>
         logger.error("forget ledger's reconciliation could not be held", { error: holdError }),
       );
       return { failed: error };

@@ -5,6 +5,8 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   PERSONAL_DATA_FORGOTTEN_REASONS,
   type PersonalDataForgottenReason,
+  RUNTIME_SCHEMA_VERSION,
+  SchemaAheadError,
 } from "@bounda-dev/core";
 import { type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
 import { InvalidArgumentError } from "commander";
@@ -86,6 +88,17 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
       if (event.aggregateType !== BOUNDA_AGGREGATE) continue;
       if (event.type !== PERSONAL_DATA_FORGOTTEN_EVENT) continue;
       if (since.kind === "date" && Date.parse(event.timestamp) < since.value) continue;
+      if (event.metadata.schemaVersion > RUNTIME_SCHEMA_VERSION) {
+        throw new SchemaAheadError({
+          eventId: event.id,
+          aggregateType: event.aggregateType,
+          aggregateId: event.aggregateId,
+          type: event.type,
+          position: event.position,
+          schemaVersion: event.metadata.schemaVersion,
+          known: RUNTIME_SCHEMA_VERSION,
+        });
+      }
       const reason = fieldOf(event.payload, "reason");
       const fingerprints = fieldOf(event.payload, "fingerprints");
       lines.push({

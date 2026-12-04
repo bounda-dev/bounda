@@ -23,7 +23,14 @@ import { schemaMigrationsTableFor, schemaMigrationsTableStatement } from "../sql
 import { DOCUMENTED_TABLES, SQLITE_ONLY_TABLES } from "./documented-tables.ts";
 import { earlierRowsFor, expectEarlierRowsTakenIn } from "./earlier-rows.ts";
 import { EARLIER_SCHEMAS, type EarlierVersion, earlierTablesFor } from "./earlier-schemas.ts";
-import { testCommand, testContext, testDeadLetter } from "./fixtures.ts";
+import {
+  pendingEvent,
+  testCommand,
+  testContext,
+  testDeadLetter,
+  testMetadata,
+  testPersonalKey,
+} from "./fixtures.ts";
 import { contractFields } from "./table.contract.ts";
 
 /**
@@ -73,8 +80,8 @@ const LATEST = [
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 14,
-  postgresql: 15,
+  sqlite: 15,
+  postgresql: 16,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -87,9 +94,23 @@ const KEPT_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], numb
   sqlite: 13,
   postgresql: 14,
 };
+// The one that keys each disclosure by its transfer, and the one that catalogues the event types.
+const KEYED_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 14,
+  postgresql: 15,
+};
+const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 15,
+  postgresql: 16,
+};
 
-const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) =>
-  dialect === "sqlite" ? LATEST : [...LATEST, { scope: "storage", version: 15 }];
+const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
+  ...LATEST,
+  ...Array.from({ length: STORAGE_LATEST[dialect] - 14 }, (_, index) => ({
+    scope: "storage",
+    version: 15 + index,
+  })),
+];
 
 // A fence raised under the forget ledger's empty name or DEFAULT_TENANT, `day` its since in 2026-01.
 interface LegacyFence {
@@ -499,6 +520,58 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });
 
+    it("catalogues, at its own version, every kind of event and every category of key the store already holds, each kind at the schema version it was written in", async () => {
+      const target = await create();
+      await opened(target.adapter, async (storage) => {
+        await storage.checkpointStore.set("projection:x", 3);
+        const placed = pendingEvent({ aggregateId: "o-1", version: 1 });
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-1",
+          expectedVersion: 0,
+          events: [
+            placed,
+            {
+              ...pendingEvent({ aggregateId: "o-1", version: 2 }),
+              metadata: { ...testMetadata, schemaVersion: 2 },
+            },
+            pendingEvent({ aggregateId: "o-1", version: 3, type: "OrderShipped" }),
+          ],
+        });
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-2",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "o-2", version: 1 })],
+        });
+        await storage.personalKeys.add("c-1", "invoices", testPersonalKey("i"));
+        await storage.personalKeys.add("c-1", "contact", testPersonalKey("c"));
+        await storage.personalKeys.add("c-2", "contact", testPersonalKey("d"));
+      });
+      const shape = await shapeOf(target, dialect);
+      for (const table of ["eventTypes", "personalCategories"]) {
+        await target.execute(
+          `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table })}"`,
+        );
+      }
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${CATALOGUED[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(
+          (await storage.eventStore.types())
+            .map(
+              ({ aggregateType, type, schemaVersion }) =>
+                `${aggregateType}.${type}@${schemaVersion}`,
+            )
+            .sort(),
+        ).toEqual(["order.OrderPlaced@1", "order.OrderPlaced@2", "order.OrderShipped@1"]);
+        expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "invoices"]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
     it("adds, at its own version, the table of the forgotten persons each recipient was listed with, keeping everything else", async () => {
       const target = await create();
       await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
@@ -651,7 +724,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z', '${JSON.stringify(scc)}'), ('c-2', 'customer.mailer', 'Mailchimp', 'processor', 'FR', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z', NULL)`,
       );
       await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${KEYED_TRANSFERS[dialect]}`,
       );
       const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
       const times = { firstAt: "2026-01-01T00:00:01.000Z", lastAt: "2026-01-01T00:00:02.000Z" };
@@ -756,7 +829,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       );
       const before = await built();
       await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" = ${STORAGE_LATEST[dialect]}`,
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${KEYED_TRANSFERS[dialect]}`,
       );
       await opened(target.adapter, async (storage) => {
         expect(await storage.recipients.disclosures("c-1")).toHaveLength(1);

@@ -23,6 +23,28 @@ export { postgresqlDialect } from "./dialect.ts";
 export type { InsertEventsArgs, InsertEventsFunction, InsertStatement } from "./event-rows.ts";
 export { EVENTS_PER_INSERT, insertEventsStatements, positionsByVersion } from "./event-rows.ts";
 export type {
+  EventTypeOfRowFunction,
+  EventTypesTableStatementArgs,
+  EventTypesTableStatementFunction,
+  FillEventTypesStatementArgs,
+  FillEventTypesStatementFunction,
+  KindsOfEventsFunction,
+  PendingEventTypes,
+  PendingEventTypesFunction,
+  RecordEventTypesArgs,
+  RecordEventTypesFunction,
+  SelectEventTypesFunction,
+} from "./event-types.ts";
+export {
+  eventTypeOfRow,
+  eventTypesTableStatement,
+  fillEventTypesStatement,
+  kindsOfEvents,
+  pendingEventTypes,
+  recordEventTypesStatements,
+  selectEventTypesStatement,
+} from "./event-types.ts";
+export type {
   CreateSqlForgetLedgerArgs,
   CreateSqlForgetLedgerFunction,
   ForgetLedgerLatestSchemaFunction,
@@ -85,6 +107,16 @@ export {
 export type { CreateSqlPersonStoreArgs, CreateSqlPersonStoreFunction } from "./person-store.ts";
 export { createSqlPersonStore, WHOLE_PERSON } from "./person-store.ts";
 export type {
+  FillPersonalCategoriesStatementArgs,
+  FillPersonalCategoriesStatementFunction,
+  PersonalCategoriesTableStatementArgs,
+  PersonalCategoriesTableStatementFunction,
+} from "./personal-categories.ts";
+export {
+  fillPersonalCategoriesStatement,
+  personalCategoriesTableStatement,
+} from "./personal-categories.ts";
+export type {
   CreateSqlPersonalKeyStoreArgs,
   CreateSqlPersonalKeyStoreFunction,
 } from "./personal-key-store.ts";
@@ -116,6 +148,8 @@ export {
   recipientTablesStatements,
   safeguardTransfers,
 } from "./recipient-store.ts";
+export type { HoldsResealedFromFunction } from "./resealed-from.ts";
+export { holdsResealedFrom } from "./resealed-from.ts";
 export type {
   CreateSqlRestrictedPersonsStoreArgs,
   CreateSqlRestrictedPersonsStoreFunction,

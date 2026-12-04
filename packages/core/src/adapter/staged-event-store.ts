@@ -1,6 +1,8 @@
 import { ConcurrencyError } from "../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../contracts/event.ts";
 import type { RestrictionBasis } from "../modules/personal-data.ts";
+import { kindsOfEvents, pendingEventTypes } from "./sql/event-types.ts";
+import { holdsResealedFrom } from "./sql/resealed-from.ts";
 import type { AppendArgs, EventStore, ResealedEvent } from "./storage/event-store.ts";
 import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts";
 
@@ -9,8 +11,8 @@ import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts
  * events plus the ones staged for that stream, `append` stages with the version the stream has
  * in that view, and `readOne`, `readAll`, `readByPerson`, `firstPositions`, `loadMany` and
  * `lastPosition` read the base store alone, since staged events are not written yet, nor are the
- * events `reseal` stages. `batches`
- * hands out what to append at commit, one batch per stream, each expecting the version the stream
+ * events `reseal` stages. `types` adds to the base store's the kinds staged, as a transaction's
+ * catalogue holds the kinds it wrote. `batches` hands out what to append at commit, one batch per stream, each expecting the version the stream
  * had in the base store when the view first met it, and `reseals` what to write again after.
  */
 export interface StagedEventStore extends EventStore {
@@ -159,8 +161,33 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
     firstPositions: (persons) => base.firstPositions(persons),
     loadMany: (args) => base.loadMany(args),
     lastPosition: () => base.lastPosition(),
+    types: async () => {
+      const kinds = pendingEventTypes();
+      kinds.add(await base.types());
+      for (const staged of streams.values()) kinds.add(kindsOfEvents(staged.events));
+      for (const { position, schemaVersion } of resealed) {
+        if (schemaVersion === undefined) continue;
+        const [event] = await base.readAll({ afterPosition: position - 1, limit: 1 });
+        if (event?.position === position)
+          kinds.add(kindsOfEvents([{ ...event, metadata: { ...event.metadata, schemaVersion } }]));
+      }
+      return kinds.held();
+    },
+    // An event given `from` is checked against the base store as it holds it now, and checked
+    // again as it is written at commit.
     reseal: async (events) => {
-      resealed.push(...events);
+      const left: number[] = [];
+      for (const event of events) {
+        if (event.from !== undefined) {
+          const [held] = await base.readAll({ afterPosition: event.position - 1, limit: 1 });
+          if (held?.position !== event.position || !holdsResealedFrom(held, event)) {
+            left.push(event.position);
+            continue;
+          }
+        }
+        resealed.push(event);
+      }
+      return left;
     },
     reseals: () => resealed,
     batches: () =>

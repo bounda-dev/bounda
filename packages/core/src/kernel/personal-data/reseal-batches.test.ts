@@ -168,6 +168,7 @@ describe("resealing a batch of events", () => {
       resealed: 3,
       discarded: 1,
       unsealable: 1,
+      left: 0,
       discardedTypes: new Set(["customer.CustomerRegistered"]),
       unsealableTypes: new Set(["order.OrderPlaced"]),
     });
@@ -193,6 +194,7 @@ describe("resealing a batch of events", () => {
       resealed: 0,
       discarded: 0,
       unsealable: 1,
+      left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["order.OrderPlaced"]),
     });
@@ -224,6 +226,36 @@ describe("resealing a batch of events", () => {
   });
 });
 
+describe("resealing a batch of events, by transaction", () => {
+  it("takes one transaction a person, and none for what names nobody when nothing does", async () => {
+    const { storage, append } = await setup(false);
+    await append(
+      event("customer", "c-1", 1, "CustomerRegistered", { email: "ada@example.com" }),
+      event("customer", "c-2", 1, "CustomerRegistered", { email: "bob@example.com" }),
+    );
+    let transactions = 0;
+    const reseal = createResealBatches({
+      storage: {
+        ...storage,
+        transact: (work) => {
+          transactions += 1;
+          return storage.transact(work);
+        },
+      },
+      reading: storage.eventStore,
+      aggregates,
+      processes,
+      wrapping: testWrapping(),
+      atRest: null,
+      marks: "m1",
+      logger: silentLogger,
+      recordsActivity: false,
+    });
+    expect((await reseal.events(await all(storage), true)).resealed).toBe(2);
+    expect(transactions).toBe(2);
+  });
+});
+
 describe("resealing a batch of events by category", () => {
   it("seals each field under its category's key, discarding only the key of a category forgotten after it", async () => {
     const { storage, reseal, append, opened } = await setup();
@@ -238,6 +270,7 @@ describe("resealing a batch of events by category", () => {
       resealed: 1,
       discarded: 1,
       unsealable: 0,
+      left: 0,
       discardedTypes: new Set(["customer.CustomerProfiled"]),
       unsealableTypes: new Set(),
     });
@@ -361,6 +394,7 @@ describe("resealing scheduled commands", () => {
       resealed: 2,
       discarded: 1,
       unsealable: 1,
+      left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
     });
@@ -459,6 +493,7 @@ describe("resealing dead letters", () => {
       resealed: 2,
       discarded: 0,
       unsealable: 1,
+      left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
     });
@@ -757,6 +792,32 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     expect(isSealed(fieldOf(added?.payload, "email"))).toBe(true);
     expect(noted).toMatchObject({ person: null, payload: {}, metadata: { schemaVersion: 2 } });
     expect((await batches.events(await all(storage), true)).resealed).toBe(0);
+  });
+
+  it("leaves as it is now an event written again since the batch was read, named or not, counting it left", async () => {
+    for (const [again, written] of [
+      [1, 2],
+      [2, 1],
+    ] as const) {
+      const storage: Storage = await memory().createStorage();
+      await appendAll(
+        storage,
+        event("contact", "c-1", 1, "ContactAdded", { mail: "ada@example.com" }),
+        event("contact", "x-1", 1, "ContactNoted", {}),
+      );
+      const read = await all(storage);
+      await storage.eventStore.reseal([
+        { position: again, payload: { by: "another" }, person: null, schemaVersion: 2 },
+      ]);
+      expect(await reseal(storage).events(read, true)).toMatchObject({ resealed: 1, left: 1 });
+      const events = await all(storage);
+      expect(events[again - 1]).toMatchObject({
+        payload: { by: "another" },
+        person: null,
+        metadata: { schemaVersion: 2 },
+      });
+      expect(events[written - 1]?.metadata.schemaVersion).toBe(2);
+    }
   });
 
   it("seals a process letter's text under the person its instance's state named when the step failed, too", async () => {

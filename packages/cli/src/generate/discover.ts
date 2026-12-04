@@ -6,6 +6,7 @@ import {
   BOUNDA_EVENTS,
   policyTrigger,
   RECIPIENT_HANDLERS,
+  SCHEDULED_COMMAND_FAILED_EVENT,
 } from "@bounda-dev/core";
 import {
   APP_TYPE_NAMES,
@@ -704,6 +705,13 @@ const discoverAggregate = async (
       continue;
     }
     if (!checkName(context, path, module, "Event")) continue;
+    if (typeNameOf(keyOf(module)) === SCHEDULED_COMMAND_FAILED_EVENT) {
+      context.problems.add(
+        path,
+        `"${SCHEDULED_COMMAND_FAILED_EVENT}" is the runtime's own event; give yours another name`,
+      );
+      continue;
+    }
     events.push({
       ...moduleRef(context, path),
       key: keyOf(module),

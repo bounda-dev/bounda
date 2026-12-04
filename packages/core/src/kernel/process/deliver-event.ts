@@ -186,6 +186,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       storage,
       key: { handler: process.name, eventId: event.id },
       retry: config.forAggregate(process.aggregate).processes.retry,
+      backoff: config.runtime.dispatcher.backoff,
       leaseMs: leaseMs(process),
       concurrencyRetries: config.runtime.commands.concurrencyRetries,
       clock,
