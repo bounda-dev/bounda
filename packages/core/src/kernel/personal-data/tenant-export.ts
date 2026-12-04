@@ -11,6 +11,7 @@ import type {
   LegalBasis,
   PersonalCategoryName,
   ProcessingRestriction,
+  RetiredPersonalCategoryName,
 } from "../../modules/personal-data.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import type {
@@ -158,7 +159,7 @@ export interface TenantExportForgottenRecipient
    * counted under the categories forgotten, and under `persons` once nothing of theirs is left.
    */
   readonly categories: readonly {
-    readonly name: PersonalCategoryName;
+    readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
     readonly basis: LegalBasis | null;
     readonly persons: number;
   }[];

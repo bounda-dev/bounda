@@ -1,6 +1,10 @@
 import type { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import type { DurationInput, RetentionInput } from "../contracts/duration.ts";
-import type { AppPersonalCategory, AppRegistry } from "../register/index.ts";
+import type {
+  AppPersonalCategory,
+  AppRegistry,
+  AppRetiredPersonalCategory,
+} from "../register/index.ts";
 
 /**
  * The lawful basis of processing a category of personal data, as article 6(1) of the GDPR names
@@ -313,10 +317,19 @@ export interface PersonalDataModule {
 }
 
 /**
- * A category of personal data `forget` takes and a forgetting names: one `bounda.personal-data.ts`
- * declares, or `"default"`, that of the fields marked without one.
+ * A category of personal data a field is marked in, and that a port's calls, a recipient and an
+ * automated decision name: one `bounda.personal-data.ts` declares and has not retired, or
+ * `"default"`, that of the fields marked without one.
  */
 export type PersonalCategoryName = AppPersonalCategory | typeof DEFAULT_PERSONAL_CATEGORY;
+
+/**
+ * A category `bounda.personal-data.ts` retired: nothing marks or decides on it any more, while what
+ * was marked in it before is forgotten, restricted and lifted by its name, as `forget`, `restrict`
+ * and `unrestrict` take it beside a `PersonalCategoryName`, and every forgetting, restriction,
+ * redaction and export that reaches it names it.
+ */
+export type RetiredPersonalCategoryName = AppRetiredPersonalCategory;
 
 /**
  * What `forget(personId, options)` takes besides the person.
@@ -328,7 +341,7 @@ export interface ForgetOptions {
    * forgotten as a whole. Without it, every category is. A category an exemption of article 17(3)
    * applies to is kept, restricted, until its retention ends, either way.
    */
-  readonly categories?: readonly PersonalCategoryName[];
+  readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * Forgets after an objection the app upheld (article 21), recorded with `reason: "objection"`:
    * of a category an objection reaches, only a `legal-obligation` or `legal-claims` exemption keeps
@@ -599,7 +612,7 @@ export const RESTRICTION_BASES: readonly RestrictionBasis[] = [
  */
 export interface ProcessingRestriction {
   readonly ground: RestrictionGround;
-  readonly categories: readonly PersonalCategoryName[] | null;
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
   readonly since: string;
 }
 
@@ -649,7 +662,7 @@ export type RestrictOptions =
        * Restricts these categories of the person alone, as when they contest the accuracy of one
        * kind of data. Without it, the person as a whole is restricted, every category included.
        */
-      readonly categories?: readonly PersonalCategoryName[];
+      readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
     }
   | ([Exclude<PersonalCategoryName, ObjectionPendingCategory>] extends [never]
       ? {
@@ -693,5 +706,5 @@ export interface UnrestrictOptions {
    * Lifts these categories alone from restrictions of categories; every category when omitted. A
    * restriction of the person as a whole is lifted as a whole.
    */
-  readonly categories?: readonly PersonalCategoryName[];
+  readonly categories?: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
 }

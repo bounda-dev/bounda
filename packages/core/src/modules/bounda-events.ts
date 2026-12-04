@@ -3,6 +3,7 @@ import type {
   PersonalCategoryName,
   ProcessingRestriction,
   RestrictionGround,
+  RetiredPersonalCategoryName,
 } from "./personal-data.ts";
 import type { NotifiedRecipient } from "./recipient.ts";
 
@@ -85,17 +86,17 @@ export interface PersonalDataForgottenPayload {
    * The categories forgotten: their fields read as `null` from then on. As a whole, every
    * category but those `retained`.
    */
-  readonly categories: readonly PersonalCategoryName[];
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * The categories kept under an erasure exemption instead, restricted until their retention ends,
    * when another `PersonalDataForgotten` names them in `expired`.
    */
-  readonly retained: readonly PersonalCategoryName[];
+  readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * The categories kept at an earlier forgetting whose retention ended: what was kept of them is
    * forgotten now.
    */
-  readonly expired: readonly PersonalCategoryName[];
+  readonly expired: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * The fingerprints of the keys the forgetting covered, destroyed or retained, none when it
    * covered none: a key in force the person holds whose fingerprint is not here was given to them
@@ -150,7 +151,7 @@ export interface ProcessingRestrictedPayload {
   /**
    * The categories restricted, `null` for the person as a whole.
    */
-  readonly categories: readonly PersonalCategoryName[] | null;
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
   /**
    * Every restriction the person has once this one is recorded, as `app.restrictions` reads them.
    */
@@ -177,7 +178,7 @@ export interface ProcessingRestrictionLiftAnnouncedPayload {
   /**
    * The categories lifted, `null` for every category the grounds cover.
    */
-  readonly categories: readonly PersonalCategoryName[] | null;
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
   /**
    * When the restriction is lifted, as an ISO timestamp.
    */
@@ -204,7 +205,7 @@ export interface ProcessingRestrictionLiftedPayload {
   /**
    * The categories lifted, `null` for every category the grounds covered.
    */
-  readonly categories: readonly PersonalCategoryName[] | null;
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
   /**
    * Every restriction the person still has, none once their processing is no longer restricted.
    */
@@ -252,7 +253,7 @@ export interface PersonalDataRedactedPayload {
   /**
    * The categories of the values redacted.
    */
-  readonly categories: readonly PersonalCategoryName[];
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * The scheduled commands whose payload held a value redacted: they would act on it, so they are
    * cancelled, as `forget` cancels them.
@@ -289,7 +290,7 @@ export interface TenantForgottenPayload {
   /**
    * The categories the tenant's persons held keys of when it was forgotten, every one gone.
    */
-  readonly categories: readonly PersonalCategoryName[];
+  readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
    * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
    * any of the tenant's persons, or may have been, as the store recorded it when the event

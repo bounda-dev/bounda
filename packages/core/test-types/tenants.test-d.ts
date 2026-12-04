@@ -43,6 +43,7 @@ import {
   type RemovedTenantKeyCopy,
   type RemoveKeyCopiesOptions,
   type RemoveStaleTenantKeysArgs,
+  type RetiredPersonalCategoryName,
   type RewrappedTenantKeys,
   type RewrapTenantKeysArgs,
   type RotateTenantKeyOptions,
@@ -247,7 +248,7 @@ describe("the TenantForgotten event", () => {
     expectTypeOf(TENANT_FORGOTTEN_EVENT).toEqualTypeOf<"TenantForgotten">();
     expectTypeOf<TenantForgottenPayload>().toEqualTypeOf<{
       readonly tenant: string;
-      readonly categories: readonly PersonalCategoryName[];
+      readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();
     expectTypeOf<TenantForgottenEvent["type"]>().toEqualTypeOf<"TenantForgotten">();

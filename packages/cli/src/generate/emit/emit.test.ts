@@ -507,6 +507,7 @@ export type ReactionCommands = core.ReactionCommandsFacadeOf<Record<never, never
 type Expect<Check extends true> = Check;
 
 export type PersonalCategory = never;
+export type RetiredPersonalCategory = never;
 
 export type ShipmentsRow = core.RowOf<typeof import("../app/read/shipments/view.ts")>;
 export type ShipmentsFieldTypes = core.FieldTypesOf<typeof import("../app/read/shipments/view.ts")>;
@@ -650,6 +651,7 @@ describe("emitTypes for the files at the project root", () => {
     expect(typesOf({ personalData })).toContain(
       [
         'export type PersonalCategory = core.PersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
+        'export type RetiredPersonalCategory = core.RetiredPersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
         'export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof import("../bounda.personal-data.ts")>>;',
         "",
         personalDataContract,
@@ -659,7 +661,7 @@ describe("emitTypes for the files at the project root", () => {
     );
     expect(typesOf({ personalData })).not.toContain("namespace Audit");
     expect(typesOf({ audit })).toContain(
-      `export type PersonalCategory = never;\n\n${auditContract}\n\nexport type`,
+      `export type PersonalCategory = never;\nexport type RetiredPersonalCategory = never;\n\n${auditContract}\n\nexport type`,
     );
     expect(typesOf({ personalData, audit })).toContain(
       `${personalDataContract}\n\n${auditContract}\n\nexport type`,

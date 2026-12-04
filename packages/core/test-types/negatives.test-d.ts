@@ -258,15 +258,21 @@ describe("what does not compile", () => {
         note: personal(z.string(), { category: "delivery" }),
         // @ts-expect-error a misspelled category does not compile
         invoice: personal(z.string(), { category: "invoice" }),
+        // @ts-expect-error nor a category bounda.personal-data.ts retired
+        points: personal(z.string(), { category: "loyalty" }),
       });
     void marks;
     const fields = ({ f }: FieldsArgs) => ({
       // @ts-expect-error nor in a read model's view
       note: f.string().personal({ category: "deliveries" }),
+      // @ts-expect-error nor a retired one
+      points: f.string().personal({ category: "loyalty" }),
     });
     void fields;
     const forget = (app: BoundaClient) => [
       app.forget("c-1", { categories: ["default", "invoices"] }),
+      // A retired category still names what was marked in it.
+      app.forget("c-1", { categories: ["loyalty"] }),
       // @ts-expect-error nor in forget
       app.forget("c-1", { categories: ["profile"] }),
     ];
@@ -305,7 +311,10 @@ describe("what does not compile", () => {
       purposes: ["Serve the person"],
       sources: ["data-subject"],
     };
-    void [year, weeks, unsaid, unbased, unbounded];
+    const retired: PersonalDataCategory = { ...year, retired: true };
+    // @ts-expect-error a category in use leaves retired out
+    const unretired: PersonalDataCategory = { ...year, retired: false };
+    void [year, weeks, unsaid, unbased, unbounded, retired, unretired];
     interface Profile {
       readonly basis: "consent";
       readonly retention: "1d";
@@ -361,6 +370,10 @@ describe("what does not compile", () => {
         };
       };
     };
+    type RetiredModule = {
+      readonly categories: { readonly profile: Profile & { readonly retired: true } };
+      readonly automatedDecisions: { readonly scoring: Scoring };
+    };
     type GroundlessModule = {
       readonly categories: { readonly profile: Profile };
       readonly automatedDecisions: {
@@ -371,6 +384,8 @@ describe("what does not compile", () => {
     type Silent = Expect<DeclaresPersonalData<SilentModule>>;
     // @ts-expect-error a decision on a category the module does not declare
     type Undeclared = Expect<DeclaresPersonalData<UndeclaredModule>>;
+    // @ts-expect-error a decision on a category the module retired
+    type Retired = Expect<DeclaresPersonalData<RetiredModule>>;
     // @ts-expect-error a decision article 22(2) does not allow
     type Groundless = Expect<DeclaresPersonalData<GroundlessModule>>;
     const checks: [
@@ -382,6 +397,7 @@ describe("what does not compile", () => {
       Nothing?,
       Silent?,
       Undeclared?,
+      Retired?,
       Groundless?,
     ] = [];
     void checks;

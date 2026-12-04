@@ -20,6 +20,14 @@ export const categories = {
     sources: ["data-subject"],
     special: { kinds: ["health"], condition: "explicit-consent" },
   },
+  // Retired: no field is marked in it any more, and what was marked in it before stays.
+  loyalty: {
+    basis: "consent",
+    retention: "1y",
+    purposes: ["Reward the customer for earlier orders"],
+    sources: ["data-subject"],
+    retired: true,
+  },
 } satisfies PersonalData.Categories;
 
 export const automatedDecisions = {

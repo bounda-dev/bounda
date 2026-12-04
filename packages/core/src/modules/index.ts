@@ -176,6 +176,8 @@ export type {
   RestrictionGround,
   RestrictionNotice,
   RestrictOptions,
+  RetiredPersonalCategoriesOf,
+  RetiredPersonalCategoryName,
   SpecialCategoryCondition,
   SpecialCategoryData,
   SpecialCategoryKind,

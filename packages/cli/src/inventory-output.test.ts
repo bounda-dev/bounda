@@ -12,9 +12,10 @@ const ANSWER_HELD = [
 ] as const;
 
 const inventory: PersonalDataInventory = {
-  version: 2,
+  version: 3,
   categories: [
     {
+      retired: false,
       name: "default",
       basis: null,
       special: null,
@@ -28,6 +29,7 @@ const inventory: PersonalDataInventory = {
       fields: 1,
     },
     {
+      retired: false,
       name: "contact",
       basis: "consent",
       special: null,
@@ -46,6 +48,7 @@ const inventory: PersonalDataInventory = {
       fields: 1,
     },
     {
+      retired: false,
       name: "care",
       basis: "contract",
       special: { kinds: ["health", "genetic"], condition: "explicit-consent" },
@@ -59,6 +62,7 @@ const inventory: PersonalDataInventory = {
       fields: 0,
     },
     {
+      retired: false,
       name: "record",
       basis: "public-task",
       special: { kinds: ["biometric"], condition: "archiving-research-or-statistics" },
@@ -72,6 +76,20 @@ const inventory: PersonalDataInventory = {
       sources: ["data-subject"],
       ports: [],
       retention: "6y",
+      fields: 0,
+    },
+    {
+      retired: true,
+      name: "points",
+      basis: "consent",
+      special: null,
+      criminal: null,
+      purposes: ["Reward earlier orders"],
+      processedFor: [],
+      erasureExemptions: [],
+      sources: ["data-subject"],
+      ports: [],
+      retention: "1y",
       fields: 0,
     },
   ],
@@ -276,9 +294,10 @@ const inventory: PersonalDataInventory = {
 };
 
 const empty: PersonalDataInventory = {
-  version: 2,
+  version: 3,
   categories: [
     {
+      retired: false,
       name: "default",
       basis: null,
       special: null,
@@ -337,6 +356,9 @@ describe("formatInventory", () => {
         "    criminal data: under official-authority (article 10)",
         "    processed for: statistics, archiving-in-the-public-interest",
         "    kept past erasure: public-task (article 17(3)(b)), archiving-research-or-statistics (article 17(3)(d))",
+        "  points (retired)  consent  forgotten 1y after last activity  0 fields",
+        "    for: Reward earlier orders",
+        "    from: the person",
         "",
         "Automated decisions",
         "  scoring  profiling, on explicit-consent, from contact, default",
@@ -521,6 +543,7 @@ describe("formatInventoryMarkdown", () => {
         "| contact | consent | none | none | Send the newsletter; Answer \\| questions | direct-marketing | the person, derived by the app, A broker (third party), The register (public source) | `customer.crm`, `customers.lookup` | forgotten 730d after last activity | none | 1 |",
         "| care | contract | health, genetic, on explicit-consent (article 9(2)(a)) | none | Treat them | none | the person | none | forgotten 1y after last activity | none | 0 |",
         "| record | public-task | biometric, on archiving-research-or-statistics (article 9(2)(j)) | under official-authority (article 10) | Vet them | statistics, archiving-in-the-public-interest | the person | none | forgotten 6y after last activity | public-task (article 17(3)(b)), archiving-research-or-statistics (article 17(3)(d)) | 0 |",
+        "| points (retired) | consent | none | none | Reward earlier orders | none | the person | none | forgotten 1y after last activity | none | 0 |",
         "",
         "## Automated decisions",
         "",

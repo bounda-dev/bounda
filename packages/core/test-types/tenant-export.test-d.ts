@@ -16,6 +16,7 @@ import {
   type PersonRecipient,
   type ProcessingRestriction,
   type ReadTenantExportFunction,
+  type RetiredPersonalCategoryName,
   readTenantExport,
   type StoredEvent,
   TENANT_EXPORT_FORMAT,
@@ -170,7 +171,7 @@ describe("the tenant export", () => {
       readonly declared: boolean;
       readonly persons: number;
       readonly categories: readonly {
-        readonly name: PersonalCategoryName;
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly basis: LegalBasis | null;
         readonly persons: number;
       }[];
