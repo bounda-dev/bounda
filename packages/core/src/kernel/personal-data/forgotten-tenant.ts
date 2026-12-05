@@ -66,36 +66,53 @@ export interface AddressedTenantFunction {
   (
     transaction: Pick<StorageTransaction, "recipients">,
     presumedAll: readonly RecipientPort[],
+    portOf: (port: string) => string,
   ): Promise<readonly NotifiedRecipient[]>;
 }
 
+// The categories of each port, by the key it goes by now, of every key it had.
+const byCurrentPort = (
+  ports: Iterable<readonly [string, readonly string[]]>,
+  portOf: (port: string) => string,
+): Map<string, Set<string>> => {
+  const merged = new Map<string, Set<string>>();
+  for (const [key, categories] of ports) {
+    const port = portOf(key);
+    merged.set(port, new Set([...(merged.get(port) ?? []), ...categories]));
+  }
+  return merged;
+};
+
 /**
  * Every port a disclosure of any person was recorded to, with every category it received, and
- * every port declared after data already existed, with what its declaration names, presumed, as
+ * every port declared after data already existed, with what its declarations name, presumed, as
  * every port of `presumedAll` is, for a database that may have lost disclosures no one can tell.
+ * Each once, by the key it goes by now, with what it holds under every key it had.
  */
-export const addressedTenant: AddressedTenantFunction = async (transaction, presumedAll) => {
-  const received = await transaction.recipients.received();
-  const presumed = new Map(
+export const addressedTenant: AddressedTenantFunction = async (
+  transaction,
+  presumedAll,
+  portOf,
+) => {
+  const received = byCurrentPort(await transaction.recipients.received(), portOf);
+  const presumed = byCurrentPort(
     [
       ...(await transaction.recipients.declared()).filter(
         ({ presumedThrough }) => presumedThrough > 0,
       ),
       ...presumedAll,
-    ].map(({ port, categories }) => [port, categories]),
+    ].map(({ port, categories }) => [port, categories] as const),
+    portOf,
   );
-  return [...new Set([...received.keys(), ...presumed.keys()])].sort().map((port) => {
-    const known = received.get(port) ?? [];
-    return {
-      port,
-      categories: [
-        ...new Set([...known, ...(presumed.get(port) ?? [])]),
-      ].sort() as StoredCategoryName[],
-      retained: [],
-      // Presumed to hold data no disclosure recorded: it may hold others' than `persons()` lists.
-      presumed: presumed.has(port),
-    };
-  });
+  return [...new Set([...received.keys(), ...presumed.keys()])].sort().map((port) => ({
+    port,
+    categories: [
+      ...new Set([...(received.get(port) ?? []), ...(presumed.get(port) ?? [])]),
+    ].sort() as StoredCategoryName[],
+    retained: [],
+    // Presumed to hold data no disclosure recorded: it may hold others' than `persons()` lists.
+    presumed: presumed.has(port),
+  }));
 };
 
 /**
@@ -284,7 +301,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
         eventId: forgetting.eventId,
       });
       if (recorded !== null) return;
-      const recipients = await addressedTenant(transaction, presumeAll ? ports : []);
+      const recipients = await addressedTenant(transaction, presumeAll ? ports : [], portOf);
       const payload: TenantForgottenPayload = {
         tenant,
         categories: (await transaction.personalKeys.categories()) as StoredCategoryName[],

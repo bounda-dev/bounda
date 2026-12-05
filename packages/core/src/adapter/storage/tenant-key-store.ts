@@ -87,11 +87,6 @@ export interface PendingRecipientDeclaration {
   readonly ports: readonly { readonly port: string; readonly categories: readonly string[] }[];
   readonly position: number;
   readonly at: string;
-  /**
-   * The categories the declaring app retired, absent when none is: a port declared keeps each its
-   * stored declaration, or that of a port renamed to it, named, as it may hold it still.
-   */
-  readonly retiredCategories?: readonly string[];
 }
 
 /**

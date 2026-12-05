@@ -291,8 +291,8 @@ describe("checkRetiredMarks", () => {
     expect(check).toThrow(
       [
         "The store holds events of retired types this code cannot seal:",
-        "- order.OrderNoteAdded is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
-        "- order.OrderOpened is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
+        "- order.OrderNoteAdded is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
+        "- order.OrderOpened is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
       ].join("\n"),
     );
   });

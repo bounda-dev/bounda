@@ -15,9 +15,9 @@ export default defineConfig({
       // for the few branches whose coverage depends on timing. Raise them when coverage rises.
       thresholds: {
         lines: 99.0,
-        statements: 98.6,
-        functions: 97.8,
-        branches: 96.2,
+        statements: 98.7,
+        functions: 97.9,
+        branches: 96.3,
       },
     },
   },

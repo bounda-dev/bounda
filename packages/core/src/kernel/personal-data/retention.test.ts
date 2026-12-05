@@ -370,6 +370,7 @@ describe("createRetentionSweep", () => {
           personId,
           categories,
           intentions: { record: async () => {} },
+          portOf: (port) => port,
           options: { ground: "accuracy-contested" },
         });
         await storage.persons.unrestrict(personId, { categories: null });

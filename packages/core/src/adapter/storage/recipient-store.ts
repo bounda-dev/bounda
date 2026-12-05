@@ -40,7 +40,8 @@ export interface StoredDisclosure extends Disclosure {
 export interface DeclaredRecipient {
   readonly port: string;
   /**
-   * The categories its declaration names now, and each it named that the app retired since.
+   * Every category its declarations named, those they name no more included: it may hold any of
+   * them still.
    */
   readonly categories: readonly string[];
   readonly presumedThrough: number;
@@ -105,13 +106,15 @@ export interface ForgottenRecipient {
  * known one with its last moved forward, never back; it resolves to those it had not recorded
  * before. `forget` removes
  * the person's disclosures of those categories, of every category when `null`. `declare` records
- * each port it has not seen with `presumedThrough` at `position`, updates the categories of those
- * it has, and resolves to every port declared; `presumeThrough` moves every port's `presumedThrough` up to
- * `position`, never down, for a database whose disclosures since may have been lost. `rename` moves
- * what the store holds under the port `from` to the port `to`, a disclosure held under both kept
- * once, from the first time to the last, a declaration held under both presumed through the
- * later position, and counts held under both summed. `caughtUp` moves a port's `caughtUpThrough`
- * up to `position`, never down. `countForgotten` adds each count's `persons` to what the store
+ * each port it has not seen with `presumedThrough` at `position`, adds the categories of those it
+ * has to theirs, never removing one, and resolves to every port declared; `presumeThrough` moves
+ * every port's `presumedThrough` up to `position`, never down, for a database whose disclosures
+ * since may have been lost. `rename` moves what the store holds under the port `from` to the port
+ * `to`, a disclosure held under both kept once, from the first time to the last, and counts held
+ * under both summed; a declaration held under both becomes one, with the categories of both,
+ * presumed through the later position, once neither is behind (`caughtUpThrough` short of
+ * `presumedThrough`), and stays under `from` until then. `caughtUp` moves a port's
+ * `caughtUpThrough` up to `position`, never down. `countForgotten` adds each count's `persons` to what the store
  * holds for its identity, status and category, from none; `forgottenCounts` resolves to every count
  * held, in no order.
  */
@@ -156,6 +159,35 @@ export interface PersonsOfArgs {
   readonly after: string | null;
   readonly limit: number;
 }
+
+export interface DeclaredCategoriesFunction {
+  (held: readonly string[], named: readonly string[]): readonly string[];
+}
+
+// What a port's declaration holds once it names `named` too: a category leaves it never, since the
+// port is presumed to hold what came before it was declared of each.
+export const declaredCategories: DeclaredCategoriesFunction = (held, named) => [
+  ...new Set([...held, ...named]),
+];
+
+export interface MergedDeclarationFunction {
+  (former: DeclaredRecipient, held: DeclaredRecipient): DeclaredRecipient | null;
+}
+
+const behind = ({ caughtUpThrough, presumedThrough }: DeclaredRecipient): boolean =>
+  caughtUpThrough < presumedThrough;
+
+// `held` once the declaration of a port renamed to it joins it; `null` while either is still told
+// of what came before it was declared, as one position cannot say how far each was told of what.
+export const mergedDeclaration: MergedDeclarationFunction = (former, held) =>
+  behind(former) || behind(held)
+    ? null
+    : {
+        ...held,
+        categories: declaredCategories(held.categories, former.categories),
+        presumedThrough: Math.max(held.presumedThrough, former.presumedThrough),
+        caughtUpThrough: Math.max(held.caughtUpThrough, former.caughtUpThrough),
+      };
 
 export interface DisclosureKeyFunction {
   (disclosure: Disclosure): string;

@@ -15,6 +15,7 @@ import type { TenantForgottenPayload } from "../../modules/bounda-events.ts";
 import { startedBy } from "../shared/causation.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
+  addressedTenant,
   rejecting,
   type SettleTenantForgettingArgs,
   settleTenantForgetting,
@@ -92,6 +93,51 @@ const settle = async (
   const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
   return (event?.payload as TenantForgottenPayload | undefined)?.recipients;
 };
+
+describe("addressedTenant", () => {
+  it("tells each recipient once, by the key it goes by now, of every category its declarations and disclosures under any key name, presumed when any of them is", async () => {
+    const storage = await memory().createStorage();
+    await storage.recipients.declare(
+      [
+        { port: "customer.mailer", categories: ["contact"] },
+        { port: "customer.newsletter", categories: ["invoices"] },
+      ],
+      3,
+      AT,
+    );
+    await storage.recipients.declare([{ port: "customer.crm", categories: ["contact"] }], 0, AT);
+    await storage.recipients.disclose(
+      [
+        {
+          person: "c-1",
+          port: "customer.crm",
+          recipient: "Brevo",
+          kind: "third-party",
+          country: "FR",
+          transfer: null,
+          category: "history",
+        },
+      ],
+      AT,
+    );
+    const portOf = (port: string): string =>
+      port === "customer.newsletter" ? "customer.mailer" : port;
+    const told = await addressedTenant(
+      storage,
+      [{ port: "customer.mailer", categories: ["profile"] }],
+      portOf,
+    );
+    expect(told).toEqual([
+      { port: "customer.crm", categories: ["history"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        categories: ["contact", "invoices", "profile"],
+        retained: [],
+        presumed: true,
+      },
+    ]);
+  });
+});
 
 describe("settling a tenant's forgetting with a forget ledger", () => {
   it("records again the disclosures the ledger holds past the database's cursor, page after page, by landing", async () => {

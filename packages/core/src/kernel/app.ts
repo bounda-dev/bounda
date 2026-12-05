@@ -226,6 +226,7 @@ import { buildRecipients, currentPort } from "./recipients/build.ts";
 import { createDisclosures, PersonalDataChangedError } from "./recipients/gate.ts";
 import { recipientsOf as listRecipientsOf, recipientStatuses } from "./recipients/listing.ts";
 import {
+  checkCatchUpsNamed,
   createRecipientCatchUp,
   createRecipientDelivery,
   createRecipientNotices,
@@ -234,8 +235,10 @@ import {
 import {
   localPendingRecipients,
   type PendingRecipients,
+  pendingCategories,
   pendingRecipientsStore,
   recordedPendingRecipients,
+  refuseUnheldDeclaration,
   unwritten,
   withPendingDeclarations,
   writeDeclaration,
@@ -1110,8 +1113,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
-    // And before anything forgets: a category recorded since is one only newer code declares.
-    const recordedCategories = await adapted.personalKeys.recordedCategories();
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
@@ -1398,10 +1399,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await freezeKeeper.keep();
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
+    // What a frozen tenant's pending declarations name counts as recorded, as the thaw records it
+    // when it writes them. The record is read first: a thaw between the two reads moves them into
+    // the store's catalogue, which the second read finds.
+    await pendingDeclarations.refresh();
+    const pendingNamed = pendingCategories(pendingDeclarations.held());
+    // Before anything forgets: a category recorded since is one only newer code declares.
+    const recordedCategories = await adapted.personalKeys.recordedCategories();
+    const catalogued = [...new Set([...recordedCategories, ...pendingNamed])];
     const personalCategories = buildPersonalCategories({
       module: registry.personalData,
       retention: config.runtime.personalData.retention,
-      recorded: recordedCategories,
+      recorded: catalogued,
     });
     checkMarkedCategories({
       categories: personalCategories,
@@ -1416,7 +1425,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       checkRetiredMarks({ types: storedTypes, aggregates });
     }
     // Before anything forgets: what a dropped category recorded would go at once.
-    checkRecordedCategories({ categories: personalCategories, recorded: recordedCategories });
+    checkRecordedCategories({ categories: personalCategories, recorded: catalogued });
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await unlessFrozen(() =>
         adapted.eventStore.recordMarks({
@@ -1846,15 +1855,26 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
       position: await written.eventStore.lastPosition(),
       at: clock.now().toISOString(),
-      retiredCategories: personalCategories.declared
-        .filter(({ retired }) => retired)
-        .map(({ name }) => name),
     };
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by
     // earlier starts are written before this one's, so none overwrites a later declaration.
+    // A port behind that this code no longer names would never catch up: refused before this
+    // start's declaration is written or waits anywhere, so the code before it still starts.
     let declaredRecipients: readonly DeclaredRecipient[];
     if (frozenAtStart) {
+      checkCatchUpsNamed({ declared: await written.recipients.declared(), recipients });
+      // With no tenant key record, the declaration would wait in this instance alone, which no
+      // other instance or later start reads: one that changes what the database holds waits for
+      // the thaw instead.
+      if (hierarchy === null) {
+        await refuseUnheldDeclaration({
+          tenant: tenantId,
+          recipients: adapted.recipients,
+          recorded: recordedCategories,
+          declaration,
+        });
+      }
       await pendingDeclarations.add({ id: ids.next(), ...declaration }).catch((error: unknown) => {
         if (!(error instanceof TenantForgottenError)) throw error;
       });
@@ -1863,9 +1883,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       declaredRecipients = await written.recipients.declared();
     } else {
       await writePending(adapted, true);
-      declaredRecipients = await written.transact((transaction) =>
-        writeDeclaration(transaction, declaration),
-      );
+      // In the transaction that writes the declaration, which a refusal rolls back.
+      declaredRecipients = await written.transact(async (transaction) => {
+        checkCatchUpsNamed({ declared: await transaction.recipients.declared(), recipients });
+        return writeDeclaration(transaction, declaration);
+      });
     }
     for (const { port, persons } of await written.recipients.summary()) {
       if (recipients.byPort[port] === undefined) {
@@ -2043,6 +2065,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
       concurrencyRetries,
+      portOf: currentPort(recipients),
       onRedacted: watching?.onRedacted,
     };
     const retentionDue = appRetentionDue({
@@ -2379,6 +2402,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       intentions,
+      portOf: currentPort(recipients),
       recordAccess,
       backfill,
       recipientCatchUp: createRecipientCatchUp({
@@ -3262,6 +3286,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   actor,
                   categories: personalCategories,
                   intentions,
+                  portOf: currentPort(recipients),
                   options,
                   report,
                 }),
@@ -3285,6 +3310,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                   actor,
                   categories: personalCategories,
                   intentions,
+                  portOf: currentPort(recipients),
                   options,
                   report,
                 }),

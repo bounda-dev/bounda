@@ -486,6 +486,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       concurrencyRetries,
       entry: restricting,
       actor,
+      portOf: currentPort(recipients),
     });
     if (restricted === null) return null;
     logger.info("restriction committed again from the forget ledger", {
