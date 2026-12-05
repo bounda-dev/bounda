@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Adapter } from "../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../adapter/storage/table.ts";
+import { pendingEvent } from "../adapter/testing/fixtures.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { silentLogger } from "../contracts/logger.ts";
@@ -323,6 +324,84 @@ describe("createTestApp events", () => {
     );
     const same = await again([placed("o-1", new Date("2025-01-01T00:00:00.000Z"))]);
     await same.app.stop();
+  });
+
+  it("tells its seeds from events of other ids, however many the store holds", async () => {
+    const adapter = memory();
+    const raw = (await adapter.createStorage()).eventStore;
+    const archived = (version: number, id: string) =>
+      pendingEvent({ aggregateId: "o-0", version, type: "OrderArchived", payload: {}, id });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-0",
+      expectedVersion: 0,
+      events: [
+        archived(1, "preseed-1"),
+        archived(2, "seed-1-copy"),
+        ...Array.from({ length: 500 }, (_, index) => archived(index + 3, `old-${index}`)),
+      ],
+    });
+    const seeds = Array.from({ length: 12 }, (_, index) => ({
+      aggregateType: "order",
+      aggregateId: `o-${index + 1}`,
+      type: "OrderPlaced",
+      payload: { amount: index + 1 },
+    }));
+    for (const boot of [1, 2]) {
+      const { app } = await createTestApp({ registry: appWith([]), adapter, ports, events: seeds });
+      await app.stop();
+      const held = [];
+      for (let after = 0; ; ) {
+        const page = await raw.readAll({ afterPosition: after, limit: 100 });
+        const last = page.at(-1);
+        if (last === undefined) break;
+        held.push(...page);
+        after = last.position;
+      }
+      expect(
+        held.slice(502).map(({ id }) => id),
+        `boot ${boot}`,
+      ).toEqual(seeds.map((_, index) => `seed-${index + 1}`));
+    }
+  });
+
+  it("refuses a later boot over a store whose seeds have other ids or aggregate types", async () => {
+    const stored = async (event: Parameters<typeof pendingEvent>[0]) => {
+      const adapter = memory();
+      await (await adapter.createStorage()).eventStore.append({
+        aggregateType: event.aggregateType ?? "order",
+        aggregateId: event.aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent(event)],
+      });
+      return createTestApp({
+        registry: appWith([]),
+        adapter,
+        ports,
+        events: [
+          {
+            aggregateType: "order",
+            aggregateId: "o-1",
+            type: "OrderPlaced",
+            payload: { amount: 1 },
+          },
+        ],
+      });
+    };
+    await expect(
+      stored({ aggregateId: "o-1", version: 1, payload: { amount: 1 }, id: "seed-2" }),
+    ).rejects.toThrow(
+      "The store holds seed-2 (order.OrderPlaced of order:o-1 at 2026-01-01T00:00:00.000Z) from an earlier boot, where this one gives seed-1 (order.OrderPlaced of order:o-1)",
+    );
+    await expect(
+      stored({
+        aggregateType: "legacy",
+        aggregateId: "o-1",
+        version: 1,
+        payload: { amount: 1 },
+        id: "seed-1",
+      }),
+    ).rejects.toThrow("The store holds seed-1 (legacy.OrderPlaced of legacy:o-1");
   });
 
   it("defaults each metadata key on its own", async () => {

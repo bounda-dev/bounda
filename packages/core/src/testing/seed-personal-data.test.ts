@@ -154,6 +154,11 @@ describe("createTestApp events with personal data", () => {
   it("stores a seed without marks in the clear, naming nobody, for the backfill walk to seal", async () => {
     const adapter = memory();
     const { app } = await createTestApp({ registry, adapter, events: [registered("c-1")] });
+    const sets = await (await adapter.createStorage()).eventStore.marksOf({
+      aggregateType: "customer",
+      type: "CustomerRegistered",
+    });
+    expect(sets.map(({ marks }) => marks?.fields)).toEqual([["email"]]);
     const [before] = await stored(adapter);
     expect(before?.person).toBeNull();
     expect(fieldOf(before, "email")).toBe("c-1@example.com");
@@ -180,7 +185,7 @@ describe("createTestApp events with personal data", () => {
     const { app } = await createTestApp({
       registry,
       adapter,
-      events: [noted("c-1"), noted("c-2", { fields: ["note"] })],
+      events: [noted("c-1", null), noted("c-2", { fields: ["note"] })],
     });
     const [clear, sealed] = await stored(adapter);
     expect(fieldOf(clear, "note")).toBe("call after five");
@@ -207,15 +212,17 @@ describe("createTestApp events with personal data", () => {
     const { app } = await createTestApp({
       registry,
       adapter,
-      events: [registered("c-1", { marks: { fields: ["email", "name"] } })],
+      events: [registered("c-1", { marks: { fields: ["email", "name", "phone"] } })],
     });
     const sets = await (await adapter.createStorage()).eventStore.marksOf({
       aggregateType: "customer",
       type: "CustomerRegistered",
     });
-    expect(sets.map(({ marks }) => marks?.fields)).toEqual([["email", "name"], ["email"]]);
+    expect(sets.map(({ marks }) => marks?.fields)).toEqual([["email", "name", "phone"], ["email"]]);
     const [registration] = await stored(adapter);
     expect(isSealed(fieldOf(registration, "name"))).toBe(true);
+    // A marked field the payload lacks stays absent.
+    expect(registration?.payload).not.toHaveProperty("phone");
     expect(await exported(app, "c-1")).toEqual([
       { type: "CustomerRegistered", data: { email: "c-1@example.com", name: "Ada" } },
     ]);

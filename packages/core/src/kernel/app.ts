@@ -908,7 +908,7 @@ interface TestSeedFunction {
 }
 
 interface AssembleTest extends TestChoice {
-  readonly seed?: TestSeedFunction;
+  readonly seed: TestSeedFunction;
 }
 
 export interface AssembleAppArgs<R extends Registry> {
@@ -1104,7 +1104,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const adapted = await resolved.storage.createStorage();
     opened.unshift(() => adapted.close());
     // Before the checks below read the types and marks: seeds land in the storage the app reads.
-    const seeded = await test?.seed?.({ storage: adapted, aggregates: registered });
+    const seeded = await test?.seed({ storage: adapted, aggregates: registered });
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();

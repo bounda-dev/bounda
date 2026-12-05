@@ -4,7 +4,7 @@ import type { Clock } from "../contracts/clock.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import type { EventMetadata } from "../contracts/metadata.ts";
-import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
 import { isSealed, seal } from "../kernel/personal-data/crypto.ts";
 import { fieldCategory, type PersonalMarks } from "../kernel/personal-data/marks.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
@@ -107,24 +107,15 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
   }
 };
 
-// The sets the versions that stored the seeds recorded, each once, in the order first met: a
-// retired type's, which no start of this code records, and any other type's given marks.
-const seededSets = (
-  events: readonly SeededEvent[],
-  aggregates: AggregatesRuntime,
-  clock: Clock,
-): readonly { readonly set: EventTypeMarks; readonly at: string }[] => {
-  const sets = new Map<string, { readonly set: EventTypeMarks; readonly at: string }>();
-  for (const seeded of events) {
-    const { aggregateType, type } = seeded;
-    const marks = marksOfSeed(seeded);
-    if (marks === null && !aggregates.byName[aggregateType]?.retired.has(type)) continue;
-    const set = markSet({ aggregateType, type, marks, begins: false });
-    const key = JSON.stringify([aggregateType, type, set.fingerprint]);
-    if (sets.has(key)) continue;
-    sets.set(key, { set, at: (seeded.timestamp ?? clock.now()).toISOString() });
-  }
-  return [...sets.values()];
+// The set the version that stored a seed recorded: a retired type's, which no start of this code
+// records, and any other type's given marks. The checks refused an aggregate the registry lacks.
+const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
+  const { aggregateType, type } = seeded;
+  const marks = marksOfSeed(seeded);
+  const aggregate = aggregates.byName[aggregateType] as AggregateRuntime;
+  return marks === null && !aggregate.retired.has(type)
+    ? null
+    : markSet({ aggregateType, type, marks, begins: false });
 };
 
 interface ToSeal {
@@ -136,9 +127,7 @@ interface ToSeal {
 // The checks refused marks that name nobody.
 const toSealOf = (event: StoredEvent, seeded: SeededEvent): readonly ToSeal[] => {
   const marks = marksOfSeed(seeded);
-  return marks === null || marks.fields.length === 0
-    ? []
-    : [{ event, marks, person: personOfSeed(seeded) as string }];
+  return marks === null ? [] : [{ event, marks, person: personOfSeed(seeded) as string }];
 };
 
 // Only what is still in the clear: an earlier boot may have sealed some, a walk or a forget since.
@@ -181,22 +170,18 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
       events.flatMap((seeded, index) => toSealOf(stored[index] as StoredEvent, seeded)),
     );
   }
-  for (const { set, at } of seededSets(events, aggregates, clock)) {
-    await storage.eventStore.recordMarks({ marks: [set], at });
+  // Recording a set again keeps when it was first seen.
+  for (const seeded of events) {
+    const set = seededSet(seeded, aggregates);
+    const at = (seeded.timestamp ?? clock.now()).toISOString();
+    if (set !== null) await storage.eventStore.recordMarks({ marks: [set], at });
   }
   const toSeal: ToSeal[] = [];
-  const versions = new Map<string, number>();
   for (const [index, seeded] of events.entries()) {
     const { aggregateType, aggregateId } = seeded;
-    const stream = JSON.stringify([aggregateType, aggregateId]);
-    const known =
-      versions.get(stream) ??
-      (await storage.eventStore.load({ aggregateType, aggregateId })).version;
+    const known = (await storage.eventStore.load({ aggregateType, aggregateId })).version;
     const id = `seed-${index + 1}`;
-    const {
-      version,
-      events: [event],
-    } = await storage.eventStore.append({
+    const appended = await storage.eventStore.append({
       aggregateType,
       aggregateId,
       expectedVersion: known,
@@ -221,8 +206,7 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
         },
       ],
     });
-    versions.set(stream, version);
-    if (event !== undefined) toSeal.push(...toSealOf(event, seeded));
+    toSeal.push(...toSealOf(appended.events[0] as StoredEvent, seeded));
   }
   return sealing(storage, toSeal);
 };
