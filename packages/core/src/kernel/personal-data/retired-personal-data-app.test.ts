@@ -2,6 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Config } from "../../config/types.ts";
@@ -217,15 +218,21 @@ const pruneWith = async (at: Deployment, registry: Registry) => {
   }
 };
 
+interface StartOptions {
+  // What the app's database is seen through.
+  readonly through?: (adapter: Adapter) => Adapter;
+  readonly now?: Date;
+}
+
 // The app on the deployment's database; `stop` stops it and closes the database.
-const start = async (at: Deployment, registry: Registry) => {
+const start = async (at: Deployment, registry: Registry, { through, now }: StartOptions = {}) => {
   starts += 1;
   const sqlite = open(at);
   const app = await createApp({
     registry,
-    config: configOf(at, sqlite.adapter),
+    config: configOf(at, through === undefined ? sqlite.adapter : through(sqlite.adapter)),
     env,
-    clock: createFixedClock(START),
+    clock: createFixedClock(now ?? START),
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     logger: silentLogger,
   });
@@ -505,6 +512,60 @@ describe("a retired event type's personal data", () => {
       data: { body: null, phone: null },
       redacted: ["body", "phone"],
     });
+  });
+
+  it("is redacted by no reconciliation when its transaction refused it, though a backup that holds the event as it was is restored", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const hidden = new Set<string>();
+    // The event gone by the time the redaction's transaction reads it, as under another instance.
+    const hiding = (adapter: Adapter): Adapter => ({
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        return {
+          ...storage,
+          transact: (work) =>
+            storage.transact((transaction) =>
+              work({
+                ...transaction,
+                eventStore: {
+                  ...transaction.eventStore,
+                  readOne: async (args) =>
+                    hidden.has(args.eventId) ? null : transaction.eventStore.readOne(args),
+                },
+              }),
+            ),
+        };
+      },
+    });
+    const first = await start(at, before, { through: hiding });
+    first.db.exec(`VACUUM INTO '${at.copy}'`);
+    const [message] = await messages(first.app);
+    if (message === undefined) throw new Error("no message");
+    hidden.add(message.id);
+    await expect(
+      first.app.redact("ana", { events: [targetOf(message, ["body", "phone"])] } as never),
+    ).rejects.toThrow(`redact cannot reach the event ${message.id}: the store holds no such event`);
+    const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const [intention, withdrawal] = (await ledger.read({ limit: 100 })).filter(
+      ({ redaction }) => redaction !== undefined,
+    );
+    expect(withdrawal?.eventId).toBe(`${intention?.eventId}:refused`);
+    await first.stop();
+    copyFileSync(at.copy, at.file);
+
+    // Past the grace an intention whose commit never came waits for, read from before it.
+    const { app } = await start(at, before, { now: LATER });
+    await app.runUntilIdle();
+    expect((await app.getLag()).forgetLedger).toEqual({ reconciled: true });
+    expect((await app.events.read({ limit: 100 })).map(({ type }) => type)).not.toContain(
+      "PersonalDataRedacted",
+    );
+    const [kept] = (await app.exportPersonalData("ana")).events.filter(
+      ({ id }) => id === message.id,
+    );
+    expect(kept).toMatchObject({ data: { body: "hi from ana", phone: "600 100 100" } });
   });
 
   it("is redacted again by the reconciliation in a field its type no longer marks, once a backup from before the redaction is restored", async () => {
