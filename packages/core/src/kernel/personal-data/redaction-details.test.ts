@@ -514,6 +514,11 @@ describe("redact, in detail", () => {
         committed: false,
         redaction: { events: [] },
       });
+      // Within the grace its commit is waited for, where the reconciliation stops, refused by hand
+      // all the same, though its list holds no withdrawal.
+      expect(await app.applyAgain(held.slice(0, 1))).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
       // The event reads as it did, and no reconciliation, nor a hand, applies what was refused.
       seen.clear();
       clock.advance(10 * 60_000);
