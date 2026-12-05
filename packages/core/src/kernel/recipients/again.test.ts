@@ -87,12 +87,16 @@ describe("disclosureHeld", () => {
     ...disclosure,
     transfer,
   });
+  // No port renamed.
+  const same = (port: string): string => port;
 
   it("holds a disclosure kept under the same identity and transfer, whenever it was recorded", () => {
-    expect(disclosureHeld(held(adequacy), of(adequacy))).toBe(true);
-    expect(disclosureHeld(held(adequacy), of({ ...adequacy }))).toBe(true);
-    expect(disclosureHeld(held(adequacy, "2026-09-01T00:00:00.000Z"), of(adequacy))).toBe(true);
-    expect(disclosureHeld(held(null), of(null))).toBe(true);
+    expect(disclosureHeld(held(adequacy), of(adequacy), same)).toBe(true);
+    expect(disclosureHeld(held(adequacy), of({ ...adequacy }), same)).toBe(true);
+    expect(disclosureHeld(held(adequacy, "2026-09-01T00:00:00.000Z"), of(adequacy), same)).toBe(
+      true,
+    );
+    expect(disclosureHeld(held(null), of(null), same)).toBe(true);
   });
 
   it("holds none under another transfer, whenever it was recorded: a later transfer is a disclosure of its own", () => {
@@ -105,10 +109,24 @@ describe("disclosureHeld", () => {
         { ...adequacy, safeguard: "standard-contractual-clauses" },
         null,
       ] as const) {
-        expect(disclosureHeld(held(transfer, firstAt), of(adequacy)), `${firstAt}`).toBe(false);
+        expect(disclosureHeld(held(transfer, firstAt), of(adequacy), same), `${firstAt}`).toBe(
+          false,
+        );
       }
-      expect(disclosureHeld(held(adequacy, firstAt), of(null))).toBe(false);
+      expect(disclosureHeld(held(adequacy, firstAt), of(null), same)).toBe(false);
     }
+  });
+
+  it("holds one made by a port since renamed, under the key it was made by or the one it goes by now", () => {
+    const renamed = (port: string): string =>
+      port === disclosure.port ? "customer.newsletter" : port;
+    const under = (port: string) => held(adequacy).map((kept) => ({ ...kept, port }));
+    // Not moved yet, as a frozen tenant's store keeps it until it thaws.
+    expect(disclosureHeld(under(disclosure.port), of(adequacy), renamed)).toBe(true);
+    // Moved by the start that declared the rename, and after the two declarations join.
+    expect(disclosureHeld(under("customer.newsletter"), of(adequacy), renamed)).toBe(true);
+    expect(disclosureHeld(under("customer.newsletter"), of(adequacy), same)).toBe(false);
+    expect(disclosureHeld(under("customer.crm"), of(adequacy), renamed)).toBe(false);
   });
 
   it("holds none of another port, recipient, kind, country or category", () => {
@@ -123,6 +141,7 @@ describe("disclosureHeld", () => {
         disclosureHeld(
           held(adequacy).map((kept) => ({ ...kept, ...other })),
           of(adequacy),
+          same,
         ),
         JSON.stringify(other),
       ).toBe(false);

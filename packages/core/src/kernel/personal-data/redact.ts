@@ -2,6 +2,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
+import { ForgetLedgerUnavailableError, type ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -32,11 +33,13 @@ import {
   type RedactionScrubPayload,
   type RedactOutcome,
   type RedactWithinArgs,
+  type RefusedRedaction,
   redactedMatcher,
   redactWithin,
   scrubStores,
 } from "./redaction.ts";
 import { checkRedactionTargets } from "./redaction-targets.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -55,6 +58,9 @@ export interface Redactions {
   readonly logger: Logger;
   readonly concurrencyRetries: number;
   readonly portOf: RedactWithinArgs["portOf"];
+  // Whether a forget ledger keeps the intentions, which only a refusal row stops a reconciliation
+  // from applying.
+  readonly ledgered: boolean;
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -73,8 +79,47 @@ export interface RedactIntendedArgs {
 }
 
 export interface RedactIntendedFunction {
-  (args: RedactIntendedArgs): Promise<RedactOutcome>;
+  (args: RedactIntendedArgs): Promise<Exclude<RedactOutcome, RefusedRedaction>>;
 }
+
+// How many times the withdrawal of a refused redaction is offered to the forget ledger before
+// `redact` gives up on it.
+export const WITHDRAWAL_ATTEMPTS = 3;
+// The wait on the app's clock before the second attempt, doubled before each one after it.
+export const WITHDRAWAL_BACKOFF_MS = 100;
+
+const waited = (clock: Clock, milliseconds: number): Promise<void> =>
+  new Promise((resolve) => {
+    clock.after(milliseconds, resolve);
+  });
+
+// A redaction its transaction refused committed its refusal row there, which no transaction after
+// it applies past; the ledger keeps the withdrawal too, for a database restored from before it.
+const withdrawRefused = async (
+  { intentions, logger, clock }: Redactions,
+  intention: { readonly personId: string; readonly eventId: string; readonly forgottenAt: string },
+  refused: ValidationError,
+): Promise<never> => {
+  let failure: unknown;
+  for (let attempt = 1; attempt <= WITHDRAWAL_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) await waited(clock, WITHDRAWAL_BACKOFF_MS * 2 ** (attempt - 2));
+    const taken = await intentions.record(withdrawalOf(intention)).then(
+      () => true,
+      (error: unknown) => {
+        // The ledger's own error: the intentions wrap it as a forgetting the ledger did not take.
+        failure = error instanceof ForgetLedgerUnavailableError ? error.cause : error;
+        return false;
+      },
+    );
+    if (taken) throw refused;
+  }
+  logger.warn("a redaction was refused but the forget ledger did not take the refusal", {
+    personId: intention.personId,
+    eventId: intention.eventId,
+    error: refused,
+  });
+  throw new ForgetLedgerUnavailableError(failure, "refusal", refused.message);
+};
 
 // Records the intention in the forget ledger, when there is one, then redacts in a transaction of
 // its own, with the intention's id and time: the ledger and the store name one redaction by one
@@ -121,6 +166,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             context,
             strict,
             portOf: redactions.portOf,
+            refusals: record && redactions.ledgered,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.
@@ -133,6 +179,14 @@ export const redactIntended: RedactIntendedFunction = async ({
       return held === null ? null : { held };
     },
   });
+  // Only `redact` redacts strictly, and it records its intention first.
+  if (outcome !== null && "refused" in outcome) {
+    return withdrawRefused(
+      redactions,
+      { personId, eventId: identity.id, forgottenAt: identity.timestamp },
+      outcome.refused,
+    );
+  }
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
     redactions.onRedacted?.(

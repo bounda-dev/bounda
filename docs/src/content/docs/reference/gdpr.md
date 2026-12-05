@@ -188,7 +188,8 @@ answers every item of article 15(1) from what the app declares, nothing written 
 
 It holds every event and read-model row that names the person, the scheduled commands and dead
 letters that hold their data, the text of errors sealed under them, and the answers remembered
-for their commands; restricted data comes out too, marked, since the right of access holds while a
+for their commands, each value sealed for them named by the category its envelope recorded, though
+its type or command no longer marks it; restricted data comes out too, marked, since the right of access holds while a
 restriction does, and what article 15(4) holds back is listed, marked, its value left out. The [access log](/guides/personal-data/#who-opened-what) records each export
 before it hands anything out and again as it ends, so one cut short, or whose process died, is
 recorded too.
@@ -241,7 +242,17 @@ write over their copies, those that projected the events reached are rebuilt, an
 that received data of a category redacted is told. It reaches a field by what the stored event
 holds: a value sealed for the person, in an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
-in the clear that its type marks; a field it cannot reach is refused before anything is sealed. `bounda redact <person> --from <file>` does it
+in the clear that its type marks; a field it cannot reach is refused before anything is sealed,
+and a redaction refused is not applied later: one its transaction refuses after the [forget
+ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention commits the
+refusal in the database, which no reconciliation on any instance applies past, and is withdrawn in
+the ledger before the refusal is told, so none applies it after a restore either. When the ledger
+does not take that withdrawal, `redact` fails with why it was refused: the redaction stays refused
+while the database stands, and only a reconciliation after a restore from a backup taken before
+the refusal may apply it; calling it again does not withdraw the first. Code before 0.6.0 does not read a withdrawal: an
+instance of it that reads the ledger afterwards, as one started on a backup taken before the
+upgrade does, applies the intention as it always did ([upgrading to
+0.6.0](/guides/deployment/#upgrading-to-060)). `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
 Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
 log with how many events and fields it sealed, naming no one.

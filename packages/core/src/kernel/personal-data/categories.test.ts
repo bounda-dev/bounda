@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import {
   buildPersonalCategories,
+  checkAppliedCategories,
   checkCategory,
   checkCategoryNames,
   checkMarkedCategories,
@@ -857,28 +858,31 @@ describe("a retired category", () => {
   });
 });
 
-describe("checkRecordedCategories", () => {
-  const categories = buildPersonalCategories({
-    module: {
-      automatedDecisions: {},
-      categories: {
-        profile: {
-          basis: "consent",
-          retention: "30d",
-          purposes: ["Serve the person"],
-          sources: ["data-subject"],
-        },
-        invoices: {
-          basis: "legal-obligation",
-          retention: "6y",
-          purposes: ["Bill the person"],
-          sources: ["data-subject"],
-          retired: true,
-        },
+// Declares profile, retires invoices.
+const storeCategories = buildPersonalCategories({
+  module: {
+    automatedDecisions: {},
+    categories: {
+      profile: {
+        basis: "consent",
+        retention: "30d",
+        purposes: ["Serve the person"],
+        sources: ["data-subject"],
+      },
+      invoices: {
+        basis: "legal-obligation",
+        retention: "6y",
+        purposes: ["Bill the person"],
+        sources: ["data-subject"],
+        retired: true,
       },
     },
-    retention: null,
-  });
+  },
+  retention: null,
+});
+
+describe("checkRecordedCategories", () => {
+  const categories = storeCategories;
 
   it("accepts the default category, and those the app declares or retired", () => {
     expect(() =>
@@ -897,6 +901,59 @@ describe("checkRecordedCategories", () => {
     expect(check).toThrow(
       'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", "marketing". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
     );
+  });
+
+  it("refuses those a forget ledger's unread entries name too, apart from those the store recorded", () => {
+    const check = (recorded: readonly string[]) => () =>
+      checkRecordedCategories({
+        categories,
+        recorded,
+        unread: ["invoices", "legacy", "loyalty", "profile"],
+      });
+    expect(check(["default", "legacy"])).toThrow(
+      'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "legacy", and categories the forget ledger names in entries the database has yet to read: "loyalty". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions',
+    );
+    expect(check(["default"])).toThrow(
+      'bounda.personal-data.ts neither declares nor retires categories the forget ledger names in entries the database has yet to read: "legacy", "loyalty". Newer code',
+    );
+    expect(() =>
+      checkRecordedCategories({ categories, recorded: [], unread: ["profile", "invoices"] }),
+    ).not.toThrow();
+  });
+});
+
+describe("checkAppliedCategories", () => {
+  const categories = storeCategories;
+
+  it("refuses entries applied by hand that name a category the app neither declares nor retires, naming the entries", () => {
+    const forgetting = (eventId: string, named: readonly string[] | null) => ({
+      personId: "c-1",
+      categories: named,
+      eventId,
+      forgottenAt: "2026-03-01T00:00:00.000Z",
+      reason: "requested" as const,
+    });
+    let refused: unknown;
+    try {
+      checkAppliedCategories({
+        categories,
+        entries: [forgetting("e-1", ["loyalty", "profile"]), forgetting("e-2", ["loyalty"])],
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(ValidationError);
+    expect(refused).toMatchObject({
+      message:
+        'applyAgain names categories the app does not have: "loyalty". Applying an entry records what it names, which the next start of this code would refuse: deploy code that declares them, or declare each again, its whole declaration with retired: true, first',
+      issues: [{ path: ["entries"], message: "Expected categories the app declares or retires" }],
+    });
+    expect(() =>
+      checkAppliedCategories({
+        categories,
+        entries: [forgetting("e-3", ["profile", "invoices"]), forgetting("e-4", null)],
+      }),
+    ).not.toThrow();
   });
 });
 

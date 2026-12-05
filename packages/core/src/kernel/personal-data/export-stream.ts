@@ -384,7 +384,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       openText: openTextWith(keyOf),
       openedData: async (type: string, payload: unknown): Promise<Marked> => {
         const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
-        return markedFields(commandMarks(type), opened.payload);
+        return heldFields(commandMarks(type), opened.payload, opened.envelopes, personId);
       },
     };
   };

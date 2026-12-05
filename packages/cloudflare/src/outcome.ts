@@ -22,6 +22,11 @@ export interface RpcRefusal {
    */
   readonly rejected?: string;
   /**
+   * Why a redaction was refused, set on the `ForgetLedgerUnavailableError` whose ledger did not take
+   * its withdrawal.
+   */
+  readonly refusal?: string;
+  /**
    * The tenant a fence refused the call of, and since when, set on a `TenantFrozenError` or a
    * `TenantForgottenError`, which come back as themselves.
    */
@@ -56,6 +61,7 @@ export const refusalOf: RefusalOfFunction = (error) => {
   if (!(error instanceof BoundaError)) return null;
   const issues = Reflect.get(error, "issues");
   const rejected = Reflect.get(error, "rejected");
+  const refusal = Reflect.get(error, "refusal");
   const fenced =
     error instanceof TenantFrozenError
       ? { tenant: error.tenant, since: error.frozenAt }
@@ -80,6 +86,7 @@ export const refusalOf: RefusalOfFunction = (error) => {
     message: error.message,
     ...(issues === undefined ? {} : { issues }),
     ...(typeof rejected === "string" ? { rejected } : {}),
+    ...(typeof refusal === "string" ? { refusal } : {}),
     ...(fenced === undefined ? {} : { fenced }),
     ...(ahead === undefined ? {} : { ahead }),
     ...(error instanceof CategoryAheadError ? { aheadCategory: error.category } : {}),
@@ -113,6 +120,7 @@ export const refused: RefusedFunction = ({
   message,
   issues,
   rejected,
+  refusal,
   fenced,
   ahead,
   aheadCategory,
@@ -132,6 +140,7 @@ export const refused: RefusedFunction = ({
     code,
     ...(issues === undefined ? {} : { issues }),
     ...(rejected === undefined ? {} : { rejected }),
+    ...(refusal === undefined ? {} : { refusal }),
   });
 };
 

@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createApp, type PersonalDataExport, silentLogger } from "@bounda-dev/core";
 import type {
+  Adapter,
   ForgetLedger,
   ForgetLedgerEntry,
   TenantKeyRecord,
   TenantKeyStore,
 } from "@bounda-dev/core/adapter";
+import { pendingEvent } from "@bounda-dev/core/adapter/testing";
 import { loadProject } from "@bounda-dev/core/node";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { registry as failingRegistry } from "./fixtures/rebuild-project/.bounda/failing-registry.ts";
@@ -1360,6 +1362,83 @@ describe("bounda forget-ledger prune", () => {
         detail: { before: expect.any(String), entries: 2, named: true, former: false },
       }),
     ]);
+  });
+
+  it("fails, pruning and listing nothing, on a database that recorded a category the app neither declares nor retires or holds events of a type it has no module for", async () => {
+    // Newer code recorded `invoices`, which this code neither declares nor retires.
+    const ahead = tenantOf("ahead");
+    const newer = await createApp({
+      ...(await loadProject({
+        root: fixture,
+        configPath: "prune-ledger.config.ts",
+        registryPath: ".bounda/invoicing-registry.ts",
+        tenant: ahead,
+        logger: silentLogger,
+      })),
+      logger: silentLogger,
+    });
+    const commands = newer.commands as unknown as Record<
+      string,
+      (payload: { memberId: string; taxId: string }) => Promise<unknown>
+    >;
+    await commands.join?.({ memberId: "m-1", taxId: "ES-12345678Z" });
+    await newer.stop();
+    // An event of `member` that no module of the aggregate names, as one whose module was dropped.
+    const orphan = tenantOf("orphan");
+    const project = await projectOf(orphan);
+    const app = await createApp({ ...project, logger: silentLogger });
+    await app.commands.join({ memberId: "m-1", name: "Ana" });
+    await app.stop();
+    const storage = await (project.config.storage as Adapter).createStorage();
+    await storage.eventStore.append({
+      aggregateType: "member",
+      aggregateId: "m-2",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({ aggregateType: "member", aggregateId: "m-2", version: 1, type: "left" }),
+      ],
+    });
+    await storage.close();
+
+    for (const [tenant, args, refusal] of [
+      [
+        ahead,
+        [...config, "--error-text"],
+        'bounda.personal-data.ts neither declares nor retires categories the store has recorded: "invoices"',
+      ],
+      [
+        orphan,
+        [...config, "--error-text"],
+        'The store holds events this code does not account for:\n- member.left: no module of the aggregate "member" names it',
+      ],
+    ] as const) {
+      // Older than keepFor, so the prune opens the database to tell whether it applied it.
+      const ledger = await ledgerOf(tenant);
+      await ledger.append([ledgerEntry("ghost", "e-ghost")]);
+      try {
+        const pruned = await cli(["forget-ledger", "prune", ...args, "--tenant", tenant], fixture);
+        expect(pruned.code).toBe(EXIT_FAILURE);
+        expect(pruned.stdout).toBe("");
+        expect(besidesLogs(pruned.stderr)).toContain(`error: ${refusal}`);
+        const all = await cli(["forget-ledger", "prune", "--all-tenants", ...args], fixture);
+        expect(all.code).toBe(EXIT_FAILURE);
+        expect(besidesLogs(all.stderr)).toContain(
+          `error: ${tenant} could not be pruned: ${refusal}`,
+        );
+        const listed = await cli(
+          ["forget-ledger", "stranded", ...args, "--tenant", tenant],
+          fixture,
+        );
+        expect(listed.code).toBe(EXIT_FAILURE);
+        expect(listed.stdout).toBe("");
+        expect(besidesLogs(listed.stderr)).toContain(`error: ${refusal}`);
+        expect((await ledger.read({ limit: 10 })).map(({ eventId }) => eventId)).toEqual([
+          "e-ghost",
+        ]);
+      } finally {
+        await ledger.clear();
+      }
+    }
   });
 
   it("prunes every tenant the ledger holds through its own configuration, and goes on past one that fails", async () => {

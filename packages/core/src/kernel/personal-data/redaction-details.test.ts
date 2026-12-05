@@ -3,19 +3,31 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import type { FixedClock } from "../../contracts/clock.ts";
+import {
+  ForgetLedgerUnavailableError,
+  TenantFrozenError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { LogFields, Logger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted } from "../../testing/index.ts";
+import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
+import { testWrapping } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
-import { defineForgetLedger } from "./forget-ledger.ts";
-import { redactionScrubKey } from "./redaction.ts";
+import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
+import { WITHDRAWAL_ATTEMPTS, WITHDRAWAL_BACKOFF_MS } from "./redact.ts";
+import { redactionScrubKey, redactWithin } from "./redaction.ts";
+import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
 
@@ -253,7 +265,11 @@ interface Logged {
   readonly fields: LogFields | undefined;
 }
 
-const setUp = async (batchSize?: number, adapter: Adapter = memory()) => {
+const setUp = async (
+  batchSize?: number,
+  adapter: Adapter = memory(),
+  forgetLedger?: ForgetLedgerSource,
+) => {
   const logged: Logged[] = [];
   const log =
     (level: keyof Logger) =>
@@ -284,7 +300,7 @@ const setUp = async (batchSize?: number, adapter: Adapter = memory()) => {
     logger: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
     config: {
       runtime: {
-        personalData: { forgetLedger: { store: ledger } },
+        personalData: { forgetLedger: { store: forgetLedger ?? ledger } },
         ...(batchSize === undefined ? {} : { dispatcher: { batchSize } }),
       },
     },
@@ -434,6 +450,571 @@ describe("redact, in detail", () => {
       `redact cannot reach the event ${registered.id}: the store holds no such event`,
     );
     expect(await redactions()).toEqual([]);
+  });
+
+  describe("withdraws in the forget ledger a redaction its transaction refused, which nothing applies then", () => {
+    // What a transaction reads of the event, as another instance or a restore under the running
+    // app changed it between the check and the commit.
+    const seen = new Map<string, (event: StoredEvent) => StoredEvent | null>();
+    const changing = (): Adapter => {
+      const base = memory();
+      return {
+        ...base,
+        createStorage: async () => {
+          const storage = await base.createStorage();
+          return {
+            ...storage,
+            transact: (work) =>
+              storage.transact((transaction) =>
+                work({
+                  ...transaction,
+                  eventStore: {
+                    ...transaction.eventStore,
+                    readOne: async (args) => {
+                      const event = await transaction.eventStore.readOne(args);
+                      const change = seen.get(args.eventId);
+                      return event === null || change === undefined ? event : change(event);
+                    },
+                  },
+                }),
+              ),
+          };
+        },
+      };
+    };
+    const ledgerOf = async (source: Adapter) =>
+      source.createForgetLedger?.({ tenant: DEFAULT_TENANT });
+    // Moves the app's clock through each wait between the withdrawal's attempts, once the attempt
+    // before it was made, until `pending` settles: exactly as long as each wait is.
+    const throughWaits = async (
+      clock: FixedClock,
+      pending: Promise<unknown>,
+      attempts: () => number,
+    ): Promise<void> => {
+      let settled = false;
+      const done = pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      for (let attempt = 1; attempt < WITHDRAWAL_ATTEMPTS && !settled; attempt += 1) {
+        for (let turn = 0; turn < 1_000 && !settled && attempts() < attempt; turn += 1) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        if (!settled) clock.advance(WITHDRAWAL_BACKOFF_MS * 2 ** (attempt - 1));
+      }
+      await done;
+    };
+
+    it.each([
+      ["an event the store no longer holds", () => null, "the store holds no such event"],
+      [
+        "an event that no longer names the person",
+        (event: StoredEvent) => ({ ...event, person: "bo" }),
+        "it does not name the person ana",
+      ],
+    ] as const)("%s", async (_, change, why) => {
+      seen.clear();
+      const source = memory();
+      const { app, clock, register, target, redactions } = await setUp(
+        undefined,
+        changing(),
+        source,
+      );
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, change);
+
+      await expect(app.redact("ana", { events: [target(registered, ["email"])] })).rejects.toThrow(
+        `redact cannot reach the event ${registered.id}: ${why}`,
+      );
+
+      const held = (await (await ledgerOf(source))?.read({ limit: 10 })) ?? [];
+      const [intention, withdrawal] = held;
+      expect(held).toHaveLength(2);
+      expect(intention).toMatchObject({
+        personId: "ana",
+        committed: false,
+        redaction: { events: [target(registered, ["email"])] },
+      });
+      expect(withdrawal).toMatchObject({
+        personId: "ana",
+        eventId: `${intention?.eventId}:refused`,
+        forgottenAt: new Date(Date.parse(intention?.forgottenAt ?? "") + 1).toISOString(),
+        committed: false,
+        redaction: { events: [] },
+      });
+      // Within the grace its commit is waited for, where the reconciliation stops, refused by hand
+      // all the same, though its list holds no withdrawal.
+      expect(await app.applyAgain(held.slice(0, 1))).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
+      // The event reads as it did, and no reconciliation, nor a hand, applies what was refused.
+      seen.clear();
+      clock.advance(10 * 60_000);
+      await app.runUntilIdle();
+      expect(await redactions()).toEqual([]);
+      expect(await app.applyAgain(held)).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
+      // Listed without its withdrawal, which the ledger in force holds.
+      expect(await app.applyAgain(held.slice(0, 1))).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
+      expect(await redactions()).toEqual([]);
+      // The refusal is the one redaction's: another, asked anew, applies.
+      await app.redact("ana", { events: [target(registered, ["email"])] });
+      expect(await redactions()).toHaveLength(1);
+    });
+
+    it("applies by hand no intention a list holds the withdrawal of, though the ledger in force holds neither", async () => {
+      const { app, register, target, redactions } = await setUp();
+      const registered = await register("ana", "ana@old.example");
+      // As a store the ledger moved away from kept the two.
+      const intention: ForgetLedgerEntry = {
+        personId: "ana",
+        categories: null,
+        eventId: "kept-1",
+        forgottenAt: new Date().toISOString(),
+        reason: "requested",
+        redaction: { events: [target(registered, ["email"])] },
+        committed: false,
+      };
+      const withdrawal = { ...withdrawalOf(intention), committed: false as const };
+
+      expect(await app.applyAgain([intention, withdrawal])).toEqual([
+        expect.objectContaining({ eventId: "kept-1", outcome: "inapplicable" }),
+        expect.objectContaining({ eventId: "kept-1:refused", outcome: "inapplicable" }),
+      ]);
+      expect(await redactions()).toEqual([]);
+      // Listed without it, the intention applies.
+      expect(await app.applyAgain([intention])).toEqual([
+        expect.objectContaining({ eventId: "kept-1", outcome: "applied" }),
+      ]);
+      expect(await redactions()).toHaveLength(1);
+    });
+
+    it("refuses an id that ends as a withdrawal's, which the forget ledger would read as one", async () => {
+      const started = (async () => {
+        const app = await createApp({
+          registry,
+          config: {
+            storage: memory(),
+            runtime: { personalData: { forgetLedger: { store: memory() } } },
+          },
+          ids: { next: () => "c-1:refused" },
+        });
+        stops.push(() => app.stop());
+        await (
+          app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+        ).registerCustomer?.({ customerId: "ana", email: "ana@example.com", plan: "pro" });
+      })();
+      await expect(started).rejects.toThrow(
+        'The id generator gave "c-1:refused", which ends with ":refused", as the forget ledger names the withdrawal of a refused redaction: give ids that never end with it',
+      );
+    });
+
+    it("tells a refusal whose withdrawal the ledger never took, after its attempts, apart from one it did, and applies it no more while the database stands", async () => {
+      seen.clear();
+      const source = memory();
+      let withdrawals = 0;
+      // When each attempt came, on the app's clock.
+      const attempts: number[] = [];
+      let now = (): number => 0;
+      const refusing = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        return {
+          ...inner,
+          append: async (entries, options) => {
+            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
+              withdrawals += 1;
+              attempts.push(now());
+              throw new Error("ledger down");
+            }
+            return inner.append(entries, options);
+          },
+        };
+      });
+      const { app, clock, register, target, redactions, logged } = await setUp(
+        undefined,
+        changing(),
+        refusing,
+      );
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => null);
+
+      now = () => clock.now().getTime();
+      const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused, () => withdrawals);
+      await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+      // Waiting longer each time, a backoff apart, then twice as long.
+      expect(attempts.map((at) => at - (attempts[0] ?? 0))).toEqual([
+        0,
+        WITHDRAWAL_BACKOFF_MS,
+        3 * WITHDRAWAL_BACKOFF_MS,
+      ]);
+      await expect(refused).rejects.toMatchObject({
+        refusal: `redact cannot reach the event ${registered.id}: the store holds no such event`,
+      });
+      // Why the ledger failed, as it failed.
+      await expect(refused).rejects.toHaveProperty(
+        "cause",
+        expect.objectContaining({ message: "ledger down" }),
+      );
+      await expect(refused).rejects.toThrow(
+        `did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: redact cannot reach the event ${registered.id}: the store holds no such event`,
+      );
+      expect(withdrawals).toBe(WITHDRAWAL_ATTEMPTS);
+      expect(logged).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          message: "a redaction was refused but the forget ledger did not take the refusal",
+          fields: expect.objectContaining({ personId: "ana", eventId: expect.any(String) }),
+        }),
+      );
+      seen.clear();
+      clock.advance(10 * 60_000);
+      await app.runUntilIdle();
+      expect(await redactions()).toEqual([]);
+    });
+
+    it("withdraws nothing, and commits no refusal, when its transaction fails for another reason", async () => {
+      seen.clear();
+      const source = memory();
+      const { app, register, target, redactions } = await setUp(undefined, changing(), source);
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => {
+        throw new Error("store is down");
+      });
+
+      await expect(app.redact("ana", { events: [target(registered, ["email"])] })).rejects.toThrow(
+        "store is down",
+      );
+      const held = (await (await ledgerOf(source))?.read({ limit: 10 })) ?? [];
+      expect(held.some(({ eventId }) => eventId.endsWith(":refused"))).toBe(false);
+      // Nothing in the database holds it back either: asked again, it applies.
+      seen.clear();
+      await app.redact("ana", { events: [target(registered, ["email"])] });
+      expect(await redactions()).toHaveLength(1);
+    });
+
+    it("tells as the refusal's cause a freeze the withdrawal met", async () => {
+      seen.clear();
+      const source = memory();
+      const frozen = new TenantFrozenError(DEFAULT_TENANT, "2026-01-01T00:00:00.000Z");
+      let met = 0;
+      const freezing = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        return {
+          ...inner,
+          append: async (entries, options) => {
+            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
+              met += 1;
+              throw frozen;
+            }
+            return inner.append(entries, options);
+          },
+        };
+      });
+      const { app, clock, register, target } = await setUp(undefined, changing(), freezing);
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => null);
+
+      const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused, () => met);
+      await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+      await expect(refused).rejects.toHaveProperty("cause", frozen);
+    });
+
+    it("commits no refusal row where no forget ledger keeps the intention, which nothing could apply then", async () => {
+      const storage = await memory().createStorage();
+      const at = "2026-01-01T00:00:00.000Z";
+      const refused = (refusals: boolean) =>
+        storage.transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: buildAggregates({ registry, ports: {} }),
+            processes: { byName: {} },
+            ids: { next: () => "id" },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "ana",
+            targets: [
+              {
+                id: "gone",
+                aggregateType: "customer",
+                aggregateId: "ana",
+                type: "CustomerRegistered",
+                fields: ["email"],
+              },
+            ],
+            identity: { id: "r-1", timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: true,
+            refusals,
+            portOf: (port) => port,
+          }),
+        );
+
+      await expect(refused(false)).rejects.toThrow(
+        "redact cannot reach the event gone: the store holds no such event",
+      );
+      expect(await storage.checkpointStore.get(refusalRowOf("r-1"))).toBe(0);
+      expect(await refused(true)).toMatchObject({ refused: expect.any(ValidationError) });
+      expect(await storage.checkpointStore.get(refusalRowOf("r-1"))).toBe(Date.parse(at));
+    });
+
+    it("withdraws a refused redaction the ledger takes on a later attempt, and tells the refusal", async () => {
+      seen.clear();
+      const source = memory();
+      let withdrawals = 0;
+      const flaky = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        return {
+          ...inner,
+          append: async (entries, options) => {
+            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
+              withdrawals += 1;
+              if (withdrawals < WITHDRAWAL_ATTEMPTS) throw new Error("ledger down");
+            }
+            return inner.append(entries, options);
+          },
+        };
+      });
+      const { app, clock, register, target } = await setUp(undefined, changing(), flaky);
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => null);
+
+      const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused, () => withdrawals);
+      await expect(refused).rejects.toBeInstanceOf(ValidationError);
+      expect(withdrawals).toBe(WITHDRAWAL_ATTEMPTS);
+      const held =
+        (await (
+          await source.createForgetLedger?.({ tenant: DEFAULT_TENANT })
+        )?.read({
+          limit: 10,
+        })) ?? [];
+      expect(held.map(({ eventId }) => eventId.endsWith(":refused"))).toEqual([false, true]);
+    });
+
+    describe("against a reconciliation of the same intention on another instance", () => {
+      // A wait the test opens: `arrived` once something reached it, which goes on once `release`d.
+      const gate = () => {
+        let arrive = (): void => undefined;
+        let release = (): void => undefined;
+        const arrived = new Promise<void>((resolve) => {
+          arrive = resolve;
+        });
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { arrived, released, arrive, release };
+      };
+      type Gate = ReturnType<typeof gate>;
+      const passing = async (held: Gate | null): Promise<void> => {
+        if (held === null) return;
+        held.arrive();
+        await held.released;
+      };
+
+      // Instance a, whose transactions read the event `seen` says and wait at a gate when told to,
+      // and instance b, a reconciliation past the grace away, over the same store and ledger.
+      const instances = async () => {
+        seen.clear();
+        const base = memory();
+        const ledger = memory();
+        const holds: { transaction: Gate | null; withdrawal: Gate | null } = {
+          transaction: null,
+          withdrawal: null,
+        };
+        const adapter: Adapter = {
+          ...base,
+          createStorage: async () => {
+            const storage = await base.createStorage();
+            return {
+              ...storage,
+              transact: async (work) => {
+                const held = holds.transaction;
+                holds.transaction = null;
+                await passing(held);
+                return storage.transact((transaction) =>
+                  work({
+                    ...transaction,
+                    eventStore: {
+                      ...transaction.eventStore,
+                      readOne: async (args) => {
+                        const event = await transaction.eventStore.readOne(args);
+                        const change = seen.get(args.eventId);
+                        return event === null || change === undefined ? event : change(event);
+                      },
+                    },
+                  }),
+                );
+              },
+            };
+          },
+        };
+        const withdrawing = defineForgetLedger(async (args) => {
+          const inner = await ledger.createForgetLedger({ tenant: args.tenant });
+          return {
+            ...inner,
+            append: async (entries, options) => {
+              if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
+                const held = holds.withdrawal;
+                holds.withdrawal = null;
+                await passing(held);
+              }
+              return inner.append(entries, options);
+            },
+          };
+        });
+        const started = async (over: Adapter, store: ForgetLedgerSource | Adapter) => {
+          const { app, clock } = await createTestApp({
+            registry,
+            adapter: over,
+            config: { runtime: { personalData: { forgetLedger: { store } } } },
+          });
+          stops.push(() => app.stop());
+          return { app, clock };
+        };
+        const a = await started(adapter, withdrawing);
+        const b = await started(base, ledger);
+        await (
+          a.app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+        ).registerCustomer?.({ customerId: "ana", email: "ana@old.example", plan: "pro" });
+        const [registered] = await a.app.events.read({ limit: 10 });
+        if (registered === undefined) throw new Error("not registered");
+        const redactions = async () =>
+          (await a.app.events.read({ limit: 100 })).filter(
+            ({ type }) => type === "PersonalDataRedacted",
+          );
+        const held = async () =>
+          (await ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).read({ limit: 10 });
+        // The other instance reconciles past the grace an intention whose commit never came gets.
+        const reconciled = async (): Promise<void> => {
+          b.clock.advance(10 * 60_000);
+          await b.app.runUntilIdle();
+        };
+        const redact = () =>
+          a.app.redact("ana", {
+            events: [
+              {
+                aggregateType: registered.aggregateType,
+                aggregateId: registered.aggregateId,
+                type: registered.type,
+                id: registered.id,
+                fields: ["email"],
+              },
+            ],
+          });
+        return { holds, registered, redactions, held, reconciled, redact };
+      };
+
+      it("applies nothing of a refusal committed first, though the withdrawal was not in the ledger when the reconciliation read it", async () => {
+        const { holds, registered, redactions, held, reconciled, redact } = await instances();
+        const withdrawal = gate();
+        holds.withdrawal = withdrawal;
+        seen.set(registered.id, () => null);
+
+        const redacting = redact();
+        await withdrawal.arrived;
+        await reconciled();
+        withdrawal.release();
+
+        await expect(redacting).rejects.toThrow(
+          `redact cannot reach the event ${registered.id}: the store holds no such event`,
+        );
+        expect(await redactions()).toEqual([]);
+        expect((await held()).map(({ eventId }) => eventId.endsWith(":refused"))).toEqual([
+          false,
+          true,
+        ]);
+        await reconciled();
+        expect(await redactions()).toEqual([]);
+      });
+
+      it("tells the redaction a reconciliation committed first as applied, withdrawing nothing", async () => {
+        const { holds, registered, redactions, held, reconciled, redact } = await instances();
+        const transaction = gate();
+        holds.transaction = transaction;
+        seen.set(registered.id, () => null);
+
+        const redacting = redact();
+        await transaction.arrived;
+        await reconciled();
+        const [applied] = await redactions();
+        if (applied === undefined) throw new Error("not reconciled");
+        transaction.release();
+
+        expect(await redacting).toMatchObject({ position: applied.position });
+        expect(await redactions()).toHaveLength(1);
+        expect((await held()).some(({ eventId }) => eventId.endsWith(":refused"))).toBe(false);
+      });
+    });
+
+    it("lets the withdrawal go after its intention, in a ledger that lets each entry go on its own by its time", async () => {
+      seen.clear();
+      const source = memory();
+      const expiring = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        const { prune: _, ...rest } = inner;
+        return rest;
+      });
+      const accesses: PersonalDataAccess[] = [];
+      const { app } = await createTestApp({
+        registry,
+        adapter: changing(),
+        config: {
+          runtime: { personalData: { forgetLedger: { store: expiring, keepFor: "30d" } } },
+        },
+        onPersonalDataAccess: async ({ access }) => {
+          accesses.push(access);
+        },
+      });
+      stops.push(() => app.stop());
+      await (
+        app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+      ).registerCustomer?.({ customerId: "ana", email: "ana@old.example", plan: "pro" });
+      const [registered] = await app.events.read({ limit: 10 });
+      if (registered === undefined) throw new Error("not registered");
+      seen.set(registered.id, () => null);
+
+      await expect(
+        app.redact("ana", {
+          events: [
+            {
+              aggregateType: registered.aggregateType,
+              aggregateId: registered.aggregateId,
+              type: registered.type,
+              id: registered.id,
+              fields: ["email"],
+            },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      const [intention, withdrawal] = (await (await ledgerOf(source))?.read({ limit: 10 })) ?? [];
+      if (intention === undefined || withdrawal === undefined) throw new Error("not withdrawn");
+      const goes = ({ forgottenAt }: ForgetLedgerEntry) =>
+        new Date(Date.parse(forgottenAt) + 30 * 86_400_000).toISOString();
+      expect(goes(withdrawal) > goes(intention)).toBe(true);
+      expect(
+        accesses
+          .filter(({ operation }) => operation === "expireForgetLedger")
+          .map(({ detail }) => detail),
+      ).toEqual([
+        { entries: 1, expiresFrom: goes(intention), expiresUntil: goes(intention) },
+        { entries: 1, expiresFrom: goes(withdrawal), expiresUntil: goes(withdrawal) },
+      ]);
+    });
   });
 
   it("answers a redaction with nothing left as a command with no events, at the stream's version", async () => {
@@ -695,6 +1276,92 @@ describe("redact, in detail", () => {
         .map(({ dedupeKey }) => dedupeKey)
         .filter((key) => key.startsWith("command:")),
     ).toEqual([untouched?.dedupeKey, "command:gone"]);
+  });
+
+  it("cancels a command, and removes a letter, that holds an old value sealed for the person, though no mark names the field or the app no longer has the command, or in the clear where it marks it", async () => {
+    const { app, storage, commands, register, target, redactions } = await setUp();
+    const registered = await register("ana", "ana@old.example");
+    await commands.remindCustomer?.(
+      { customerId: "ana", email: "ana@old.example", note: "n" },
+      { delay: "1d" },
+    );
+    await commands.remindCustomer?.(
+      { customerId: "ana", email: "ana@new.example", note: "n" },
+      { delay: "2d" },
+    );
+    const [old, current] = await storage.scheduler.list();
+    const sealed = old?.command.payload as Record<string, unknown>;
+    const persons = old?.persons ?? [];
+    const scheduled = (dedupeKey: string, type: string, payload: unknown) =>
+      storage.scheduler.schedule({
+        dedupeKey,
+        command: { type, aggregateId: "ana", payload },
+        executeAt: new Date("2030-01-01T00:00:00.000Z"),
+        scheduledAt: new Date("2030-01-01T00:00:00.000Z"),
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+        persons,
+      });
+    // Sealed by code that had the command, or that marked one more field.
+    await scheduled("command:gone", "Gone", sealed);
+    await scheduled("command:former", "RemindCustomer", {
+      ...(current?.command.payload as Record<string, unknown>),
+      formerEmail: sealed.email,
+    });
+    // Held in the clear where the command marks it, as code before the mark wrote it.
+    const clear = { customerId: "ana", email: "ana@old.example", note: "n" };
+    await scheduled("command:clear", "RemindCustomer", clear);
+    await storage.deadLetterStore.add({
+      id: "clear-letter",
+      kind: "scheduled",
+      handler: "RemindCustomer",
+      eventId: "e-0",
+      eventType: "RemindCustomer",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      person: "ana",
+      persons,
+      payload: clear,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "refused",
+      attempts: 1,
+      firstFailedAt: "2026-01-01T00:00:00.000Z",
+      lastFailedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await storage.deadLetterStore.add({
+      id: "gone-letter",
+      kind: "scheduled",
+      handler: "Gone",
+      eventId: "e-0",
+      eventType: "Gone",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      person: "ana",
+      persons,
+      payload: sealed,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "refused",
+      attempts: 1,
+      firstFailedAt: "2026-01-01T00:00:00.000Z",
+      lastFailedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    await app.redact("ana", { events: [target(registered, ["email"])] });
+
+    expect(await storage.deadLetterStore.get("gone-letter")).toBeNull();
+    expect(await storage.deadLetterStore.get("clear-letter")).toBeNull();
+    const { cancelledCommands = [] } = ((await redactions())[0]?.payload ?? {}) as {
+      readonly cancelledCommands?: readonly { readonly commandId: string }[];
+    };
+    expect(cancelledCommands.map(({ commandId }) => commandId).toSorted()).toEqual(
+      [scheduledCommandId(old?.dedupeKey ?? ""), "gone", "former", "clear"].toSorted(),
+    );
+    expect(
+      (await storage.scheduler.list())
+        .map(({ dedupeKey }) => dedupeKey)
+        .filter((key) => key.startsWith("command:")),
+    ).toEqual([current?.dedupeKey]);
   });
 
   it("seals for good a letter's text that quotes an old value, its message or its stack, and keeps the rest of it", async () => {

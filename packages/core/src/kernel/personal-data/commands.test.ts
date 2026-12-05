@@ -12,9 +12,9 @@ import { person, personal } from "../../modules/personal.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
 import { createRecordingLogger, keysOver, newStoredKey, removeKeys } from "../test-support.ts";
-import { openCommandPayload, sealCommandPayload } from "./commands.ts";
+import { heldCommandFields, openCommandPayload, sealCommandPayload } from "./commands.ts";
 import { isSealed } from "./crypto.ts";
-import { personalMarksOf } from "./marks.ts";
+import { type PersonalMarks, personalMarksOf } from "./marks.ts";
 
 const received: unknown[] = [];
 // Runs inside `remindCustomer`'s handler once, before it answers.
@@ -156,6 +156,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
       payload: { customerId: "c-1", email: "ana@example.com" },
       forgotten: false,
       opened: [{ person: "c-1", fingerprint: key?.fingerprint }],
+      envelopes: { email: { person: "c-1", category: DEFAULT_PERSONAL_CATEGORY } },
     });
   });
 
@@ -194,6 +195,11 @@ describe("sealCommandPayload and openCommandPayload", () => {
       payload: { email: "ana@example.com", iban: null, name: "Ana" },
       forgotten: true,
       opened: [{ person: "c-1", fingerprint: profile?.fingerprint }],
+      envelopes: {
+        email: { person: "c-1", category: "profile" },
+        iban: { person: "c-1", category: "invoices" },
+        name: { person: "c-1", category: "profile" },
+      },
     });
   });
 
@@ -294,7 +300,12 @@ describe("sealCommandPayload and openCommandPayload", () => {
       keys: keysOver(storage.personalKeys),
     });
     await removeKeys(storage.personalKeys, "c-1");
-    const forgotten = { payload: { email: null, plan: "pro" }, forgotten: true, opened: [] };
+    const forgotten = {
+      payload: { email: null, plan: "pro" },
+      forgotten: true,
+      opened: [],
+      envelopes: { email: { person: "c-1", category: DEFAULT_PERSONAL_CATEGORY } },
+    };
     expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual(
       forgotten,
     );
@@ -349,6 +360,10 @@ describe("sealCommandPayload and openCommandPayload", () => {
       payload: { friendId: "f-1", a: "a1", b: "b1" },
       forgotten: false,
       opened: [{ person: "f-1", fingerprint: anaKey?.fingerprint }],
+      envelopes: {
+        a: { person: "f-1", category: DEFAULT_PERSONAL_CATEGORY },
+        b: { person: "f-1", category: DEFAULT_PERSONAL_CATEGORY },
+      },
     });
     expect(reads).toEqual(["f-1"]);
     expect(await openCommandPayload({ payload: { a: ana.a, b: bo.b }, keys })).toEqual({
@@ -358,6 +373,10 @@ describe("sealCommandPayload and openCommandPayload", () => {
         { person: "f-1", fingerprint: anaKey?.fingerprint },
         { person: "f-2", fingerprint: boKey?.fingerprint },
       ],
+      envelopes: {
+        a: { person: "f-1", category: DEFAULT_PERSONAL_CATEGORY },
+        b: { person: "f-2", category: DEFAULT_PERSONAL_CATEGORY },
+      },
     });
   });
 
@@ -368,8 +387,33 @@ describe("sealCommandPayload and openCommandPayload", () => {
         payload,
         forgotten: false,
         opened: [],
+        envelopes: {},
       });
     }
+  });
+
+  it("holds of a person the fields the command marks and every field sealed for them, as the payload has them", () => {
+    const envelopes = {
+      email: { person: "c-1", category: "invoices" },
+      former: { person: "c-1", category: DEFAULT_PERSONAL_CATEGORY },
+      friend: { person: "f-1", category: DEFAULT_PERSONAL_CATEGORY },
+    };
+    const payload = { email: "a", former: "b", friend: "c", note: "d" };
+    const marks: PersonalMarks = {
+      person: null,
+      fields: ["email", "note", "absent"],
+      categories: {},
+    };
+    expect(heldCommandFields({ marks, payload, envelopes, person: "c-1" })).toEqual([
+      "email",
+      "note",
+      "former",
+    ]);
+    expect(heldCommandFields({ marks: null, payload, envelopes, person: "c-1" })).toEqual([
+      "email",
+      "former",
+    ]);
+    expect(heldCommandFields({ marks, payload: "text", envelopes: {}, person: "c-1" })).toEqual([]);
   });
 });
 

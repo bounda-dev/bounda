@@ -23,6 +23,7 @@ import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.t
 import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
+import { buildRecipients, currentPort } from "../recipients/build.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { RESTORE_COVERED } from "../shared/restores.ts";
@@ -62,6 +63,7 @@ import {
   standsShortOf,
 } from "./reconciliation.ts";
 import { redactionSeals } from "./redaction.ts";
+import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
 import { appRetentionDue } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
@@ -79,6 +81,8 @@ export interface ReconciliationRules {
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly batchSize: number;
+  // The key a disclosure's port goes by now, across the renames the code declares.
+  readonly portOf: (port: string) => string;
 }
 
 export interface ReconciliationRulesOfArgs {
@@ -104,15 +108,20 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
 }) => {
   validateRegistry(registry);
   const aggregates = buildAggregates({ registry, ports: {} });
+  const categories = buildPersonalCategories({
+    module: registry.personalData,
+    retention: config.runtime.personalData.retention,
+    recorded,
+  });
   return {
-    categories: buildPersonalCategories({
-      module: registry.personalData,
-      retention: config.runtime.personalData.retention,
-      recorded,
-    }),
+    categories,
     aggregates,
     processes: buildProcesses({ registry, aggregates, config }),
     batchSize: config.runtime.dispatcher.batchSize,
+    // A port's key, not its implementation, is all a disclosure is held under.
+    portOf: currentPort(
+      buildRecipients({ registry, categories, ports: { byAggregate: {}, byReadModel: {} } }),
+    ),
   };
 };
 
@@ -182,15 +191,17 @@ export interface HeldEntryFunction {
   (
     storage: Pick<AppliedStorage, "eventStore" | "recipients">,
     entry: ForgetLedgerEntry,
+    // The key a disclosure's port goes by now.
+    portOf: (port: string) => string,
   ): Promise<boolean>;
 }
 
 // Whether the database holds what the entry records: its event, or, for a disclosure, which has
 // none, the disclosure.
-export const heldEntry: HeldEntryFunction = async (storage, entry) => {
+export const heldEntry: HeldEntryFunction = async (storage, entry, portOf) => {
   const { personId, disclosure } = entry;
   if (disclosure !== undefined) {
-    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure);
+    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure, portOf);
   }
   const held = await storage.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
@@ -206,12 +217,14 @@ export interface AppliesNowFunction {
     entry: ForgetLedgerEntry,
     rules: ReconciliationRules,
     now: Date,
+    // Where the entry was read.
+    ledger: Pick<ForgetLedger, "read">,
   ): Promise<boolean>;
 }
 
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
-export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now) => {
+export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
   const { personId, disclosure, redaction, restriction } = entry;
   if (disclosure !== undefined) {
     const { events } = await storage.eventStore.load({
@@ -221,6 +234,8 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now)
     return !forgottenSince(events, { forgottenAt: entry.forgottenAt, disclosure });
   }
   if (redaction !== undefined) {
+    if (isWithdrawal(entry) || (await withdrawn(ledger, entry))) return false;
+    if ((await storage.checkpointStore.get(refusalRowOf(entry.eventId))) > 0) return false;
     return redactionSeals({
       eventStore: storage.eventStore,
       keys: storage.personalKeys,
@@ -258,9 +273,10 @@ const leftAsIs = async (
   covered: () => Promise<number>,
   rules: ReconciliationRules,
   now: Date,
+  ledger: Pick<ForgetLedger, "read">,
 ): Promise<boolean> => {
   const entry = appliedEntryOf(listed);
-  if (await heldEntry(storage, entry)) return true;
+  if (await heldEntry(storage, entry, rules.portOf)) return true;
   if (entry.disclosure === undefined) {
     if (entry.committed !== false) {
       // A record of a hand application tells a restore by when it was made, as the
@@ -270,7 +286,7 @@ const leftAsIs = async (
       return false;
     }
   }
-  return !(await appliesNow(storage, entry, rules, now));
+  return !(await appliesNow(storage, entry, rules, now, ledger));
 };
 
 export interface StrandedEntriesArgs {
@@ -316,10 +332,13 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (until !== undefined && entry.forgottenAt >= until) return found;
       // Only a forgetting is for inactivity.
       if (entry.reason === "retention") continue;
+      // Refused when it was asked, in a database without Bounda's tables too: nothing applies it.
+      const asked = appliedEntryOf(entry);
+      if (isWithdrawal(asked) || (await withdrawn(ledger, asked))) continue;
       if (storage !== null) {
         const applied = appliedEntryOf(entry);
-        if (await heldEntry(storage, applied)) continue;
-        if (!(await appliesNow(storage, applied, rules(), now))) continue;
+        if (await heldEntry(storage, applied, rules().portOf)) continue;
+        if (!(await appliesNow(storage, applied, rules(), now, ledger))) continue;
       }
       if (await reads.reads(appliedEntryOf(entry))) continue;
       found.push(entry);
@@ -451,7 +470,7 @@ const oldestUnapplied = async (
         if (entry.forgottenAt >= cutoff || (before !== null && entry.forgottenAt >= before)) {
           continue;
         }
-        if (!(await leftAsIs(storage, entry, stand, covered, applied, now)))
+        if (!(await leftAsIs(storage, entry, stand, covered, applied, now, ledger)))
           before = entry.forgottenAt;
       }
     }
@@ -463,7 +482,7 @@ const oldestUnapplied = async (
     const stand = standAfter();
     for (const entry of page) {
       if (entry.forgottenAt >= cutoff) return null;
-      if (!(await leftAsIs(storage, entry, stand, covered, applied, now))) {
+      if (!(await leftAsIs(storage, entry, stand, covered, applied, now, ledger))) {
         return { before: entry.forgottenAt };
       }
     }
