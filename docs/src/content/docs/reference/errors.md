@@ -125,8 +125,9 @@ dead letter with `errorType: "retriable_exhausted"`.
   reconciled first or did not take the record of an entry applied again by hand, with a message
   that says so: what was applied before is held, so applying the same list again is safe. Thrown
   too by `redact` when its transaction refused the redaction after the ledger took its intention,
-  and the ledger did not take the refusal, with a message that says so: the refusal is told only
-  once nothing can apply it, so a reconciliation may still apply what this redaction reaches.
+  and the ledger did not take the refusal, with a message that says so and ends with the refusal's
+  own: the refusal is told only once nothing can apply it, so a reconciliation may still apply what
+  this redaction reaches, and calling `redact` again does not withdraw it.
   `cause` is the ledger's error, a `ForgetLedgerTimeoutError` when it did not answer in time.
 - **`FORGET_LEDGER_TIMEOUT`** (`ForgetLedgerTimeoutError`, with `operation` and `timeoutMs`). A call
   to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`: the

@@ -845,7 +845,8 @@ export type CreateAppArgs<R extends Registry> = {
    */
   readonly logger?: Logger;
   /**
-   * Defaults to UUID v7 ids.
+   * Defaults to UUID v7 ids. An id that ends with `:refused`, the form the forget ledger keeps for
+   * the withdrawal of a refused redaction, is refused with `ConfigurationError`.
    */
   readonly ids?: IdGenerator;
   /**

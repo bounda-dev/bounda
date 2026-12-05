@@ -1264,10 +1264,16 @@ no fields and an empty id. Anything refused is refused before anything is redact
 anything is recorded but when its transaction refuses it: the transaction checks every target again,
 so an event gone or a field moved between the check and the commit is refused there, once the
 [forget ledger](#what-the-runtime-does-with-it) holds its intention. The refusal then withdraws the
-intention in the ledger before it is told, so no reconciliation applies it, after a restore either;
-when the ledger does not take the withdrawal, `redact` fails with
-[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, whose message says a reconciliation
-may still apply what the redaction reaches.
+intention in the ledger before it is told, so no reconciliation applies it, after a restore either,
+nor `applyAgain`: an entry that redacts no event, at the intention's time, under its id followed by
+`:refused`, which the prune removes with it, and which the [tenant
+export](#handing-a-tenant-back) shows among the ledger's entries. No id the app gives ends that
+way: one an `ids` given to `createApp` ends so with is refused with `ConfigurationError`. When the
+ledger does not take the withdrawal, `redact` fails with
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, whose message ends with the
+refusal's and says a reconciliation may still apply what the redaction reaches: the intention
+stays as it was, and calling `redact` again does not withdraw it, since each call is a redaction of
+its own, under an id of its own.
 Redact before you append the correction, so a copy of the old value a read model quotes in a field
 is never confused with the new one.
 
@@ -3183,7 +3189,7 @@ then hands out, in this order:
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
-| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain` |
+| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the

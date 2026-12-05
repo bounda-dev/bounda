@@ -245,7 +245,9 @@ type](/guides/changing-events/#retiring-an-event-type) or a field no longer mark
 in the clear that its type marks; a field it cannot reach is refused before anything is sealed,
 and a redaction refused is never applied later: one its transaction refuses after the [forget
 ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention is withdrawn
-there before the refusal is told. `bounda redact <person> --from <file>` does it
+there before the refusal is told. Only when the ledger does not take that withdrawal does `redact`
+fail saying a reconciliation may still apply what the redaction reaches, with why it was refused;
+calling it again does not withdraw the first. `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
 Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
 log with how many events and fields it sealed, naming no one.
