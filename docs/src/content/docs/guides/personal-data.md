@@ -380,8 +380,8 @@ instances, so it cannot tell whether the new code keeps a key given in it. The s
 category a key was ever given in, and every category a write it holds names: a restriction and its
 lifts, a forgetting of a person or of a tenant, a redaction, a disclosure, a recipient's
 declaration, one that waits in the tenant key store's record while the tenant is
-[frozen](#freezing-a-tenant) included, and an entry of the forget ledger. An instance reads that record when it starts: a
-category recorded then that the app neither declares nor retires refuses the start, as
+[frozen](#freezing-a-tenant) included, and an entry of the forget ledger. An instance reads that
+record when it starts: a category recorded then that the app neither declares nor retires refuses the start, as
 [below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
