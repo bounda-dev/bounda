@@ -76,6 +76,12 @@ export interface SeededEvent {
    * stream's id. Given, it must be that one; without `marks`, the event names nobody.
    */
   readonly person?: string;
+  /**
+   * Whether the event's module exported `begin` in the version that stored it, as that version's
+   * start recorded. Defaults to `false`. A seed of a retired type that began its stream refuses
+   * the boot, as the start of code that retired it would.
+   */
+  readonly begins?: boolean;
 }
 
 export interface SeedEventsArgs {
@@ -108,14 +114,16 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
 };
 
 // The set the version that stored a seed recorded: a retired type's, which no start of this code
-// records, and any other type's given marks. The checks refused an aggregate the registry lacks.
+// records, and any other type's given marks or `begins`. The checks refused an aggregate the
+// registry lacks.
 const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
   const { aggregateType, type } = seeded;
   const marks = marksOfSeed(seeded);
   const aggregate = aggregates.byName[aggregateType] as AggregateRuntime;
-  return marks === null && !aggregate.retired.has(type)
+  const begins = seeded.begins ?? false;
+  return marks === null && !begins && !aggregate.retired.has(type)
     ? null
-    : markSet({ aggregateType, type, marks, begins: false });
+    : markSet({ aggregateType, type, marks, begins });
 };
 
 interface ToSeal {

@@ -93,8 +93,9 @@ last one must return the current payload, so a change to `payload` in the event 
 compile until the upcast module catches up. The first upcaster may take no parameter at all, when
 it ignores what was stored; a later one that takes none is refused, since it would drop what the
 chain built so far. None, the first included, may ask for more than it is given, the payload and
-[the event's context](#what-an-upcaster-knows-about-the-event): a second parameter of another
-type, or a third, is refused.
+[the event's context](#what-an-upcaster-knows-about-the-event): a context that asks for what
+`UpcastContext` does not hold, or a third parameter, is refused, while one that takes only part of
+it, `context?: { readonly version: number }`, is accepted.
 
 The check needs `upcasts` to be a tuple, which `satisfies Event.Upcasts` and `as const` both make
 it. A plain array, `export const upcasts = [...]`, forgets how many upcasters there are and which

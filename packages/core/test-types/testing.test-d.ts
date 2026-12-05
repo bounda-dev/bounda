@@ -180,9 +180,10 @@ describe("createTestApp events", () => {
     expectTypeOf<NonNullable<SeededEvent["metadata"]>>().toHaveProperty("actor");
   });
 
-  it("take the marks the storing version gave, and the person they name, both optional", () => {
+  it("take the marks the storing version gave, the person they name and whether it began, all optional", () => {
     expectTypeOf<SeededEvent["marks"]>().toEqualTypeOf<SeededMarks | null | undefined>();
     expectTypeOf<SeededEvent["person"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<SeededEvent["begins"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<SeededMarks>().toEqualTypeOf<{
       readonly person?: string | null;
       readonly fields: readonly string[];

@@ -207,6 +207,39 @@ describe("createTestApp events with personal data", () => {
     await app.stop();
   });
 
+  it("refuses to boot on a seed of a retired type whose version's module began its stream", async () => {
+    const opened = (begins?: boolean): SeededEvent => ({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "NoteTaken",
+      payload: { note: "call after five" },
+      ...(begins === undefined ? {} : { begins }),
+    });
+    await expect(
+      createTestApp({ registry, events: [opened(true), registered("c-1")] }),
+    ).rejects.toThrow(
+      'customer.NoteTaken is retired, but it opened streams of "customer", whose state begin sets up',
+    );
+    const adapter = memory();
+    const { app } = await createTestApp({
+      registry,
+      adapter,
+      events: [opened(false), registered("c-1"), registered("c-2", { begins: true })],
+    });
+    const begun = async (type: string) =>
+      (
+        await (
+          await adapter.createStorage()
+        ).eventStore.marksOf({ aggregateType: "customer", type })
+      )
+        .filter(({ begins }) => begins)
+        .map(({ marks }) => marks);
+    expect(await begun("NoteTaken")).toEqual([]);
+    // A type the code reads keeps what its older version began with, without marks.
+    expect(await begun("CustomerRegistered")).toEqual([null]);
+    await app.stop();
+  });
+
   it("records the marks a seed gives a type the code reads before those the start records", async () => {
     const adapter = memory();
     const { app } = await createTestApp({

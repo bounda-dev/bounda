@@ -501,6 +501,8 @@ result.
   upcaster reads it.
 - Each stream's versions follow one another in the order given, from where the store stands.
 - `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
+- `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
+  a retired type that opened its stream then refuses to boot, as the deploy that retired it would.
 - Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own still start at `id-1`.
 - They are written once per store: a later `createTestApp` over the same adapter, as in a restart
   test that boots twice, appends none again, so it can pass the same `events` both times. One that
