@@ -16,6 +16,7 @@ import { installFakeTelemetry } from "../telemetry-fake.ts";
 import { createRecordingLogger, withPersonalKeys } from "../test-support.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import {
+  checkCatchUpsNamed,
   createRecipientCatchUp,
   createRecipientDelivery,
   createRecipientNotices,
@@ -688,6 +689,38 @@ describe("createRecipientSubscriber", () => {
       ),
     ).toBe(0);
     expect(delivered).toEqual([["customer.crm", one.id]]);
+  });
+});
+
+describe("checkCatchUpsNamed", () => {
+  const row = (port: string, presumedThrough: number, caughtUpThrough: number) => ({
+    port,
+    categories: ["contact"],
+    presumedThrough,
+    caughtUpThrough,
+    declaredAt: "t",
+  });
+
+  it("refuses every port still behind that no port declares or names in recipient.formerly, and only those", () => {
+    expect(() =>
+      checkCatchUpsNamed({
+        declared: [
+          row("customer.gone", 4, 2),
+          row("customer.mailer", 4, 2),
+          row("customer.newsletter", 4, 2),
+          row("customer.sms", 4, 4),
+          row("order.left", 4, 0),
+        ],
+        recipients: runtime,
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        "No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: customer.gone, order.left. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
+      ),
+    );
+    expect(() =>
+      checkCatchUpsNamed({ declared: [row("customer.sms", 4, 4)], recipients: runtime }),
+    ).not.toThrow();
   });
 });
 

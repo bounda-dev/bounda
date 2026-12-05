@@ -1226,6 +1226,35 @@ describe("recipients of personal data", () => {
     await named.app.stop();
   });
 
+  it("starts on a forgotten tenant whose code names no more a port still to be told of the past: nothing is told any more", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.forget("c-1");
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    const declared = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, failing: new Set(["customer.mailer"]), crm: null }),
+    });
+    await declared.app.runUntilIdle();
+    await declared.app.forgetTenant("default", { despiteLegalObligations: true });
+    await declared.app.stop();
+    const dropped = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({ told, mailer: null, mailerPort: "newsletter" }),
+    });
+    await dropped.app.stop();
+  });
+
   it("tells a port declared late, presumed, of what came before in a category its declaration named that the code names no more, and on the retry of the letter that held it", async () => {
     const adapter = memory();
     const told: Notice[] = [];

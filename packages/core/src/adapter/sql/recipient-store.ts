@@ -244,10 +244,10 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
         if (merged !== null) {
           // Never back: a `presumeThrough` outside the append lock, or a `caughtUp`, may have moved
           // the row forward since it was read.
-          const forward = (column: string, index: number) =>
-            `CASE WHEN "${column}" > ${p(index)} THEN "${column}" ELSE ${p(index + 1)} END`;
+          const forward = (column: string, held: string, merged: string) =>
+            `CASE WHEN "${column}" > ${held} THEN "${column}" ELSE ${merged} END`;
           await db.run(
-            `UPDATE ${recipients} SET "categories" = ${p(1)}, "presumed_through" = ${forward("presumed_through", 2)}, "caught_up_through" = ${forward("caught_up_through", 4)} WHERE "port" = ${p(6)}`,
+            `UPDATE ${recipients} SET "categories" = ${p(1)}, "presumed_through" = ${forward("presumed_through", p(2), p(3))}, "caught_up_through" = ${forward("caught_up_through", p(4), p(5))} WHERE "port" = ${p(6)}`,
             [
               JSON.stringify(merged.categories),
               merged.presumedThrough,
