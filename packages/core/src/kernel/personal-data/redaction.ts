@@ -624,7 +624,10 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     }
   } catch (error) {
     if (!(args.strict && error instanceof ValidationError)) throw error;
-    await transaction.checkpointStore.set(refusalRowOf(identity.id), 1);
+    await transaction.checkpointStore.set(
+      refusalRowOf(identity.id),
+      Date.parse(identity.timestamp),
+    );
     return { refused: error };
   }
   if (resealed.length === 0) return null;

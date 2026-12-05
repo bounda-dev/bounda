@@ -41,7 +41,7 @@ import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts"
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
-import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
+import { isWithdrawal, tidyRefusalRows, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -1122,6 +1122,26 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
   };
 
+  // After the prune, or a ledger's own expiry, the refusal rows whose intention is gone: kept while
+  // a store cannot be opened, which may still hold it.
+  const tidyRefusals = async (): Promise<void> => {
+    try {
+      const opened = formers === undefined ? { ledgers: [], failure: null } : await formers();
+      await tidyRefusalRows({
+        checkpoints: checkpointStore,
+        ledgers:
+          opened.failure !== null
+            ? null
+            : [
+                ...(ledger === null ? [] : [ledger]),
+                ...opened.ledgers.map((former) => former.ledger),
+              ],
+      });
+    } catch (error) {
+      logger.error("refused redactions' rows could not be tidied", { error });
+    }
+  };
+
   // Resolves whether this instance takes the periodic reconciliation: none took it within
   // `reconcileEvery`, no failure holds it, and this one moved the row first. A store that cannot
   // say lets it run, as the reconciliation will find out.
@@ -1174,7 +1194,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
       if (at < periodicAt || !(await takePeriodic(at))) return 0;
       const result = await reconcile(now);
-      if (typeof result === "number") await prune(at);
+      if (typeof result === "number") {
+        await prune(at);
+        await tidyRefusals();
+      }
       return forgottenBy(result);
     },
     nextDueAt: () => (dueAt === null ? null : new Date(dueAt)),

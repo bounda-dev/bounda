@@ -80,16 +80,24 @@ export interface RedactIntendedFunction {
 // How many times the withdrawal of a refused redaction is offered to the forget ledger before
 // `redact` gives up on it.
 export const WITHDRAWAL_ATTEMPTS = 3;
+// The wait on the app's clock before the second attempt, doubled before each one after it.
+export const WITHDRAWAL_BACKOFF_MS = 100;
+
+const waited = (clock: Clock, milliseconds: number): Promise<void> =>
+  new Promise((resolve) => {
+    clock.after(milliseconds, resolve);
+  });
 
 // A redaction its transaction refused committed its refusal row there, which no transaction after
 // it applies past; the ledger keeps the withdrawal too, for a database restored from before it.
 const withdrawRefused = async (
-  { intentions, logger }: Redactions,
+  { intentions, logger, clock }: Redactions,
   intention: { readonly personId: string; readonly eventId: string; readonly forgottenAt: string },
   refused: ValidationError,
 ): Promise<never> => {
   let failure: unknown;
   for (let attempt = 1; attempt <= WITHDRAWAL_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) await waited(clock, WITHDRAWAL_BACKOFF_MS * 2 ** (attempt - 2));
     const taken = await intentions.record(withdrawalOf(intention)).then(
       () => true,
       (error: unknown) => {

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
@@ -19,6 +20,7 @@ import { type BoundaApp, createApp } from "../app.ts";
 import type { ExportedEvent } from "./export.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { masterKey } from "./master-key.ts";
+import { refusalRowOf } from "./redaction-withdrawal.ts";
 import type { TenantExportedEvent } from "./tenant-export.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -228,11 +230,12 @@ interface StartOptions {
 const start = async (at: Deployment, registry: Registry, { through, now }: StartOptions = {}) => {
   starts += 1;
   const sqlite = open(at);
+  const clock = createFixedClock(now ?? START);
   const app = await createApp({
     registry,
     config: configOf(at, through === undefined ? sqlite.adapter : through(sqlite.adapter)),
     env,
-    clock: createFixedClock(now ?? START),
+    clock,
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     logger: silentLogger,
   });
@@ -244,7 +247,51 @@ const start = async (at: Deployment, registry: Registry, { through, now }: Start
     sqlite.close();
   };
   stops.unshift(stop);
-  return { app, db: sqlite.db, stop };
+  return { app, db: sqlite.db, stop, clock };
+};
+
+// A periodic round of the app's reconciliation, and of its prune: past a retry the start left, a
+// round after it.
+const periodicRound = async ({ app, clock }: Awaited<ReturnType<typeof start>>): Promise<void> => {
+  await app.runUntilIdle();
+  for (const _ of [1, 2]) {
+    clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + 1);
+    await app.runUntilIdle();
+  }
+};
+
+// The events `hidden` names gone by the time a transaction reads them, as under another instance.
+const hiding =
+  (hidden: ReadonlySet<string>) =>
+  (adapter: Adapter): Adapter => ({
+    ...adapter,
+    createStorage: async () => {
+      const storage = await adapter.createStorage();
+      return {
+        ...storage,
+        transact: (work) =>
+          storage.transact((transaction) =>
+            work({
+              ...transaction,
+              eventStore: {
+                ...transaction.eventStore,
+                readOne: async (args) =>
+                  hidden.has(args.eventId) ? null : transaction.eventStore.readOne(args),
+              },
+            }),
+          ),
+      };
+    },
+  });
+
+// What the deployment's database holds in the row, read on a connection of its own.
+const rowOf = async (at: Deployment, row: string): Promise<number> => {
+  const sqlite = open(at);
+  try {
+    return await (await sqlite.adapter.createStorage()).checkpointStore.get(row);
+  } finally {
+    sqlite.close();
+  }
 };
 
 const send = (app: BoundaApp, type: string, payload: object) =>
@@ -518,28 +565,7 @@ describe("a retired event type's personal data", () => {
     const at = deployment();
     await writeHistory(at);
     const hidden = new Set<string>();
-    // The event gone by the time the redaction's transaction reads it, as under another instance.
-    const hiding = (adapter: Adapter): Adapter => ({
-      ...adapter,
-      createStorage: async () => {
-        const storage = await adapter.createStorage();
-        return {
-          ...storage,
-          transact: (work) =>
-            storage.transact((transaction) =>
-              work({
-                ...transaction,
-                eventStore: {
-                  ...transaction.eventStore,
-                  readOne: async (args) =>
-                    hidden.has(args.eventId) ? null : transaction.eventStore.readOne(args),
-                },
-              }),
-            ),
-        };
-      },
-    });
-    const first = await start(at, before, { through: hiding });
+    const first = await start(at, before, { through: hiding(hidden) });
     first.db.exec(`VACUUM INTO '${at.copy}'`);
     const [message] = await messages(first.app);
     if (message === undefined) throw new Error("no message");
@@ -566,6 +592,58 @@ describe("a retired event type's personal data", () => {
       ({ id }) => id === message.id,
     );
     expect(kept).toMatchObject({ data: { body: "hi from ana", phone: "600 100 100" } });
+  });
+
+  it("keeps a refused redaction's row while its intention is in the ledger, removes it once the prune took the intention, and applies nothing after a restore of a copy that holds it", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    const hidden = new Set<string>();
+    const first = await start(at, before, { through: hiding(hidden) });
+    const [message] = await messages(first.app);
+    if (message === undefined) throw new Error("no message");
+    hidden.add(message.id);
+    await expect(
+      first.app.redact("ana", { events: [targetOf(message, ["body", "phone"])] } as never),
+    ).rejects.toThrow(`redact cannot reach the event ${message.id}: the store holds no such event`);
+    await first.stop();
+    const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const redactions = async () =>
+      (await ledger.read({ limit: 100 })).filter(({ redaction }) => redaction !== undefined);
+    const [intention] = await redactions();
+    if (intention === undefined) throw new Error("no intention");
+    const row = refusalRowOf(intention.eventId);
+
+    // A periodic round with the intention in the ledger, younger than keepFor.
+    const round = await start(at, before);
+    await periodicRound(round);
+    await round.stop();
+    expect(await redactions()).toHaveLength(2);
+    expect(await rowOf(at, row)).toBe(Date.parse(intention.forgottenAt));
+    const copy = open(at);
+    copy.db.exec(`VACUUM INTO '${at.copy}'`);
+    copy.close();
+
+    // Past keepFor, the prune takes the intention and its withdrawal, and the round the row.
+    const pruned = await start(at, before, { now: LATER });
+    await periodicRound(pruned);
+    await pruned.stop();
+    expect(await redactions()).toEqual([]);
+    expect(await rowOf(at, row)).toBe(0);
+
+    // A copy that holds the row, restored: the ledger holds the intention no more.
+    copyFileSync(at.copy, at.file);
+    const restored = await start(at, before, { now: new Date(LATER.getTime() + DAY) });
+    await periodicRound(restored);
+    const { app } = restored;
+    expect((await app.events.read({ limit: 100 })).map(({ type }) => type)).not.toContain(
+      "PersonalDataRedacted",
+    );
+    const [kept] = (await app.exportPersonalData("ana")).events.filter(
+      ({ id }) => id === message.id,
+    );
+    expect(kept).toMatchObject({ data: { body: "hi from ana", phone: "600 100 100" } });
+    await restored.stop();
+    expect(await rowOf(at, row)).toBe(0);
   });
 
   it("is redacted again by the reconciliation in a field its type no longer marks, once a backup from before the redaction is restored", async () => {

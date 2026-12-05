@@ -4,6 +4,8 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import {
   isWithdrawal,
+  refusalRowOf,
+  tidyRefusalRows,
   withdrawalOf,
   withdrawn,
   withdrawnAmong,
@@ -177,6 +179,41 @@ describe("withdrawnAmong", () => {
     expect(listed(withdrawal)).toBe(false);
     expect(listed(intention("1", { forgottenAt: "no time" }))).toBe(false);
     for (const id of ["2", "3", "4", "5", "6"]) expect(listed(intention(id))).toBe(false);
+  });
+});
+
+describe("tidyRefusalRows", () => {
+  it("removes the rows whose intention no ledger the database reads holds, and keeps every one while one cannot be read", async () => {
+    const rows = new Map<string, number>([
+      [refusalRowOf("1"), Date.parse(AT)],
+      [refusalRowOf("2"), Date.parse(AT)],
+      [refusalRowOf("3"), Date.parse(AT)],
+      ["forget-ledger:landed", 4],
+    ]);
+    const checkpoints = {
+      list: async () => [...rows].map(([subscriber, position]) => ({ subscriber, position })),
+      remove: async (subscriber: string) => {
+        rows.delete(subscriber);
+      },
+    };
+    const inForce = await ledgerWith([intention("0"), intention("1")]);
+    // Past more than a page of entries at its time, and one of another time under the third's id.
+    const former = await ledgerWith([
+      ...Array.from({ length: 20 }, (_, index) => intention(`1${index}`)),
+      intention("2"),
+      intention("3", { forgottenAt: WITHDRAWN_AT }),
+    ]);
+
+    expect(await tidyRefusalRows({ checkpoints, ledgers: null })).toBe(0);
+    expect(rows.size).toBe(4);
+    expect(await tidyRefusalRows({ checkpoints, ledgers: [inForce, former] })).toBe(1);
+    expect([...rows.keys()]).toEqual([
+      refusalRowOf("1"),
+      refusalRowOf("2"),
+      "forget-ledger:landed",
+    ]);
+    expect(await tidyRefusalRows({ checkpoints, ledgers: [inForce] })).toBe(1);
+    expect([...rows.keys()]).toEqual([refusalRowOf("1"), "forget-ledger:landed"]);
   });
 });
 

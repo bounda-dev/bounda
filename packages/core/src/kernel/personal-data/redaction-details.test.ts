@@ -3,6 +3,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import type { FixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { LogFields, Logger } from "../../contracts/logger.ts";
@@ -17,7 +18,7 @@ import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { isSealed } from "./crypto.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
-import { WITHDRAWAL_ATTEMPTS } from "./redact.ts";
+import { WITHDRAWAL_ATTEMPTS, WITHDRAWAL_BACKOFF_MS } from "./redact.ts";
 import { redactionScrubKey } from "./redaction.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -477,6 +478,24 @@ describe("redact, in detail", () => {
     };
     const ledgerOf = async (source: Adapter) =>
       source.createForgetLedger?.({ tenant: DEFAULT_TENANT });
+    // Moves the app's clock a millisecond at a time until `pending` settles: the withdrawal's
+    // attempts wait on it.
+    const throughWaits = async (clock: FixedClock, pending: Promise<unknown>): Promise<void> => {
+      let settled = false;
+      const done = pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      for (let step = 0; !settled && step < 8 * WITHDRAWAL_BACKOFF_MS; step += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        clock.advance(1);
+      }
+      await done;
+    };
 
     it.each([
       ["an event the store no longer holds", () => null, "the store holds no such event"],
@@ -590,6 +609,9 @@ describe("redact, in detail", () => {
       seen.clear();
       const source = memory();
       let withdrawals = 0;
+      // When each attempt came, on the app's clock.
+      const attempts: number[] = [];
+      let now = (): number => 0;
       const refusing = defineForgetLedger(async (args) => {
         const inner = await source.createForgetLedger?.(args);
         if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
@@ -598,6 +620,7 @@ describe("redact, in detail", () => {
           append: async (entries, options) => {
             if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
               withdrawals += 1;
+              attempts.push(now());
               throw new Error("ledger down");
             }
             return inner.append(entries, options);
@@ -612,8 +635,16 @@ describe("redact, in detail", () => {
       const registered = await register("ana", "ana@old.example");
       seen.set(registered.id, () => null);
 
+      now = () => clock.now().getTime();
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+      // Waiting longer each time, a backoff apart, then twice as long.
+      expect(attempts.map((at) => at - (attempts[0] ?? 0))).toEqual([
+        0,
+        WITHDRAWAL_BACKOFF_MS,
+        3 * WITHDRAWAL_BACKOFF_MS,
+      ]);
       await expect(refused).rejects.toMatchObject({
         refusal: `redact cannot reach the event ${registered.id}: the store holds no such event`,
       });
@@ -682,13 +713,13 @@ describe("redact, in detail", () => {
           },
         };
       });
-      const { app, register, target } = await setUp(undefined, changing(), flaky);
+      const { app, clock, register, target } = await setUp(undefined, changing(), flaky);
       const registered = await register("ana", "ana@old.example");
       seen.set(registered.id, () => null);
 
-      await expect(
-        app.redact("ana", { events: [target(registered, ["email"])] }),
-      ).rejects.toBeInstanceOf(ValidationError);
+      const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused);
+      await expect(refused).rejects.toBeInstanceOf(ValidationError);
       expect(withdrawals).toBe(WITHDRAWAL_ATTEMPTS);
       const held =
         (await (

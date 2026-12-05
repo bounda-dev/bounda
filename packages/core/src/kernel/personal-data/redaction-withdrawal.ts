@@ -1,3 +1,4 @@
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import {
   byCodeUnit,
   type ForgetLedger,
@@ -41,9 +42,58 @@ export interface RefusalRowOfFunction {
 }
 
 // The checkpoint a strict transaction commits for the intention it refused, in place of the
-// redaction: a transaction that takes the intention after it, as a reconciliation's, finds it and
-// applies nothing, since transactions run one at a time.
+// redaction, at the intention's time: a transaction that takes the intention after it, as a
+// reconciliation's, finds it and applies nothing, since transactions run one at a time.
 export const refusalRowOf: RefusalRowOfFunction = (intentionId) => `${REFUSED_ROW}${intentionId}`;
+
+// Whether the ledger holds the entry `eventId` at `forgottenAt`.
+const holds = async (
+  ledger: Pick<ForgetLedger, "read">,
+  { eventId, forgottenAt }: Pick<ForgetLedgerEntry, "eventId" | "forgottenAt">,
+): Promise<boolean> => {
+  let after: ForgetLedgerPosition = { forgottenAt, eventId: "" };
+  for (;;) {
+    const page = await ledger.read({ after, limit: WITHDRAWAL_PAGE });
+    for (const next of page) {
+      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return false;
+      if (next.eventId === eventId) return true;
+    }
+    const last = page.at(-1);
+    if (last === undefined || page.length < WITHDRAWAL_PAGE) return false;
+    after = { forgottenAt: last.forgottenAt, eventId: last.eventId };
+  }
+};
+
+export interface TidyRefusalRowsArgs {
+  readonly checkpoints: Pick<CheckpointStore, "list" | "remove">;
+  // Every ledger the database reads, in force and former; `null` while one cannot be read, which
+  // keeps every row.
+  readonly ledgers: readonly Pick<ForgetLedger, "read">[] | null;
+}
+
+export interface TidyRefusalRowsFunction {
+  (args: TidyRefusalRowsArgs): Promise<number>;
+}
+
+// Removes the refusal rows whose intention no ledger the database reads holds any more, pruned or
+// expired, which nothing can apply then, and resolves to how many.
+export const tidyRefusalRows: TidyRefusalRowsFunction = async ({ checkpoints, ledgers }) => {
+  if (ledgers === null) return 0;
+  let removed = 0;
+  for (const { subscriber, position } of await checkpoints.list()) {
+    if (!subscriber.startsWith(REFUSED_ROW)) continue;
+    const intention = {
+      eventId: subscriber.slice(REFUSED_ROW.length),
+      forgottenAt: new Date(position).toISOString(),
+    };
+    let held = false;
+    for (const ledger of ledgers) held ||= await holds(ledger, intention);
+    if (held) continue;
+    await checkpoints.remove(subscriber);
+    removed += 1;
+  }
+  return removed;
+};
 
 export interface IsWithdrawalFunction {
   (entry: ForgetLedgerEntry): boolean;

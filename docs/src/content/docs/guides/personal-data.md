@@ -1266,14 +1266,16 @@ so an event gone or a field moved between the check and the commit is refused th
 [forget ledger](#what-the-runtime-does-with-it) holds its intention. That transaction commits the
 refusal in place of the redaction, and transactions run one at a time, so no reconciliation applies
 the intention after it while the database stands, on any instance; one that applied it first makes
-`redact` answer with what it applied, as if it had applied it itself. The refusal then withdraws
+`redact` answer with what it applied, as if it had applied it itself. The refusal is kept until no
+ledger the database reads holds the intention any more, pruned or expired: the periodic round
+after the prune removes it then. The refusal then withdraws
 the intention in the ledger before it is told, so no reconciliation applies it after a restore
 either, nor `applyAgain`: an entry that redacts no event, a millisecond after the intention's time,
 under its id followed by `:refused`, which neither the prune nor a ledger that expires its entries
 on its own lets go before the intention, and which the [tenant export](#handing-a-tenant-back)
 shows among the ledger's entries. No id the app gives ends that way: one an `ids` given to
 `createApp` ends so with is refused with `ConfigurationError`. When the ledger does not take the
-withdrawal, offered a few times, `redact` fails with
+withdrawal, offered a few times a short and growing wait apart, `redact` fails with
 [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, with `refusal` set to why it was
 refused: the redaction stays refused while the database stands, but a reconciliation after a
 restore from a backup taken before the refusal may apply it, and calling `redact` again does not
