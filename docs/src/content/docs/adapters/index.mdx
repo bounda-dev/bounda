@@ -208,6 +208,11 @@ of its own also implements:
   work reads is written by no other transaction until it ends: the runtime takes the backfill's
   lease in one, and records a walk's sets sealed only in one that finds no lease of other marks taken
   since the walk read them.
+- **Subscriber failures in a transaction.** `StorageTransaction.subscriberFailures` records,
+  resolves, reseals, removes and clears a subscriber's last failure with the transaction's other
+  writes, or not at all: the dispatcher files a failure in the transaction that reads whom its event
+  names, so a walk that seals a retired type's marks meanwhile cannot leave it sealed for someone
+  else.
 
 An adapter written for an earlier Bounda does not type-check against 0.6.0 until it has the methods
 and fields above, and does not pass the contracts until it keeps what they hold.

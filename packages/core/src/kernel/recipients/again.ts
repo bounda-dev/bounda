@@ -42,16 +42,23 @@ export const forgottenSince: ForgottenSinceFunction = (events, { forgottenAt, di
   });
 
 export interface DisclosureHeldFunction {
-  (held: readonly StoredDisclosure[], disclosure: LedgerDisclosure): boolean;
+  (
+    held: readonly StoredDisclosure[],
+    disclosure: LedgerDisclosure,
+    // The key the entry's port goes by now.
+    portOf: (port: string) => string,
+  ): boolean;
 }
 
 // Whether the store holds the entry's disclosure: under its identity and its whole transfer. Any
 // other transfer, one that differs in the regime or the partial adequacy decision alone included,
-// is a disclosure of its own, whenever it was first recorded.
-export const disclosureHeld: DisclosureHeldFunction = (held, disclosure) =>
+// is a disclosure of its own, whenever it was first recorded. Its port is the one it was made by,
+// as a store not yet moved past a rename keeps it, or the one that port goes by now, where the
+// start that declared the rename moved it.
+export const disclosureHeld: DisclosureHeldFunction = (held, disclosure, portOf) =>
   held.some(
     (each) =>
-      each.port === disclosure.port &&
+      (each.port === disclosure.port || each.port === portOf(disclosure.port)) &&
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&
@@ -85,7 +92,7 @@ export const discloseAgain: DiscloseAgainFunction = ({
       });
       if (
         forgottenSince(events, entry) ||
-        disclosureHeld(await transaction.recipients.disclosures(personId), disclosure)
+        disclosureHeld(await transaction.recipients.disclosures(personId), given.disclosure, portOf)
       ) {
         return false;
       }

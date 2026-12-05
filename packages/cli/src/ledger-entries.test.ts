@@ -87,6 +87,8 @@ describe("parseLedgerEntries", () => {
       { ...base, eventId: "e-3", restriction: announced, reached: { position: 4, generation: 1 } },
       { ...base, eventId: "e-4", restriction: lifted },
       { ...base, eventId: "e-5", redaction },
+      // The withdrawal of a refused redaction: one of no event, under its intention's id.
+      { ...base, eventId: "e-5:refused", redaction: { events: [] } },
       { ...base, eventId: "e-6", disclosure, committed: false },
       // Kept with what the lists would not derive now: read as kept.
       {
@@ -214,7 +216,9 @@ describe("parseLedgerEntries", () => {
       },
       { ...base, restriction: { ...lifted, payload: { ...lifted.payload, grounds: "a" } } },
       { ...base, restriction: { ...lifted, payload: { ...lifted.payload, restrictions: null } } },
+      // Of no event, under an id no withdrawal has.
       { ...base, redaction: { events: [] } },
+      { ...base, eventId: "e-5:refused:x", redaction: { events: [] } },
       { ...base, redaction: { events: [{ ...redaction.events[0], fields: "a" }] } },
       { ...base, redaction: { events: [{ ...redaction.events[0], id: "" }] } },
       { ...base, redaction: { events: [redaction.events[0], { ...redaction.events[0], id: "" }] } },

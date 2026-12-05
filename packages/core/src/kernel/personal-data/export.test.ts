@@ -602,8 +602,9 @@ describe("exportPersonalData", () => {
       ...(await failure("c-2", "no mailbox for bo@example.com")),
       person: "c-2",
     });
-    // A command the registry no longer has: its payload is opened, and no field is marked. Its
-    // error is sealed under someone else, so it is not theirs to take away.
+    // A command the registry no longer has: its payload is opened, and what it holds sealed for the
+    // person is theirs, under its envelope's category. Its error is sealed under someone else, so
+    // it is not theirs to take away.
     await storage.deadLetterStore.add({
       ...testDeadLetter("dl-3"),
       ...(await failure("c-2", "bo@example.com was busy")),
@@ -659,8 +660,8 @@ describe("exportPersonalData", () => {
         id: "dl-3",
         kind: "scheduled",
         handler: "NudgeCustomer",
-        data: {},
-        categories: {},
+        data: { email: "ana@example.com" },
+        categories: { email: "default" },
         restricted: [],
         withheld: [],
       },
@@ -691,7 +692,7 @@ describe("exportPersonalData", () => {
     expect(restricted.scheduledCommands[0]?.restricted).toEqual(["email"]);
     expect(restricted.deadLetters.map(({ id, restricted: covered }) => [id, covered])).toEqual([
       ["dl-1", ["email", "errorMessage", "errorStack"]],
-      ["dl-3", []],
+      ["dl-3", ["email"]],
       ["dl-4", ["errorMessage", "errorStack"]],
     ]);
     await storage.deadLetterStore.add({
@@ -702,6 +703,65 @@ describe("exportPersonalData", () => {
       person: "c-1",
     } as never);
     expect((await exportOf("c-1")).deadLetters.at(-1)?.restricted).toEqual(["errorMessage"]);
+  });
+
+  it("names a scheduled command's fields and its letter's by the category their envelopes name, the fields no mark names any more included", async () => {
+    const { exportOf, storage, failure } = await setup();
+    // Sealed by code that marked the email in `invoices`, and the phone too.
+    const { payload, persons } = await sealCommandPayload({
+      type: "RemindCustomer",
+      aggregateId: "c-1",
+      payload: { customerId: "c-1", email: "ana@example.com", phone: "555 0100" },
+      marks: {
+        person: "customerId",
+        fields: ["email", "phone"],
+        categories: { email: "invoices", phone: "default" },
+      },
+      keys: keysOver(storage.personalKeys),
+    });
+    await storage.scheduler.schedule({
+      dedupeKey: "command:cmd-1",
+      command: { type: "RemindCustomer", aggregateId: "c-1", payload },
+      executeAt: new Date("2026-01-02T00:00:00.000Z"),
+      scheduledAt: new Date("2026-01-02T00:00:00.000Z"),
+      context: testContext,
+      persons,
+    });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("dl-1"),
+      ...(await failure("c-1", "no mailbox")),
+      kind: "scheduled",
+      handler: "RemindCustomer",
+      eventType: "RemindCustomer",
+      person: "c-1",
+      payload,
+      persons,
+    });
+    await storage.persons.restrict("c-1", {
+      ground: "objection-pending",
+      categories: ["invoices"],
+      since: new Date("2026-01-03T00:00:00.000Z"),
+    });
+
+    const exported = await exportOf("c-1");
+    const held = { email: "ana@example.com", phone: "555 0100" };
+    const named = { email: "invoices", phone: "default" };
+    expect(
+      exported.scheduledCommands.map(({ data, categories, restricted }) => ({
+        data,
+        categories,
+        restricted,
+      })),
+    ).toEqual([{ data: held, categories: named, restricted: ["email"] }]);
+    expect(
+      exported.deadLetters.map(({ data, categories, restricted }) => ({
+        data,
+        categories,
+        restricted,
+      })),
+    ).toEqual([
+      { data: held, categories: named, restricted: ["email", "errorMessage", "errorStack"] },
+    ]);
   });
 
   it("hands the person the last failures about them, marking their text while a restriction holds", async () => {

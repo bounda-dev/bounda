@@ -447,6 +447,16 @@ each, forgetting nothing:
 bounda.personal-data.ts neither declares nor retires categories the store has recorded: "loyalty". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions
 ```
 
+An app refuses the same way a category that an entry of the [forget
+ledger](#what-the-runtime-does-with-it) names and the database has yet to read: the ledger is kept
+outside the database, so a forgetting or a restriction newer code recorded there before its commit,
+or one a restore took back, would record its category only once the reconciliation applies it. The
+message names them apart, `categories the forget ledger names in entries the database has yet to
+read: "marketing"`. Every start reads those entries, so it reads the ledger twice; when it cannot,
+it checks once its reconciliation has read the ledger, or, for a frozen tenant, at the thaw.
+`applyAgain` (`bounda forget-ledger apply`) refuses with a `ValidationError`, before it applies
+anything, an entry that names a category the app neither declares nor retires.
+
 This code cannot tell a category it dropped, whose keys forgetting at once would destroy before
 their retention and past their exemptions, from one that newer code in a rolling deploy declares and
 keeps. A category the store never recorded, which no key and no write it holds ever named, may be
@@ -977,7 +987,9 @@ record holds the fields its type marks now and every other field the store holds
 person, a field held sealed under the category its envelope names and one in the clear under the
 one its marks give: an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type), or a field its type no longer marks, still
-holds their data.
+holds their data. A scheduled command's record and a scheduled dead letter's hold their payload the
+same way: the fields its command marks now, and every other field it holds sealed for the person,
+of a command the app no longer has too, each under the category its envelope names.
 
 `rights` lists their rights, each with its article and the categories it reaches, `null` for all of
 their data, from the basis each category declares: access, rectification, restriction and the
@@ -1249,7 +1261,26 @@ A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, a
 the store does not hold, of another type or that does not name the person; a stream and type the app
 knows nothing of is refused as `redact cannot reach <aggregateType>.<type>: the app has no such event
 type`, `the app runs no such process` or `it carries no state of the process`; and so are no events,
-no fields and an empty id. Anything refused is refused before anything is redacted or recorded.
+no fields and an empty id. Anything refused is refused before anything is redacted, and before
+anything is recorded but when its transaction refuses it: the transaction checks every target again,
+so an event gone or a field moved between the check and the commit is refused there, once the
+[forget ledger](#what-the-runtime-does-with-it) holds its intention. That transaction commits the
+refusal in place of the redaction, and transactions run one at a time, so no reconciliation applies
+the intention after it while the database stands, on any instance; one that applied it first makes
+`redact` answer with what it applied, as if it had applied it itself. The refusal is kept until no
+ledger the database reads holds the intention any more, pruned or expired: the periodic round
+after the prune removes it then. The refusal then withdraws
+the intention in the ledger before it is told, so no reconciliation applies it after a restore
+either, nor `applyAgain`: an entry that redacts no event, a millisecond after the intention's time,
+under its id followed by `:refused`, which neither the prune nor a ledger that expires its entries
+on its own lets go before the intention, and which the [tenant export](#handing-a-tenant-back)
+shows among the ledger's entries. No id the app gives ends that way: one an `ids` given to
+`createApp` ends so with is refused with `ConfigurationError`. When the ledger does not take the
+withdrawal, offered a few times a short and growing wait apart, `redact` fails with
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, with `refusal` set to why it was
+refused: the redaction stays refused while the database stands, but a reconciliation after a
+restore from a backup taken before the refusal may apply it, and calling `redact` again does not
+withdraw it, since each call is a redaction of its own, under an id of its own.
 Redact before you append the correction, so a copy of the old value a read model quotes in a field
 is never confused with the new one.
 
@@ -1261,8 +1292,9 @@ and fields it reached, the categories of the values, and the scheduled commands 
 removed, never a value. In the same transaction the
 [snapshots](/concepts/long-streams/#snapshots) of those streams go, as do the person's remembered
 rejections, which may quote the old value; a scheduled command whose payload holds an old value,
-equal to it or quoting it, is cancelled, and a scheduled command's dead letter that holds one is
-removed, as `forget` cancels and removes them; and the error text of a dead letter that quotes one
+equal to it or quoting it, in a field its command marks or one it holds sealed for the person, of a
+command the app no longer has too, is cancelled, and a scheduled command's dead letter that holds
+one so is removed, as `forget` cancels and removes them; and the error text of a dead letter that quotes one
 is sealed for good, the letter left in place. It resolves like a command, so `catchUpReadModels({
 through })` waits for the read models, and the Durable Object's `redact` and the one in React
 Router's `bounda` context wait for them themselves unless `consistency` is `"eventual"`. A field
@@ -3179,12 +3211,12 @@ then hands out, in this order:
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
 | `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each personal field, the one its envelope names for a value the store holds sealed and else the one its marks give, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names in that category, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
-| `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names |
-| `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened |
+| `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names; `categories` names the category of each personal field as an event's record does, by its envelope for a value held sealed |
+| `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened, its payload's `categories` named as a scheduled command's |
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
-| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain` |
+| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the
@@ -3695,7 +3727,9 @@ forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }), keepFor: "
 
 The instance that takes a periodic round prunes after it, through the ledger's `prune`, and a
 forgetting older than `keepFor` is not appended at all. A ledger of your own without `prune`
-expires each entry on its own instead, `keepFor` after its forgetting. A backup older than
+expires each entry on its own instead, `keepFor` after its forgetting, and never one before an
+entry of an earlier time, so the withdrawal of a [refused
+redaction](#correcting-a-persons-data), a millisecond after its intention, outlives it. A backup older than
 `keepFor` brings back whom the removed entries named, so when you keep backups longer, raise it
 first. Without `keepFor` entries are kept until their tenant is [forgotten](#forgetting-a-tenant):
 ids, times and fingerprints only, but still the ids of people who asked to be forgotten. The

@@ -38,8 +38,10 @@ import {
   type ForgetIntentions,
 } from "./intention.ts";
 import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts";
+import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
+import { isWithdrawal, tidyRefusalRows, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -381,6 +383,9 @@ export interface ApplyEntryAgainArgs {
   readonly retentionDue: RetentionDueFunction;
   // What a redaction is committed again with; without it, a redaction's entry applies nothing.
   readonly redactions: Redactions | undefined;
+  // Where the entry was read, which holds the withdrawal of a redaction refused when it was asked;
+  // `null` for an entry read nowhere.
+  readonly ledger: Pick<ForgetLedger, "read"> | null;
   readonly entry: ForgetLedgerEntry;
   // Whether the entry is written to the ledger first, once it is found due, as it is when it comes
   // from elsewhere than the ledger.
@@ -407,13 +412,15 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   batchSize,
   retentionDue,
   redactions,
+  ledger,
   entry,
   record,
   actor,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
   if (entry.redaction !== undefined) {
-    if (redactions === undefined) return null;
+    if (redactions === undefined || isWithdrawal(entry)) return null;
+    if (ledger !== null && (await withdrawn(ledger, entry))) return null;
     const targets = entry.redaction.events;
     if (
       record &&
@@ -449,7 +456,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
         storage.recipients.disclosures(personId),
       ]);
-      if (forgottenSince(events, { forgottenAt, disclosure }) || disclosureHeld(held, disclosure)) {
+      if (
+        forgottenSince(events, { forgottenAt, disclosure }) ||
+        disclosureHeld(held, entry.disclosure, portOf)
+      ) {
         return null;
       }
       await intentions.disclose([{ person: personId, ...disclosure }], forgottenAt);
@@ -458,7 +468,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       !(await discloseAgain({
         storage,
         concurrencyRetries,
-        entry: { ...entry, disclosure },
+        entry: { ...entry, disclosure: entry.disclosure },
         portOf,
       }))
     ) {
@@ -730,7 +740,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // Commits again what the entry records when the database lacks it and it is due, as each kind
   // says, and resolves what it committed, `null` for nothing.
-  const appliedAgain = async (entry: ForgetLedgerEntry): Promise<AppliedEntryKind | null> => {
+  const appliedAgain = async (
+    entry: ForgetLedgerEntry,
+    ledger: ForgetLedger,
+  ): Promise<AppliedEntryKind | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -743,6 +756,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       batchSize,
       retentionDue,
       redactions,
+      ledger,
       entry: appliedEntryOf(entry),
       record: false,
     });
@@ -767,6 +781,24 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       eventId: appliedEntryOf(entry).eventId,
     });
     return held === null;
+  };
+
+  // Whether the database holds what the entry records: applying it again would only find it so.
+  const heldNow = async (entry: ForgetLedgerEntry): Promise<boolean> => {
+    const { personId, eventId, disclosure } = appliedEntryOf(entry);
+    if (disclosure !== undefined) {
+      return disclosureHeld(
+        await storage.recipients.disclosures(personId),
+        disclosure,
+        currentPort(recipients),
+      );
+    }
+    const held = await storage.eventStore.readOne({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: personId,
+      eventId,
+    });
+    return held !== null;
   };
 
   // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
@@ -894,7 +926,16 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             leftAt ??= entry.landed;
             continue;
           }
-          const kind = await appliedAgain(entry);
+          // Applying it would record a category this code cannot tell from one it dropped: it is
+          // left where the row stays, for the start to refuse, or for code that declares it.
+          if (
+            categoriesOfEntry(entry).some((name) => categories.of(name) === undefined) &&
+            !(await heldNow(entry))
+          ) {
+            leftAt ??= entry.landed;
+            continue;
+          }
+          const kind = await appliedAgain(entry, store);
           if (kind !== null) tally.add(entry, kind);
           if (kind !== null && kind !== "disclosure") applied(entry);
           else if (toldLate(entry)) continue;
@@ -1141,7 +1182,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
       if (at < periodicAt || !(await takePeriodic(at))) return 0;
       const result = await reconcile(now);
-      if (typeof result === "number") await prune(at);
+      if (typeof result === "number") {
+        await prune(at);
+        // After the prune, or a ledger's own expiry, the refusal rows whose intention is gone.
+        await tidyRefusalRows({ checkpoints: checkpointStore, inForce: ledger, formers, logger });
+      }
       return forgottenBy(result);
     },
     nextDueAt: () => (dueAt === null ? null : new Date(dueAt)),

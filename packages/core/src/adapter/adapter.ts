@@ -31,7 +31,7 @@ import type { TenantKeyStore } from "./storage/tenant-key-store.ts";
  * The write-side stores bound to one open transaction: what `Storage.transact` runs its
  * work with. What the work writes through them commits together when it resolves and rolls
  * back together when it throws. `eventStore.load` sees the events the work appended; what the
- * other four read back while the transaction is open is the store as committed, or the
+ * other stores read back while the transaction is open is the store as committed, or the
  * transaction's own writes, depending on the adapter, so the work must not depend on it.
  */
 export interface StorageTransaction {
@@ -58,6 +58,11 @@ export interface StorageTransaction {
    * that must not follow it once it was taken agree on.
    */
   readonly checkpointStore: CheckpointStore;
+  /**
+   * Each subscriber's last failure, written with the rest: the dispatcher files one in the
+   * transaction that reads whom it names, so no other transaction moves that between the two.
+   */
+  readonly subscriberFailures: SubscriberFailureStore;
 }
 
 /**
@@ -82,7 +87,8 @@ export interface Storage {
    */
   readonly snapshotStore: SnapshotStore;
   /**
-   * The last failure of each subscriber, written by the dispatcher outside any transaction.
+   * The last failure of each subscriber, filed by the dispatcher through `transact` and resolved
+   * outside it.
    */
   readonly subscriberFailures: SubscriberFailureStore;
   /**

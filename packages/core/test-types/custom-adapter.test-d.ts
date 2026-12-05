@@ -32,6 +32,13 @@ describe("an adapter of your own", () => {
     expectTypeOf<StorageTransaction["recipients"]>().toEqualTypeOf<RecipientStore>();
   });
 
+  it("names the subscriber failure store its storage and its transactions hold", () => {
+    expectTypeOf<Storage["subscriberFailures"]>().toEqualTypeOf<SubscriberFailureStore>();
+    expectTypeOf<
+      StorageTransaction["subscriberFailures"]
+    >().toEqualTypeOf<SubscriberFailureStore>();
+  });
+
   it("names every type the recipient store's methods take and give", () => {
     expectTypeOf<RecipientStore["disclose"]>().toEqualTypeOf<
       (disclosures: readonly Disclosure[], at: string) => Promise<readonly Disclosure[]>

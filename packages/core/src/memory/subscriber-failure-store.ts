@@ -2,6 +2,7 @@ import type {
   StoredSubscriberFailure,
   SubscriberFailureStore,
 } from "../adapter/storage/subscriber-failure-store.ts";
+import { createStoreEntries, type WithEntries } from "./entries.ts";
 import { jsonCopy } from "./json-copy.ts";
 
 export interface MemorySubscriberFailureStore extends SubscriberFailureStore {
@@ -20,14 +21,14 @@ export interface CreateMemorySubscriberFailureStoreArgs {
 }
 
 export interface CreateMemorySubscriberFailureStoreFunction {
-  (args: CreateMemorySubscriberFailureStoreArgs): MemorySubscriberFailureStore;
+  (args: CreateMemorySubscriberFailureStoreArgs): WithEntries<MemorySubscriberFailureStore, string>;
 }
 
 export const createMemorySubscriberFailureStore: CreateMemorySubscriberFailureStoreFunction = ({
   restricted,
 }) => {
   const failures = new Map<string, StoredSubscriberFailure>();
-  return {
+  const store: MemorySubscriberFailureStore = {
     record: async ({ failedAt, readPersons, ...failure }) => {
       const kept = failures.get(failure.subscriber);
       const again = kept?.resolvedAt === null && kept.eventId === failure.eventId;
@@ -84,4 +85,5 @@ export const createMemorySubscriberFailureStore: CreateMemorySubscriberFailureSt
     },
     rows: () => [...failures.values()],
   };
+  return { store, entries: createStoreEntries(failures, (subscriber: string) => subscriber) };
 };

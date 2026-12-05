@@ -30,6 +30,7 @@ import {
 } from "./ledger-prune.ts";
 import type { ReconciledReads } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
+import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -100,6 +101,7 @@ const RULES: ReconciliationRules = {
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,
+  portOf: (port) => port,
 };
 
 const prune = (
@@ -120,6 +122,8 @@ interface DatabaseArgs {
   readonly position?: number;
   // When the latest restore it counted was counted, in milliseconds.
   readonly covered?: number;
+  // The intentions whose redaction a strict transaction refused there.
+  readonly refused?: readonly string[];
   // The events of the app's aggregates it holds.
   readonly stored?: readonly StoredEvent[];
   // When `p-1` was last active as the retention recorded it, and whether it is restricted.
@@ -148,6 +152,7 @@ const database = ({
   generation = 0,
   position = 0,
   covered = 0,
+  refused = [],
   stored = [],
   person,
   restrictions = [],
@@ -163,7 +168,9 @@ const database = ({
               ? generation
               : name === RESTORE_COVERED
                 ? covered
-                : 0,
+                : refused.some((id) => name === refusalRowOf(id))
+                  ? 1
+                  : 0,
     },
     eventStore: {
       // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s.
@@ -965,6 +972,57 @@ describe("pruning intentions nothing applies, with no app running", () => {
       ).toEqual(expected);
     }
   });
+
+  it("removes a redaction's intention, with its withdrawal, once the ledger holds that its transaction refused it", async () => {
+    const intention = entry("1", 3, {
+      committed: false,
+      redaction: {
+        events: [
+          {
+            id: "c-1",
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "CustomerRegistered",
+            fields: ["email"],
+          },
+        ],
+      },
+    });
+    const registered = {
+      id: "c-1",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "CustomerRegistered",
+      person: "p-1",
+      payload: {
+        customerId: "c-1",
+        email: { $personal: { person: "p-1", key: "f-1", iv: "iv", data: "data" } },
+      },
+    } as unknown as StoredEvent;
+    const held = { stored: [registered], keys: [key("f-1")] };
+    const pruned = async (
+      entries: readonly ForgetLedgerEntry[],
+      refused: readonly string[] = [],
+    ) => {
+      const ledger = await landedLedgerWith([...entries, entry("2", -1)]);
+      return prune({
+        ledger,
+        forgotten: unknown,
+        withStorage: opening(database({ ...held, refused })).withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        rules: () => RULES,
+      });
+    };
+
+    expect(await pruned([intention])).toEqual(KEPT);
+    expect(await pruned([intention, { ...withdrawalOf(intention), committed: false }])).toEqual({
+      ...REMOVED,
+      entries: 2,
+    });
+    // Its refusal row in the database, though the ledger never took the withdrawal.
+    expect(await pruned([intention], [intention.eventId])).toEqual(REMOVED);
+  });
 });
 
 // A database without Bounda's tables decides nothing with the app's rules.
@@ -983,6 +1041,37 @@ const readsFrom = (ledger: Pick<ForgetLedger, "read">, readFrom: string): Reconc
 const NO_TABLES = (): ReconciliationRules => {
   throw new Error("no rules are read for a database without tables");
 };
+
+describe("a refused redaction in a database without Bounda's tables", () => {
+  it("is listed neither as its intention nor as its withdrawal, though one alone is", async () => {
+    const intention = entry("1", 5, {
+      redaction: {
+        events: [
+          {
+            id: "c-1",
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "CustomerRegistered",
+            fields: ["email"],
+          },
+        ],
+      },
+      committed: false,
+    });
+    const listed = async (entries: readonly ForgetLedgerEntry[]) =>
+      strandedEntries({
+        storage: null,
+        rules: NO_TABLES,
+        now: NOW,
+        ledger: await landedLedgerWith(entries),
+        reads: { reads: async () => false },
+        limit: 10,
+      });
+
+    expect(await listed([intention, { ...withdrawalOf(intention), committed: false }])).toEqual([]);
+    expect(await listed([intention])).toEqual([intention]);
+  });
+});
 
 describe("entries kept in a ledger the database does not follow", () => {
   const first = entry("1", 5);
@@ -1157,6 +1246,33 @@ describe("entries no app of the tenant applies", () => {
     expect(await stranded({ ledger, named: await landedLedgerWith([]), readFrom: at(6) })).toEqual([
       "e-1",
     ]);
+  });
+
+  it("lists no disclosure made by a port since renamed that the database holds under either key", async () => {
+    const disclosed = entry("1", 5, { disclosure: DISCLOSURE, committed: false });
+    const ledger = await landedLedgerWith([disclosed]);
+    const renamed = {
+      ...RULES,
+      portOf: (port: string) => (port === "mailer" ? "newsletter" : port),
+    };
+    const under = (port: string) =>
+      database({
+        disclosures: [{ ...{ person: "p-1", ...DISCLOSURE, port }, firstAt: at(5), lastAt: at(5) }],
+      });
+    const listed = async (port: string, rules: ReconciliationRules) =>
+      stranded({
+        ledger,
+        named: await landedLedgerWith([]),
+        readFrom: at(6),
+        storage: under(port),
+        rules: () => rules,
+      });
+
+    // Not moved yet, as a frozen tenant's store keeps it; and moved, kept apart or joined.
+    expect(await listed("mailer", renamed)).toEqual([]);
+    expect(await listed("newsletter", renamed)).toEqual([]);
+    // Under the new key, to code that knows no rename, it is another port's.
+    expect(await listed("newsletter", RULES)).toEqual(["e-1"]);
   });
 
   it("lists, in another store, those the ledger the configuration names lacks, or holds only before where its reconciliation reads", async () => {

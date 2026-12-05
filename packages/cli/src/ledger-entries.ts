@@ -91,11 +91,13 @@ const isRestriction = (value: unknown, personId: string): value is LedgerRestric
   );
 };
 
-const isRedaction = (value: unknown): value is LedgerRedaction => {
+// A redaction names an event, but for the withdrawal of a refused one, which names none under the
+// id of the intention it withdraws followed by `:refused`.
+const isRedaction = (value: unknown, eventId: string): value is LedgerRedaction => {
   const events = fieldOf(value, "events");
   return (
     Array.isArray(events) &&
-    events.length > 0 &&
+    (events.length > 0 || eventId.endsWith(":refused")) &&
     events.every(
       (event) =>
         ["id", "aggregateType", "aggregateId", "type"].every((name) =>
@@ -162,7 +164,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
   if (
     kinds.length > 1 ||
     (restriction !== undefined && !isRestriction(restriction, personId)) ||
-    (redaction !== undefined && !isRedaction(redaction)) ||
+    (redaction !== undefined && !isRedaction(redaction, eventId)) ||
     disclosure === null
   ) {
     throw new Error(

@@ -319,6 +319,13 @@ Then, before the first deploy that retires anything:
   disclosures and recipient declarations the store already holds name, so the first start after
   upgrading may refuse a category dropped earlier that only those named. Declare it again, its
   whole declaration with `retired: true`.
+- **Refused redactions are withdrawn.** 0.6.0 withdraws in the forget ledger a redaction its
+  transaction refused once the ledger held its intention ([correcting a person's
+  data](/guides/personal-data/#correcting-a-persons-data)). Code before 0.6.0 does not read the
+  withdrawal: an instance of it that reads the ledger after 0.6.0 wrote one, as one started on a
+  backup taken before the upgrade does, applies that intention when its reconciliation or
+  `bounda forget-ledger apply` reads it, as it always did, and the withdrawal as a redaction of
+  nothing.
 - **Redactions that did nothing.** A redaction of a field the event does not hold, holds in the
   clear unmarked or holds sealed for another person resolved without sealing anything; it is now
   refused with `ValidationError` ([correcting a person's
