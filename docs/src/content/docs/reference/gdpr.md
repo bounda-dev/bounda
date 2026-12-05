@@ -188,7 +188,8 @@ answers every item of article 15(1) from what the app declares, nothing written 
 
 It holds every event and read-model row that names the person, the scheduled commands and dead
 letters that hold their data, the text of errors sealed under them, and the answers remembered
-for their commands; restricted data comes out too, marked, since the right of access holds while a
+for their commands, each value sealed for them named by the category its envelope recorded, though
+its type or command no longer marks it; restricted data comes out too, marked, since the right of access holds while a
 restriction does, and what article 15(4) holds back is listed, marked, its value left out. The [access log](/guides/personal-data/#who-opened-what) records each export
 before it hands anything out and again as it ends, so one cut short, or whose process died, is
 recorded too.
@@ -241,7 +242,10 @@ write over their copies, those that projected the events reached are rebuilt, an
 that received data of a category redacted is told. It reaches a field by what the stored event
 holds: a value sealed for the person, in an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
-in the clear that its type marks; a field it cannot reach is refused before anything is sealed. `bounda redact <person> --from <file>` does it
+in the clear that its type marks; a field it cannot reach is refused before anything is sealed,
+and a redaction refused is never applied later: one its transaction refuses after the [forget
+ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention is withdrawn
+there before the refusal is told. `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
 Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
 log with how many events and fields it sealed, naming no one.
