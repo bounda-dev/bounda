@@ -205,7 +205,7 @@ describe("withUpcasting", () => {
     expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
   });
 
-  it("hands an upcast the aggregate id, timestamp and version of the event it reads, and nothing else", async () => {
+  it("hands an upcast the aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
     const contexts: unknown[] = [];
     const spying = buildAggregates({
       registry: {
@@ -243,6 +243,8 @@ describe("withUpcasting", () => {
     expect(contexts).toStrictEqual([
       { aggregateId: "o-4", timestamp: "2026-01-01T00:00:00.000Z", version: 1 },
     ]);
+    // So no step changes what the next one is handed.
+    expect(Object.isFrozen(contexts[0])).toBe(true);
   });
 
   const opened = async (held: readonly Parameters<typeof stored>[0][] = []) => {

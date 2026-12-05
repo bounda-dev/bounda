@@ -40,7 +40,7 @@ export interface UpcastsModule {
 
 declare const upcastsError: unique symbol;
 
-interface UpcastsError<Message extends string> {
+export interface UpcastsError<Message extends string> {
   readonly [upcastsError]: Message;
 }
 
@@ -48,17 +48,18 @@ type LinkCheck<
   Links,
   Payload,
   Previous,
-  IsFirst extends boolean,
   Index extends readonly unknown[],
 > = Links extends readonly [infer Link, ...infer Rest]
   ? Link extends (...args: infer Args) => infer Result
-    ? IsFirst extends true
-      ? NextLink<Rest, Payload, Result, Index>
-      : Args extends readonly []
-        ? UpcastsError<`upcasts[${Index["length"]}] declares no payload parameter, so it cannot accept what the previous upcast returns`>
-        : [Previous] extends [Args[0]]
-          ? NextLink<Rest, Payload, Result, Index>
-          : UpcastsError<`upcasts[${Index["length"]}] does not accept what the previous upcast returns`>
+    ? Link extends Upcast<never, unknown>
+      ? Index extends readonly []
+        ? NextLink<Rest, Payload, Result, Index>
+        : Args extends readonly []
+          ? UpcastsError<`upcasts[${Index["length"]}] declares no payload parameter, so it cannot accept what the previous upcast returns`>
+          : [Previous] extends [Args[0]]
+            ? NextLink<Rest, Payload, Result, Index>
+            : UpcastsError<`upcasts[${Index["length"]}] does not accept what the previous upcast returns`>
+      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the payload and an UpcastContext`>
     : UpcastsError<`upcasts[${Index["length"]}] is not a function`>
   : true;
 
@@ -66,16 +67,17 @@ type NextLink<Rest, Payload, Result, Index extends readonly unknown[]> = Rest ex
   ? [Result] extends [Payload]
     ? true
     : UpcastsError<"the last upcast does not return the event's current payload">
-  : LinkCheck<Rest, Payload, Result, false, [...Index, unknown]>;
+  : LinkCheck<Rest, Payload, Result, [...Index, unknown]>;
 
-type ChainCheck<Links, Payload> = Links extends readonly []
+// What `UpcastsCheck` holds `upcasts` to: the chain itself when every link fits, else the error.
+export type ChainCheck<Links, Payload> = Links extends readonly []
   ? UpcastsError<"upcasts is empty: an event that never changed has no upcast module">
   : Links extends readonly unknown[]
     ? number extends Links["length"]
       ? Links extends readonly [...unknown[], unknown]
         ? UpcastsError<"upcasts is annotated with a type that hides its links: declare it with `satisfies Event.Upcasts` or `as const`, without an annotation">
         : UpcastsError<"upcasts is a plain array, not a tuple: declare it with `satisfies Event.Upcasts` or `as const`">
-      : LinkCheck<Links, Payload, never, true, []> extends infer Outcome
+      : LinkCheck<Links, Payload, never, []> extends infer Outcome
         ? Outcome extends true
           ? Links
           : Outcome
@@ -89,12 +91,13 @@ type ExpectedModule<Payload, Module> = {
 };
 
 /**
- * Checks an `<event>.upcast.ts` module link by link: each upcast must accept what the one before
- * returns, the last must return the event's current `Payload`, and `upcasts` must be a tuple
- * (declare it with `satisfies Event.Upcasts` or `as const`; a plain array, or a declaration
- * annotated with the `Upcasts` type, is refused). The first
- * upcast's input is free. A broken chain fails to compile at the use of this type; the generated
- * `+types` file already uses it for every event with an upcast module.
+ * Checks an `<event>.upcast.ts` module link by link: each upcast must take no more than the payload
+ * and an `UpcastContext`, each after the first must accept what the one before returns, the last
+ * must return the event's current `Payload`, and `upcasts` must be a tuple (declare it with
+ * `satisfies Event.Upcasts` or `as const`; a plain array, or a declaration annotated with the
+ * `Upcasts` type, is refused). The first upcast's payload is free. A broken chain fails to compile
+ * at the use of this type; the generated `+types` file already uses it for every event with an
+ * upcast module.
  */
 export type UpcastsCheck<
   Payload,

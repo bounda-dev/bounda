@@ -15,12 +15,14 @@ export interface UpcastPayloadFunction {
   ): unknown;
 }
 
-// An upcast never sees the event's metadata, person or retained data.
-export const contextOf = (event: StoredEvent): UpcastContext => ({
-  aggregateId: event.aggregateId,
-  timestamp: event.timestamp,
-  version: event.version,
-});
+// An upcast never sees the event's metadata, person or retained data, and cannot change what the
+// next one is handed.
+export const contextOf = (event: StoredEvent): UpcastContext =>
+  Object.freeze({
+    aggregateId: event.aggregateId,
+    timestamp: event.timestamp,
+    version: event.version,
+  });
 
 /**
  * A payload stored with schema version `from`, passed through the upcasts from that version on.
