@@ -4,7 +4,11 @@ import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { FixedClock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
+import {
+  ForgetLedgerUnavailableError,
+  TenantFrozenError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { LogFields, Logger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -14,13 +18,15 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted } from "../../testing/index.ts";
+import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
+import { testWrapping } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { WITHDRAWAL_ATTEMPTS, WITHDRAWAL_BACKOFF_MS } from "./redact.ts";
-import { redactionScrubKey } from "./redaction.ts";
-import { withdrawalOf } from "./redaction-withdrawal.ts";
+import { redactionScrubKey, redactWithin } from "./redaction.ts";
+import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
@@ -648,16 +654,10 @@ describe("redact, in detail", () => {
       await expect(refused).rejects.toMatchObject({
         refusal: `redact cannot reach the event ${registered.id}: the store holds no such event`,
       });
-      // Why the ledger failed, down the causes.
-      const causes: unknown[] = [];
-      for (
-        let at: unknown = await refused.catch((error: unknown) => error);
-        at instanceof Error;
-      ) {
-        at = at.cause;
-        causes.push(at);
-      }
-      expect(causes).toContainEqual(expect.objectContaining({ message: "ledger down" }));
+      // Why the ledger failed, as it failed.
+      expect((await refused.catch((error: Error) => error)).cause).toMatchObject({
+        message: "ledger down",
+      });
       await expect(refused).rejects.toThrow(
         `did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: redact cannot reach the event ${registered.id}: the store holds no such event`,
       );
@@ -693,6 +693,69 @@ describe("redact, in detail", () => {
       seen.clear();
       await app.redact("ana", { events: [target(registered, ["email"])] });
       expect(await redactions()).toHaveLength(1);
+    });
+
+    it("tells as the refusal's cause a freeze the withdrawal met", async () => {
+      seen.clear();
+      const source = memory();
+      const frozen = new TenantFrozenError(DEFAULT_TENANT, "2026-01-01T00:00:00.000Z");
+      const freezing = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        return {
+          ...inner,
+          append: async (entries, options) => {
+            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) throw frozen;
+            return inner.append(entries, options);
+          },
+        };
+      });
+      const { app, clock, register, target } = await setUp(undefined, changing(), freezing);
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => null);
+
+      const refused = app.redact("ana", { events: [target(registered, ["email"])] });
+      await throughWaits(clock, refused);
+      await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+      expect((await refused.catch((error: Error) => error)).cause).toBe(frozen);
+    });
+
+    it("commits no refusal row where no forget ledger keeps the intention, which nothing could apply then", async () => {
+      const storage = await memory().createStorage();
+      const at = "2026-01-01T00:00:00.000Z";
+      const refused = (refusals: boolean) =>
+        storage.transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: buildAggregates({ registry, ports: {} }),
+            processes: { byName: {} },
+            ids: { next: () => "id" },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "ana",
+            targets: [
+              {
+                id: "gone",
+                aggregateType: "customer",
+                aggregateId: "ana",
+                type: "CustomerRegistered",
+                fields: ["email"],
+              },
+            ],
+            identity: { id: "r-1", timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: true,
+            refusals,
+            portOf: (port) => port,
+          }),
+        );
+
+      await expect(refused(false)).rejects.toThrow(
+        "redact cannot reach the event gone: the store holds no such event",
+      );
+      expect(await storage.checkpointStore.get(refusalRowOf("r-1"))).toBe(0);
+      expect(await refused(true)).toMatchObject({ refused: expect.any(ValidationError) });
+      expect(await storage.checkpointStore.get(refusalRowOf("r-1"))).toBe(Date.parse(at));
     });
 
     it("withdraws a refused redaction the ledger takes on a later attempt, and tells the refusal", async () => {

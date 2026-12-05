@@ -58,6 +58,9 @@ export interface Redactions {
   readonly logger: Logger;
   readonly concurrencyRetries: number;
   readonly portOf: RedactWithinArgs["portOf"];
+  // Whether a forget ledger keeps the intentions, which only a refusal row stops a reconciliation
+  // from applying.
+  readonly ledgered: boolean;
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -103,7 +106,8 @@ const withdrawRefused = async (
     const taken = await intentions.record(withdrawalOf(intention)).then(
       () => true,
       (error: unknown) => {
-        failure = error;
+        // The ledger's own error: the intentions wrap it as a forgetting the ledger did not take.
+        failure = error instanceof ForgetLedgerUnavailableError ? error.cause : error;
         return false;
       },
     );
@@ -162,6 +166,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             context,
             strict,
             portOf: redactions.portOf,
+            refusals: record && redactions.ledgered,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.

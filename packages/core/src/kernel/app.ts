@@ -1467,14 +1467,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       recorded: catalogued,
       unread: unread ?? [],
     });
+    // What the catalogue held passed the check above, and no reconciliation records a category this
+    // code does not know: the unread entries alone are read again.
     const checkUnreadAgain = async (): Promise<void> => {
       if (unread !== null) return;
-      // The pending declarations first, as at the start: a thaw between moves them to the catalogue.
-      await pendingDeclarations.refresh();
-      const pending = pendingCategories(pendingDeclarations.held());
       checkRecordedCategories({
         categories: personalCategories,
-        recorded: [...(await written.personalKeys.recordedCategories()), ...pending],
+        recorded: catalogued,
         unread: await unreadLedgerCategoriesAtStart(),
       });
     };
@@ -2118,6 +2117,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
       concurrencyRetries,
       portOf: currentPort(recipients),
+      ledgered: forgetLedger !== null,
       onRedacted: watching?.onRedacted,
     };
     const retentionDue = appRetentionDue({

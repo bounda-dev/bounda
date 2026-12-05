@@ -345,7 +345,7 @@ export class ForgetLedgerUnavailableError extends BoundaError {
    */
   constructor(cause: unknown, refused?: "forgetting" | "by hand");
   /**
-   * A redaction refused, with the message of the refusal, that the ledger did not take.
+   * A redaction refused, with the message of the refusal, whose withdrawal the ledger did not take.
    */
   constructor(cause: unknown, refused: "refusal", refusal: string);
   constructor(

@@ -107,6 +107,9 @@ export interface RedactWithinArgs {
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
   readonly strict: boolean;
+  // Whether a strict refusal commits its row in place of the redaction, as it does once a forget
+  // ledger holds the intention; without, nothing could apply the intention, and it rolls back.
+  readonly refusals: boolean;
 }
 
 export interface Redacted {
@@ -625,7 +628,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       events.push({ ...target, fields: done.fields });
     }
   } catch (error) {
-    if (!(args.strict && error instanceof ValidationError)) throw error;
+    if (!(args.strict && args.refusals && error instanceof ValidationError)) throw error;
     await transaction.checkpointStore.set(
       refusalRowOf(identity.id),
       Date.parse(identity.timestamp),
