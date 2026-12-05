@@ -91,7 +91,7 @@ const withdrawRefused = async (
       eventId: intention.eventId,
       error: refused,
     });
-    throw new ForgetLedgerUnavailableError(error, "refusal");
+    throw new ForgetLedgerUnavailableError(error, "refusal", refused.message);
   }
   throw refused;
 };

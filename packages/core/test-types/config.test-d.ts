@@ -903,11 +903,25 @@ describe("runtimeText", () => {
     const refusal = runtimeText(new ConfigurationError("The Worker has no binding KEEPER"));
     expectTypeOf(refusal).toEqualTypeOf<ConfigurationError>();
     // What a forget ledger refused: a forgetting, by default, what is applied by hand, or the
-    // refusal of a redaction.
-    expectTypeOf<ConstructorParameters<typeof ForgetLedgerUnavailableError>[1]>().toEqualTypeOf<
-      "forgetting" | "by hand" | "refusal" | undefined
-    >();
+    // refusal of a redaction, which names why it was refused.
     expectTypeOf(new ForgetLedgerUnavailableError(new Error("down"))).toExtend<Error>();
+    expectTypeOf(
+      new ForgetLedgerUnavailableError(new Error("down"), "forgetting"),
+    ).toEqualTypeOf<ForgetLedgerUnavailableError>();
+    expectTypeOf(
+      new ForgetLedgerUnavailableError(new Error("down"), "by hand"),
+    ).toEqualTypeOf<ForgetLedgerUnavailableError>();
+    expectTypeOf(
+      new ForgetLedgerUnavailableError(
+        new Error("down"),
+        "refusal",
+        "the store no longer holds it",
+      ),
+    ).toEqualTypeOf<ForgetLedgerUnavailableError>();
+    // @ts-expect-error a refusal names why it was refused
+    new ForgetLedgerUnavailableError(new Error("down"), "refusal");
+    // @ts-expect-error only a refusal names one
+    new ForgetLedgerUnavailableError(new Error("down"), "by hand", "the store no longer holds it");
     expectTypeOf(runtimeText).toEqualTypeOf<RuntimeTextFunction>();
     // @ts-expect-error only an error is vouched for
     runtimeText("The Worker has no binding KEEPER");

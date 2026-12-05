@@ -319,8 +319,6 @@ const UNAVAILABLE_MESSAGES = {
     "The forget ledger did not take the intention, and nothing is forgotten, restricted, redacted or disclosed that it has not recorded: nothing was changed, try again",
   "by hand":
     "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
-  refusal:
-    "The redaction was refused, but the forget ledger, which took its intention, did not take the refusal: a reconciliation may still apply what the redaction reaches",
 } as const;
 
 /**
@@ -330,17 +328,32 @@ const UNAVAILABLE_MESSAGES = {
  * apply nothing by hand the ledger could not be reconciled first for, or does not record: what
  * they applied before is held, so applying the same list again is safe. Thrown too by `redact`
  * when its transaction refused the redaction but the ledger, which took its intention, did not
- * take the refusal: a refusal is told only once nothing can apply it, so this one is not, and a
- * reconciliation may still apply what the redaction reaches. `cause` is why the ledger failed, a
- * `ForgetLedgerTimeoutError` when it did not answer in time.
+ * take the refusal: a refusal is told only once nothing can apply it, so this one is not, its
+ * message ends with the refusal's, and a reconciliation may still apply what the redaction
+ * reaches. `cause` is why the ledger failed, a `ForgetLedgerTimeoutError` when it did not answer in
+ * time.
  */
 export class ForgetLedgerUnavailableError extends BoundaError {
   /**
-   * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, and `"refusal"` for a redaction
-   * refused that the ledger did not take the refusal of, whose messages say so.
+   * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, whose message says so.
    */
-  constructor(cause: unknown, refused: "forgetting" | "by hand" | "refusal" = "forgetting") {
-    super("FORGET_LEDGER_UNAVAILABLE", UNAVAILABLE_MESSAGES[refused], { cause });
+  constructor(cause: unknown, refused?: "forgetting" | "by hand");
+  /**
+   * A redaction refused, with the message of the refusal, that the ledger did not take.
+   */
+  constructor(cause: unknown, refused: "refusal", refusal: string);
+  constructor(
+    cause: unknown,
+    refused: "forgetting" | "by hand" | "refusal" = "forgetting",
+    refusal = "",
+  ) {
+    super(
+      "FORGET_LEDGER_UNAVAILABLE",
+      refused === "refusal"
+        ? `The redaction was refused, but the forget ledger, which took its intention, did not take the refusal, so a reconciliation may still apply what the redaction reaches. The refusal: ${refusal}`
+        : UNAVAILABLE_MESSAGES[refused],
+      { cause },
+    );
   }
 }
 

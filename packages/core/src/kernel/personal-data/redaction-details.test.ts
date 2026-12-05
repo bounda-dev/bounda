@@ -549,7 +549,9 @@ describe("redact, in detail", () => {
 
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
-      await expect(refused).rejects.toThrow("did not take the refusal");
+      await expect(refused).rejects.toThrow(
+        `did not take the refusal, so a reconciliation may still apply what the redaction reaches. The refusal: redact cannot reach the event ${registered.id}: the store holds no such event`,
+      );
       expect(logged).toContainEqual(
         expect.objectContaining({
           level: "warn",

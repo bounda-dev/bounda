@@ -100,6 +100,20 @@ describe("errors", () => {
     );
   });
 
+  it("say the forget ledger did not take a redaction's refusal, with why it was refused and why the ledger failed", () => {
+    const cause = new Error("down");
+    const error = new ForgetLedgerUnavailableError(
+      cause,
+      "refusal",
+      "redact cannot reach the event e-1: the store no longer holds it",
+    );
+    expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
+    expect(error.cause).toBe(cause);
+    expect(error.message).toBe(
+      "The redaction was refused, but the forget ledger, which took its intention, did not take the refusal, so a reconciliation may still apply what the redaction reaches. The refusal: redact cannot reach the event e-1: the store no longer holds it",
+    );
+  });
+
   it("name the forget ledger call that ran out of time, and the time", () => {
     const error = new ForgetLedgerTimeoutError("append", 2500);
     expect(error.code).toBe("FORGET_LEDGER_TIMEOUT");
