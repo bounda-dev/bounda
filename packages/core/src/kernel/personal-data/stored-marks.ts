@@ -139,6 +139,28 @@ const recorded = (marks: PersonalMarks | null): RecordedPersonalMarks | null => 
   };
 };
 
+export interface MarkSetArgs {
+  readonly aggregateType: string;
+  readonly type: string;
+  readonly marks: PersonalMarks | null;
+  readonly begins: boolean;
+}
+
+export interface MarkSetFunction {
+  (args: MarkSetArgs): EventTypeMarks;
+}
+
+/**
+ * One set of marks of an event type, keyed as a start records it.
+ */
+export const markSet: MarkSetFunction = ({ aggregateType, type, marks, begins }) => ({
+  aggregateType,
+  type,
+  fingerprint: marksSetFingerprint(marks),
+  marks: recorded(marks),
+  begins,
+});
+
 export interface CurrentMarkSetsFunction {
   (aggregates: AggregatesRuntime): readonly EventTypeMarks[];
 }
@@ -149,13 +171,14 @@ export interface CurrentMarkSetsFunction {
  */
 export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
   Object.values(aggregates.byName).flatMap((aggregate) =>
-    Object.values(aggregate.eventsByType).map((event) => ({
-      aggregateType: aggregate.name,
-      type: event.type,
-      fingerprint: marksSetFingerprint(event.personal),
-      marks: recorded(event.personal),
-      begins: event.begin !== null,
-    })),
+    Object.values(aggregate.eventsByType).map((event) =>
+      markSet({
+        aggregateType: aggregate.name,
+        type: event.type,
+        marks: event.personal,
+        begins: event.begin !== null,
+      }),
+    ),
   );
 
 export interface WithStoredMarksFunction {

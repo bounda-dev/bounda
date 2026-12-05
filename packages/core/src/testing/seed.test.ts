@@ -1,11 +1,18 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../adapter/storage/table.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { silentLogger } from "../contracts/logger.ts";
+import { masterKey } from "../kernel/personal-data/master-key.ts";
+import { defineTenantKeyStore } from "../kernel/personal-data/tenant-key-source.ts";
 import { orderAggregateEntry } from "../kernel/test-support.ts";
 import { memory } from "../memory/index.ts";
+import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "./index.ts";
@@ -159,27 +166,24 @@ describe("createTestApp events", () => {
   });
 
   it("goes on from the version a stream of the adapter already holds", async () => {
-    const seen: Seen[] = [];
     const adapter = memory();
-    const seed = {
-      aggregateType: "order",
-      aggregateId: "o-1",
-      type: "OrderPlaced",
-      payload: { amount: 1 },
-    };
-    const first = await createTestApp({ registry: appWith(seen), adapter, ports, events: [seed] });
+    const first = await createTestApp({ registry: appWith([]), adapter, ports });
+    await first.app.commands.placeOrder?.({ orderId: "o-1", total: 5 });
     await first.app.stop();
     const second = await createTestApp({
-      registry: appWith(seen),
+      registry: appWith([]),
       adapter,
       ports,
-      events: [{ ...seed, type: "OrderArchived", payload: {} }],
+      events: [{ aggregateType: "order", aggregateId: "o-1", type: "OrderArchived", payload: {} }],
     });
     const stored = await (await adapter.createStorage()).eventStore.readAll({
       afterPosition: 0,
       limit: 10,
     });
-    expect(stored.map(({ version }) => version)).toEqual([1, 2]);
+    expect(stored.map(({ id, type, version }) => [type, version, id.startsWith("seed-")])).toEqual([
+      ["OrderPlaced", 1, false],
+      ["OrderArchived", 2, true],
+    ]);
     await second.app.stop();
   });
 
@@ -221,36 +225,104 @@ describe("createTestApp events", () => {
     await app.stop();
   });
 
-  it("numbers the seeds of a later app from what the adapter already holds", async () => {
+  it("appends none again on a later boot over the file store it seeded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-seed-"));
+    const file = join(directory, "store.db");
+    const seeds = [
+      { aggregateType: "order", aggregateId: "o-1", type: "OrderPlaced", payload: { amount: 1 } },
+      { aggregateType: "order", aggregateId: "o-1", type: "OrderPlaced", payload: { amount: 1 } },
+    ];
+    // Keys that outlive each app, as the store does.
+    const tenantKeys = createMemoryTenantKeyStore();
+    const env = {
+      MASTER: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+    };
+    const boot = async (events: typeof seeds) => {
+      const sqlite = createNodeSqliteAdapter(file);
+      const { app } = await createTestApp({
+        registry: appWith([]),
+        adapter: sqlite.adapter,
+        config: {
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "MASTER" }),
+              tenantKeys: defineTenantKeyStore(() => tenantKeys),
+            },
+          },
+        },
+        env,
+        ports,
+        events,
+      });
+      return {
+        app,
+        stored: async () =>
+          (
+            await (
+              await sqlite.adapter.createStorage()
+            ).eventStore.readAll({ afterPosition: 0, limit: 10 })
+          ).map(({ id, version }) => [id.startsWith("seed-") ? id : "app", version]),
+        stop: async () => {
+          await app.stop();
+          sqlite.db.close();
+        },
+      };
+    };
+    try {
+      const first = await boot(seeds);
+      await first.app.commands.archiveOrder?.({ orderId: "o-1" });
+      await first.stop();
+      const again = await boot(seeds);
+      expect(await again.stored()).toEqual([
+        ["seed-1", 1],
+        ["seed-2", 2],
+        ["app", 3],
+      ]);
+      await again.stop();
+      const without = await boot([]);
+      expect(await without.stored()).toHaveLength(3);
+      await without.stop();
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
+
+  it("refuses a later boot over the store it seeded that gives other seeds", async () => {
     const adapter = memory();
-    const placed = (aggregateId: string) => ({
+    const placed = (aggregateId: string, timestamp?: Date) => ({
       aggregateType: "order",
       aggregateId,
       type: "OrderPlaced",
       payload: { amount: 1 },
+      ...(timestamp === undefined ? {} : { timestamp }),
     });
     const first = await createTestApp({
       registry: appWith([]),
       adapter,
       ports,
-      events: [placed("o-1")],
+      events: [placed("o-1", new Date("2025-01-01T00:00:00.000Z"))],
     });
     await first.app.stop();
-    const second = await createTestApp({
-      registry: appWith([]),
-      adapter,
-      ports,
-      events: [placed("o-2")],
-    });
-    const stored = await (await adapter.createStorage()).eventStore.readAll({
-      afterPosition: 0,
-      limit: 10,
-    });
-    expect(stored.map(({ id, aggregateId }) => [id, aggregateId])).toEqual([
-      ["seed-1", "o-1"],
-      ["seed-2", "o-2"],
-    ]);
-    await second.app.stop();
+    const again = (events: readonly ReturnType<typeof placed>[]) =>
+      createTestApp({ registry: appWith([]), adapter, ports, events });
+    await expect(again([placed("o-1"), placed("o-2")])).rejects.toThrow(
+      new ConfigurationError(
+        "The store holds 1 seeded events from an earlier boot, and this one gives 2: a boot over a store it seeded gives the same events, or none",
+      ),
+    );
+    await expect(again([placed("o-2")])).rejects.toThrow(
+      new ConfigurationError(
+        "The store holds seed-1 (order.OrderPlaced of order:o-1 at 2025-01-01T00:00:00.000Z) from an earlier boot, where this one gives seed-1 (order.OrderPlaced of order:o-2): a boot over a store it seeded gives the same events, or none",
+      ),
+    );
+    await expect(again([{ ...placed("o-1"), type: "OrderPaid" }])).rejects.toThrow(
+      "where this one gives seed-1 (order.OrderPaid of order:o-1)",
+    );
+    await expect(again([placed("o-1", new Date("2025-01-02T00:00:00.000Z"))])).rejects.toThrow(
+      ConfigurationError,
+    );
+    const same = await again([placed("o-1", new Date("2025-01-01T00:00:00.000Z"))]);
+    await same.app.stop();
   });
 
   it("defaults each metadata key on its own", async () => {

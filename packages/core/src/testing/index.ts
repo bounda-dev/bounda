@@ -48,14 +48,10 @@ export type CreateTestAppArgs<R extends Registry> = {
    */
   readonly adapter?: Adapter;
   /**
-   * Stored history written to the adapter before the app boots, in the order given, each stream's
-   * versions following one another from where it stands: events as an older version of the code
-   * stored them, to test its upcasters against. They go in below upcasting and personal data, so
-   * the app upcasts them as it would what it stored long ago, and the boot check sees them: a
-   * `schemaVersion` above what the code reads refuses to boot. Personal fields are stored as
-   * given, unsealed. Seeds get the ids `seed-1`, `seed-2` and so on, numbered from what the adapter
-   * already holds; the app's own still start at `id-1`. They are appended on every boot, so an
-   * adapter that outlives the app holds them again after the next `createTestApp`.
+   * Stored history, written before the app boots as the versions that stored it wrote it, for the
+   * app to upcast and check as it would events stored long ago. A store that holds them from an
+   * earlier boot gets none again; one that holds other seeds refuses to boot. Their ids are
+   * `seed-1`, `seed-2` and so on.
    */
   readonly events?: readonly SeededEvent[];
   readonly logger?: Logger;
@@ -207,7 +203,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     onHostRejection,
     testForgetLedger: testLedgerOf(adapter),
     test: {
-      seed: (storage) => seedEvents({ storage, events, clock }),
+      seed: ({ storage, aggregates }) => seedEvents({ storage, aggregates, events, clock }),
       ports,
       onMissing: (error) => {
         missing ??= error;
@@ -263,5 +259,5 @@ export type {
   RestrictedValueFound,
 } from "./expect-restricted.ts";
 export { expectRestricted, NotRestrictedError } from "./expect-restricted.ts";
-export type { SeededEvent } from "./seed.ts";
+export type { SeededEvent, SeededMarks } from "./seed.ts";
 export { type CreateWitnessFunction, createWitness } from "./witness.ts";

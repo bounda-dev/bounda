@@ -57,6 +57,7 @@ import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
+import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { checkRetiredMarks, checkStoredTypes } from "./aggregate/stored-types.ts";
 import { withReadGuard } from "./aggregate/upcasting.ts";
 import { createCommandsFacade } from "./command/facade.ts";
@@ -191,7 +192,11 @@ import type { TenantKeys } from "./personal-data/tenant-keys.ts";
 import { checkPersonId, isPersonId } from "./personal-data/transact.ts";
 import { storeTransfers } from "./personal-data/transfers.ts";
 import { witnessedWrapping } from "./personal-data/witness.ts";
-import { keylessWrapping, UNWRAPPED_KEY_TTL_MS } from "./personal-data/wrapped-keys.ts";
+import {
+  keylessWrapping,
+  type PersonalKeys,
+  UNWRAPPED_KEY_TTL_MS,
+} from "./personal-data/wrapped-keys.ts";
 import { buildPolicies } from "./policy/build-policies.ts";
 import { createDelayedPolicies } from "./policy/delayed.ts";
 import { createPolicyExecutor } from "./policy/executor.ts";
@@ -894,7 +899,10 @@ export const createApp: CreateAppFunction = <R extends Registry>({
   assembleApp<R>({ registry, config, logger, ids, clock, env, tenant, witness, project });
 
 interface AssembleTest extends TestChoice {
-  readonly seed?: (storage: Storage) => Promise<void>;
+  readonly seed?: (args: {
+    readonly storage: Storage;
+    readonly aggregates: AggregatesRuntime;
+  }) => Promise<{ seal(keys: PersonalKeys): Promise<void> }>;
 }
 
 export interface AssembleAppArgs<R extends Registry> {
@@ -907,7 +915,8 @@ export interface AssembleAppArgs<R extends Registry> {
   readonly tenant?: string | undefined;
   readonly project?: AppProject | undefined;
   /**
-   * Given by `createTestApp`: the ports come from the test instead of `config.ports`.
+   * Given by `createTestApp`: the ports come from the test instead of `config.ports`, and `seed`
+   * writes the test's stored history once the storage opens, sealing it once the keys do.
    */
   readonly test?: AssembleTest;
   /**
@@ -1089,7 +1098,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const adapted = await resolved.storage.createStorage();
     opened.unshift(() => adapted.close());
     // Before the checks below read the types and marks: seeds land in the storage the app reads.
-    await test?.seed?.(adapted);
+    const seeded = await test?.seed?.({ storage: adapted, aggregates: registered });
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
@@ -1391,6 +1400,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       fenced,
       atRest: databaseKey?.atRest ?? null,
     });
+    await seeded?.seal(storage.personalKeys);
     const loader = createAggregateLoader({
       snapshotStore: storage.snapshotStore,
       storedMarks: aggregates.storedMarks,
