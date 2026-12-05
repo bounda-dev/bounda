@@ -8,6 +8,7 @@ import {
 } from "../../adapter/storage/recipient-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createKeptRecipientStore } from "../../memory/recipient-store.ts";
 import {
@@ -18,6 +19,7 @@ import {
   localPendingRecipients,
   pendingRecipientsStore,
   RECIPIENT_DECLARATION_HANDLER,
+  refuseUnheldDeclaration,
   withPendingDeclarations,
   writeDeclaration,
   writePendingRecipients,
@@ -206,6 +208,77 @@ describe("declarationChanges", () => {
         ports: [{ port: "customer.newsletter", categories: ["contact"] }],
       }),
     ).toEqual({ ports: [], categories: [] });
+  });
+  it("names the port a rename joins another to when the join moves only how far it is presumed, or caught up", async () => {
+    const joined = async (
+      former: { readonly presumed: number; readonly caught: number },
+      held: { readonly presumed: number; readonly caught: number },
+    ) => {
+      const { store } = createKeptRecipientStore();
+      await store.declare(
+        [{ port: "customer.mailer", categories: ["contact"] }],
+        former.presumed,
+        "t",
+      );
+      await store.caughtUp("customer.mailer", former.caught);
+      await store.declare(
+        [{ port: "customer.newsletter", categories: ["contact"] }],
+        held.presumed,
+        "t",
+      );
+      await store.caughtUp("customer.newsletter", held.caught);
+      return declarationChanges(await heldIn(store, ["contact"]), {
+        renames: [{ from: "customer.mailer", to: "customer.newsletter" }],
+        ports: [{ port: "customer.newsletter", categories: ["contact"] }],
+        position: 9,
+        at: "t",
+      });
+    };
+    const both = { ports: ["customer.mailer", "customer.newsletter"], categories: [] };
+    expect(await joined({ presumed: 7, caught: 7 }, { presumed: 5, caught: 9 })).toEqual(both);
+    expect(await joined({ presumed: 3, caught: 9 }, { presumed: 5, caught: 5 })).toEqual(both);
+  });
+});
+
+describe("refuseUnheldDeclaration", () => {
+  const refused = (recipients: RecipientStore, recorded: readonly string[], pending = PENDING) =>
+    refuseUnheldDeclaration({ tenant: "acme", recipients, recorded, declaration: pending });
+
+  it("refuses a rename that would move disclosures or counts the store holds under the former port, naming it", async () => {
+    const { store } = createKeptRecipientStore();
+    await store.declare(
+      [
+        { port: "customer.newsletter", categories: ["contact", "profile"] },
+        { port: "customer.crm", categories: ["contact"] },
+      ],
+      5,
+      "t",
+    );
+    await store.disclose([disclosure("p-1", "customer.mailer", "contact")], "t");
+    await store.countForgotten([forgotten("customer.gone", null, 1)]);
+    await expect(refused(store, ["contact", "profile"])).rejects.toEqual(
+      new ConfigurationError(
+        "Tenant acme is frozen, and this start declares recipients its database does not hold yet (ports customer.gone, customer.mailer): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys",
+      ),
+    );
+  });
+
+  it("refuses categories the store has not recorded alone, naming them in order, and takes a declaration that changes nothing", async () => {
+    const { store } = createKeptRecipientStore();
+    await store.declare(
+      [{ port: "customer.newsletter", categories: ["profile", "contact"] }],
+      5,
+      "t",
+    );
+    const pending = {
+      ...PENDING,
+      renames: [],
+      ports: [{ port: "customer.newsletter", categories: ["profile", "contact"] }],
+    };
+    await expect(refused(store, [], pending)).rejects.toThrow(
+      "does not hold yet (categories contact, profile):",
+    );
+    await expect(refused(store, ["contact", "profile"], pending)).resolves.toBeUndefined();
   });
 });
 

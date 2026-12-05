@@ -844,7 +844,14 @@ const pruneOpened = async ({
         return rules;
       },
       forgotten: async () =>
-        ((await tenantRecordOf({ config: resolved, env, tenant }))?.forgotten ?? null) !== null,
+        ((
+          await tenantRecordOf({
+            storage,
+            personalData: resolved.runtime.personalData,
+            env,
+            tenant,
+          })
+        )?.forgotten ?? null) !== null,
       withStorage: (work) =>
         withTenantStorage({
           config,
@@ -877,17 +884,17 @@ const pruneOpened = async ({
 // The tenant key store's record of the tenant, `null` for none or for a configuration that keeps
 // none.
 const tenantRecordOf = async ({
-  config,
+  storage,
+  personalData,
   env,
   tenant,
 }: {
-  readonly config: ResolvedConfig;
+  readonly storage: Adapter;
+  readonly personalData: ResolvedConfig["runtime"]["personalData"];
   readonly env: AppEnv;
   readonly tenant: string;
 }): Promise<TenantKeyRecord | null> => {
-  const { storage } = config;
-  if (!isAdapter(storage)) return null;
-  const { tenantKeys } = keySourcesOf({ storage, personalData: config.runtime.personalData });
+  const { tenantKeys } = keySourcesOf({ storage, personalData });
   if (tenantKeys === null) return null;
   const keys = await openTenantKeyStore({ source: tenantKeys, storage, env });
   try {
@@ -939,8 +946,15 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       const created = await adapter.createStorage();
       try {
         // What a frozen tenant's pending declarations name, as if they were written.
-        const pending = (await tenantRecordOf({ config: resolveConfig(config), env, tenant }))
-          ?.pendingRecipients;
+        const resolved = resolveConfig(config);
+        const pending = (
+          await tenantRecordOf({
+            storage: resolved.storage as Adapter,
+            personalData: resolved.runtime.personalData,
+            env,
+            tenant,
+          })
+        )?.pendingRecipients;
         const recorded = [
           ...new Set([
             ...(await created.personalKeys.recordedCategories()),

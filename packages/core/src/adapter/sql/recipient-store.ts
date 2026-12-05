@@ -234,12 +234,12 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       ).map(declaredRecipient);
       const former = rows.find(({ port }) => port === from);
       const held = rows.find(({ port }) => port === to);
-      if (former !== undefined && held === undefined) {
+      if (held === undefined) {
         await db.run(`UPDATE ${recipients} SET "port" = ${p(1)} WHERE "port" = ${p(2)}`, [
           to,
           from,
         ]);
-      } else if (former !== undefined && held !== undefined) {
+      } else if (former !== undefined) {
         const merged = mergedDeclaration(former, held);
         if (merged !== null) {
           await db.run(

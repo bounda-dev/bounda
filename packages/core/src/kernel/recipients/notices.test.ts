@@ -290,6 +290,8 @@ describe("createRecipientNotices", () => {
       [
         { port: "customer.newsletter", categories: ["invoices"] },
         { port: "customer.mailer", categories: ["contact"] },
+        // Read before the mailer: a letter is told what its own port's declaration names.
+        { port: "customer.crm", categories: ["profile"] },
       ],
       0,
       "t",
@@ -763,6 +765,60 @@ describe("createRecipientCatchUp", () => {
       ["customer.mailer", ["contact", "profile"], 4],
       ["order.gone", ["contact"], 0],
     ]);
+  });
+
+  it("asks the store to join a former port to its successor only once both are caught up", async () => {
+    const held = await append("ProcessingRestricted", { categories: ["contact"] });
+    await storage.recipients.declare(
+      [
+        // Read first, and never behind: no reason to join the two others.
+        { port: "customer.crm", categories: ["contact"] },
+        { port: "customer.newsletter", categories: ["contact"] },
+      ],
+      0,
+      "t",
+    );
+    await storage.recipients.declare(
+      [{ port: "customer.mailer", categories: ["contact"] }],
+      1,
+      "t",
+    );
+    let joins = 0;
+    const counted = {
+      ...storage,
+      transact: <T>(work: Parameters<typeof storage.transact<T>>[0]) => {
+        joins += 1;
+        return storage.transact(work);
+      },
+    };
+    const sweepWith = (delivery: RecipientDelivery) =>
+      createRecipientCatchUp({
+        recipients: runtime,
+        delivery,
+        storage: counted,
+        batchSize: 2,
+      }).sweep();
+    await sweepWith(recorded(held.id).delivery);
+    expect(await caughtUp("customer.mailer")).toBe(0);
+    expect(joins).toBe(0);
+    await sweepWith(recorded().delivery);
+    expect(joins).toBe(1);
+    expect((await storage.recipients.declared()).map(({ port }) => port)).toEqual([
+      "customer.crm",
+      "customer.mailer",
+    ]);
+  });
+
+  it("moves a former port's declaration whole to a successor that holds none", async () => {
+    await storage.recipients.declare(
+      [{ port: "customer.newsletter", categories: ["invoices"] }],
+      0,
+      "t",
+    );
+    await catchUpOf(recorded().delivery).sweep();
+    expect(
+      (await storage.recipients.declared()).map(({ port, categories }) => [port, categories]),
+    ).toEqual([["customer.mailer", ["invoices"]]]);
   });
 
   it("stops before an event it holds, and is done at once with a store that ends before the position", async () => {

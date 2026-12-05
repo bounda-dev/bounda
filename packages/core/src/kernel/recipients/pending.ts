@@ -267,13 +267,16 @@ export interface DeclarationChangesFunction {
   (held: HeldRecipients, pending: Omit<PendingRecipientDeclaration, "id">): DeclarationChanges;
 }
 
-const sameDeclaration = (a: DeclaredRecipient, b: DeclaredRecipient | undefined): boolean =>
-  b !== undefined &&
-  a.presumedThrough === b.presumedThrough &&
-  a.caughtUpThrough === b.caughtUpThrough &&
-  a.declaredAt === b.declaredAt &&
-  a.categories.length === b.categories.length &&
-  a.categories.every((category) => b.categories.includes(category));
+// Whether `after`, what writing a declaration leaves of `before`, is still `before`: a row kept
+// keeps when it was declared, and its categories only grow.
+const sameDeclaration = (
+  after: DeclaredRecipient,
+  before: DeclaredRecipient | undefined,
+): boolean =>
+  before !== undefined &&
+  after.presumedThrough === before.presumedThrough &&
+  after.caughtUpThrough === before.caughtUpThrough &&
+  after.categories.every((category) => before.categories.includes(category));
 
 // What writing `pending` would change in a store that holds `held`: the ports whose declaration it
 // would add, change or move, or whose disclosures and counts a rename would move, and the
