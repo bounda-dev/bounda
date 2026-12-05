@@ -1114,8 +1114,8 @@ only its host opens, as a Durable Object's, and, for `--all-tenants`, a ledger o
 whose configuration or stores cannot be read is named on standard error, as a tenant that could
 not be pruned is, and so is one whose entries sit in a store whose ledger cannot open it for them,
 a ledger of your own without `forTenant`; the others are pruned all the same. Exit codes: `0` done, `1` bad
-arguments, `2` refused, a tenant could not be listed or pruned, or a store its configuration no
-longer names keeps an entry no app applies.
+arguments, `2` refused, the configuration or a tenant's database as said above, a tenant could not
+be listed or pruned, or a store its configuration no longer names keeps an entry no app applies.
 
 ## `bounda forget-ledger stranded` and `bounda forget-ledger apply`
 
@@ -1187,7 +1187,8 @@ ledger, which only an app that declares no personal data runs, `apply` applies e
 nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
 record fails `apply` once the entries before it are applied: run it again when
 the ledger is back, as what is applied is held already. Exit codes: `0` done, `1` bad arguments,
-`2` the project could not be loaded, the listing or the apply failed, a tenant's stores could not
+`2` the project could not be loaded, the listing refused the tenant's database or failed, the apply
+failed, a tenant's stores could not
 be listed, or a store could not be opened for the tenant, so a store only it names may hold more,
 or the file could not be read, has a line that is not a forget ledger's entry or names another
 tenant, in which case nothing is applied.
