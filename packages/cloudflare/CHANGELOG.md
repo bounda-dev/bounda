@@ -1,5 +1,23 @@
 # @bounda-dev/cloudflare
 
+## 0.6.0
+
+### Minor Changes
+
+- 84d5258: The store keeps a catalogue of the personal-data categories a key was ever given in, `bounda_personal_categories`, which `personalKeys.add` records in its own transaction and a storage migration fills from the keys already there; `PersonalKeyStore` gains `recordedCategories()`, which an adapter of your own implements, and inspection lists it as the `personalCategories` store. An app reads it at start, so a category newer code adds while a deploy rolls is never forgotten by an instance of the older code, which cannot tell whether that code keeps it: a forget of a person as a whole, and `forgetTenant` whatever `despiteLegalObligations` says, fail with the new transient `CategoryAheadError` (`SCHEMA_AHEAD`, naming the category), forgetting nothing, which `@bounda-dev/react-router` and `@bounda-dev/cloudflare` answer with 503; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay` and the retention holds the person to try again later, neither spending an attempt; the retention keeps what a forgetting kept in that category. The forget ledger's reconciliation waits to forget such a category again, a forget of other categories goes ahead, and a category the store held at start that the app no longer declares is forgotten as before. A `CategoryAheadError` thrown inside a Durable Object reaches the Worker as itself. Roll forward: once the newer code runs on every instance, the forget goes through.
+- 84d5258: The store keeps a catalogue of the kinds of event it holds, `bounda_event_types` (aggregate type, type and schema version), which every append records in its own transaction and a storage migration fills from the events already there. An app checks it at start and refuses, with a `ConfigurationError` naming each, a store holding an event newer code wrote: a schema version past the one its module reads, or an event of the runtime's own a newer Bounda wrote. An event newer code writes while the app runs is refused by every read with the new transient `SchemaAheadError` (`SCHEMA_AHEAD`), naming the event and the version this code reads, and never read in a shape it was not written in: a command on its stream fails with it, which `@bounda-dev/react-router` and `@bounda-dev/cloudflare` answer with 503; a policy, process, recipient notice or scheduled command tries again every `dispatcher.backoff.baseDelay`, spending none of its attempts, and is never dead-lettered, whatever its retry says; each subscriber stops right before the event on its own, its lag naming it; a rebuild pauses, to go on once that code runs; `app.exportPersonalData`, a redaction, a restriction and `bounda forgotten` refuse it. An event of a kind no module reads that the catalogue held at start is read as stored, as before; one no Bounda writer recorded fails with a `ConfigurationError`. `EventStore` gains `types()`, which an adapter of your own implements, as `InboxLedger` gains `release()`, which settles a claim as failed and takes back the attempt it counted; `EventStore.reseal` takes, for each event, `from`, what the caller read it as, writes the event only while it still holds that, and resolves to the positions it left, so the backfill of personal data written before its marks never writes back an event another instance wrote again while it read it, in a newer shape or sealed, and reads it again on its next pass; inspection lists the catalogue as the `eventTypes` store. `RUNTIME_SCHEMA_VERSION` and `SCHEDULED_COMMAND_FAILED_EVENT` are exported, and an event named `ScheduledCommandFailed` is refused by validation and by `bounda generate`, since the catalogue could not tell it from the runtime's. A `SchemaAheadError` thrown inside a Durable Object reaches the Worker as itself, with every field. Deploy a change to an event's schema by rolling forward: an instance running the older code waits for the newer one instead of misreading what it wrote.
+
+### Patch Changes
+
+- Updated dependencies [84d5258]
+- Updated dependencies [50d5538]
+- Updated dependencies [d9ef93a]
+- Updated dependencies [02e925f]
+- Updated dependencies [02e925f]
+- Updated dependencies [02e925f]
+- Updated dependencies [84d5258]
+  - @bounda-dev/core@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
