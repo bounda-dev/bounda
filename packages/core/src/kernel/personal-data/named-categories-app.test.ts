@@ -294,7 +294,9 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     await app.freezeTenant(DEFAULT_TENANT);
     await app.stop();
     const mailing = await started(adapter, { marketing: true, mailer: true }, keys);
-    // The thaw lands just after the start read the store's catalogue, before it read anything else.
+    // The thaw lands just after the start reads the store's catalogue. Read after the tenant key
+    // record, which still held the declaration, the catalogue misses nothing; read before it, the
+    // record read after the thaw holds the declaration no more, and the start would pass.
     const racing: Adapter = {
       ...adapter,
       createStorage: async () => {

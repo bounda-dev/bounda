@@ -1181,7 +1181,7 @@ describe("recipients of personal data", () => {
     await joined.app.stop();
   });
 
-  it("refuses a start whose code names no more a port still to be told of what came before it was declared, and starts it once that port is named again", async () => {
+  it("refuses a start whose code renames a port still to be told of what came before it was declared without naming it formerly, writing nothing, so the code before starts and the fix is a plain rename", async () => {
     const adapter = memory();
     const told: Notice[] = [];
     const before = await start({
@@ -1194,21 +1194,27 @@ describe("recipients of personal data", () => {
     await before.app.runUntilIdle();
     await before.app.stop();
     // The mailer fails, so its catch-up holds and it stays behind.
-    const declared = await start({
-      told,
-      adapter,
-      registry: registryWith({ told, failing: new Set(["customer.mailer"]), crm: null }),
-    });
+    const failing = new Set(["customer.mailer"]);
+    const previous = registryWith({ told, failing, crm: null });
+    const declared = await start({ told, adapter, registry: previous });
     await declared.app.runUntilIdle();
     await declared.app.stop();
-    const dropped = registryWith({ told, mailer: null, mailerPort: "newsletter" });
+    const rows = async () =>
+      (await (await adapter.createStorage()).recipients.declared()).map(
+        ({ port, caughtUpThrough, presumedThrough }) => [port, caughtUpThrough < presumedThrough],
+      );
+    const held = await rows();
+    expect(held).toContainEqual(["customer.mailer", true]);
+    const renamed = registryWith({ told, mailerPort: "newsletter", crm: null });
     await expect(
-      start({ told, adapter, mailerPort: "newsletter", registry: dropped }),
+      start({ told, adapter, mailerPort: "newsletter", registry: renamed }),
     ).rejects.toEqual(
       new ConfigurationError(
         "No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: customer.mailer. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
       ),
     );
+    expect(await rows()).toEqual(held);
+    await (await start({ told, adapter, registry: previous })).app.stop();
     const named = await start({
       told,
       adapter,
@@ -1217,13 +1223,76 @@ describe("recipients of personal data", () => {
         told,
         mailerPort: "newsletter",
         mailer: { ...MAILCHIMP, formerly: ["customer.mailer"] },
+        crm: null,
       }),
     });
     await named.app.runUntilIdle();
     expect(
       told.filter(({ port }) => port === "customer.newsletter").map(({ type }) => type),
     ).toEqual(["PersonalDataForgotten"]);
+    expect((await rows()).map(([port]) => port)).not.toContain("customer.mailer");
     await named.app.stop();
+  });
+
+  it("refuses a start on a frozen tenant whose code drops a port still behind in the store, leaving nothing in the record for the thaw", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.forget("c-1");
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    const previous = registryWith({ told, failing: new Set(["customer.mailer"]), crm: null });
+    const declared = await start({ told, adapter, registry: previous });
+    await declared.app.runUntilIdle();
+    await declared.app.freezeTenant("default");
+    await declared.app.stop();
+    const keys = await adapter.createTenantKeyStore();
+    await expect(
+      start({ told, adapter, registry: registryWith({ told, mailer: null, crm: null }) }),
+    ).rejects.toThrow(
+      "still to be told, presumed, of what came before they were declared: customer.mailer.",
+    );
+    expect((await keys.get("default"))?.pendingRecipients).toBeUndefined();
+    await (await start({ told, adapter, registry: previous })).app.stop();
+  });
+
+  it("refuses a start on a frozen tenant whose code drops a port an earlier start's waiting declaration made, and that start's instance tells it after the thaw", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.freezeTenant("default");
+    await before.app.stop();
+    const mailing = await start({ told, adapter, registry: registryWith({ told, crm: null }) });
+    const keys = await adapter.createTenantKeyStore();
+    const waiting = (await keys.get("default"))?.pendingRecipients;
+    expect(waiting).toHaveLength(1);
+    await expect(
+      start({ told, adapter, registry: registryWith({ told, mailer: null, crm: null }) }),
+    ).rejects.toThrow(
+      "still to be told, presumed, of what came before they were declared: customer.mailer.",
+    );
+    expect((await keys.get("default"))?.pendingRecipients).toEqual(waiting);
+    // The instance that started frozen follows its recipients once the tenant thaws.
+    await mailing.app.unfreezeTenant("default");
+    await mailing.register("c-2");
+    await mailing.app.forget("c-2");
+    await mailing.app.runUntilIdle();
+    expect(
+      told
+        .filter(({ port, person }) => port === "customer.mailer" && person === "c-2")
+        .map(({ type, presumed }) => [type, presumed]),
+    ).toEqual([["PersonalDataForgotten", false]]);
+    await mailing.app.stop();
   });
 
   it("starts on a forgotten tenant whose code names no more a port still to be told of the past: nothing is told any more", async () => {

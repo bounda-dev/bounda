@@ -1944,9 +1944,12 @@ read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to 
 starts, an event that named the old one tells the new one, and a forgetting that told the old one
 counts for the new one. Renamed to a port the app declares already, the two are one recipient,
 presumed to hold what either was: each event recorded after the rename, a forgetting of the tenant
-included, tells it once, under the key it goes by now, of every category either declaration names.
-What the old one was still to be told of what came before it was declared is told first, under the
-old key, of what its own declaration names, with an `idempotencyKey` of that key's, and the store
+included, tells it once, under the key it goes by now, of the categories the event touches that
+were disclosed to it under either key, or that either declaration presumes it holds. A declaration
+presumes only what the store held of a person when it was made, so one made before any event
+presumes nothing. What the old one was still to be told of what
+came before it was declared is told first, under the old key, of what its own declaration presumes
+among the categories each event touches, with an `idempotencyKey` of that key's, and the store
 joins the two declarations once neither has anything left to be told. Keep the old key in
 `recipient.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
 told of what came before it was declared that no port of the app declares or names in

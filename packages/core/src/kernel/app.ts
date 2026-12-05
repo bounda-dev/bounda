@@ -1402,6 +1402,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What a frozen tenant's pending declarations name counts as recorded, as the thaw records it
     // when it writes them. The record is read first: a thaw between the two reads moves them into
     // the store's catalogue, which the second read finds.
+    await pendingDeclarations.refresh();
     const pendingNamed = pendingCategories(pendingDeclarations.held());
     // Before anything forgets: a category recorded since is one only newer code declares.
     const recordedCategories = await adapted.personalKeys.recordedCategories();
@@ -1858,8 +1859,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by
     // earlier starts are written before this one's, so none overwrites a later declaration.
+    // A port behind that this code no longer names would never catch up: refused before this
+    // start's declaration is written or waits anywhere, so the code before it still starts.
     let declaredRecipients: readonly DeclaredRecipient[];
     if (frozenAtStart) {
+      checkCatchUpsNamed({ declared: await written.recipients.declared(), recipients });
       // With no tenant key record, the declaration would wait in this instance alone, which no
       // other instance or later start reads: one that changes what the database holds waits for
       // the thaw instead.
@@ -1879,13 +1883,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       declaredRecipients = await written.recipients.declared();
     } else {
       await writePending(adapted, true);
-      declaredRecipients = await written.transact((transaction) =>
-        writeDeclaration(transaction, declaration),
-      );
+      // In the transaction that writes the declaration, which a refusal rolls back.
+      declaredRecipients = await written.transact(async (transaction) => {
+        checkCatchUpsNamed({ declared: await transaction.recipients.declared(), recipients });
+        return writeDeclaration(transaction, declaration);
+      });
     }
-    // A port behind that this code no longer names would never catch up; the declaration just
-    // written touches no such port. A forgotten tenant's start returned above.
-    checkCatchUpsNamed({ declared: declaredRecipients, recipients });
     for (const { port, persons } of await written.recipients.summary()) {
       if (recipients.byPort[port] === undefined) {
         logger.warn(
