@@ -1160,6 +1160,12 @@ describe("recipients of personal data", () => {
       ["PersonalDataForgotten", "c-1", ["contact"], [], true],
       ["ProcessingRestricted", "c-2", ["contact", "invoices"], [], true],
     ]);
+    // Each under the key of the port it was told under: a provider that answers a repeated key
+    // from the first answer would never erase what the former port's notice names.
+    const [own, former] = told.filter(
+      ({ port, type }) => port === "customer.crm" && type === "PersonalDataForgotten",
+    );
+    expect(own?.idempotencyKey).not.toBe(former?.idempotencyKey);
     expect(
       (await (await adapter.createStorage()).recipients.declared()).map(
         ({ port, categories, presumedThrough, caughtUpThrough }) => [
@@ -1173,6 +1179,51 @@ describe("recipients of personal data", () => {
       ["customers.audience", ["contact"], true],
     ]);
     await joined.app.stop();
+  });
+
+  it("refuses a start whose code names no more a port still to be told of what came before it was declared, and starts it once that port is named again", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const before = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, mailer: null, crm: null }),
+    });
+    await before.register("c-1", "1 Main Street");
+    await before.app.forget("c-1");
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    // The mailer fails, so its catch-up holds and it stays behind.
+    const declared = await start({
+      told,
+      adapter,
+      registry: registryWith({ told, failing: new Set(["customer.mailer"]), crm: null }),
+    });
+    await declared.app.runUntilIdle();
+    await declared.app.stop();
+    const dropped = registryWith({ told, mailer: null, mailerPort: "newsletter" });
+    await expect(
+      start({ told, adapter, mailerPort: "newsletter", registry: dropped }),
+    ).rejects.toEqual(
+      new ConfigurationError(
+        "Ports customer.mailer are still to be told, presumed, of what came before they were declared, and no port of the app declares them or names them in recipient.formerly: keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
+      ),
+    );
+    const named = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: { ...MAILCHIMP, formerly: ["customer.mailer"] },
+      }),
+    });
+    await named.app.runUntilIdle();
+    expect(
+      told.filter(({ port }) => port === "customer.newsletter").map(({ type }) => type),
+    ).toEqual(["PersonalDataForgotten"]);
+    await named.app.stop();
   });
 
   it("tells a port declared late, presumed, of what came before in a category its declaration named that the code names no more, and on the retry of the letter that held it", async () => {
@@ -1447,7 +1498,9 @@ describe("recipients of personal data", () => {
               { port: "customer.crm", categories: ["contact"] },
               { port: "customer.sms", categories: ["contact"] },
             ],
-            position: 1,
+            // Declared before any event, so the SMS port this code drops has nothing left to be
+            // told of the past.
+            position: 0,
             at: "2026-02-01T00:00:00.000Z",
           },
         ],

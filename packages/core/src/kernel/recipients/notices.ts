@@ -246,9 +246,11 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
       await record("ok", true, undefined);
       return;
     }
+    // By the key the notice is filed under, as its claim and letter are: a port renamed to one
+    // declared already is told under each key apart until the store joins the two.
     const idempotencyKey = deriveIdempotencyKey({
       kind: "recipient",
-      handler: recipient.port,
+      handler: port,
       subject: event.id,
       retryId,
     });
@@ -451,6 +453,31 @@ export const createRecipientSubscriber: CreateRecipientSubscriberFunction = ({
     return done;
   },
 });
+
+export interface CheckCatchUpsNamedArgs {
+  readonly declared: readonly DeclaredRecipient[];
+  readonly recipients: Pick<RecipientsRuntime, "byPort">;
+}
+
+export interface CheckCatchUpsNamedFunction {
+  (args: CheckCatchUpsNamedArgs): void;
+}
+
+/**
+ * Throws `ConfigurationError` for a port still to be told of what came before it was declared
+ * that no port of the app declares or names in `recipient.formerly`: its catch-up would never run,
+ * and what it was still to be told would be lost.
+ */
+export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recipients }) => {
+  const orphaned = declared.filter(
+    ({ port, caughtUpThrough, presumedThrough }) =>
+      caughtUpThrough < presumedThrough && recipients.byPort[port] === undefined,
+  );
+  if (orphaned.length === 0) return;
+  throw new ConfigurationError(
+    `Ports ${orphaned.map(({ port }) => port).join(", ")} are still to be told, presumed, of what came before they were declared, and no port of the app declares them or names them in recipient.formerly: keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up`,
+  );
+};
 
 export interface CreateRecipientCatchUpArgs {
   readonly recipients: RecipientsRuntime;

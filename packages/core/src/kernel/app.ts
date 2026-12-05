@@ -226,6 +226,7 @@ import { buildRecipients, currentPort } from "./recipients/build.ts";
 import { createDisclosures, PersonalDataChangedError } from "./recipients/gate.ts";
 import { recipientsOf as listRecipientsOf, recipientStatuses } from "./recipients/listing.ts";
 import {
+  checkCatchUpsNamed,
   createRecipientCatchUp,
   createRecipientDelivery,
   createRecipientNotices,
@@ -1112,8 +1113,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
-    // And before anything forgets: a category recorded since is one only newer code declares.
-    const recordedCategories = await adapted.personalKeys.recordedCategories();
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
@@ -1400,11 +1399,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await freezeKeeper.keep();
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
-    // What a frozen tenant's pending declarations name is in the catalogue as if they were
-    // written, which records it.
-    const catalogued = [
-      ...new Set([...recordedCategories, ...pendingCategories(pendingDeclarations.held())]),
-    ];
+    // What a frozen tenant's pending declarations name counts as recorded, as the thaw records it
+    // when it writes them. The record is read first: a thaw between the two reads moves them into
+    // the store's catalogue, which the second read finds.
+    const pendingNamed = pendingCategories(pendingDeclarations.held());
+    // Before anything forgets: a category recorded since is one only newer code declares.
+    const recordedCategories = await adapted.personalKeys.recordedCategories();
+    const catalogued = [...new Set([...recordedCategories, ...pendingNamed])];
     const personalCategories = buildPersonalCategories({
       module: registry.personalData,
       retention: config.runtime.personalData.retention,
@@ -1857,6 +1858,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by
     // earlier starts are written before this one's, so none overwrites a later declaration.
+    // Before the declaration is written: a port behind that this code no longer names would never
+    // catch up.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      checkCatchUpsNamed({ declared: await written.recipients.declared(), recipients });
+    }
     let declaredRecipients: readonly DeclaredRecipient[];
     if (frozenAtStart) {
       // With no tenant key record, the declaration would wait in this instance alone, which no

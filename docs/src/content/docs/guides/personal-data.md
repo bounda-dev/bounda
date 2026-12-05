@@ -1943,9 +1943,15 @@ A port renamed keeps what its recipient holds when the new one lists the old key
 read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to the new port when it
 starts, an event that named the old one tells the new one, and a forgetting that told the old one
 counts for the new one. Renamed to a port the app declares already, the two are one recipient,
-presumed to hold what either was and told once of each event: what the old one was still to be told
-of what came before it was declared is told first, under the old key, and the store joins the two
-declarations once neither has anything left to be told. A port whose recipient holds data and
+presumed to hold what either was: each event recorded after the rename, a forgetting of the tenant
+included, tells it once, under the key it goes by now, of every category either declaration names.
+What the old one was still to be told of what came before it was declared is told first, under the
+old key, of what its own declaration names, with an `idempotencyKey` of that key's, and the store
+joins the two declarations once neither has anything left to be told. Keep the old key in
+`recipient.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
+told of what came before it was declared that no port of the app declares or names in
+`recipient.formerly`, as its catch-up would never run. `bounda status` says which ports are still
+catching up. A port whose recipient holds data and
 that the app no longer declares is logged at start; whatever it should be told of is filed at once
 as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
 recipient by hand and discard the letter.

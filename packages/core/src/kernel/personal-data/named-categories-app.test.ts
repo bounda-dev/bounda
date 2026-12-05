@@ -283,6 +283,44 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
         now: new Date(START.getTime() + 32 * 86_400_000),
       });
     await expect(prune({ marketing: false })).rejects.toThrow(DROPPED);
-    await expect(started(adapter, { marketing: true }, keys)).resolves.toBeDefined();
+    // The mailer stays declared: its declaration waits, and it is still to be told of the past.
+    await expect(started(adapter, { marketing: true, mailer: true }, keys)).resolves.toBeDefined();
+  });
+
+  it("refuses the start of code that dropped it when the thaw writes that declaration while the start reads the store's catalogue", async () => {
+    const adapter = adapterOf();
+    const keys = createMemoryTenantKeyStore();
+    const app = await noted(adapter, { marketing: true }, keys);
+    await app.freezeTenant(DEFAULT_TENANT);
+    await app.stop();
+    const mailing = await started(adapter, { marketing: true, mailer: true }, keys);
+    // The thaw lands just after the start read the store's catalogue, before it read anything else.
+    const racing: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        let thawed = false;
+        return {
+          ...storage,
+          personalKeys: {
+            ...storage.personalKeys,
+            recordedCategories: async () => {
+              const recorded = await storage.personalKeys.recordedCategories();
+              if (!thawed) {
+                thawed = true;
+                await mailing.unfreezeTenant(DEFAULT_TENANT);
+              }
+              return recorded;
+            },
+          },
+        };
+      },
+    };
+    await expect(started(racing, { marketing: false }, keys)).rejects.toThrow(DROPPED);
+    expect((await keys.get(DEFAULT_TENANT))?.pendingRecipients).toBeUndefined();
+    expect(await (await adapter.createStorage()).personalKeys.recordedCategories()).toEqual([
+      "contact",
+      "marketing",
+    ]);
   });
 });
