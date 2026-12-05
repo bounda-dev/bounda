@@ -110,6 +110,47 @@ describe("createTestApp events with personal data", () => {
     await app.stop();
   });
 
+  it("seals on the next boot the seeds a refused boot appended", async () => {
+    const adapter = memory();
+    const events = [registered("c-1", { marks: { fields: ["email"] }, schemaVersion: 2 })];
+    await expect(createTestApp({ registry, adapter, events })).rejects.toThrow(
+      "customer.CustomerRegistered was written in schema version 2",
+    );
+    expect(fieldOf((await stored(adapter))[0], "email")).toBe("c-1@example.com");
+    const customer = (registry.aggregates as Record<string, object>).customer;
+    const upcast = {
+      ...registry,
+      aggregates: {
+        customer: {
+          ...customer,
+          upcasts: { customerRegistered: { upcasts: [(payload: object) => payload] } },
+        },
+      },
+    } as unknown as Registry;
+    const { app } = await createTestApp({ registry: upcast, adapter, events });
+    const [registration] = await stored(adapter);
+    expect(registration?.id).toBe("seed-1");
+    expect(isSealed(fieldOf(registration, "email"))).toBe(true);
+    expect(await exported(app, "c-1")).toEqual([
+      { type: "CustomerRegistered", data: { email: "c-1@example.com" } },
+    ]);
+    await app.stop();
+  });
+
+  it("leaves what an earlier boot sealed as it is on a later boot over the store", async () => {
+    const adapter = memory();
+    const events = [registered("c-1", { marks: { fields: ["email"] } })];
+    const first = await createTestApp({ registry, adapter, events });
+    await first.app.stop();
+    const sealed = fieldOf((await stored(adapter))[0], "email");
+    const { app } = await createTestApp({ registry, adapter, events });
+    expect(fieldOf((await stored(adapter))[0], "email")).toEqual(sealed);
+    expect(await exported(app, "c-1")).toEqual([
+      { type: "CustomerRegistered", data: { email: "c-1@example.com" } },
+    ]);
+    await app.stop();
+  });
+
   it("stores a seed without marks in the clear, naming nobody, for the backfill walk to seal", async () => {
     const adapter = memory();
     const { app } = await createTestApp({ registry, adapter, events: [registered("c-1")] });

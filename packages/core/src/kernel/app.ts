@@ -898,11 +898,17 @@ export const createApp: CreateAppFunction = <R extends Registry>({
 }: CreateAppArgs<R>): Promise<BoundaApp<R>> =>
   assembleApp<R>({ registry, config, logger, ids, clock, env, tenant, witness, project });
 
+interface TestSeedArgs {
+  readonly storage: Storage;
+  readonly aggregates: AggregatesRuntime;
+}
+
+interface TestSeedFunction {
+  (args: TestSeedArgs): Promise<{ seal(keys: PersonalKeys): Promise<void> }>;
+}
+
 interface AssembleTest extends TestChoice {
-  readonly seed?: (args: {
-    readonly storage: Storage;
-    readonly aggregates: AggregatesRuntime;
-  }) => Promise<{ seal(keys: PersonalKeys): Promise<void> }>;
+  readonly seed?: TestSeedFunction;
 }
 
 export interface AssembleAppArgs<R extends Registry> {

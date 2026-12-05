@@ -15,9 +15,13 @@ export interface UpcastPayloadFunction {
   ): unknown;
 }
 
+export interface ContextOfFunction {
+  (event: StoredEvent): UpcastContext;
+}
+
 // An upcast never sees the event's metadata, person or retained data, and cannot change what the
 // next one is handed.
-export const contextOf = (event: StoredEvent): UpcastContext =>
+export const contextOf: ContextOfFunction = (event) =>
   Object.freeze({
     aggregateId: event.aggregateId,
     timestamp: event.timestamp,

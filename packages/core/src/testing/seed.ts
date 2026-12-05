@@ -5,7 +5,7 @@ import { ConfigurationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import type { EventMetadata } from "../contracts/metadata.ts";
 import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
-import { seal } from "../kernel/personal-data/crypto.ts";
+import { isSealed, seal } from "../kernel/personal-data/crypto.ts";
 import { fieldCategory, type PersonalMarks } from "../kernel/personal-data/marks.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
 import type { PersonalKeys } from "../kernel/personal-data/wrapped-keys.ts";
@@ -127,6 +127,40 @@ const seededSets = (
   return [...sets.values()];
 };
 
+interface ToSeal {
+  readonly event: StoredEvent;
+  readonly marks: PersonalMarks;
+  readonly person: string;
+}
+
+// The checks refused marks that name nobody.
+const toSealOf = (event: StoredEvent, seeded: SeededEvent): readonly ToSeal[] => {
+  const marks = marksOfSeed(seeded);
+  return marks === null || marks.fields.length === 0
+    ? []
+    : [{ event, marks, person: personOfSeed(seeded) as string }];
+};
+
+// Only what is still in the clear: an earlier boot may have sealed some, a walk or a forget since.
+const sealing = (storage: Storage, toSeal: readonly ToSeal[]): SeededHistory => ({
+  seal: async (keys) => {
+    const resealed: ResealedEvent[] = [];
+    for (const { event, marks, person } of toSeal) {
+      const payload: Record<string, unknown> = { ...(event.payload as Record<string, unknown>) };
+      const clear = marks.fields.filter(
+        (field) => payload[field] !== undefined && !isSealed(payload[field]),
+      );
+      for (const field of clear) {
+        const category = fieldCategory(marks, field);
+        const key = (await keys.held(person, category)) ?? (await keys.create(person, category));
+        payload[field] = await seal({ key, person, category, value: payload[field] });
+      }
+      if (clear.length > 0) resealed.push({ position: event.position, payload, person });
+    }
+    if (resealed.length > 0) await storage.eventStore.reseal(resealed);
+  },
+});
+
 // Ids run from `seed-1` in the order given, never meeting an app's `id-N`: they are what tells that
 // an earlier boot seeded the store, so a later one appends none again.
 export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, events, clock }) => {
@@ -141,12 +175,16 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
   if (stored.length > 0) {
     const problem = storedSeedsProblem({ stored, events });
     if (problem !== null) throw new ConfigurationError(problem);
-    return NOTHING_TO_SEAL;
+    // A boot refused after it appended them left them to this one to seal.
+    return sealing(
+      storage,
+      events.flatMap((seeded, index) => toSealOf(stored[index] as StoredEvent, seeded)),
+    );
   }
   for (const { set, at } of seededSets(events, aggregates, clock)) {
     await storage.eventStore.recordMarks({ marks: [set], at });
   }
-  const toSeal: { readonly event: StoredEvent; readonly marks: PersonalMarks }[] = [];
+  const toSeal: ToSeal[] = [];
   const versions = new Map<string, number>();
   for (const [index, seeded] of events.entries()) {
     const { aggregateType, aggregateId } = seeded;
@@ -184,32 +222,7 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
       ],
     });
     versions.set(stream, version);
-    const marks = marksOfSeed(seeded);
-    if (event !== undefined && marks !== null && marks.fields.length > 0) {
-      toSeal.push({ event, marks });
-    }
+    if (event !== undefined) toSeal.push(...toSealOf(event, seeded));
   }
-  return {
-    seal: async (keys) => {
-      const resealed: ResealedEvent[] = [];
-      for (const { event, marks } of toSeal) {
-        const person = event.person as string;
-        const payload: Record<string, unknown> = { ...(event.payload as Record<string, unknown>) };
-        for (const field of marks.fields) {
-          const value = payload[field];
-          if (value === undefined) continue;
-          const category = fieldCategory(marks, field);
-          const key = (await keys.held(person, category)) ?? (await keys.create(person, category));
-          payload[field] = await seal({ key, person, category, value });
-        }
-        resealed.push({
-          position: event.position,
-          payload,
-          person,
-          from: { payload: event.payload, schemaVersion: event.metadata.schemaVersion },
-        });
-      }
-      if (resealed.length > 0) await storage.eventStore.reseal(resealed);
-    },
-  };
+  return sealing(storage, toSeal);
 };
