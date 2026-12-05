@@ -475,7 +475,7 @@ export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recip
   );
   if (orphaned.length === 0) return;
   throw new ConfigurationError(
-    `Ports ${orphaned.map(({ port }) => port).join(", ")} are still to be told, presumed, of what came before they were declared, and no port of the app declares them or names them in recipient.formerly: keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up`,
+    `No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: ${orphaned.map(({ port }) => port).join(", ")}. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up`,
   );
 };
 

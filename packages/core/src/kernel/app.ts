@@ -1858,11 +1858,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // A frozen tenant's wait in the record, read as written by every instance until the thaw
     // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by
     // earlier starts are written before this one's, so none overwrites a later declaration.
-    // Before the declaration is written: a port behind that this code no longer names would never
-    // catch up.
-    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      checkCatchUpsNamed({ declared: await written.recipients.declared(), recipients });
-    }
     let declaredRecipients: readonly DeclaredRecipient[];
     if (frozenAtStart) {
       // With no tenant key record, the declaration would wait in this instance alone, which no
@@ -1887,6 +1882,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       declaredRecipients = await written.transact((transaction) =>
         writeDeclaration(transaction, declaration),
       );
+    }
+    // A port behind that this code no longer names would never catch up; the declaration just
+    // written touches no such port.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      checkCatchUpsNamed({ declared: declaredRecipients, recipients });
     }
     for (const { port, persons } of await written.recipients.summary()) {
       if (recipients.byPort[port] === undefined) {

@@ -1206,7 +1206,7 @@ describe("recipients of personal data", () => {
       start({ told, adapter, mailerPort: "newsletter", registry: dropped }),
     ).rejects.toEqual(
       new ConfigurationError(
-        "Ports customer.mailer are still to be told, presumed, of what came before they were declared, and no port of the app declares them or names them in recipient.formerly: keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
+        "No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: customer.mailer. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
       ),
     );
     const named = await start({
