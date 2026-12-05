@@ -905,6 +905,7 @@ describe("runtimeText", () => {
     // What a forget ledger refused: a forgetting, by default, what is applied by hand, or the
     // refusal of a redaction, which names why it was refused.
     expectTypeOf(new ForgetLedgerUnavailableError(new Error("down"))).toExtend<Error>();
+    expectTypeOf<ForgetLedgerUnavailableError["refusal"]>().toEqualTypeOf<string | null>();
     expectTypeOf(
       new ForgetLedgerUnavailableError(new Error("down"), "forgetting"),
     ).toEqualTypeOf<ForgetLedgerUnavailableError>();

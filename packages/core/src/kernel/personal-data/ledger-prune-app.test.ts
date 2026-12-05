@@ -24,6 +24,7 @@ import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts"
 import { forgetLedgerPruneLogOf, pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
 import { masterKey } from "./master-key.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -1476,6 +1477,41 @@ describe("the entries of a tenant no app applies", () => {
 
     expect(await app.applyAgain([intention])).toEqual([
       { personId: "ana", eventId: "by-hand", kind: "redaction", outcome: "inapplicable" },
+    ]);
+  });
+
+  it("applies nothing by hand of a redaction's intention listed alone whose withdrawal a store the ledger moved away from keeps", async () => {
+    const storage = memory();
+    const before = memory();
+    const app = await start({
+      storage,
+      runtime: { personalData: { formerForgetLedgers: [before] } },
+    });
+    await register(app, "ana");
+    const [registered] = await app.events.read({ limit: 10 });
+    if (registered === undefined) throw new Error("not registered");
+    const intention: ForgetLedgerEntry = {
+      ...entry("ana", "moved-away", new Date(START.getTime() - DAY / 2)),
+      redaction: {
+        events: [
+          {
+            id: registered.id,
+            aggregateType: registered.aggregateType,
+            aggregateId: registered.aggregateId,
+            type: registered.type,
+            fields: ["name"],
+          },
+        ],
+      },
+      committed: false,
+    };
+    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      intention,
+      { ...withdrawalOf(intention), committed: false },
+    ]);
+
+    expect(await app.applyAgain([intention])).toEqual([
+      { personId: "ana", eventId: "moved-away", kind: "redaction", outcome: "inapplicable" },
     ]);
   });
 

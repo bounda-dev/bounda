@@ -450,8 +450,12 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * appends nothing. With `runtime.personalData.forgetLedger`, the redaction is in the ledger
    * before it commits, and a restore applies it again. Allowed while the person's processing is
    * restricted. Rejects with `ValidationError` an empty id, no events, a field the event type does
-   * not mark `personal`, and an event the store does not hold or that does not name the person.
-   * Recorded in the access log as `forget` is.
+   * not mark `personal`, and an event the store does not hold or that does not name the person,
+   * also when its commit finds it so, the event gone or the field moved since: that refusal is
+   * committed in its place and withdrawn in the forget ledger, so no reconciliation applies it
+   * later. When the ledger does not take the withdrawal, it rejects instead with
+   * `ForgetLedgerUnavailableError`, whose `refusal` says why it was refused, and the redaction stays
+   * refused while the database stands. Recorded in the access log as `forget` is.
    */
   redact(personId: string, options: RedactOptions<R>): Promise<StoredDispatch>;
   /**
@@ -3578,6 +3582,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           applyEntriesAgain({
             storage: written,
             ledger: forgetLedger?.store ?? null,
+            // Every one opened: the reconciliation first read them all, or `applyAgain` failed.
+            formers: async () =>
+              ((await formerLedgers?.opened())?.ledgers ?? []).map(({ ledger }) => ledger),
             intentions,
             ids,
             clock,

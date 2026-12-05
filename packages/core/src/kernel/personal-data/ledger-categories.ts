@@ -6,9 +6,7 @@ import { categoriesOfEntry } from "./named-categories.ts";
 import { FORGET_LEDGER_PAGE, landedReadFrom } from "./reconciliation.ts";
 
 export interface UnreadLedgerCategoriesArgs {
-  /**
-   * The ledger in force and every former one.
-   */
+  // The ledger in force and every former one.
   readonly ledgers: readonly Pick<ForgetLedger, "readMark" | "readLanded">[];
   readonly checkpoints: Pick<CheckpointStore, "get">;
   readonly pageSize?: number;
@@ -18,11 +16,8 @@ export interface UnreadLedgerCategoriesFunction {
   (args: UnreadLedgerCategoriesArgs): Promise<readonly string[]>;
 }
 
-/**
- * Every category the entries of the ledgers name that the database has yet to read, from where the
- * reconciliation reads each store: what applying them records in the catalogue, written by a
- * Bounda that recorded none, or lost with the catalogue by a restore. In code-unit order.
- */
+// From where the reconciliation reads each store: entries written by a Bounda that recorded no
+// category, or lost with the catalogue by a restore, record theirs only once applied.
 export const unreadLedgerCategories: UnreadLedgerCategoriesFunction = async ({
   ledgers,
   checkpoints,

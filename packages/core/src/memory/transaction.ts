@@ -476,8 +476,8 @@ const createUndoLog = ({
  * event written meanwhile past a position still reserved. A failed transaction appends nothing,
  * gives its positions back and puts back each entry it changed, unless someone changed it since;
  * its personal keys, its recipients' rows, its subscribers' last failures, and the scheduled
- * commands and dead letters it forgets, are written at once and put back the same way, and the snapshots it forgets are gone at once,
- * for good, as a cache can be.
+ * commands and dead letters it forgets, are written at once and put back the same way, and the
+ * snapshots it forgets are gone at once, for good, as a cache can be.
  * `tryClaim`, `claimDue`, both `renew`, both `purge` and writes made on the stores themselves do not
  * wait for a commit, so they can see a write it may still put back.
  */

@@ -9,6 +9,7 @@ import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
+import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
@@ -176,6 +177,42 @@ const intention: ForgetLedgerEntry = {
   committed: false,
 };
 
+// What the store's catalogue of categories holds.
+const recorded = async (adapter: Adapter): Promise<readonly string[]> => {
+  const storage = await adapter.createStorage();
+  try {
+    return await storage.personalKeys.recordedCategories();
+  } finally {
+    await storage.close();
+  }
+};
+
+// An intention of restricting c-1's `marketing`, whose application would record the category,
+// past the grace its commit is waited for at the start's time.
+const restricting: ForgetLedgerEntry = {
+  personId: "c-1",
+  categories: null,
+  eventId: "never-committed-restriction",
+  forgottenAt: "2026-02-28T23:00:00.000Z",
+  reason: "requested",
+  committed: false,
+  restriction: {
+    type: PROCESSING_RESTRICTED_EVENT,
+    payload: {
+      personId: "c-1",
+      ground: "accuracy-contested",
+      categories: ["marketing" as never],
+      restrictions: [
+        {
+          ground: "accuracy-contested",
+          categories: ["marketing" as never],
+          since: "2026-02-28T23:00:00.000Z",
+        },
+      ],
+    },
+  },
+};
+
 const appended = async (adapter: Adapter, entry: ForgetLedgerEntry): Promise<void> =>
   (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([entry]);
 
@@ -291,6 +328,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     const adapter = adapterOf();
     await (await noted(adapter, { marketing: true })).stop();
     await appended(adapter, intention);
+    await appended(adapter, restricting);
     let failures = 1;
 
     await expect(
@@ -304,6 +342,9 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
       ),
     ).rejects.toThrow(UNREAD);
     expect(failures).toBeLessThan(-1);
+    // The reconciliation left the intention as it was, for the refusal.
+    expect(await recorded(adapter)).not.toContain("marketing");
+    await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
   });
 
   it("refuses the start of code that dropped it once the start's reconciliation opens a former store of the ledger the check before could not, which holds an intention naming it", async () => {
@@ -311,6 +352,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     await (await noted(adapter, { marketing: true })).stop();
     const kept = memory();
     await appended(kept, intention);
+    await appended(kept, restricting);
     let opens = 0;
     const former = defineForgetLedger(async ({ tenant }) => {
       opens += 1;
@@ -337,6 +379,28 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
 
     await expect(app).rejects.toThrow(UNREAD);
     expect(opens).toBeGreaterThan(1);
+    expect(await recorded(adapter)).not.toContain("marketing");
+  });
+
+  it("leaves unapplied, in a running app of code that dropped it, a restriction naming it that newer code wrote and never committed, which the next start refuses", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+    starts += 1;
+    const app = await createApp({
+      registry: registryOf({ marketing: false }),
+      config: configOf(adapter),
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock,
+    });
+    stops.push(() => app.stop());
+    await appended(adapter, restricting);
+    clock.advance(60 * 60_000);
+    await app.runUntilIdle();
+    await app.stop();
+
+    expect(await recorded(adapter)).not.toContain("marketing");
+    await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
   });
 
   it("refuses a frozen tenant's start of code that dropped it, as any start", async () => {
@@ -352,6 +416,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     const adapter = adapterOf();
     await (await noted(adapter, { marketing: true })).stop();
     await appended(adapter, intention);
+    await appended(adapter, restricting);
     await frozen(adapter);
     let down = true;
     const { logger, entries } = createRecordingLogger();
@@ -370,6 +435,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
       message: "what the start left for the tenant to thaw could not be done yet",
       fields: { errorCode: "INVALID_CONFIGURATION", errorName: "ConfigurationError" },
     });
+    expect(await recorded(adapter)).not.toContain("marketing");
   });
 
   it("refuses to apply by hand, before applying anything, an entry that names it in code that dropped it", async () => {

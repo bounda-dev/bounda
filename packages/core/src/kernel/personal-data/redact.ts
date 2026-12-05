@@ -2,7 +2,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
-import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/errors.ts";
+import { ForgetLedgerUnavailableError, type ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -32,6 +32,7 @@ import {
   type RedactedValue,
   type RedactionScrubPayload,
   type RedactOutcome,
+  type RefusedRedaction,
   redactedMatcher,
   redactWithin,
   scrubStores,
@@ -73,27 +74,37 @@ export interface RedactIntendedArgs {
 }
 
 export interface RedactIntendedFunction {
-  (args: RedactIntendedArgs): Promise<RedactOutcome>;
+  (args: RedactIntendedArgs): Promise<Exclude<RedactOutcome, RefusedRedaction>>;
 }
 
-// A redaction refused once its intention is in the ledger is withdrawn there before the refusal is
-// told: no reconciliation, run after whatever restore, applies what was refused.
+// How many times the withdrawal of a refused redaction is offered to the forget ledger before
+// `redact` gives up on it.
+export const WITHDRAWAL_ATTEMPTS = 3;
+
+// A redaction its transaction refused committed its refusal row there, which no transaction after
+// it applies past; the ledger keeps the withdrawal too, for a database restored from before it.
 const withdrawRefused = async (
   { intentions, logger }: Redactions,
   intention: { readonly personId: string; readonly eventId: string; readonly forgottenAt: string },
   refused: ValidationError,
 ): Promise<never> => {
-  try {
-    await intentions.record(withdrawalOf(intention));
-  } catch (error) {
-    logger.warn("a redaction was refused but the forget ledger did not take the refusal", {
-      personId: intention.personId,
-      eventId: intention.eventId,
-      error: refused,
-    });
-    throw new ForgetLedgerUnavailableError(error, "refusal", refused.message);
+  let failure: unknown;
+  for (let attempt = 1; attempt <= WITHDRAWAL_ATTEMPTS; attempt += 1) {
+    const taken = await intentions.record(withdrawalOf(intention)).then(
+      () => true,
+      (error: unknown) => {
+        failure = error;
+        return false;
+      },
+    );
+    if (taken) throw refused;
   }
-  throw refused;
+  logger.warn("a redaction was refused but the forget ledger did not take the refusal", {
+    personId: intention.personId,
+    eventId: intention.eventId,
+    error: refused,
+  });
+  throw new ForgetLedgerUnavailableError(failure, "refusal", refused.message);
 };
 
 // Records the intention in the forget ledger, when there is one, then redacts in a transaction of
@@ -151,15 +162,15 @@ export const redactIntended: RedactIntendedFunction = async ({
       });
       return held === null ? null : { held };
     },
-  }).catch((error: unknown) =>
-    strict && record && error instanceof ValidationError
-      ? withdrawRefused(
-          redactions,
-          { personId, eventId: identity.id, forgottenAt: identity.timestamp },
-          error,
-        )
-      : Promise.reject(error),
-  );
+  });
+  if (outcome !== null && "refused" in outcome) {
+    if (!record) throw outcome.refused;
+    return withdrawRefused(
+      redactions,
+      { personId, eventId: identity.id, forgottenAt: identity.timestamp },
+      outcome.refused,
+    );
+  }
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
     redactions.onRedacted?.(

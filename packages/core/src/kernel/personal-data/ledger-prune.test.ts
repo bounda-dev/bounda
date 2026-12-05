@@ -30,7 +30,7 @@ import {
 } from "./ledger-prune.ts";
 import type { ReconciledReads } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
-import { withdrawalOf } from "./redaction-withdrawal.ts";
+import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -121,6 +121,8 @@ interface DatabaseArgs {
   readonly position?: number;
   // When the latest restore it counted was counted, in milliseconds.
   readonly covered?: number;
+  // The intentions whose redaction a strict transaction refused there.
+  readonly refused?: readonly string[];
   // The events of the app's aggregates it holds.
   readonly stored?: readonly StoredEvent[];
   // When `p-1` was last active as the retention recorded it, and whether it is restricted.
@@ -149,6 +151,7 @@ const database = ({
   generation = 0,
   position = 0,
   covered = 0,
+  refused = [],
   stored = [],
   person,
   restrictions = [],
@@ -164,7 +167,9 @@ const database = ({
               ? generation
               : name === RESTORE_COVERED
                 ? covered
-                : 0,
+                : refused.some((id) => name === refusalRowOf(id))
+                  ? 1
+                  : 0,
     },
     eventStore: {
       // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s.
@@ -994,12 +999,15 @@ describe("pruning intentions nothing applies, with no app running", () => {
       },
     } as unknown as StoredEvent;
     const held = { stored: [registered], keys: [key("f-1")] };
-    const pruned = async (entries: readonly ForgetLedgerEntry[]) => {
+    const pruned = async (
+      entries: readonly ForgetLedgerEntry[],
+      refused: readonly string[] = [],
+    ) => {
       const ledger = await landedLedgerWith([...entries, entry("2", -1)]);
       return prune({
         ledger,
         forgotten: unknown,
-        withStorage: opening(database(held)).withStorage,
+        withStorage: opening(database({ ...held, refused })).withStorage,
         keepForMs: KEEP_FOR_MS,
         now: NOW,
         rules: () => RULES,
@@ -1011,6 +1019,8 @@ describe("pruning intentions nothing applies, with no app running", () => {
       ...REMOVED,
       entries: 2,
     });
+    // Its refusal row in the database, though the ledger never took the withdrawal.
+    expect(await pruned([intention], [intention.eventId])).toEqual(REMOVED);
   });
 });
 
@@ -1030,6 +1040,37 @@ const readsFrom = (ledger: Pick<ForgetLedger, "read">, readFrom: string): Reconc
 const NO_TABLES = (): ReconciliationRules => {
   throw new Error("no rules are read for a database without tables");
 };
+
+describe("a refused redaction in a database without Bounda's tables", () => {
+  it("is listed neither as its intention nor as its withdrawal, though one alone is", async () => {
+    const intention = entry("1", 5, {
+      redaction: {
+        events: [
+          {
+            id: "c-1",
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "CustomerRegistered",
+            fields: ["email"],
+          },
+        ],
+      },
+      committed: false,
+    });
+    const listed = async (entries: readonly ForgetLedgerEntry[]) =>
+      strandedEntries({
+        storage: null,
+        rules: NO_TABLES,
+        now: NOW,
+        ledger: await landedLedgerWith(entries),
+        reads: { reads: async () => false },
+        limit: 10,
+      });
+
+    expect(await listed([intention, { ...withdrawalOf(intention), committed: false }])).toEqual([]);
+    expect(await listed([intention])).toEqual([intention]);
+  });
+});
 
 describe("entries kept in a ledger the database does not follow", () => {
   const first = entry("1", 5);

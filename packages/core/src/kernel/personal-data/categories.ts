@@ -669,10 +669,7 @@ export interface CheckRecordedCategoriesArgs {
    * What the store's catalogue of categories held when read.
    */
   readonly recorded: readonly string[];
-  /**
-   * What the forget ledgers' entries the database has yet to read name, which applying them
-   * records.
-   */
+  // What the forget ledgers' entries the database has yet to read name.
   readonly unread?: readonly string[];
 }
 
@@ -721,11 +718,8 @@ export interface CheckAppliedCategoriesFunction {
   (args: CheckAppliedCategoriesArgs): void;
 }
 
-/**
- * Throws `ValidationError` naming every category the entries applied again by hand name that the
- * app neither declares nor retires, before any is applied: applying one records it, and the next
- * start would refuse it.
- */
+// Before any entry applied by hand is: applying one records what it names, which the next start
+// would refuse.
 export const checkAppliedCategories: CheckAppliedCategoriesFunction = ({ categories, entries }) => {
   const unknown = [...new Set(entries.flatMap(categoriesOfEntry))].filter(
     (name) => categories.of(name) === undefined,

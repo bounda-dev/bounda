@@ -54,6 +54,7 @@ import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { redactionReach, unsealedFor } from "./redaction-targets.ts";
+import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -120,8 +121,14 @@ export interface HeldRedaction {
   readonly held: StoredEvent;
 }
 
-// `null` when nothing asked for held a value a key of the person still opened.
-export type RedactOutcome = Redacted | HeldRedaction | null;
+// A strict redaction its transaction refused, which committed its refusal row and nothing else.
+export interface RefusedRedaction {
+  readonly refused: ValidationError;
+}
+
+// `null` when nothing asked for held a value a key of the person still opened, or the intention
+// was refused before.
+export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | null;
 
 export interface RedactWithinFunction {
   (args: RedactWithinArgs): Promise<RedactOutcome>;
@@ -593,6 +600,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     eventId: identity.id,
   });
   if (applied !== null) return { held: applied };
+  if ((await transaction.checkpointStore.get(refusalRowOf(identity.id))) > 0) return null;
   // A retired type's values are redacted as the marks the store holds say, read in the transaction
   // that writes, which runs one at a time with the one a walk records its sets sealed in.
   const fresh = {
@@ -606,11 +614,18 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const values: RedactedValue[] = [];
   const resealed: Resealed[] = [];
   const events: RedactedEvent[] = [];
-  for (const target of targets) {
-    const done = await resealEvent(fresh, target, disposable, values);
-    if (done === null) continue;
-    resealed.push(done);
-    events.push({ ...target, fields: done.fields });
+  // Every target is reached before anything is written, so a refusal commits its row alone.
+  try {
+    for (const target of targets) {
+      const done = await resealEvent(fresh, target, disposable, values);
+      if (done === null) continue;
+      resealed.push(done);
+      events.push({ ...target, fields: done.fields });
+    }
+  } catch (error) {
+    if (!(args.strict && error instanceof ValidationError)) throw error;
+    await transaction.checkpointStore.set(refusalRowOf(identity.id), 1);
+    return { refused: error };
   }
   if (resealed.length === 0) return null;
   await transaction.eventStore.reseal(

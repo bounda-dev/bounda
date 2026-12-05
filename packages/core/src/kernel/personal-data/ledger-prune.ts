@@ -60,7 +60,7 @@ import {
   standsShortOf,
 } from "./reconciliation.ts";
 import { redactionSeals } from "./redaction.ts";
-import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
+import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
 import { appRetentionDue } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
@@ -223,6 +223,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
   }
   if (redaction !== undefined) {
     if (isWithdrawal(entry) || (await withdrawn(ledger, entry))) return false;
+    if ((await storage.checkpointStore.get(refusalRowOf(entry.eventId))) > 0) return false;
     return redactionSeals({
       eventStore: storage.eventStore,
       keys: storage.personalKeys,
@@ -319,6 +320,9 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (until !== undefined && entry.forgottenAt >= until) return found;
       // Only a forgetting is for inactivity.
       if (entry.reason === "retention") continue;
+      // Refused when it was asked, in a database without Bounda's tables too: nothing applies it.
+      const asked = appliedEntryOf(entry);
+      if (isWithdrawal(asked) || (await withdrawn(ledger, asked))) continue;
       if (storage !== null) {
         const applied = appliedEntryOf(entry);
         if (await heldEntry(storage, applied)) continue;

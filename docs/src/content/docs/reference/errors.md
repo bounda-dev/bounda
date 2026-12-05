@@ -116,19 +116,21 @@ dead letter with `errorType: "retriable_exhausted"`.
   force or among `formerForgetLedgers`, that still declares `visibilityDelayMs`, which is gone too:
   every forget ledger shows each write it took to the next read; and by one without `readLanded`,
   which every forget ledger now gives, so none is read by time.
-- **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`; a call's answer). Thrown by
-  `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data to a
-  [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's
+- **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`, with `refusal`; a call's
+  answer). Thrown by `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data
+  to a [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's
   `forget` when the [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it) did not
-  take its intention: nothing was changed, so trying again is safe. Thrown too by `applyAgain` and
-  `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) when the ledger could not be
-  reconciled first or did not take the record of an entry applied again by hand, with a message
-  that says so: what was applied before is held, so applying the same list again is safe. Thrown
-  too by `redact` when its transaction refused the redaction after the ledger took its intention,
-  and the ledger did not take the refusal, with a message that says so and ends with the refusal's
-  own: the refusal is told only once nothing can apply it, so a reconciliation may still apply what
-  this redaction reaches, and calling `redact` again does not withdraw it.
-  `cause` is the ledger's error, a `ForgetLedgerTimeoutError` when it did not answer in time.
+  take its intention: nothing was changed, so trying again is safe, and `refusal` is `null`.
+  Thrown too by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget
+  --from`) when the ledger could not be reconciled first or did not take the record of an entry
+  applied again by hand, with a message that says so: what was applied before is held, so applying
+  the same list again is safe. Thrown too by `redact`, with `refusal` set to why the redaction was
+  refused, when its transaction refused it after the ledger took its intention and the ledger, offered
+  it a few times, did not take its withdrawal: nothing was redacted, and the redaction stays refused
+  while the database stands, but a reconciliation after a restore from a backup taken before the
+  refusal may apply it, and calling `redact` again does not withdraw it. A Durable Object's refusal
+  carries `refusal` back to its caller, React Router's `bounda` context included. `cause` is the
+  ledger's error, a `ForgetLedgerTimeoutError` when it did not answer in time.
 - **`FORGET_LEDGER_TIMEOUT`** (`ForgetLedgerTimeoutError`, with `operation` and `timeoutMs`). A call
   to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`: the
   `cause` of `FORGET_LEDGER_UNAVAILABLE` and `FORGET_LEDGER_UNRECONCILED`. The call may still land

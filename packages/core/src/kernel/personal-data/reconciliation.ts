@@ -38,6 +38,7 @@ import {
   type ForgetIntentions,
 } from "./intention.ts";
 import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts";
+import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
 import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
@@ -900,6 +901,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // may be of a forgetting still committing.
           if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
             youngest = Math.max(youngest ?? time, time);
+            leftAt ??= entry.landed;
+            continue;
+          }
+          // Applying it would record a category this code cannot tell from one it dropped: it is
+          // left where the row stays, for the start to refuse, or for code that declares it.
+          if (categoriesOfEntry(entry).some((name) => categories.of(name) === undefined)) {
             leftAt ??= entry.landed;
             continue;
           }

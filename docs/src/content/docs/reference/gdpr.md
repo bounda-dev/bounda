@@ -243,11 +243,13 @@ that received data of a category redacted is told. It reaches a field by what th
 holds: a value sealed for the person, in an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
 in the clear that its type marks; a field it cannot reach is refused before anything is sealed,
-and a redaction refused is never applied later: one its transaction refuses after the [forget
-ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention is withdrawn
-there before the refusal is told. Only when the ledger does not take that withdrawal does `redact`
-fail saying a reconciliation may still apply what the redaction reaches, with why it was refused;
-calling it again does not withdraw the first. Code before 0.6.0 does not read a withdrawal: an
+and a redaction refused is not applied later: one its transaction refuses after the [forget
+ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention commits the
+refusal in the database, which no reconciliation on any instance applies past, and is withdrawn in
+the ledger before the refusal is told, so none applies it after a restore either. When the ledger
+does not take that withdrawal, `redact` fails with why it was refused: the redaction stays refused
+while the database stands, and only a reconciliation after a restore from a backup taken before
+the refusal may apply it; calling it again does not withdraw the first. Code before 0.6.0 does not read a withdrawal: an
 instance of it that reads the ledger afterwards, as one started on a backup taken before the
 upgrade does, applies the intention as it always did ([upgrading to
 0.6.0](/guides/deployment/#upgrading-to-060)). `bounda redact <person> --from <file>` does it

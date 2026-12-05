@@ -324,16 +324,22 @@ const UNAVAILABLE_MESSAGES = {
 /**
  * Thrown by `forget`, and by every other forgetting, restriction, redaction and disclosure, when the
  * forget ledger did not take its intention: nothing was changed, and calling again tries again.
- * Thrown too by `applyAgain` and `forgetAgain`, which
- * apply nothing by hand the ledger could not be reconciled first for, or does not record: what
- * they applied before is held, so applying the same list again is safe. Thrown too by `redact`
- * when its transaction refused the redaction but the ledger, which took its intention, did not
- * take the refusal: a refusal is told only once nothing can apply it, so this one is not, its
- * message ends with the refusal's, and a reconciliation may still apply what the redaction
- * reaches. `cause` is why the ledger failed, a `ForgetLedgerTimeoutError` when it did not answer in
- * time.
+ * Thrown too by `applyAgain` and `forgetAgain`, which apply nothing by hand the ledger could not be
+ * reconciled first for, or does not record: what they applied before is held, so applying the same
+ * list again is safe. Thrown too by `redact`, with `refusal` set, when its transaction refused the
+ * redaction and the ledger, which took its intention, did not take its withdrawal: nothing was
+ * redacted, and the redaction stays refused while the database stands, but a reconciliation after a
+ * restore from a backup taken before the refusal may apply it, and calling `redact` again does not
+ * withdraw it. `cause` is why the ledger failed, a `ForgetLedgerTimeoutError` when it did not answer
+ * in time.
  */
 export class ForgetLedgerUnavailableError extends BoundaError {
+  /**
+   * Why the redaction was refused, the refusal's message, on the variant `redact` throws; `null` on
+   * every other.
+   */
+  readonly refusal: string | null;
+
   /**
    * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, whose message says so.
    */
@@ -350,10 +356,11 @@ export class ForgetLedgerUnavailableError extends BoundaError {
     super(
       "FORGET_LEDGER_UNAVAILABLE",
       refused === "refusal"
-        ? `The redaction was refused, but the forget ledger, which took its intention, did not take the refusal, so a reconciliation may still apply what the redaction reaches. The refusal: ${refusal}`
+        ? `The redaction was refused and nothing was redacted, but the forget ledger, which took its intention, did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: ${refusal}`
         : UNAVAILABLE_MESSAGES[refused],
       { cause },
     );
+    this.refusal = refusal ?? null;
   }
 }
 

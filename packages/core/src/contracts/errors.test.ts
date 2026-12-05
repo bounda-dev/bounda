@@ -98,6 +98,8 @@ describe("errors", () => {
     expect(error.message).toBe(
       "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
     );
+    expect(error.refusal).toBeNull();
+    expect(new ForgetLedgerUnavailableError(cause).refusal).toBeNull();
   });
 
   it("say the forget ledger did not take a redaction's refusal, with why it was refused and why the ledger failed", () => {
@@ -110,8 +112,9 @@ describe("errors", () => {
     expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
     expect(error.cause).toBe(cause);
     expect(error.message).toBe(
-      "The redaction was refused, but the forget ledger, which took its intention, did not take the refusal, so a reconciliation may still apply what the redaction reaches. The refusal: redact cannot reach the event e-1: the store no longer holds it",
+      "The redaction was refused and nothing was redacted, but the forget ledger, which took its intention, did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: redact cannot reach the event e-1: the store no longer holds it",
     );
+    expect(error.refusal).toBe("redact cannot reach the event e-1: the store no longer holds it");
   });
 
   it("name the forget ledger call that ran out of time, and the time", () => {

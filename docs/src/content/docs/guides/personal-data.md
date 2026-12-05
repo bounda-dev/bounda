@@ -1263,18 +1263,21 @@ type`, `the app runs no such process` or `it carries no state of the process`; a
 no fields and an empty id. Anything refused is refused before anything is redacted, and before
 anything is recorded but when its transaction refuses it: the transaction checks every target again,
 so an event gone or a field moved between the check and the commit is refused there, once the
-[forget ledger](#what-the-runtime-does-with-it) holds its intention. The refusal then withdraws the
-intention in the ledger before it is told, so no reconciliation applies it, after a restore either,
-nor `applyAgain`: an entry that redacts no event, a millisecond after the intention's time, under
-its id followed by `:refused`, which neither the prune nor a ledger that expires its entries on its
-own lets go before the intention, and which the [tenant
-export](#handing-a-tenant-back) shows among the ledger's entries. No id the app gives ends that
-way: one an `ids` given to `createApp` ends so with is refused with `ConfigurationError`. When the
-ledger does not take the withdrawal, `redact` fails with
-[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, whose message ends with the
-refusal's and says a reconciliation may still apply what the redaction reaches: the intention
-stays as it was, and calling `redact` again does not withdraw it, since each call is a redaction of
-its own, under an id of its own.
+[forget ledger](#what-the-runtime-does-with-it) holds its intention. That transaction commits the
+refusal in place of the redaction, and transactions run one at a time, so no reconciliation applies
+the intention after it while the database stands, on any instance; one that applied it first makes
+`redact` answer with what it applied, as if it had applied it itself. The refusal then withdraws
+the intention in the ledger before it is told, so no reconciliation applies it after a restore
+either, nor `applyAgain`: an entry that redacts no event, a millisecond after the intention's time,
+under its id followed by `:refused`, which neither the prune nor a ledger that expires its entries
+on its own lets go before the intention, and which the [tenant export](#handing-a-tenant-back)
+shows among the ledger's entries. No id the app gives ends that way: one an `ids` given to
+`createApp` ends so with is refused with `ConfigurationError`. When the ledger does not take the
+withdrawal, offered a few times, `redact` fails with
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, with `refusal` set to why it was
+refused: the redaction stays refused while the database stands, but a reconciliation after a
+restore from a backup taken before the refusal may apply it, and calling `redact` again does not
+withdraw it, since each call is a redaction of its own, under an id of its own.
 Redact before you append the correction, so a copy of the old value a read model quotes in a field
 is never confused with the new one.
 

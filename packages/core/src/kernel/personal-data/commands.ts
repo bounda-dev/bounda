@@ -125,9 +125,7 @@ export interface OpenedPayload {
    * Each person whose sealed fields opened, with the key that opened them.
    */
   readonly opened: readonly KeyedPerson[];
-  /**
-   * Every field the payload held sealed, as its envelope names it, whatever the command marks now.
-   */
+  // Every field the payload held sealed, whatever the command marks now.
   readonly envelopes: Envelopes;
 }
 
@@ -169,9 +167,7 @@ export const openCommandPayload: OpenCommandPayloadFunction = async ({
 
 export interface HeldCommandFieldsArgs {
   readonly marks: PersonalMarks | null;
-  /**
-   * As `openCommandPayload` opened it.
-   */
+  // As `openCommandPayload` opened it.
   readonly payload: unknown;
   readonly envelopes: Envelopes;
   readonly person: string;
@@ -181,11 +177,8 @@ export interface HeldCommandFieldsFunction {
   (args: HeldCommandFieldsArgs): readonly string[];
 }
 
-/**
- * The fields of a stored payload that hold `person`'s data: those the command marks, and every
- * other the store held sealed under them, as a field no longer marked, or a command no longer
- * known, still does.
- */
+// Those the command marks, and every other the store held sealed for the person: a field no longer
+// marked, or of a command no longer known, still holds their data.
 export const heldCommandFields: HeldCommandFieldsFunction = ({
   marks,
   payload,

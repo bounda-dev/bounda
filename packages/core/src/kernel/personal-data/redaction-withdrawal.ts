@@ -8,6 +8,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 
 const WITHDRAWN = ":refused";
+const REFUSED_ROW = "redaction-refused:";
 // The entries read at a time while looking for a withdrawal: those the ledger orders before it at
 // its time, after its intention's id, are few.
 const WITHDRAWAL_PAGE = 16;
@@ -34,6 +35,15 @@ export const withdrawalOf: WithdrawalOfFunction = ({ personId, eventId, forgotte
   reason: "requested",
   redaction: { events: [] },
 });
+
+export interface RefusalRowOfFunction {
+  (intentionId: string): string;
+}
+
+// The checkpoint a strict transaction commits for the intention it refused, in place of the
+// redaction: a transaction that takes the intention after it, as a reconciliation's, finds it and
+// applies nothing, since transactions run one at a time.
+export const refusalRowOf: RefusalRowOfFunction = (intentionId) => `${REFUSED_ROW}${intentionId}`;
 
 export interface IsWithdrawalFunction {
   (entry: ForgetLedgerEntry): boolean;
