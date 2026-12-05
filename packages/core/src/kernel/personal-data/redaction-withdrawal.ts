@@ -16,9 +16,9 @@ export interface WithdrawalOfFunction {
   (intention: Pick<ForgetLedgerEntry, "personId" | "eventId" | "forgottenAt">): ForgetLedgerEntry;
 }
 
-// When the withdrawal of an intention at `forgottenAt` is, a millisecond after it: a prune by time,
-// and a store that expires each entry by its time, never let a withdrawal go before its intention.
-// `null` for a time that is none, of an entry the runtime never wrote.
+// When the withdrawal of an intention at `forgottenAt` is: later than it, so a prune by time, and a
+// store that expires each entry by its time, never let the withdrawal go first. `null` for a time
+// that is none, of an entry the runtime never wrote.
 const withdrawalAt = (forgottenAt: string): string | null => {
   const at = Date.parse(forgottenAt);
   return Number.isFinite(at) ? new Date(at + 1).toISOString() : null;

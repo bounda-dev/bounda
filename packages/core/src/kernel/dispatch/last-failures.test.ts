@@ -10,7 +10,7 @@ import {
   retiredNoteRegistry,
   testWrapping,
 } from "../test-support.ts";
-import { createLastFailures } from "./last-failures.ts";
+import { createLastFailures, FILE_ATTEMPTS } from "./last-failures.ts";
 
 const event: StoredEvent = {
   id: "e-1",
@@ -142,6 +142,43 @@ describe("createLastFailures", () => {
     expect(failure).toMatchObject({ person: "o-1" });
     expect(failure?.errorMessage).not.toBe("cannot read the note about a-1");
     expect(reads).toBe(2);
+  });
+
+  it("logs a failure as not recorded, rather than hold the dispatcher, while the sets it is sealed by keep moving under it", async () => {
+    const storage = await memory().createStorage();
+    const { started, moved } = await retiredNoteMarks(
+      storage.eventStore,
+      buildAggregates({ registry: retiredNoteRegistry, ports: {} }),
+    );
+    // Read before a walk sealed them, every time, while each transaction reads them after.
+    const before = await storage.eventStore.marksOf();
+    await moved();
+    const { logger, entries } = createRecordingLogger("omit");
+    let transactions = 0;
+    const lastFailures = createLastFailures({
+      storage: {
+        ...storage,
+        eventStore: { ...storage.eventStore, marksOf: async () => before },
+        transact: (work) => {
+          transactions += 1;
+          return storage.transact(work);
+        },
+      },
+      aggregates: started,
+      keys: testWrapping().over(storage.personalKeys),
+      logger,
+    });
+    await lastFailures.record({
+      subscriber: "projection:x",
+      event: retiredNote,
+      error: new Error("cannot read the note about a-1"),
+      at: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    expect(await storage.subscriberFailures.get("projection:x")).toBeNull();
+    expect(transactions).toBe(FILE_ATTEMPTS);
+    expect(entries.map(({ message }) => message)).toEqual([
+      "subscriber failure could not be recorded",
+    ]);
   });
 
   it("keeps no failure a transaction that fails after filing it", async () => {

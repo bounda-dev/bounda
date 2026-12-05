@@ -34,6 +34,10 @@ export interface LastFailures {
   resolve(subscriber: string, at: Date): Promise<void>;
 }
 
+// How many times a failure is sealed and filed again while the sets it is sealed by keep moving
+// under it, before it is logged as not recorded instead of holding the dispatcher.
+export const FILE_ATTEMPTS = 5;
+
 export interface CreateLastFailuresArgs {
   /**
    * Where failures are kept, and the sets of marks a retired type's event names its person by are
@@ -70,7 +74,7 @@ export const createLastFailures: CreateLastFailuresFunction = ({
   // files it runs one at a time with the one a walk records its sets sealed in, so it reads them
   // again, and a failure whose person they no longer name is sealed again.
   const file = async ({ subscriber, event, error, at }: RecordLastFailureArgs): Promise<void> => {
-    for (;;) {
+    for (let attempt = 1; attempt <= FILE_ATTEMPTS; attempt += 1) {
       const person = await personOf(event, error, storage.eventStore);
       const sealed = await sealError({ error, person, keys, read: openedUnder(event) });
       const filed = await storage.transact(async (transaction) => {
@@ -88,6 +92,9 @@ export const createLastFailures: CreateLastFailuresFunction = ({
       });
       if (filed) return;
     }
+    throw new Error(
+      `whom the event ${event.id} names moved each of the ${FILE_ATTEMPTS} times its failure was filed`,
+    );
   };
   return {
     record: async (args) => {
