@@ -12,6 +12,8 @@ import {
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
+// A millisecond after AT, where the withdrawal of an intention at AT is.
+const WITHDRAWN_AT = "2026-03-01T00:00:00.001Z";
 
 const REDACTION = {
   events: [
@@ -48,10 +50,25 @@ const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
   return ledger;
 };
 
+describe("withdrawalOf", () => {
+  it("withdraws an intention a millisecond after it, so nothing that lets entries go by their time lets the withdrawal go first", () => {
+    expect(withdrawalOf(intention("1"))).toEqual({
+      personId: "ana",
+      categories: null,
+      eventId: "1:refused",
+      forgottenAt: WITHDRAWN_AT,
+      reason: "requested",
+      redaction: { events: [] },
+    });
+  });
+});
+
 describe("withdrawn", () => {
   it("finds the withdrawal past every entry the ledger orders between, a page at a time", async () => {
-    // Ids that sort between the intention's and its withdrawal's, as sequential ones do.
-    const between = Array.from({ length: 40 }, (_, index) => intention(`1${index}`));
+    // Ids that sort between the intention's and its withdrawal's at its time, as sequential ones do.
+    const between = Array.from({ length: 40 }, (_, index) =>
+      intention(`1${index}`, { forgottenAt: WITHDRAWN_AT }),
+    );
     const ledger = await ledgerWith([
       intention("1"),
       ...between,
@@ -68,18 +85,22 @@ describe("withdrawn", () => {
       intention("1"),
       withdrawal,
       intention("2"),
-      // Under the id of a withdrawal: at a later time, of another person, or naming events.
+      // Under the id of a withdrawal: at a later time, at the intention's own, of another person,
+      // or naming events.
       { ...withdrawalOf(intention("2")), forgottenAt: "2026-03-02T00:00:00.000Z" },
       intention("3"),
       { ...withdrawalOf(intention("3")), personId: "bo" },
       intention("4"),
       { ...withdrawalOf(intention("4")), redaction: REDACTION },
+      intention("6"),
+      { ...withdrawalOf(intention("6")), forgottenAt: AT },
     ]);
 
     expect(await withdrawn(ledger, without(intention("1"), "committed"))).toBe(false);
     expect(await withdrawn(ledger, without(intention("1"), "redaction"))).toBe(false);
     expect(await withdrawn(ledger, withdrawal)).toBe(false);
-    for (const id of ["2", "3", "4", "5"]) {
+    expect(await withdrawn(ledger, intention("1", { forgottenAt: "no time" }))).toBe(false);
+    for (const id of ["2", "3", "4", "5", "6"]) {
       expect(await withdrawn(ledger, intention(id))).toBe(false);
     }
   });
@@ -106,13 +127,15 @@ describe("withdrawnAmong", () => {
       { ...withdrawalOf(intention("2")), personId: "bo" },
       { ...withdrawalOf(intention("3")), forgottenAt: "2026-03-02T00:00:00.000Z" },
       { ...withdrawalOf(intention("4")), redaction: REDACTION },
+      { ...withdrawalOf(intention("6")), forgottenAt: AT },
     ]);
 
     expect(listed(intention("1"))).toBe(true);
     expect(listed(without(intention("1"), "committed"))).toBe(false);
     expect(listed(without(intention("1"), "redaction"))).toBe(false);
     expect(listed(withdrawal)).toBe(false);
-    for (const id of ["2", "3", "4", "5"]) expect(listed(intention(id))).toBe(false);
+    expect(listed(intention("1", { forgottenAt: "no time" }))).toBe(false);
+    for (const id of ["2", "3", "4", "5", "6"]) expect(listed(intention(id))).toBe(false);
   });
 });
 

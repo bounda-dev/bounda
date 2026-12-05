@@ -1265,8 +1265,9 @@ anything is recorded but when its transaction refuses it: the transaction checks
 so an event gone or a field moved between the check and the commit is refused there, once the
 [forget ledger](#what-the-runtime-does-with-it) holds its intention. The refusal then withdraws the
 intention in the ledger before it is told, so no reconciliation applies it, after a restore either,
-nor `applyAgain`: an entry that redacts no event, at the intention's time, under its id followed by
-`:refused`, which the prune removes with it, and which the [tenant
+nor `applyAgain`: an entry that redacts no event, a millisecond after the intention's time, under
+its id followed by `:refused`, which neither the prune nor a ledger that expires its entries on its
+own lets go before the intention, and which the [tenant
 export](#handing-a-tenant-back) shows among the ledger's entries. No id the app gives ends that
 way: one an `ids` given to `createApp` ends so with is refused with `ConfigurationError`. When the
 ledger does not take the withdrawal, `redact` fails with
@@ -3700,7 +3701,9 @@ forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }), keepFor: "
 
 The instance that takes a periodic round prunes after it, through the ledger's `prune`, and a
 forgetting older than `keepFor` is not appended at all. A ledger of your own without `prune`
-expires each entry on its own instead, `keepFor` after its forgetting. A backup older than
+expires each entry on its own instead, `keepFor` after its forgetting, and never one before an
+entry of an earlier time, so the withdrawal of a [refused
+redaction](#correcting-a-persons-data), a millisecond after its intention, outlives it. A backup older than
 `keepFor` brings back whom the removed entries named, so when you keep backups longer, raise it
 first. Without `keepFor` entries are kept until their tenant is [forgotten](#forgetting-a-tenant):
 ids, times and fingerprints only, but still the ids of people who asked to be forgotten. The

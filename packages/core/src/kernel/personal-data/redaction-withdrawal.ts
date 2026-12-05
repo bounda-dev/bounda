@@ -8,22 +8,29 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 
 const WITHDRAWN = ":refused";
-// The entries read at a time while looking for a withdrawal: those the ledger orders between an
-// intention and its own, at its time, are few.
+// The entries read at a time while looking for a withdrawal: those the ledger orders before it at
+// its time, after its intention's id, are few.
 const WITHDRAWAL_PAGE = 16;
 
 export interface WithdrawalOfFunction {
   (intention: Pick<ForgetLedgerEntry, "personId" | "eventId" | "forgottenAt">): ForgetLedgerEntry;
 }
 
+// When the withdrawal of an intention at `forgottenAt` is, a millisecond after it: a prune by time,
+// and a store that expires each entry by its time, never let a withdrawal go before its intention.
+// `null` for a time that is none, of an entry the runtime never wrote.
+const withdrawalAt = (forgottenAt: string): string | null => {
+  const at = Date.parse(forgottenAt);
+  return Number.isFinite(at) ? new Date(at + 1).toISOString() : null;
+};
+
 // The entry that withdraws the intention of a redaction its transaction refused: a redaction of no
-// event, at the intention's time, so the ledger orders it after the intention and prunes the two
-// together, under an id derived from the intention's.
+// event, after the intention in the ledger's order, under an id derived from the intention's.
 export const withdrawalOf: WithdrawalOfFunction = ({ personId, eventId, forgottenAt }) => ({
   personId,
   categories: null,
   eventId: `${eventId}${WITHDRAWN}`,
-  forgottenAt,
+  forgottenAt: withdrawalAt(forgottenAt) ?? forgottenAt,
   reason: "requested",
   redaction: { events: [] },
 });
@@ -72,9 +79,14 @@ export const withdrawnAmong: WithdrawnAmongFunction = (entries) => {
       .filter(isWithdrawal)
       .map(({ personId, eventId, forgottenAt }) => positionOf(personId, eventId, forgottenAt)),
   );
-  return (entry) =>
-    withdrawable(entry) &&
-    withdrawals.has(positionOf(entry.personId, withdrawalOf(entry).eventId, entry.forgottenAt));
+  return (entry) => {
+    const at = withdrawalAt(entry.forgottenAt);
+    return (
+      withdrawable(entry) &&
+      at !== null &&
+      withdrawals.has(positionOf(entry.personId, withdrawalOf(entry).eventId, at))
+    );
+  };
 };
 
 export interface WithdrawnFunction {
@@ -84,15 +96,15 @@ export interface WithdrawnFunction {
 // Whether the ledger holds the withdrawal of the entry, the intention of a redaction its
 // transaction refused, which nothing applies: the refusal was told once the ledger took it.
 export const withdrawn: WithdrawnFunction = async (ledger, entry) => {
-  if (!withdrawable(entry)) return false;
+  const forgottenAt = withdrawalAt(entry.forgottenAt);
+  if (!withdrawable(entry) || forgottenAt === null) return false;
   const { eventId } = withdrawalOf(entry);
-  let after: ForgetLedgerPosition = { forgottenAt: entry.forgottenAt, eventId: entry.eventId };
+  // The intention's id sorts before its withdrawal's, which it begins.
+  let after: ForgetLedgerPosition = { forgottenAt, eventId: entry.eventId };
   for (;;) {
     const page = await ledger.read({ after, limit: WITHDRAWAL_PAGE });
     for (const next of page) {
-      if (next.forgottenAt !== entry.forgottenAt || byCodeUnit(next.eventId, eventId) > 0) {
-        return false;
-      }
+      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return false;
       if (next.eventId === eventId) return next.personId === entry.personId && isWithdrawal(next);
     }
     const last = page.at(-1);

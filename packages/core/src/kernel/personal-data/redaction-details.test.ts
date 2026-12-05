@@ -7,6 +7,7 @@ import { ForgetLedgerUnavailableError, ValidationError } from "../../contracts/e
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { LogFields, Logger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -509,7 +510,7 @@ describe("redact, in detail", () => {
       expect(withdrawal).toMatchObject({
         personId: "ana",
         eventId: `${intention?.eventId}:refused`,
-        forgottenAt: intention?.forgottenAt,
+        forgottenAt: new Date(Date.parse(intention?.forgottenAt ?? "") + 1).toISOString(),
         committed: false,
         redaction: { events: [] },
       });
@@ -611,6 +612,63 @@ describe("redact, in detail", () => {
       clock.advance(10 * 60_000);
       await app.runUntilIdle();
       expect(await redactions()).toHaveLength(1);
+    });
+
+    it("lets the withdrawal go after its intention, in a ledger that lets each entry go on its own by its time", async () => {
+      seen.clear();
+      const source = memory();
+      const expiring = defineForgetLedger(async (args) => {
+        const inner = await source.createForgetLedger?.(args);
+        if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
+        const { prune: _, ...rest } = inner;
+        return rest;
+      });
+      const accesses: PersonalDataAccess[] = [];
+      const { app } = await createTestApp({
+        registry,
+        adapter: changing(),
+        config: {
+          runtime: { personalData: { forgetLedger: { store: expiring, keepFor: "30d" } } },
+        },
+        onPersonalDataAccess: async ({ access }) => {
+          accesses.push(access);
+        },
+      });
+      stops.push(() => app.stop());
+      await (
+        app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+      ).registerCustomer?.({ customerId: "ana", email: "ana@old.example", plan: "pro" });
+      const [registered] = await app.events.read({ limit: 10 });
+      if (registered === undefined) throw new Error("not registered");
+      seen.set(registered.id, () => null);
+
+      await expect(
+        app.redact("ana", {
+          events: [
+            {
+              aggregateType: registered.aggregateType,
+              aggregateId: registered.aggregateId,
+              type: registered.type,
+              id: registered.id,
+              fields: ["email"],
+            },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      const [intention, withdrawal] = (await (await ledgerOf(source))?.read({ limit: 10 })) ?? [];
+      if (intention === undefined || withdrawal === undefined) throw new Error("not withdrawn");
+      const goes = ({ forgottenAt }: ForgetLedgerEntry) =>
+        new Date(Date.parse(forgottenAt) + 30 * 86_400_000).toISOString();
+      expect(goes(withdrawal) > goes(intention)).toBe(true);
+      expect(
+        accesses
+          .filter(({ operation }) => operation === "expireForgetLedger")
+          .map(({ detail }) => detail),
+      ).toEqual([
+        { entries: 1, expiresFrom: goes(intention), expiresUntil: goes(intention) },
+        { entries: 1, expiresFrom: goes(withdrawal), expiresUntil: goes(withdrawal) },
+      ]);
     });
   });
 

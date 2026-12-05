@@ -233,8 +233,9 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await readAll(ledger, 10)).toEqual(entries);
     });
 
-    it("keeps the withdrawal of a refused redaction, one of no event under its intention's id and time, after it and those its id sorts after, and prunes the two together", async () => {
+    it("keeps the withdrawal of a refused redaction, one of no event under its intention's id a millisecond after it, past those its id sorts after, and prunes it no earlier than the intention", async () => {
       const at = new Date(Date.UTC(2026, 10, 7, 12, 2)).toISOString();
+      const withdrawnAt = new Date(Date.UTC(2026, 10, 7, 12, 2, 0, 1)).toISOString();
       const intention: ForgetLedgerEntry = {
         personId: "p-2",
         eventId: "e-2",
@@ -257,10 +258,14 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       const withdrawal: ForgetLedgerEntry = {
         ...intention,
         eventId: "e-2:refused",
+        forgottenAt: withdrawnAt,
         redaction: { events: [] },
       };
-      // Ids that sort, by code unit, between the intention's and its withdrawal's.
-      const between = ["e-2-0", "e-20"].map((eventId) => entry("p-3", eventId, 2));
+      // Ids that sort, by code unit, between the intention's and its withdrawal's, at its time.
+      const between = ["e-2-0", "e-20"].map((eventId) => ({
+        ...entry("p-3", eventId, 2),
+        forgottenAt: withdrawnAt,
+      }));
       await ledger.append([withdrawal, ...between, entry("p-1", "e-1", 1), intention]);
       const kept = [entry("p-1", "e-1", 1), intention, ...between, withdrawal];
       expect(await readAll(ledger)).toEqual(kept);
@@ -269,7 +274,9 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       );
       if (ledger.prune === undefined) return;
       expect(await ledger.prune({ before: at })).toBe(1);
-      expect(await ledger.prune({ before: LATER })).toBe(4);
+      expect(await ledger.prune({ before: withdrawnAt })).toBe(1);
+      expect(await readAll(ledger)).toEqual([...between, withdrawal]);
+      expect(await ledger.prune({ before: LATER })).toBe(3);
       expect(await ledger.read({ limit: 10 })).toEqual([]);
     });
 
