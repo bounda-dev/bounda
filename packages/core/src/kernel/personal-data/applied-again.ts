@@ -12,7 +12,7 @@ import {
   type ForgetAgainEntry,
   forgetAgain,
 } from "./reconciliation.ts";
-import { isWithdrawal, withdrawn } from "./redaction-withdrawal.ts";
+import { isWithdrawal, withdrawn, withdrawnAmong } from "./redaction-withdrawal.ts";
 import { checkPersonId } from "./transact.ts";
 
 /**
@@ -99,6 +99,9 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     ledger === null
       ? null
       : await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore });
+  // A list may hold a refused redaction's intention with its withdrawal, from a store the ledger
+  // moved away from.
+  const listedWithdrawn = withdrawnAmong(entries);
   for (const listed of entries) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
@@ -107,7 +110,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       continue;
     }
     // Refused when it was asked: nothing applies it, the reconciliation no more than this.
-    if (isWithdrawal(entry) || (ledger !== null && (await withdrawn(ledger, entry)))) {
+    if (
+      isWithdrawal(entry) ||
+      listedWithdrawn(entry) ||
+      (ledger !== null && (await withdrawn(ledger, entry)))
+    ) {
       told(entry, { ...of, outcome: "inapplicable" });
       continue;
     }

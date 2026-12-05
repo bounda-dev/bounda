@@ -161,6 +161,7 @@ import {
   type ForgetLedgerReconciliation,
 } from "./personal-data/reconciliation.ts";
 import { type Redactions, redactPersonalData, settleRedaction } from "./personal-data/redact.ts";
+import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { createPersonalDataReseal } from "./personal-data/reseal.ts";
 import { marksFingerprint, walkFingerprint } from "./personal-data/resealing.ts";
 import {
@@ -975,7 +976,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   registry,
   config: givenConfig,
   logger: givenLogger,
-  ids,
+  ids: givenIds,
   clock,
   env,
   tenant,
@@ -988,6 +989,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   testForgetLedger,
   project,
 }: AssembleAppArgs<R>): Promise<BoundaApp<R>> => {
+  const ids = withoutWithdrawalIds(givenIds);
   const tenantId = tenantIdOf(tenant);
   // Attached first, so every store call, log entry and span of the app reaches it.
   const watching =

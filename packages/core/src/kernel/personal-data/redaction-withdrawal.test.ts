@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
-import { isWithdrawal, withdrawalOf, withdrawn } from "./redaction-withdrawal.ts";
+import {
+  isWithdrawal,
+  withdrawalOf,
+  withdrawn,
+  withdrawnAmong,
+  withoutWithdrawalIds,
+} from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
@@ -79,9 +86,43 @@ describe("withdrawn", () => {
 });
 
 describe("isWithdrawal", () => {
-  it("tells a redaction of no event, and nothing else", () => {
+  it("tells a redaction of no event under an id that ends as a withdrawal's, and nothing else", () => {
     expect(isWithdrawal(withdrawalOf(intention("1")))).toBe(true);
     expect(isWithdrawal(intention("1"))).toBe(false);
+    expect(isWithdrawal(intention("1:refused"))).toBe(false);
     expect(isWithdrawal(without(intention("1"), "redaction"))).toBe(false);
+    expect(isWithdrawal({ ...withdrawalOf(intention("1")), eventId: "1" })).toBe(false);
+    expect(isWithdrawal({ ...withdrawalOf(intention("1")), eventId: "1:refused:x" })).toBe(false);
+    expect(isWithdrawal(without(withdrawalOf(intention("1")), "redaction"))).toBe(false);
+  });
+});
+
+describe("withdrawnAmong", () => {
+  it("tells an intention whose withdrawal the list holds, of its person and at its time", () => {
+    const withdrawal = { ...withdrawalOf(intention("1")), committed: false as const };
+    const listed = withdrawnAmong([
+      intention("1"),
+      withdrawal,
+      { ...withdrawalOf(intention("2")), personId: "bo" },
+      { ...withdrawalOf(intention("3")), forgottenAt: "2026-03-02T00:00:00.000Z" },
+      { ...withdrawalOf(intention("4")), redaction: REDACTION },
+    ]);
+
+    expect(listed(intention("1"))).toBe(true);
+    expect(listed(without(intention("1"), "committed"))).toBe(false);
+    expect(listed(without(intention("1"), "redaction"))).toBe(false);
+    expect(listed(withdrawal)).toBe(false);
+    for (const id of ["2", "3", "4", "5"]) expect(listed(intention(id))).toBe(false);
+  });
+});
+
+describe("withoutWithdrawalIds", () => {
+  it("hands out the ids it is given, and refuses one that ends as a withdrawal's", () => {
+    const given = ["1", "2:refused-not", "3:refused"];
+    const ids = withoutWithdrawalIds({ next: () => given.shift() ?? "" });
+
+    expect(ids.next()).toBe("1");
+    expect(ids.next()).toBe("2:refused-not");
+    expect(() => ids.next()).toThrow(ConfigurationError);
   });
 });

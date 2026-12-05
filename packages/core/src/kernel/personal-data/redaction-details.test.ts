@@ -12,10 +12,12 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted } from "../../testing/index.ts";
+import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { isSealed } from "./crypto.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { redactionScrubKey } from "./redaction.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
@@ -521,6 +523,53 @@ describe("redact, in detail", () => {
         expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
       ]);
       expect(await redactions()).toEqual([]);
+    });
+
+    it("applies by hand no intention a list holds the withdrawal of, though the ledger in force holds neither", async () => {
+      const { app, register, target, redactions } = await setUp();
+      const registered = await register("ana", "ana@old.example");
+      // As a store the ledger moved away from kept the two.
+      const intention: ForgetLedgerEntry = {
+        personId: "ana",
+        categories: null,
+        eventId: "kept-1",
+        forgottenAt: new Date().toISOString(),
+        reason: "requested",
+        redaction: { events: [target(registered, ["email"])] },
+        committed: false,
+      };
+      const withdrawal = { ...withdrawalOf(intention), committed: false as const };
+
+      expect(await app.applyAgain([intention, withdrawal])).toEqual([
+        expect.objectContaining({ eventId: "kept-1", outcome: "inapplicable" }),
+        expect.objectContaining({ eventId: "kept-1:refused", outcome: "inapplicable" }),
+      ]);
+      expect(await redactions()).toEqual([]);
+      // Listed without it, the intention applies.
+      expect(await app.applyAgain([intention])).toEqual([
+        expect.objectContaining({ eventId: "kept-1", outcome: "applied" }),
+      ]);
+      expect(await redactions()).toHaveLength(1);
+    });
+
+    it("refuses an id that ends as a withdrawal's, which the forget ledger would read as one", async () => {
+      const started = (async () => {
+        const app = await createApp({
+          registry,
+          config: {
+            storage: memory(),
+            runtime: { personalData: { forgetLedger: { store: memory() } } },
+          },
+          ids: { next: () => "c-1:refused" },
+        });
+        stops.push(() => app.stop());
+        await (
+          app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>
+        ).registerCustomer?.({ customerId: "ana", email: "ana@example.com", plan: "pro" });
+      })();
+      await expect(started).rejects.toThrow(
+        'The id generator gave "c-1:refused", which ends with ":refused", as the forget ledger names the withdrawal of a refused redaction: give ids that never end with it',
+      );
     });
 
     it("tells a refusal the ledger did not take apart from one it did, since a reconciliation may still apply it", async () => {
