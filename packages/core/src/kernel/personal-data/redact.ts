@@ -163,8 +163,8 @@ export const redactIntended: RedactIntendedFunction = async ({
       return held === null ? null : { held };
     },
   });
+  // Only `redact` redacts strictly, and it records its intention first.
   if (outcome !== null && "refused" in outcome) {
-    if (!record) throw outcome.refused;
     return withdrawRefused(
       redactions,
       { personId, eventId: identity.id, forgottenAt: identity.timestamp },

@@ -779,6 +779,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return held === null;
   };
 
+  // Whether the database holds what the entry records: applying it again would only find it so.
+  const heldNow = async (entry: ForgetLedgerEntry): Promise<boolean> => {
+    const { personId, eventId, disclosure } = appliedEntryOf(entry);
+    if (disclosure !== undefined) {
+      return disclosureHeld(await storage.recipients.disclosures(personId), disclosure);
+    }
+    const held = await storage.eventStore.readOne({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: personId,
+      eventId,
+    });
+    return held !== null;
+  };
+
   // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
   // takes that entry again: by landing, the cursor stays where the first one left landed, and by
   // time, the grace is shorter than the stretch read again.
@@ -906,7 +920,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
           // Applying it would record a category this code cannot tell from one it dropped: it is
           // left where the row stays, for the start to refuse, or for code that declares it.
-          if (categoriesOfEntry(entry).some((name) => categories.of(name) === undefined)) {
+          if (
+            categoriesOfEntry(entry).some((name) => categories.of(name) === undefined) &&
+            !(await heldNow(entry))
+          ) {
             leftAt ??= entry.landed;
             continue;
           }

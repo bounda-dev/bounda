@@ -15,7 +15,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
-import { createRecordingLogger, ledgerFor } from "../test-support.ts";
+import { createRecordingLogger, landedRowFor, ledgerFor } from "../test-support.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -401,6 +401,34 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
 
     expect(await recorded(adapter)).not.toContain("marketing");
     await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
+  });
+
+  it("reads past, in a running app of code that dropped it, an entry naming it that newer code committed", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+    starts += 1;
+    const old = await createApp({
+      registry: registryOf({ marketing: false }),
+      config: configOf(adapter),
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock,
+    });
+    stops.push(() => old.stop());
+    const newer = await started(adapter, { marketing: true });
+    await newer.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["marketing"] as never,
+    });
+    await newer.forget("c-1");
+    await newer.stop();
+    clock.advance(60 * 60_000);
+    await old.runUntilIdle();
+
+    const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT });
+    const [last] = (await ledger.readLanded({ limit: 100 })).slice(-1);
+    const storage = await adapter.createStorage();
+    expect(await storage.checkpointStore.get(await landedRowFor(ledger))).toBe(last?.landed);
   });
 
   it("refuses a frozen tenant's start of code that dropped it, as any start", async () => {
