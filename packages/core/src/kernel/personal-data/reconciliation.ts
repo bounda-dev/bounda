@@ -1122,26 +1122,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
   };
 
-  // After the prune, or a ledger's own expiry, the refusal rows whose intention is gone: kept while
-  // a store cannot be opened, which may still hold it.
-  const tidyRefusals = async (): Promise<void> => {
-    try {
-      const opened = formers === undefined ? { ledgers: [], failure: null } : await formers();
-      await tidyRefusalRows({
-        checkpoints: checkpointStore,
-        ledgers:
-          opened.failure !== null
-            ? null
-            : [
-                ...(ledger === null ? [] : [ledger]),
-                ...opened.ledgers.map((former) => former.ledger),
-              ],
-      });
-    } catch (error) {
-      logger.error("refused redactions' rows could not be tidied", { error });
-    }
-  };
-
   // Resolves whether this instance takes the periodic reconciliation: none took it within
   // `reconcileEvery`, no failure holds it, and this one moved the row first. A store that cannot
   // say lets it run, as the reconciliation will find out.
@@ -1196,7 +1176,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       const result = await reconcile(now);
       if (typeof result === "number") {
         await prune(at);
-        await tidyRefusals();
+        // After the prune, or a ledger's own expiry, the refusal rows whose intention is gone.
+        await tidyRefusalRows({ checkpoints: checkpointStore, inForce: ledger, formers, logger });
       }
       return forgottenBy(result);
     },

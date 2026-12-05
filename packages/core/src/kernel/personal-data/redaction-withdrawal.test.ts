@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
+import { createRecordingLogger } from "../test-support.ts";
 import {
   isWithdrawal,
   refusalRowOf,
@@ -183,37 +184,97 @@ describe("withdrawnAmong", () => {
 });
 
 describe("tidyRefusalRows", () => {
-  it("removes the rows whose intention no ledger the database reads holds, and keeps every one while one cannot be read", async () => {
-    const rows = new Map<string, number>([
+  const EARLIER = "2026-02-28T00:00:00.000Z";
+  const rowsOf = (entries: readonly (readonly [string, number])[]) => {
+    const rows = new Map(entries);
+    return {
+      rows,
+      checkpoints: {
+        list: async () => [...rows].map(([subscriber, position]) => ({ subscriber, position })),
+        remove: async (subscriber: string) => {
+          rows.delete(subscriber);
+        },
+      },
+    };
+  };
+  const formersOf =
+    (...ledgers: Pick<ForgetLedger, "read">[]) =>
+    async () => ({ ledgers: ledgers.map((ledger) => ({ ledger })), failure: null });
+  const { logger, entries: logged } = createRecordingLogger("omit");
+
+  it("removes the rows whose intention no ledger the database reads holds, in force or former, and keeps the rest", async () => {
+    const { rows, checkpoints } = rowsOf([
       [refusalRowOf("1"), Date.parse(AT)],
       [refusalRowOf("2"), Date.parse(AT)],
       [refusalRowOf("3"), Date.parse(AT)],
+      [refusalRowOf("4"), Number.MAX_VALUE],
       ["forget-ledger:landed", 4],
     ]);
-    const checkpoints = {
-      list: async () => [...rows].map(([subscriber, position]) => ({ subscriber, position })),
-      remove: async (subscriber: string) => {
-        rows.delete(subscriber);
-      },
-    };
-    const inForce = await ledgerWith([intention("0"), intention("1")]);
-    // Past more than a page of entries at its time, and one of another time under the third's id.
-    const former = await ledgerWith([
-      ...Array.from({ length: 20 }, (_, index) => intention(`1${index}`)),
-      intention("2"),
-      intention("3", { forgottenAt: WITHDRAWN_AT }),
-    ]);
+    // After an entry of an earlier time; past more than a page of entries at its time; and one of
+    // another time under the third's id.
+    const inForce = counted(
+      await ledgerWith([intention("e", { forgottenAt: EARLIER }), intention("0"), intention("1")]),
+    );
+    const former = counted(
+      await ledgerWith([
+        ...Array.from({ length: 20 }, (_, index) => intention(`1${index}`)),
+        intention("2"),
+        intention("3", { forgottenAt: WITHDRAWN_AT }),
+      ]),
+    );
 
-    expect(await tidyRefusalRows({ checkpoints, ledgers: null })).toBe(0);
-    expect(rows.size).toBe(4);
-    expect(await tidyRefusalRows({ checkpoints, ledgers: [inForce, former] })).toBe(1);
+    expect(
+      await tidyRefusalRows({
+        checkpoints,
+        inForce: inForce.ledger,
+        formers: formersOf(former.ledger),
+        logger,
+      }),
+    ).toBe(1);
     expect([...rows.keys()]).toEqual([
       refusalRowOf("1"),
       refusalRowOf("2"),
+      refusalRowOf("4"),
       "forget-ledger:landed",
     ]);
-    expect(await tidyRefusalRows({ checkpoints, ledgers: [inForce] })).toBe(1);
-    expect([...rows.keys()]).toEqual([refusalRowOf("1"), "forget-ledger:landed"]);
+    // A page each for the first and the second, two in the former for the second, the third's
+    // first, and a short page for the rest.
+    expect([inForce.reads.pages, former.reads.pages]).toEqual([3, 4]);
+
+    expect(
+      await tidyRefusalRows({
+        checkpoints,
+        inForce: null,
+        formers: formersOf(former.ledger),
+        logger,
+      }),
+    ).toBe(1);
+    expect([...rows.keys()]).toEqual([
+      refusalRowOf("2"),
+      refusalRowOf("4"),
+      "forget-ledger:landed",
+    ]);
+    expect(
+      await tidyRefusalRows({ checkpoints, inForce: inForce.ledger, formers: undefined, logger }),
+    ).toBe(1);
+    expect([...rows.keys()]).toEqual([refusalRowOf("4"), "forget-ledger:landed"]);
+  });
+
+  it("keeps every row while a former store cannot be opened, or a ledger cannot be read, and says so for the latter", async () => {
+    const { rows, checkpoints } = rowsOf([[refusalRowOf("1"), Date.parse(AT)]]);
+    const failing = async () => ({ ledgers: [], failure: { error: new Error("down") } });
+
+    expect(await tidyRefusalRows({ checkpoints, inForce: null, formers: failing, logger })).toBe(0);
+    expect(rows.size).toBe(1);
+    expect(logged).toEqual([]);
+    const unreadable = { read: () => Promise.reject(new Error("ledger down")) };
+    expect(
+      await tidyRefusalRows({ checkpoints, inForce: unreadable, formers: undefined, logger }),
+    ).toBe(0);
+    expect(rows.size).toBe(1);
+    expect(logged.map(({ message }) => message)).toEqual([
+      "refused redactions' rows could not be tidied",
+    ]);
   });
 });
 

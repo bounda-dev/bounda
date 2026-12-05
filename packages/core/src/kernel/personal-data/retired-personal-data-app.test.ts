@@ -254,7 +254,7 @@ const start = async (at: Deployment, registry: Registry, { through, now }: Start
 // round after it.
 const periodicRound = async ({ app, clock }: Awaited<ReturnType<typeof start>>): Promise<void> => {
   await app.runUntilIdle();
-  for (const _ of [1, 2]) {
+  for (let round = 0; round < 2; round += 1) {
     clock.advance(DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS + 1);
     await app.runUntilIdle();
   }

@@ -7,6 +7,7 @@ import {
 } from "../../adapter/storage/forget-ledger.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
+import type { Logger } from "../../contracts/logger.ts";
 
 const WITHDRAWN = ":refused";
 const REFUSED_ROW = "redaction-refused:";
@@ -66,9 +67,17 @@ const holds = async (
 
 export interface TidyRefusalRowsArgs {
   readonly checkpoints: Pick<CheckpointStore, "list" | "remove">;
-  // Every ledger the database reads, in force and former; `null` while one cannot be read, which
-  // keeps every row.
-  readonly ledgers: readonly Pick<ForgetLedger, "read">[] | null;
+  // The ledger in force, `null` without one.
+  readonly inForce: Pick<ForgetLedger, "read"> | null;
+  // The stores the configuration names before it, opened, `undefined` for none; a failure to open
+  // one keeps every row.
+  readonly formers:
+    | (() => Promise<{
+        readonly ledgers: readonly { readonly ledger: Pick<ForgetLedger, "read"> }[];
+        readonly failure: object | null;
+      }>)
+    | undefined;
+  readonly logger: Pick<Logger, "error">;
 }
 
 export interface TidyRefusalRowsFunction {
@@ -76,21 +85,37 @@ export interface TidyRefusalRowsFunction {
 }
 
 // Removes the refusal rows whose intention no ledger the database reads holds any more, pruned or
-// expired, which nothing can apply then, and resolves to how many.
-export const tidyRefusalRows: TidyRefusalRowsFunction = async ({ checkpoints, ledgers }) => {
-  if (ledgers === null) return 0;
+// expired, which nothing can apply then, and resolves to how many. A row whose time is none, which
+// the runtime never wrote, is kept.
+export const tidyRefusalRows: TidyRefusalRowsFunction = async ({
+  checkpoints,
+  inForce,
+  formers,
+  logger,
+}) => {
   let removed = 0;
-  for (const { subscriber, position } of await checkpoints.list()) {
-    if (!subscriber.startsWith(REFUSED_ROW)) continue;
-    const intention = {
-      eventId: subscriber.slice(REFUSED_ROW.length),
-      forgottenAt: new Date(position).toISOString(),
-    };
-    let held = false;
-    for (const ledger of ledgers) held ||= await holds(ledger, intention);
-    if (held) continue;
-    await checkpoints.remove(subscriber);
-    removed += 1;
+  try {
+    const opened = (await formers?.()) ?? { ledgers: [], failure: null };
+    if (opened.failure !== null) return 0;
+    const ledgers = [
+      ...(inForce === null ? [] : [inForce]),
+      ...opened.ledgers.map(({ ledger }) => ledger),
+    ];
+    for (const { subscriber, position } of await checkpoints.list()) {
+      const at = new Date(position);
+      if (!subscriber.startsWith(REFUSED_ROW) || Number.isNaN(at.getTime())) continue;
+      const intention = {
+        eventId: subscriber.slice(REFUSED_ROW.length),
+        forgottenAt: at.toISOString(),
+      };
+      let held = false;
+      for (const ledger of ledgers) held ||= await holds(ledger, intention);
+      if (held) continue;
+      await checkpoints.remove(subscriber);
+      removed += 1;
+    }
+  } catch (error) {
+    logger.error("refused redactions' rows could not be tidied", { error });
   }
   return removed;
 };
