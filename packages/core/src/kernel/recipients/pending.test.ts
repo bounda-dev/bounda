@@ -14,6 +14,7 @@ import {
   DECLARATION_FAILED,
   DECLARATION_LEASE_MS,
   DECLARATION_RETRY_MS,
+  declarationChanges,
   localPendingRecipients,
   pendingRecipientsStore,
   RECIPIENT_DECLARATION_HANDLER,
@@ -161,6 +162,50 @@ describe("writeDeclaration", () => {
     expect(await storage.recipients.declared()).toEqual([]);
     await storage.transact((transaction) => writeDeclaration(transaction, PENDING));
     expect(await storage.personalKeys.recordedCategories()).toEqual(["contact", "profile"]);
+  });
+});
+
+describe("declarationChanges", () => {
+  const heldIn = async (store: RecipientStore, recorded: readonly string[]) => ({
+    declared: await store.declared(),
+    holding: [
+      ...(await store.summary()).map(({ port }) => port),
+      ...(await store.forgottenCounts()).map(({ port }) => port),
+    ],
+    recorded,
+  });
+
+  it("names every port whose declaration, disclosures or counts writing it changes, and every category it records, and nothing once it is written", async () => {
+    const [store] = await stores();
+    expect(declarationChanges(await heldIn(store, ["contact"]), PENDING)).toEqual({
+      ports: ["customer.crm", "customer.gone", "customer.mailer", "customer.newsletter"],
+      categories: ["profile"],
+    });
+    await writeDeclaration(alone(store), PENDING);
+    expect(declarationChanges(await heldIn(store, ["contact", "profile"]), PENDING)).toEqual({
+      ports: [],
+      categories: [],
+    });
+    // A category a written declaration names that the store did not record is recorded again.
+    expect(declarationChanges(await heldIn(store, ["contact"]), PENDING)).toEqual({
+      ports: [],
+      categories: ["profile"],
+    });
+  });
+
+  it("names nothing for a port a rename keeps apart while it is behind, nor for fewer categories than a port holds", async () => {
+    const [store] = await stores();
+    await store.presumeThrough(8);
+    await writeDeclaration(alone(store), PENDING);
+    const held = await heldIn(store, ["contact", "profile"]);
+    expect(held.declared.map(({ port }) => port)).toContain("customer.mailer");
+    expect(declarationChanges(held, PENDING)).toEqual({ ports: [], categories: [] });
+    expect(
+      declarationChanges(held, {
+        ...PENDING,
+        ports: [{ port: "customer.newsletter", categories: ["contact"] }],
+      }),
+    ).toEqual({ ports: [], categories: [] });
   });
 });
 

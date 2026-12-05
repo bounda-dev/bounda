@@ -3112,7 +3112,12 @@ tenant thaws. The declaration of its recipients, the ports it adds and renames, 
 key store's record, where every instance reads it: `recipientsOf`, the status, the exports and a
 forgetting of the tenant meanwhile, on any instance, an older version's included, see those
 recipients as declared already, and the forgetting writes the declaration with it. A start that
-comes back with the same declaration adds nothing more. A read model in a database of its own that
+comes back with the same declaration adds nothing more. An app that marks nothing personal and
+keeps no tenant key store has no record for its declaration to wait in, and no other instance or
+later start would see it: its start on a frozen tenant is refused with a `ConfigurationError`
+when the declaration changes what the database holds, a port it adds or renames or a category it
+adds to one, so start that code once the tenant is unfrozen; one whose declaration the database
+holds already starts. A read model in a database of its own that
 a restore left behind the stream serves nothing until then, when it catches up. Bounda's own migrations still run on a frozen tenant: they
 change the tables' shape, never what a row means, so an export reads the same before and after.
 `bounda restore` refuses a frozen tenant, and keeps the fence the database holds whatever the copy's

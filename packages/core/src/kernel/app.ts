@@ -237,6 +237,7 @@ import {
   pendingCategories,
   pendingRecipientsStore,
   recordedPendingRecipients,
+  refuseUnheldDeclaration,
   unwritten,
   withPendingDeclarations,
   writeDeclaration,
@@ -1858,6 +1859,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // earlier starts are written before this one's, so none overwrites a later declaration.
     let declaredRecipients: readonly DeclaredRecipient[];
     if (frozenAtStart) {
+      // With no tenant key record, the declaration would wait in this instance alone, which no
+      // other instance or later start reads: one that changes what the database holds waits for
+      // the thaw instead.
+      if (hierarchy === null) {
+        await refuseUnheldDeclaration({
+          tenant: tenantId,
+          recipients: adapted.recipients,
+          recorded: recordedCategories,
+          declaration,
+        });
+      }
       await pendingDeclarations.add({ id: ids.next(), ...declaration }).catch((error: unknown) => {
         if (!(error instanceof TenantForgottenError)) throw error;
       });

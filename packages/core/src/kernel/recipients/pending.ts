@@ -13,7 +13,9 @@ import {
 } from "../../adapter/storage/recipient-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import type { TenantKeys } from "../personal-data/tenant-keys.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 
 export interface WriteDeclarationFunction {
   (
@@ -214,7 +216,7 @@ const COUNT_PAGE = 1_000;
 
 const declaredAfterOne = (
   stored: readonly DeclaredRecipient[],
-  pending: PendingRecipientDeclaration,
+  pending: Omit<PendingRecipientDeclaration, "id">,
 ): DeclaredRecipient[] => {
   const recipients = new Map(stored.map((recipient) => [recipient.port, recipient]));
   for (const { from, to } of pending.renames) {
@@ -248,6 +250,96 @@ const declaredAfter = (
   stored: readonly DeclaredRecipient[],
   pending: readonly PendingRecipientDeclaration[],
 ): readonly DeclaredRecipient[] => pending.reduce(declaredAfterOne, stored);
+
+export interface HeldRecipients {
+  readonly declared: readonly DeclaredRecipient[];
+  // The ports the store holds disclosures or counts of forgotten persons under.
+  readonly holding: readonly string[];
+  readonly recorded: readonly string[];
+}
+
+export interface DeclarationChanges {
+  readonly ports: readonly string[];
+  readonly categories: readonly string[];
+}
+
+export interface DeclarationChangesFunction {
+  (held: HeldRecipients, pending: Omit<PendingRecipientDeclaration, "id">): DeclarationChanges;
+}
+
+const sameDeclaration = (a: DeclaredRecipient, b: DeclaredRecipient | undefined): boolean =>
+  b !== undefined &&
+  a.presumedThrough === b.presumedThrough &&
+  a.caughtUpThrough === b.caughtUpThrough &&
+  a.declaredAt === b.declaredAt &&
+  a.categories.length === b.categories.length &&
+  a.categories.every((category) => b.categories.includes(category));
+
+// What writing `pending` would change in a store that holds `held`: the ports whose declaration it
+// would add, change or move, or whose disclosures and counts a rename would move, and the
+// categories it would record. Nothing at all for one a start wrote already.
+export const declarationChanges: DeclarationChangesFunction = (held, pending) => {
+  const before = new Map(held.declared.map((recipient) => [recipient.port, recipient]));
+  const after = new Map(
+    declaredAfterOne(held.declared, pending).map((recipient) => [recipient.port, recipient]),
+  );
+  const holding = new Set(held.holding);
+  const ports = new Set([
+    ...[...after.values()]
+      .filter((recipient) => !sameDeclaration(recipient, before.get(recipient.port)))
+      .map(({ port }) => port),
+    ...[...before.keys()].filter((port) => !after.has(port)),
+    ...pending.renames.filter(({ from }) => holding.has(from)).map(({ from }) => from),
+  ]);
+  return {
+    ports: [...ports].sort(byText),
+    categories: pendingCategories([pending])
+      .filter((category) => !held.recorded.includes(category))
+      .sort(byText),
+  };
+};
+
+export interface RefuseUnheldDeclarationArgs {
+  readonly tenant: string;
+  readonly recipients: Pick<RecipientStore, "declared" | "summary" | "forgottenCounts">;
+  readonly recorded: readonly string[];
+  readonly declaration: Omit<PendingRecipientDeclaration, "id">;
+}
+
+export interface RefuseUnheldDeclarationFunction {
+  (args: RefuseUnheldDeclarationArgs): Promise<void>;
+}
+
+// Rejects with `ConfigurationError` a frozen start's declaration that changes what the store
+// holds, for an app with no tenant key record to keep it in until the thaw.
+export const refuseUnheldDeclaration: RefuseUnheldDeclarationFunction = async ({
+  tenant,
+  recipients,
+  recorded,
+  declaration,
+}) => {
+  const changes = declarationChanges(
+    {
+      declared: await recipients.declared(),
+      holding: [
+        ...(await recipients.summary()).map(({ port }) => port),
+        ...(await recipients.forgottenCounts()).map(({ port }) => port),
+      ],
+      recorded,
+    },
+    declaration,
+  );
+  if (changes.ports.length === 0 && changes.categories.length === 0) return;
+  const named = [
+    ...(changes.ports.length === 0 ? [] : [`ports ${changes.ports.join(", ")}`]),
+    ...(changes.categories.length === 0 ? [] : [`categories ${changes.categories.join(", ")}`]),
+  ].join("; ");
+  throw runtimeText(
+    new ConfigurationError(
+      `Tenant ${tenant} is frozen, and this start declares recipients its database does not hold yet (${named}): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys`,
+    ),
+  );
+};
 
 const disclosuresAfter = (
   stored: readonly StoredDisclosure[],
