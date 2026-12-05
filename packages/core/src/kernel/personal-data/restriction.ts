@@ -134,6 +134,8 @@ interface RestrictionArgsBase {
    * Where each change is recorded before it commits, as a forgetting is.
    */
   readonly intentions: Pick<ForgetIntentions, "record">;
+  // The key a port goes by now, of any it had: the recipients told are addressed by it.
+  readonly portOf: (port: string) => string;
 }
 
 export interface RestrictProcessingArgs extends RestrictionArgsBase {
@@ -349,6 +351,7 @@ interface ChangeArgs {
   readonly clock: Clock;
   readonly concurrencyRetries: number;
   readonly intentions: RestrictionArgsBase["intentions"];
+  readonly portOf: RestrictionArgsBase["portOf"];
   readonly personId: string;
   readonly context: CausationContext;
   readonly changing: (() => void) | undefined;
@@ -424,6 +427,7 @@ const change = async ({
   clock,
   concurrencyRetries,
   intentions,
+  portOf,
   personId,
   context,
   changing,
@@ -476,7 +480,7 @@ const change = async ({
               aggregateType: BOUNDA_AGGREGATE,
               aggregateId: personId,
               type: planned.restriction.type,
-              payload: await addressed(transaction, planned.restriction),
+              payload: await addressed(transaction, planned.restriction, portOf),
               person: personId,
               context,
               identity: { id, timestamp: at },
@@ -506,6 +510,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
   actor,
   categories: known,
   intentions,
+  portOf,
   options,
   report,
 }) => {
@@ -539,6 +544,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
     clock,
     concurrencyRetries,
     intentions,
+    portOf,
     personId,
     context: startedBy(ids.next(), actor),
     changing: report?.changing,
@@ -625,6 +631,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   actor,
   categories: known,
   intentions,
+  portOf,
   options,
   report,
 }) => {
@@ -647,6 +654,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
     clock,
     concurrencyRetries,
     intentions,
+    portOf,
     personId,
     context: startedBy(ids.next(), actor),
     changing: report?.changing,
@@ -699,6 +707,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   logger,
   concurrencyRetries,
   intentions,
+  portOf,
   personId,
   payload,
   context,
@@ -710,6 +719,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     clock,
     concurrencyRetries,
     intentions,
+    portOf,
     personId,
     context,
     changing: report?.changing,
@@ -733,6 +743,7 @@ export interface RestrictAgainArgs {
   readonly entry: ForgetLedgerEntry & { readonly restriction: LedgerRestriction };
   // Who commits it again, by hand; `undefined` for the reconciliation.
   readonly actor?: string | undefined;
+  readonly portOf: RestrictionArgsBase["portOf"];
 }
 
 export interface RestrictAgainFunction {
@@ -803,6 +814,7 @@ export const restrictAgain: RestrictAgainFunction = ({
   concurrencyRetries,
   entry,
   actor,
+  portOf,
 }) => {
   const { personId, eventId, forgottenAt, restriction } = entry;
   return transactRetrying({
@@ -818,7 +830,7 @@ export const restrictAgain: RestrictAgainFunction = ({
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
         type: restriction.type,
-        payload: await addressed(transaction, restriction),
+        payload: await addressed(transaction, restriction, portOf),
         person: personId,
         context: startedBy(ids.next(), actor),
         identity: { id: eventId, timestamp: forgottenAt },

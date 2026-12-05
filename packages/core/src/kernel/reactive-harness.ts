@@ -39,7 +39,7 @@ import {
   type ReadModelsRuntime,
 } from "./read-model/build-read-models.ts";
 import { openReadModelSealing } from "./read-model/sealing.ts";
-import { buildRecipients, NO_RECIPIENTS } from "./recipients/build.ts";
+import { buildRecipients, currentPort, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
 import { createScheduledCommandWorker, type ScheduledCommandWorker } from "./scheduler/worker.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
@@ -232,6 +232,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     reconciliation,
     ...(paused === undefined ? {} : { paused }),
     intentions,
+    portOf: currentPort(recipients),
     recordAccess,
     reactive: [POLICIES_SUBSCRIBER, PROCESSES_SUBSCRIBER],
     standing: (subscriber) => dispatcher.positionOf(subscriber),

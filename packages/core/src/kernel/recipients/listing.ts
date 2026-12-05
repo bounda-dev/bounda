@@ -14,7 +14,7 @@ import type {
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
-import type { RecipientsRuntime } from "./build.ts";
+import { currentPort, type RecipientsRuntime } from "./build.ts";
 import { recipientTransferOf } from "./transfer.ts";
 
 export interface RecipientsOfArgs {
@@ -70,7 +70,7 @@ export const recipientsOf: RecipientsOfFunction = async ({
     // A category the person holds no key of now was never theirs, or was forgotten and its
     // recipients told.
     held: new Set((await storage.personalKeys.list(personId)).map(({ category }) => category)),
-    presumed: await presumedOf(storage, personId),
+    presumed: await presumedOf(storage, personId, currentPort(recipients)),
   });
 
 export interface RecipientsOfPageArgs {
@@ -103,7 +103,7 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
     storage.recipients.disclosuresOfMany(persons),
     storage.recipients.declared(),
   ]);
-  const presumed = await presumedOfMany(storage, persons, declared);
+  const presumed = await presumedOfMany(storage, persons, declared, currentPort(recipients));
   const listed = new Map<string, readonly PersonRecipient[]>();
   for (const personId of persons) {
     listed.set(
@@ -259,17 +259,19 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
     storage.recipients.declared(),
     storage.recipients.summary(),
   ]);
+  // A former port's declaration, until the store joins it to its successor's, is the successor's.
+  const portOf = currentPort(recipients);
   const ports = [
     ...new Set([
       ...recipients.all.map(({ port }) => port),
-      ...declared.map(({ port }) => port),
+      ...declared.map(({ port }) => portOf(port)),
       ...summary.map(({ port }) => port),
     ]),
   ].sort(byText);
   return Promise.all(
     ports.map(async (port): Promise<RecipientStatus> => {
       const recipient = recipients.byPort[port];
-      const row = declared.find((each) => each.port === port);
+      const rows = declared.filter((each) => portOf(each.port) === port);
       return {
         port,
         declared:
@@ -283,7 +285,7 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
                 categories: recipient.categories,
               },
         persons: summary.find((each) => each.port === port)?.persons ?? 0,
-        catchingUp: row !== undefined && row.caughtUpThrough < row.presumedThrough,
+        catchingUp: rows.some((row) => row.caughtUpThrough < row.presumedThrough),
         // A notice of an event that named a former key is filed under that key.
         failedNotices: (
           await Promise.all(

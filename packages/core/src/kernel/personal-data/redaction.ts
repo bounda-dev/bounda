@@ -101,6 +101,8 @@ export interface RedactWithinArgs {
   readonly targets: readonly RedactedEvent[];
   readonly identity: { readonly id: string; readonly timestamp: string };
   readonly context: CausationContext;
+  // The key a port goes by now, of any it had: the recipients told are addressed by it.
+  readonly portOf: (port: string) => string;
   // Whether an event the store does not hold, of another type or about another person, and a
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
@@ -593,7 +595,7 @@ const scrubbed = async (
 // good, and the old values wait, as the events held them, for the read models to write over their
 // copies.
 export const redactWithin: RedactWithinFunction = async (args) => {
-  const { transaction, ids, clock, personId, identity, context, targets } = args;
+  const { transaction, ids, clock, personId, identity, context, targets, portOf } = args;
   const applied = await transaction.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
@@ -673,7 +675,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
     type: PERSONAL_DATA_REDACTED_EVENT,
-    payload: await addressed(transaction, { type: PERSONAL_DATA_REDACTED_EVENT, payload }),
+    payload: await addressed(transaction, { type: PERSONAL_DATA_REDACTED_EVENT, payload }, portOf),
     context,
     person: personId,
     identity,

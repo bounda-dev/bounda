@@ -493,6 +493,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       concurrencyRetries,
       entry: restricting,
       actor,
+      portOf: currentPort(recipients),
     });
     if (restricted === null) return null;
     logger.info("restriction committed again from the forget ledger", {
@@ -783,7 +784,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const heldNow = async (entry: ForgetLedgerEntry): Promise<boolean> => {
     const { personId, eventId, disclosure } = appliedEntryOf(entry);
     if (disclosure !== undefined) {
-      return disclosureHeld(await storage.recipients.disclosures(personId), disclosure);
+      return disclosureHeld(await storage.recipients.disclosures(personId), {
+        ...disclosure,
+        port: currentPort(recipients)(disclosure.port),
+      });
     }
     const held = await storage.eventStore.readOne({
       aggregateType: BOUNDA_AGGREGATE,

@@ -172,7 +172,6 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
               ],
               position: 7,
               at: "2026-03-02T00:00:00.000Z",
-              retiredCategories: ["loyalty"],
             },
             { id: "d-2", renames: [], ports: [], position: 0, at: "2026-03-03T00:00:00.000Z" },
           ],

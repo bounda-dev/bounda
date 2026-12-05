@@ -379,8 +379,9 @@ A category a deploy adds is one the previous code does not know while the deploy
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
 category a key was ever given in, and every category a write it holds names: a restriction and its
 lifts, a forgetting of a person or of a tenant, a redaction, a disclosure, a recipient's
-declaration and an entry of the forget ledger. An instance reads that record when it starts: a
-category recorded then that the app neither declares nor retires refuses the start, as
+declaration, one that waits in the tenant key store's record while the tenant is
+[frozen](#freezing-a-tenant) included, and an entry of the forget ledger. An instance reads that
+record when it starts: a category recorded then that the app neither declares nor retires refuses the start, as
 [below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
@@ -1958,8 +1959,10 @@ of a restriction outlives the person's forgetting, and retrying it afterwards ch
 ### Recipients declared late, renamed or removed
 
 A port declared after the store already held events may have sent data no one recorded. Its
-recipient is presumed to hold every category it declares of every person whose data existed then:
-each event of theirs names it with `presumed: true`, until a forgetting told it to erase them; and
+recipient is presumed to hold every category its declarations ever named, one the code names no
+more or retired included, of every person whose data existed then: each event of theirs names it
+with `presumed: true`, until a forgetting told it to erase them since, which one told before a
+restore presumed it again does not do; and
 the worker tells it, presumed, in order, of every forgetting, restriction, lift and redaction the
 store recorded before it was declared, a batch of events per pass, while its later notices wait.
 `bounda status` says so for as long as it lasts. What a presumed recipient holds is read from the
@@ -1970,7 +1973,20 @@ waits, giving up nothing, until that code runs.
 
 A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
 read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to the new port when it
-starts, and an event that named the old one tells the new one. A port whose recipient holds data and
+starts, an event that named the old one tells the new one, and a forgetting that told the old one
+counts for the new one. Renamed to a port the app declares already, the two are one recipient,
+presumed to hold what either was: each event recorded after the rename, a forgetting of the tenant
+included, tells it once, under the key it goes by now, of the categories the event touches that
+were disclosed to it under either key, or that either declaration presumes it holds. A declaration
+presumes only what the store held of a person when it was made, so one made before any event
+presumes nothing. What the old one was still to be told of what
+came before it was declared is told first, under the old key, of what its own declaration presumes
+among the categories each event touches, with an `idempotencyKey` of that key's, and the store
+joins the two declarations once neither has anything left to be told. Keep the old key in
+`recipient.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
+told of what came before it was declared that no port of the app declares or names in
+`recipient.formerly`, as its catch-up would never run. `bounda status` says which ports are still
+catching up. A port whose recipient holds data and
 that the app no longer declares is logged at start; whatever it should be told of is filed at once
 as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
 recipient by hand and discard the letter.
@@ -3137,7 +3153,12 @@ tenant thaws. The declaration of its recipients, the ports it adds and renames, 
 key store's record, where every instance reads it: `recipientsOf`, the status, the exports and a
 forgetting of the tenant meanwhile, on any instance, an older version's included, see those
 recipients as declared already, and the forgetting writes the declaration with it. A start that
-comes back with the same declaration adds nothing more. A read model in a database of its own that
+comes back with the same declaration adds nothing more. An app that marks nothing personal and
+keeps no tenant key store has no record for its declaration to wait in, and no other instance or
+later start would see it: its start on a frozen tenant is refused with a `ConfigurationError`
+when the declaration changes what the database holds, a port it adds or renames or a category it
+adds to one, so start that code once the tenant is unfrozen; one whose declaration the database
+holds already starts. A read model in a database of its own that
 a restore left behind the stream serves nothing until then, when it catches up. Bounda's own migrations still run on a frozen tenant: they
 change the tables' shape, never what a row means, so an export reads the same before and after.
 `bounda restore` refuses a frozen tenant, and keeps the fence the database holds whatever the copy's

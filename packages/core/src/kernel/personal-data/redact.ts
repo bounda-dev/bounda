@@ -32,6 +32,7 @@ import {
   type RedactedValue,
   type RedactionScrubPayload,
   type RedactOutcome,
+  type RedactWithinArgs,
   type RefusedRedaction,
   redactedMatcher,
   redactWithin,
@@ -56,6 +57,7 @@ export interface Redactions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly concurrencyRetries: number;
+  readonly portOf: RedactWithinArgs["portOf"];
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -159,6 +161,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             identity,
             context,
             strict,
+            portOf: redactions.portOf,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.

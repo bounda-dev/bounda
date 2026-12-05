@@ -454,7 +454,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     const refused = start(adapter, "retired");
     await expect(refused).rejects.toThrow(ConfigurationError);
     await expect(refused).rejects.toThrow(
-      "The store holds events of retired types this code cannot seal:\n- customer.NoteTaken is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it",
+      "The store holds events of retired types this code cannot seal:\n- customer.NoteTaken is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
     );
     expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual([]);
 
@@ -505,7 +505,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
         now: new Date(START.getTime() + 32 * 86_400_000),
       });
     await expect(prune()).rejects.toThrow(
-      "customer.NoteTaken is retired, but no start recorded what it marks personal",
+      "customer.NoteTaken is retired, but no start has recorded what it marks personal yet",
     );
     await (await start(adapter, "default")).stop();
     await expect(prune()).resolves.toBeDefined();
@@ -610,6 +610,39 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await frozen.app.unfreezeTenant(DEFAULT_TENANT);
     await frozen.app.runUntilIdle();
     expect(await setsOf(adapter)).toEqual([emailOnly, asInvoice]);
+  });
+
+  it("refuses to retire a type whose module only a start on the frozen tenant ran, saying so, until that instance's first pass since the thaw records its marks", async () => {
+    const adapter = adapterOf();
+    // Events an earlier Bounda wrote, which recorded no marks.
+    const first = await start(adapter, "retired");
+    await (await storageOf(adapter)).eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "NoteTaken",
+          payload: { email: "c-1@example.com", note: "call after five", topic: "support" },
+        }),
+      ],
+    });
+    await first.app.freezeTenant(DEFAULT_TENANT);
+    await first.stop();
+    const frozen = await start(adapter, "default");
+    await frozen.app.unfreezeTenant(DEFAULT_TENANT);
+
+    const refused = start(adapter, "retired");
+    await expect(refused).rejects.toThrow(
+      "customer.NoteTaken is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
+    );
+    await frozen.app.runUntilIdle();
+    expect(await setsOf(adapter)).toEqual([asDefault]);
+    await (await start(adapter, "retired")).stop();
+    await frozen.stop();
   });
 
   it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for, at start or listing what is stranded", async () => {

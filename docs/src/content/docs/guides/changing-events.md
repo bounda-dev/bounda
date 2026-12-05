@@ -207,8 +207,9 @@ leaves its state without what it began with:
 The aggregate's state is set up by `begin` when an event of it exports `begin` now, or when a start
 recorded that the retired type's module exported it: every start on a tenant open to writes
 records, with each type's marks, whether its module exports `begin`, so retiring the one type whose
-`begin` opened the state is refused too. A start on a frozen or forgotten tenant records nothing, so
-start once on a tenant open to writes before retiring. An event opened its stream when it was the
+`begin` opened the state is refused too. A start on a frozen tenant records them only after the
+thaw, on its instance's first pass since, and one on a forgotten tenant never does, so start once
+on a tenant open to writes, or let that pass run, before retiring. An event opened its stream when it was the
 first one there the runtime did not write, a `ScheduledCommandFailed` at its head included. During
 a rolling deploy, an instance of the earlier code may open a stream with the type after the
 instance that retires it started: a command on that stream fails with the same
@@ -220,13 +221,14 @@ A retired type whose events the store holds is then checked against the marks th
 
 ```
 The store holds events of retired types this code cannot seal:
-- order.OrderNoted is retired, but no start recorded what it marks personal: deploy once with its module, on a tenant that is not frozen, then retire it
+- order.OrderNoted is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it
 - order.OrderNoted is retired, and its recorded marks seal values in the category "notes", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true
 - order.OrderNoted is retired, but its recorded marks give "note" different categories (default, notes) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it
 ```
 
-- **No marks recorded.** No start of this Bounda ran with the type's module, or none on a tenant
-  that was not frozen: put the module back for one deploy.
+- **No marks recorded.** No start of this Bounda ran with the type's module, or only starts on a
+  [frozen tenant](/guides/personal-data/#freezing-a-tenant) whose instances have not run a pass
+  since it thawed: let one run that pass, or put the module back for one deploy.
 - **A category dropped.** The marks seal values in a category `bounda.personal-data.ts` no longer
   declares, so nothing would say how long to keep them: [retire the
   category](/guides/personal-data/#retiring-a-category) instead of deleting it.
