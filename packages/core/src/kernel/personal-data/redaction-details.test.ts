@@ -484,9 +484,13 @@ describe("redact, in detail", () => {
     };
     const ledgerOf = async (source: Adapter) =>
       source.createForgetLedger?.({ tenant: DEFAULT_TENANT });
-    // Moves the app's clock a millisecond at a time until `pending` settles: the withdrawal's
-    // attempts wait on it.
-    const throughWaits = async (clock: FixedClock, pending: Promise<unknown>): Promise<void> => {
+    // Moves the app's clock through each wait between the withdrawal's attempts, once the attempt
+    // before it was made, until `pending` settles: exactly as long as each wait is.
+    const throughWaits = async (
+      clock: FixedClock,
+      pending: Promise<unknown>,
+      attempts: () => number,
+    ): Promise<void> => {
       let settled = false;
       const done = pending.then(
         () => {
@@ -496,9 +500,11 @@ describe("redact, in detail", () => {
           settled = true;
         },
       );
-      for (let step = 0; !settled && step < 8 * WITHDRAWAL_BACKOFF_MS; step += 1) {
-        await new Promise((resolve) => setImmediate(resolve));
-        clock.advance(1);
+      for (let attempt = 1; attempt < WITHDRAWAL_ATTEMPTS && !settled; attempt += 1) {
+        for (let turn = 0; turn < 1_000 && !settled && attempts() < attempt; turn += 1) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        if (!settled) clock.advance(WITHDRAWAL_BACKOFF_MS * 2 ** (attempt - 1));
       }
       await done;
     };
@@ -643,7 +649,7 @@ describe("redact, in detail", () => {
 
       now = () => clock.now().getTime();
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused);
+      await throughWaits(clock, refused, () => withdrawals);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
       // Waiting longer each time, a backoff apart, then twice as long.
       expect(attempts.map((at) => at - (attempts[0] ?? 0))).toEqual([
@@ -700,13 +706,17 @@ describe("redact, in detail", () => {
       seen.clear();
       const source = memory();
       const frozen = new TenantFrozenError(DEFAULT_TENANT, "2026-01-01T00:00:00.000Z");
+      let met = 0;
       const freezing = defineForgetLedger(async (args) => {
         const inner = await source.createForgetLedger?.(args);
         if (inner === undefined) throw new Error("the memory adapter keeps a ledger");
         return {
           ...inner,
           append: async (entries, options) => {
-            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) throw frozen;
+            if (entries.some(({ eventId }) => eventId.endsWith(":refused"))) {
+              met += 1;
+              throw frozen;
+            }
             return inner.append(entries, options);
           },
         };
@@ -716,7 +726,7 @@ describe("redact, in detail", () => {
       seen.set(registered.id, () => null);
 
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused);
+      await throughWaits(clock, refused, () => met);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
       await expect(refused).rejects.toHaveProperty("cause", frozen);
     });
@@ -782,7 +792,7 @@ describe("redact, in detail", () => {
       seen.set(registered.id, () => null);
 
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused);
+      await throughWaits(clock, refused, () => withdrawals);
       await expect(refused).rejects.toBeInstanceOf(ValidationError);
       expect(withdrawals).toBe(WITHDRAWAL_ATTEMPTS);
       const held =
