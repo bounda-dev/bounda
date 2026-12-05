@@ -57,7 +57,7 @@ export interface ApplyEntriesAgainArgs
   // The ledger the configuration names, `null` without one.
   readonly ledger: (ReadLedger & Pick<ForgetLedger, "append" | "read">) | null;
   // The stores the configuration names before it, opened, where a withdrawal may be kept too.
-  readonly formers?: () => Promise<readonly Pick<ForgetLedger, "read">[]>;
+  readonly formers: () => Promise<readonly Pick<ForgetLedger, "read">[]>;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -82,7 +82,7 @@ const kindOf = (entry: ForgetLedgerEntry): AppliedEntryKind => {
 // reconciliation: what it applies of an entry the database lost tells it a restore.
 export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   ledger,
-  formers = async () => [],
+  formers,
   entries,
   actor,
   forgotten,
@@ -107,7 +107,6 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   const listedWithdrawn = withdrawnAmong(entries);
   let formersOpened: Promise<readonly Pick<ForgetLedger, "read">[]> | undefined;
   const withdrawnInStores = async (entry: ForgetLedgerEntry): Promise<boolean> => {
-    if (entry.redaction === undefined) return false;
     if (ledger !== null && (await withdrawn(ledger, entry))) return true;
     formersOpened ??= formers();
     for (const former of await formersOpened) if (await withdrawn(former, entry)) return true;

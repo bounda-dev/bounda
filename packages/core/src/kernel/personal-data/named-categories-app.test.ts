@@ -395,6 +395,13 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     });
     stops.push(() => app.stop());
     await appended(adapter, restricting);
+    // One after it, which the row may not move past it for.
+    await appended(adapter, {
+      ...intention,
+      personId: "nobody",
+      categories: null,
+      eventId: "later",
+    });
     clock.advance(60 * 60_000);
     await app.runUntilIdle();
     await app.stop();
@@ -428,6 +435,50 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT });
     const [last] = (await ledger.readLanded({ limit: 100 })).slice(-1);
     const storage = await adapter.createStorage();
+    expect(await storage.checkpointStore.get(await landedRowFor(ledger))).toBe(last?.landed);
+  });
+
+  it("reads past, in a running app of code that dropped it, a disclosure naming it that the database holds", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+    starts += 1;
+    const old = await createApp({
+      registry: registryOf({ marketing: false }),
+      config: configOf(adapter),
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock,
+    });
+    stops.push(() => old.stop());
+    const disclosure = {
+      port: "mailer",
+      recipient: "Mailchimp",
+      kind: "processor" as const,
+      country: "DE",
+      transfer: null,
+      category: "marketing",
+    };
+    const storage = await adapter.createStorage();
+    await storage.recipients.disclose([{ person: "c-1", ...disclosure }], restricting.forgottenAt);
+    await appended(adapter, {
+      personId: "c-1",
+      categories: null,
+      eventId: "disclosed",
+      forgottenAt: restricting.forgottenAt,
+      reason: "requested",
+      disclosure,
+    });
+    await appended(adapter, {
+      ...intention,
+      personId: "nobody",
+      categories: null,
+      eventId: "later",
+    });
+    clock.advance(60 * 60_000);
+    await old.runUntilIdle();
+
+    const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT });
+    const [last] = (await ledger.readLanded({ limit: 100 })).slice(-1);
     expect(await storage.checkpointStore.get(await landedRowFor(ledger))).toBe(last?.landed);
   });
 

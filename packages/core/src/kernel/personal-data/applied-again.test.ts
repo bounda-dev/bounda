@@ -84,6 +84,7 @@ describe("applying entries again", () => {
     applied.set("forgot", "forgetting");
     const lost = "2026-01-01T00:00:00.000Z";
     await applyEntriesAgain({
+      formers: async () => [],
       storage,
       ledger,
       intentions,
@@ -117,6 +118,7 @@ describe("applying entries again", () => {
     for (const given of [redactions, undefined]) {
       calls.length = 0;
       await applyEntriesAgain({
+        formers: async () => [],
         storage,
         ledger: null,
         intentions,
@@ -185,6 +187,7 @@ describe("applying entries again", () => {
     const row = await landedRowFor(ledger);
     applied.set("read", "forgetting");
     const done = await applyEntriesAgain({
+      formers: async () => [],
       storage: {
         ...storage,
         checkpointStore: {
@@ -205,6 +208,7 @@ describe("applying entries again", () => {
   it("names the operation that refuses an entry without a person's id", async () => {
     await expect(
       applyEntriesAgain({
+        formers: async () => [],
         storage,
         ledger: null,
         entries: [entry("", EARLIER), { ...entry("x", EARLIER), personId: "" }],

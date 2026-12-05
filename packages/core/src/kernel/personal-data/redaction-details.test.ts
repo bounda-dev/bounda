@@ -534,6 +534,9 @@ describe("redact, in detail", () => {
         expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
       ]);
       expect(await redactions()).toEqual([]);
+      // The refusal is the one redaction's: another, asked anew, applies.
+      await app.redact("ana", { events: [target(registered, ["email"])] });
+      expect(await redactions()).toHaveLength(1);
     });
 
     it("applies by hand no intention a list holds the withdrawal of, though the ledger in force holds neither", async () => {
@@ -614,6 +617,16 @@ describe("redact, in detail", () => {
       await expect(refused).rejects.toMatchObject({
         refusal: `redact cannot reach the event ${registered.id}: the store holds no such event`,
       });
+      // Why the ledger failed, down the causes.
+      const causes: unknown[] = [];
+      for (
+        let at: unknown = await refused.catch((error: unknown) => error);
+        at instanceof Error;
+      ) {
+        at = at.cause;
+        causes.push(at);
+      }
+      expect(causes).toContainEqual(expect.objectContaining({ message: "ledger down" }));
       await expect(refused).rejects.toThrow(
         `did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: redact cannot reach the event ${registered.id}: the store holds no such event`,
       );
@@ -629,6 +642,26 @@ describe("redact, in detail", () => {
       clock.advance(10 * 60_000);
       await app.runUntilIdle();
       expect(await redactions()).toEqual([]);
+    });
+
+    it("withdraws nothing, and commits no refusal, when its transaction fails for another reason", async () => {
+      seen.clear();
+      const source = memory();
+      const { app, register, target, redactions } = await setUp(undefined, changing(), source);
+      const registered = await register("ana", "ana@old.example");
+      seen.set(registered.id, () => {
+        throw new Error("store is down");
+      });
+
+      await expect(app.redact("ana", { events: [target(registered, ["email"])] })).rejects.toThrow(
+        "store is down",
+      );
+      const held = (await (await ledgerOf(source))?.read({ limit: 10 })) ?? [];
+      expect(held.some(({ eventId }) => eventId.endsWith(":refused"))).toBe(false);
+      // Nothing in the database holds it back either: asked again, it applies.
+      seen.clear();
+      await app.redact("ana", { events: [target(registered, ["email"])] });
+      expect(await redactions()).toHaveLength(1);
     });
 
     it("withdraws a refused redaction the ledger takes on a later attempt, and tells the refusal", async () => {
