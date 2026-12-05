@@ -23,6 +23,7 @@ import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.t
 import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
+import { buildRecipients, currentPort } from "../recipients/build.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { RESTORE_COVERED } from "../shared/restores.ts";
@@ -80,6 +81,8 @@ export interface ReconciliationRules {
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly batchSize: number;
+  // The key a disclosure's port goes by now, across the renames the code declares.
+  readonly portOf: (port: string) => string;
 }
 
 export interface ReconciliationRulesOfArgs {
@@ -105,15 +108,20 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
 }) => {
   validateRegistry(registry);
   const aggregates = buildAggregates({ registry, ports: {} });
+  const categories = buildPersonalCategories({
+    module: registry.personalData,
+    retention: config.runtime.personalData.retention,
+    recorded,
+  });
   return {
-    categories: buildPersonalCategories({
-      module: registry.personalData,
-      retention: config.runtime.personalData.retention,
-      recorded,
-    }),
+    categories,
     aggregates,
     processes: buildProcesses({ registry, aggregates, config }),
     batchSize: config.runtime.dispatcher.batchSize,
+    // A port's key, not its implementation, is all a disclosure is held under.
+    portOf: currentPort(
+      buildRecipients({ registry, categories, ports: { byAggregate: {}, byReadModel: {} } }),
+    ),
   };
 };
 
@@ -183,15 +191,17 @@ export interface HeldEntryFunction {
   (
     storage: Pick<AppliedStorage, "eventStore" | "recipients">,
     entry: ForgetLedgerEntry,
+    // The key a disclosure's port goes by now.
+    portOf: (port: string) => string,
   ): Promise<boolean>;
 }
 
 // Whether the database holds what the entry records: its event, or, for a disclosure, which has
 // none, the disclosure.
-export const heldEntry: HeldEntryFunction = async (storage, entry) => {
+export const heldEntry: HeldEntryFunction = async (storage, entry, portOf) => {
   const { personId, disclosure } = entry;
   if (disclosure !== undefined) {
-    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure);
+    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure, portOf);
   }
   const held = await storage.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
@@ -266,7 +276,7 @@ const leftAsIs = async (
   ledger: Pick<ForgetLedger, "read">,
 ): Promise<boolean> => {
   const entry = appliedEntryOf(listed);
-  if (await heldEntry(storage, entry)) return true;
+  if (await heldEntry(storage, entry, rules.portOf)) return true;
   if (entry.disclosure === undefined) {
     if (entry.committed !== false) {
       // A record of a hand application tells a restore by when it was made, as the
@@ -327,7 +337,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (isWithdrawal(asked) || (await withdrawn(ledger, asked))) continue;
       if (storage !== null) {
         const applied = appliedEntryOf(entry);
-        if (await heldEntry(storage, applied)) continue;
+        if (await heldEntry(storage, applied, rules().portOf)) continue;
         if (!(await appliesNow(storage, applied, rules(), now, ledger))) continue;
       }
       if (await reads.reads(appliedEntryOf(entry))) continue;

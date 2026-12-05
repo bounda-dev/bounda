@@ -456,7 +456,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
         storage.recipients.disclosures(personId),
       ]);
-      if (forgottenSince(events, { forgottenAt, disclosure }) || disclosureHeld(held, disclosure)) {
+      if (
+        forgottenSince(events, { forgottenAt, disclosure }) ||
+        disclosureHeld(held, entry.disclosure, portOf)
+      ) {
         return null;
       }
       await intentions.disclose([{ person: personId, ...disclosure }], forgottenAt);
@@ -465,7 +468,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       !(await discloseAgain({
         storage,
         concurrencyRetries,
-        entry: { ...entry, disclosure },
+        entry: { ...entry, disclosure: entry.disclosure },
         portOf,
       }))
     ) {
@@ -784,10 +787,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const heldNow = async (entry: ForgetLedgerEntry): Promise<boolean> => {
     const { personId, eventId, disclosure } = appliedEntryOf(entry);
     if (disclosure !== undefined) {
-      return disclosureHeld(await storage.recipients.disclosures(personId), {
-        ...disclosure,
-        port: currentPort(recipients)(disclosure.port),
-      });
+      return disclosureHeld(
+        await storage.recipients.disclosures(personId),
+        disclosure,
+        currentPort(recipients),
+      );
     }
     const held = await storage.eventStore.readOne({
       aggregateType: BOUNDA_AGGREGATE,

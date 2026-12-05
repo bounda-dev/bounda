@@ -1,5 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { currentPort } from "../recipients/build.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
 import { heldEntry } from "./ledger-prune.ts";
@@ -115,7 +116,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   for (const listed of entries) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
-    if (await heldEntry(storage, entry)) {
+    if (await heldEntry(storage, entry, currentPort(applying.recipients))) {
       told(entry, { ...of, outcome: "held" });
       continue;
     }

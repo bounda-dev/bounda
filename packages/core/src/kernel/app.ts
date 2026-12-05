@@ -2152,6 +2152,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
                           aggregates,
                           processes: processDefinitions,
                           batchSize: config.runtime.dispatcher.batchSize,
+                          portOf: currentPort(recipients),
                         }),
                         keepForMs: formerKeepForMs,
                         now,

@@ -101,6 +101,7 @@ const RULES: ReconciliationRules = {
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,
+  portOf: (port) => port,
 };
 
 const prune = (
@@ -1245,6 +1246,33 @@ describe("entries no app of the tenant applies", () => {
     expect(await stranded({ ledger, named: await landedLedgerWith([]), readFrom: at(6) })).toEqual([
       "e-1",
     ]);
+  });
+
+  it("lists no disclosure made by a port since renamed that the database holds under either key", async () => {
+    const disclosed = entry("1", 5, { disclosure: DISCLOSURE, committed: false });
+    const ledger = await landedLedgerWith([disclosed]);
+    const renamed = {
+      ...RULES,
+      portOf: (port: string) => (port === "mailer" ? "newsletter" : port),
+    };
+    const under = (port: string) =>
+      database({
+        disclosures: [{ ...{ person: "p-1", ...DISCLOSURE, port }, firstAt: at(5), lastAt: at(5) }],
+      });
+    const listed = async (port: string, rules: ReconciliationRules) =>
+      stranded({
+        ledger,
+        named: await landedLedgerWith([]),
+        readFrom: at(6),
+        storage: under(port),
+        rules: () => rules,
+      });
+
+    // Not moved yet, as a frozen tenant's store keeps it; and moved, kept apart or joined.
+    expect(await listed("mailer", renamed)).toEqual([]);
+    expect(await listed("newsletter", renamed)).toEqual([]);
+    // Under the new key, to code that knows no rename, it is another port's.
+    expect(await listed("newsletter", RULES)).toEqual(["e-1"]);
   });
 
   it("lists, in another store, those the ledger the configuration names lacks, or holds only before where its reconciliation reads", async () => {
