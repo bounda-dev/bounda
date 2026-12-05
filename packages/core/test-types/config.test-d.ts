@@ -902,9 +902,10 @@ describe("runtimeText", () => {
   it("vouches for an error's message and hands the same error back, typed as it was", () => {
     const refusal = runtimeText(new ConfigurationError("The Worker has no binding KEEPER"));
     expectTypeOf(refusal).toEqualTypeOf<ConfigurationError>();
-    // What a forget ledger refused: a forgetting, by default, or what is applied by hand.
+    // What a forget ledger refused: a forgetting, by default, what is applied by hand, or the
+    // refusal of a redaction.
     expectTypeOf<ConstructorParameters<typeof ForgetLedgerUnavailableError>[1]>().toEqualTypeOf<
-      "forgetting" | "by hand" | undefined
+      "forgetting" | "by hand" | "refusal" | undefined
     >();
     expectTypeOf(new ForgetLedgerUnavailableError(new Error("down"))).toExtend<Error>();
     expectTypeOf(runtimeText).toEqualTypeOf<RuntimeTextFunction>();
