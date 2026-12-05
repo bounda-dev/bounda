@@ -918,6 +918,39 @@ describe("planUpcastReseal", () => {
     expect(plan(upcasting(marked), { payload: { mail: "ana@example.com" } })).toBe("unsealable");
   });
 
+  it("hands the upcasts the aggregate id, timestamp and version of the event, and nothing else", () => {
+    const contexts: unknown[] = [];
+    const aggregates = {
+      byName: {
+        customer: {
+          name: "customer",
+          eventsByType: {
+            CustomerRegistered: {
+              type: "CustomerRegistered",
+              personal: marked,
+              schemaVersion: 2,
+              upcasts: [
+                (payload: object, given: unknown) => {
+                  contexts.push(given);
+                  return payload;
+                },
+              ],
+            },
+          },
+          commands: {},
+        },
+      },
+      commandsByType: {},
+    } as unknown as AggregatesRuntime;
+    const held = older({ aggregateId: "c-7", version: 5, payload: { note: "x" } });
+    planUpcastReseal({ event: held, aggregates });
+    expect(contexts[0]).toStrictEqual({
+      aggregateId: "c-7",
+      timestamp: held.timestamp,
+      version: 5,
+    });
+  });
+
   it("opens what it holds sealed, null where no key opens it, upcasts it and seals the current fields", async () => {
     const key = await openedKey(await newStoredKey());
     const sealed = await seal({

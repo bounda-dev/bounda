@@ -466,6 +466,77 @@ from `runUntilIdle()` when the subscriber met the difference or a state it canno
 that passes with `snapshot` configured has proved the aggregate's fold a function of its events
 alone, and its state made of data.
 
+## History from an older version
+
+An [upcaster](/guides/changing-events/) acts on events stored long ago, which a test cannot get by
+running today's commands. `createTestApp` takes them as `events`, written to the store before the
+app boots, as the version of the code that stored them wrote them:
+
+```ts
+import { createTestApp, type SeededEvent } from "@bounda-dev/core/testing";
+
+it("reads an order stored before prices had a currency", async () => {
+  const history: readonly SeededEvent[] = [
+    {
+      aggregateType: "order",
+      aggregateId: ORDER,
+      type: "OrderPlaced",
+      schemaVersion: 1,
+      payload: { customerId: "ada", lines: [{ sku: "keyboard", quantity: 1, price: 120 }] },
+    },
+  ];
+  const { app } = await createTestApp({ registry, events: history });
+  await app.runUntilIdle();
+
+  expect(await app.queries.getOrderSummary({ orderId: ORDER })).toMatchObject({ currency: "EUR" });
+  await app.stop();
+});
+```
+
+The app upcasts them as it would any stored event, so what a command, a projection or a policy
+sees is the current shape: a test of the chain from end to end, and of what the app does with the
+result.
+
+- `schemaVersion` defaults to 1, `timestamp` to the clock's start. Add `timestamp` when the
+  upcaster reads it.
+- Each stream's versions follow one another in the order given, from where the store stands.
+- `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
+- `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
+  a retired type that opened its stream then refuses to boot, as the deploy that retired it would.
+- Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own still start at `id-1`.
+- They are written once per store: a later `createTestApp` over the same adapter, as in a restart
+  test that boots twice, appends none again, so it can pass the same `events` both times. One that
+  passes other seeds refuses to boot.
+- A seed no version could have stored refuses to boot: an aggregate the registry does not have, a
+  `schemaVersion` that is not a positive integer, or one above what the code reads, as for an event
+  newer code wrote.
+
+### Personal data in old history
+
+A seed is stored as the version that wrote it stored it, personal data included. Give `marks`, what
+that version's payload schema marked, and the fields they name are stored sealed for the person
+they name, the value of their `person` field or else the stream's id, and the app finds those marks
+recorded, as that version's start recorded them:
+
+```ts
+const history: readonly SeededEvent[] = [
+  {
+    aggregateType: "invoice",
+    aggregateId: INVOICE,
+    type: "InvoiceSent",
+    payload: { payerId: "ada", amount: 120 },
+    marks: { person: "payerId", fields: ["amount"], categories: { amount: "invoices" } },
+  },
+];
+```
+
+`person` states whom the event names, and must be the one the marks name. Without `marks`, a seed is
+history written before its schema marked anything: its fields stay in the clear and it names
+nobody, until the [backfill walk](/guides/personal-data/#marking-a-field-later) seals them under
+today's marks. The walk runs in the background, so call `await app.runUntilIdle()` before asserting
+what a `forget` left of such a seed. A retired type has no marks today: one of its seeds without
+`marks` keeps its fields in the clear for good.
+
 ## What is worth testing
 
 - **The rules**, through commands: what is accepted, what is rejected and with which code, and

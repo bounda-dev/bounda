@@ -70,9 +70,17 @@ const render = (path: string, typesPath: string, template: Template): GeneratedF
 };
 
 const eventFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFile[] =>
-  aggregate.events.map((event) =>
-    render(plusTypesPath(event.path), typesPath, {
+  aggregate.events.map((event) => {
+    const upcasts = event.upcasts;
+    const typesFile = plusTypesPath(event.path);
+    return render(typesFile, typesPath, {
       imports: { generated: true, module: event.path },
+      extraTypes:
+        upcasts === null
+          ? []
+          : [
+              `type UpcastModule = typeof import("${importPath({ from: typesFile, to: upcasts.path })}");`,
+            ],
       namespace: "Event",
       members: [
         ["PayloadArgs", "core.EventPayloadArgs"],
@@ -89,9 +97,14 @@ const eventFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFile
           ]),
         ],
         ["Upcasts", "core.Upcasts<core.PayloadOf<Module>>"],
+        ...(upcasts === null
+          ? []
+          : ([
+              ["UpcastsCheck", "core.UpcastsCheck<core.PayloadOf<Module>, UpcastModule>"],
+            ] as const)),
       ],
-    }),
-  );
+    });
+  });
 
 const portsType = (owner: AggregateModel | ReadModelModel): string =>
   `generated.${portsTypeName(owner.name)}`;

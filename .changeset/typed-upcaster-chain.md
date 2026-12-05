@@ -1,0 +1,7 @@
+---
+"@bounda-dev/core": minor
+---
+
+An upcaster takes a second argument, `UpcastContext`, frozen: the `aggregateId` of the stored event, its `timestamp` and its `version`, the position in its stream (not its schema version). `UpcastsCheck` types an upcaster chain link by link: no upcaster, the first included, may ask for more than the payload and its context, each after the first must accept what the one before returns, and the last must return the current payload. A first upcaster may take no parameter, a later one may not.
+
+`createTestApp` takes `events`, `SeededEvent`s from `@bounda-dev/core/testing` written to the store before boot as the version that stored them wrote them, to test upcasters against old history. They get the ids `seed-1`, `seed-2`, and so on, stream versions that follow what the adapter holds, and `schemaVersion` 1 and the test clock's start as defaults. A seed may be of a retired type, and `begins` says its old module exported `begin`, so a retired opener refuses to boot as in production. `marks`, what its version's schema marked, seals the fields they name for the person they name and records them as that version's start did; without them, its fields stay in the clear and it names nobody, until the backfill walk seals them. A boot over a store it seeded appends none again; one that gives other seeds, an aggregate the registry does not have, a `schemaVersion` that is not a positive integer or one above what the code reads, or marks no schema could give, refuses to boot.
