@@ -272,8 +272,12 @@ describe("tidyRefusalRows", () => {
       await tidyRefusalRows({ checkpoints, inForce: unreadable, formers: undefined, logger }),
     ).toBe(0);
     expect(rows.size).toBe(1);
-    expect(logged.map(({ message }) => message)).toEqual([
-      "refused redactions' rows could not be tidied",
+    expect(logged).toEqual([
+      {
+        level: "error",
+        message: "refused redactions' rows could not be tidied",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
     ]);
   });
 });
