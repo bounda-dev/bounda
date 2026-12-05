@@ -463,11 +463,8 @@ export interface CheckCatchUpsNamedFunction {
   (args: CheckCatchUpsNamedArgs): void;
 }
 
-/**
- * Throws `ConfigurationError` for a port still to be told of what came before it was declared
- * that no port of the app declares or names in `recipient.formerly`: its catch-up would never run,
- * and what it was still to be told would be lost.
- */
+// A port still behind that no port of the app names would never run its catch-up, and what it
+// was still to be told would be lost.
 export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recipients }) => {
   const orphaned = declared.filter(
     ({ port, caughtUpThrough, presumedThrough }) =>

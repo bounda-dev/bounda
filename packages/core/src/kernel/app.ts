@@ -1884,7 +1884,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
     }
     // A port behind that this code no longer names would never catch up; the declaration just
-    // written touches no such port. A forgotten tenant's start returned above, telling no catch-up.
+    // written touches no such port. A forgotten tenant's start returned above.
     checkCatchUpsNamed({ declared: declaredRecipients, recipients });
     for (const { port, persons } of await written.recipients.summary()) {
       if (recipients.byPort[port] === undefined) {
