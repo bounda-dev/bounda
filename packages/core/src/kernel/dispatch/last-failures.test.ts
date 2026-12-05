@@ -153,7 +153,7 @@ describe("createLastFailures", () => {
     // Read before a walk sealed them, every time, while each transaction reads them after.
     const before = await storage.eventStore.marksOf();
     await moved();
-    const { logger, entries } = createRecordingLogger("omit");
+    const { logger, entries } = createRecordingLogger();
     let transactions = 0;
     const lastFailures = createLastFailures({
       storage: {
@@ -176,8 +176,15 @@ describe("createLastFailures", () => {
     });
     expect(await storage.subscriberFailures.get("projection:x")).toBeNull();
     expect(transactions).toBe(FILE_ATTEMPTS);
-    expect(entries.map(({ message }) => message)).toEqual([
-      "subscriber failure could not be recorded",
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "subscriber failure could not be recorded",
+        fields: expect.objectContaining({
+          subscriber: "projection:x",
+          errorMessage: `whom the event ${retiredNote.id} names moved each of the ${FILE_ATTEMPTS} times its failure was filed`,
+        }),
+      },
     ]);
   });
 

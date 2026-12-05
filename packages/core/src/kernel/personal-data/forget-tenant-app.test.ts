@@ -930,6 +930,65 @@ describe("forgetTenant", () => {
     });
   });
 
+  it("starts forgotten, from its fence or its tenant key store alone, though its ledger names a category the app does not have in entries the database has yet to read", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-forget-tenant-"));
+    const file = join(directory, "store.db");
+    const copy = join(directory, "copy.db");
+    const tenantKeys = createMemoryTenantKeyStore();
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    const start = async (adapter: Adapter, ledger: Adapter): Promise<BoundaApp> => {
+      const app = await createApp({
+        registry,
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+              tenantKeys: defineTenantKeyStore(() => tenantKeys),
+              forgetLedger: { store: ledger },
+            },
+          },
+        },
+        env,
+        clock: createFixedClock(),
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    // A ledger holding what code that declared `loyalty` recorded before its commit.
+    const naming = async (): Promise<Adapter> => {
+      const ledger = memory();
+      await (await ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+        {
+          personId: "c-1",
+          categories: ["loyalty"],
+          eventId: "never-committed",
+          forgottenAt: "2026-01-01T00:00:00.000Z",
+          reason: "requested",
+          committed: false,
+        },
+      ]);
+      return ledger;
+    };
+    const first = createNodeSqliteAdapter(file);
+    const before = await start(first.adapter, memory());
+    await register(before, "c-1");
+    await before.runUntilIdle();
+    first.db.exec(`VACUUM INTO '${copy}'`);
+    await before.forgetTenant("default", { despiteLegalObligations: true });
+    await before.stop();
+
+    // Its database's fence says so.
+    const fenced = await start(first.adapter, await naming());
+    await expect(fenced.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+    await fenced.stop();
+    // A copy from before the forgetting, put back: only the tenant key store says so.
+    first.db.close();
+    copyFileSync(copy, file);
+    const restored = await start(createNodeSqliteAdapter(file).adapter, await naming());
+    await expect(restored.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+  });
+
   it("forgets as a whole a tenant whose app had keys rotated, and the persons' forgettings before", async () => {
     const { app } = await createTestApp({ registry });
     stops.push(() => app.stop());

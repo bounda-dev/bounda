@@ -306,6 +306,39 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     expect(failures).toBeLessThan(-1);
   });
 
+  it("refuses the start of code that dropped it once the start's reconciliation opens a former store of the ledger the check before could not, which holds an intention naming it", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    const kept = memory();
+    await appended(kept, intention);
+    let opens = 0;
+    const former = defineForgetLedger(async ({ tenant }) => {
+      opens += 1;
+      if (opens === 1) throw new Error("the former store is down");
+      return ledgerFor(kept).createForgetLedger({ tenant });
+    });
+    starts += 1;
+    const app = createApp({
+      registry: registryOf({ marketing: false }),
+      config: {
+        ...configOf(adapter),
+        runtime: {
+          personalData: {
+            retention: "1y",
+            forgetLedger: { store: ledgerFor(adapter) },
+            formerForgetLedgers: [former],
+          },
+        },
+      },
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+    });
+    stops.push(async () => (await app.catch(() => null))?.stop());
+
+    await expect(app).rejects.toThrow(UNREAD);
+    expect(opens).toBeGreaterThan(1);
+  });
+
   it("refuses a frozen tenant's start of code that dropped it, as any start", async () => {
     const adapter = adapterOf();
     await (await noted(adapter, { marketing: true })).stop();

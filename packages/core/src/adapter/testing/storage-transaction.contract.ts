@@ -373,6 +373,10 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       const write = (fail: boolean) =>
         storage.transact(async (transaction) => {
           await transaction.subscriberFailures.record(failure("projection:new", "e-4"));
+          // Read back as committed or as written, depending on the adapter, but read.
+          const read = await transaction.subscriberFailures.get("projection:new");
+          expect(read === null || read.eventId === "e-4").toBe(true);
+          expect(Array.isArray(await transaction.subscriberFailures.list())).toBe(true);
           await transaction.subscriberFailures.resolve("projection:resolved", resolvedAt);
           await transaction.subscriberFailures.reseal("projection:resealed", {
             eventId: "e-3",

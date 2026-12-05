@@ -17,11 +17,11 @@ export interface WithdrawalOfFunction {
 }
 
 // When the withdrawal of an intention at `forgottenAt` is: later than it, so a prune by time, and a
-// store that expires each entry by its time, never let the withdrawal go first. `null` for a time
-// that is none, of an entry the runtime never wrote.
-const withdrawalAt = (forgottenAt: string): string | null => {
+// store that expires each entry by its time, never let the withdrawal go first. A time that is
+// none, of an entry the runtime never wrote, is kept as it is.
+const withdrawalAt = (forgottenAt: string): string => {
   const at = Date.parse(forgottenAt);
-  return Number.isFinite(at) ? new Date(at + 1).toISOString() : null;
+  return Number.isFinite(at) ? new Date(at + 1).toISOString() : forgottenAt;
 };
 
 // The entry that withdraws the intention of a redaction its transaction refused: a redaction of no
@@ -30,7 +30,7 @@ export const withdrawalOf: WithdrawalOfFunction = ({ personId, eventId, forgotte
   personId,
   categories: null,
   eventId: `${eventId}${WITHDRAWN}`,
-  forgottenAt: withdrawalAt(forgottenAt) ?? forgottenAt,
+  forgottenAt: withdrawalAt(forgottenAt),
   reason: "requested",
   redaction: { events: [] },
 });
@@ -80,12 +80,8 @@ export const withdrawnAmong: WithdrawnAmongFunction = (entries) => {
       .map(({ personId, eventId, forgottenAt }) => positionOf(personId, eventId, forgottenAt)),
   );
   return (entry) => {
-    const at = withdrawalAt(entry.forgottenAt);
-    return (
-      withdrawable(entry) &&
-      at !== null &&
-      withdrawals.has(positionOf(entry.personId, withdrawalOf(entry).eventId, at))
-    );
+    const { personId, eventId, forgottenAt } = withdrawalOf(entry);
+    return withdrawable(entry) && withdrawals.has(positionOf(personId, eventId, forgottenAt));
   };
 };
 
@@ -96,9 +92,8 @@ export interface WithdrawnFunction {
 // Whether the ledger holds the withdrawal of the entry, the intention of a redaction its
 // transaction refused, which nothing applies: the refusal was told once the ledger took it.
 export const withdrawn: WithdrawnFunction = async (ledger, entry) => {
-  const forgottenAt = withdrawalAt(entry.forgottenAt);
-  if (!withdrawable(entry) || forgottenAt === null) return false;
-  const { eventId } = withdrawalOf(entry);
+  if (!withdrawable(entry)) return false;
+  const { eventId, forgottenAt } = withdrawalOf(entry);
   // The intention's id sorts before its withdrawal's, which it begins.
   let after: ForgetLedgerPosition = { forgottenAt, eventId: entry.eventId };
   for (;;) {

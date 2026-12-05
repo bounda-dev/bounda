@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import {
@@ -50,6 +50,20 @@ const ledgerWith = async (entries: readonly ForgetLedgerEntry[]) => {
   return ledger;
 };
 
+// The ledger, counting the pages read of it.
+const counted = (ledger: Pick<ForgetLedger, "read">) => {
+  const reads = { pages: 0 };
+  return {
+    reads,
+    ledger: {
+      read: (args: Parameters<ForgetLedger["read"]>[0]) => {
+        reads.pages += 1;
+        return ledger.read(args);
+      },
+    },
+  };
+};
+
 describe("withdrawalOf", () => {
   it("withdraws an intention a millisecond after it, so nothing that lets entries go by their time lets the withdrawal go first", () => {
     expect(withdrawalOf(intention("1"))).toEqual({
@@ -75,8 +89,31 @@ describe("withdrawn", () => {
       { ...withdrawalOf(intention("1")), committed: false },
     ]);
 
-    expect(await withdrawn(ledger, intention("1"))).toBe(true);
+    const { reads, ledger: reading } = counted(ledger);
+    expect(await withdrawn(reading, intention("1"))).toBe(true);
+    // The 40 between and the withdrawal, a page of 16 at a time.
+    expect(reads.pages).toBe(3);
     expect(await withdrawn(ledger, intention("10"))).toBe(false);
+  });
+
+  it("reads no further than the first entry past where the withdrawal would be, or a page shorter than asked", async () => {
+    // Ids that sort after the withdrawal's at its time, more than a page of them.
+    const after = Array.from({ length: 20 }, (_, index) =>
+      intention(`1;${index}`, { forgottenAt: WITHDRAWN_AT }),
+    );
+    const past = counted(await ledgerWith([intention("1"), ...after]));
+    expect(await withdrawn(past.ledger, intention("1"))).toBe(false);
+    expect(past.reads.pages).toBe(1);
+
+    const short = counted(
+      await ledgerWith([intention("1"), intention("10", { forgottenAt: WITHDRAWN_AT })]),
+    );
+    expect(await withdrawn(short.ledger, intention("1"))).toBe(false);
+    expect(short.reads.pages).toBe(1);
+
+    const alone = counted(await ledgerWith([intention("1")]));
+    expect(await withdrawn(alone.ledger, intention("1"))).toBe(false);
+    expect(alone.reads.pages).toBe(1);
   });
 
   it("finds none for an entry that is not a redaction's intention, or a withdrawal another tells", async () => {
@@ -94,13 +131,17 @@ describe("withdrawn", () => {
       { ...withdrawalOf(intention("4")), redaction: REDACTION },
       intention("6"),
       { ...withdrawalOf(intention("6")), forgottenAt: AT },
+      // Past an entry of a later time whose id sorts before it, at a later time still.
+      intention("7"),
+      intention("0", { forgottenAt: "2026-03-02T00:00:00.000Z" }),
+      { ...withdrawalOf(intention("7")), forgottenAt: "2026-03-03T00:00:00.000Z" },
     ]);
 
     expect(await withdrawn(ledger, without(intention("1"), "committed"))).toBe(false);
     expect(await withdrawn(ledger, without(intention("1"), "redaction"))).toBe(false);
     expect(await withdrawn(ledger, withdrawal)).toBe(false);
     expect(await withdrawn(ledger, intention("1", { forgottenAt: "no time" }))).toBe(false);
-    for (const id of ["2", "3", "4", "5", "6"]) {
+    for (const id of ["2", "3", "4", "5", "6", "7"]) {
       expect(await withdrawn(ledger, intention(id))).toBe(false);
     }
   });

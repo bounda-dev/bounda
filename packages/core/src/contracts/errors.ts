@@ -345,7 +345,7 @@ export class ForgetLedgerUnavailableError extends BoundaError {
   constructor(
     cause: unknown,
     refused: "forgetting" | "by hand" | "refusal" = "forgetting",
-    refusal = "",
+    refusal?: string,
   ) {
     super(
       "FORGET_LEDGER_UNAVAILABLE",

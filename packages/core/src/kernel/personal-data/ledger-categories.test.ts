@@ -100,6 +100,32 @@ describe("unreadLedgerCategories", () => {
     ).toEqual(["billing", "loyalty"]);
   });
 
+  it("reads a page at a time, from no position on a store never read, and none past a page shorter than asked", async () => {
+    const { ledger } = await ledgerWith(null, [
+      forgetting("f-1", ["archive"]),
+      forgetting("f-2", ["billing"]),
+      forgetting("f-3", ["contact"]),
+    ]);
+    const reads: Parameters<ForgetLedger["readLanded"]>[0][] = [];
+    const counted: Pick<ForgetLedger, "readMark" | "readLanded"> = {
+      readMark: (name) => ledger.readMark(name),
+      readLanded: (args) => {
+        reads.push(args);
+        return ledger.readLanded(args);
+      },
+    };
+
+    expect(
+      await unreadLedgerCategories({
+        ledgers: [counted],
+        checkpoints: checkpointsAt({}),
+        pageSize: 2,
+      }),
+    ).toEqual(["archive", "billing", "contact"]);
+    expect(reads).toHaveLength(2);
+    expect(Object.keys(reads[0] ?? {})).toEqual(["limit"]);
+  });
+
   it("names nothing for a forgetting of the person as a whole", async () => {
     const { ledger } = await ledgerWith(1, [forgetting("f-1", null)]);
 

@@ -523,6 +523,10 @@ describe("redact, in detail", () => {
         expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
         expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
       ]);
+      // Listed without its withdrawal, which the ledger in force holds.
+      expect(await app.applyAgain(held.slice(0, 1))).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
       expect(await redactions()).toEqual([]);
     });
 
@@ -606,6 +610,7 @@ describe("redact, in detail", () => {
         expect.objectContaining({
           level: "warn",
           message: "a redaction was refused but the forget ledger did not take the refusal",
+          fields: expect.objectContaining({ personId: "ana", eventId: expect.any(String) }),
         }),
       );
       seen.clear();
@@ -933,7 +938,7 @@ describe("redact, in detail", () => {
     ).toEqual([untouched?.dedupeKey, "command:gone"]);
   });
 
-  it("cancels a command, and removes a letter, that holds an old value sealed for the person, though no mark names the field or the app no longer has the command", async () => {
+  it("cancels a command, and removes a letter, that holds an old value sealed for the person, though no mark names the field or the app no longer has the command, or in the clear where it marks it", async () => {
     const { app, storage, commands, register, target, redactions } = await setUp();
     const registered = await register("ana", "ana@old.example");
     await commands.remindCustomer?.(
@@ -962,6 +967,27 @@ describe("redact, in detail", () => {
       ...(current?.command.payload as Record<string, unknown>),
       formerEmail: sealed.email,
     });
+    // Held in the clear where the command marks it, as code before the mark wrote it.
+    const clear = { customerId: "ana", email: "ana@old.example", note: "n" };
+    await scheduled("command:clear", "RemindCustomer", clear);
+    await storage.deadLetterStore.add({
+      id: "clear-letter",
+      kind: "scheduled",
+      handler: "RemindCustomer",
+      eventId: "e-0",
+      eventType: "RemindCustomer",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      person: "ana",
+      persons,
+      payload: clear,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "refused",
+      attempts: 1,
+      firstFailedAt: "2026-01-01T00:00:00.000Z",
+      lastFailedAt: "2026-01-01T00:00:00.000Z",
+    });
     await storage.deadLetterStore.add({
       id: "gone-letter",
       kind: "scheduled",
@@ -984,11 +1010,12 @@ describe("redact, in detail", () => {
     await app.redact("ana", { events: [target(registered, ["email"])] });
 
     expect(await storage.deadLetterStore.get("gone-letter")).toBeNull();
+    expect(await storage.deadLetterStore.get("clear-letter")).toBeNull();
     const { cancelledCommands = [] } = ((await redactions())[0]?.payload ?? {}) as {
       readonly cancelledCommands?: readonly { readonly commandId: string }[];
     };
     expect(cancelledCommands.map(({ commandId }) => commandId).toSorted()).toEqual(
-      [scheduledCommandId(old?.dedupeKey ?? ""), "gone", "former"].toSorted(),
+      [scheduledCommandId(old?.dedupeKey ?? ""), "gone", "former", "clear"].toSorted(),
     );
     expect(
       (await storage.scheduler.list())
