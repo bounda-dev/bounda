@@ -655,9 +655,10 @@ describe("redact, in detail", () => {
         refusal: `redact cannot reach the event ${registered.id}: the store holds no such event`,
       });
       // Why the ledger failed, as it failed.
-      expect((await refused.catch((error: Error) => error)).cause).toMatchObject({
-        message: "ledger down",
-      });
+      await expect(refused).rejects.toHaveProperty(
+        "cause",
+        expect.objectContaining({ message: "ledger down" }),
+      );
       await expect(refused).rejects.toThrow(
         `did not take its withdrawal: it stays refused while the database stands, a reconciliation after a restore from a backup taken before it may apply it, and calling redact again does not withdraw it. The refusal: redact cannot reach the event ${registered.id}: the store holds no such event`,
       );
@@ -717,7 +718,7 @@ describe("redact, in detail", () => {
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
       await throughWaits(clock, refused);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
-      expect((await refused.catch((error: Error) => error)).cause).toBe(frozen);
+      await expect(refused).rejects.toHaveProperty("cause", frozen);
     });
 
     it("commits no refusal row where no forget ledger keeps the intention, which nothing could apply then", async () => {
