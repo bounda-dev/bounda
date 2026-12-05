@@ -725,12 +725,28 @@ describe("createRecipientCatchUp", () => {
       "t",
     );
     const { delivered, delivery } = recorded();
-    const catchUp = catchUpOf(delivery);
+    // Each join the sweep asks the store for, which it asks only once the two can join.
+    let joins = 0;
+    const catchUp = createRecipientCatchUp({
+      recipients: runtime,
+      delivery,
+      storage: {
+        ...storage,
+        transact: (work) => {
+          joins += 1;
+          return storage.transact(work);
+        },
+      },
+      batchSize: 2,
+    });
     expect(await catchUp.sweep()).toBe(2);
     expect(await caughtUp("customer.mailer")).toBe(2);
     expect(await caughtUp("customer.newsletter")).toBe(2);
+    expect(joins).toBe(0);
     expect(await catchUp.sweep()).toBe(1);
+    expect(joins).toBe(1);
     expect(await catchUp.sweep()).toBe(0);
+    expect(joins).toBe(1);
     expect(delivered).toEqual([
       ["customer.mailer", "ProcessingRestricted", true],
       ["customer.newsletter", "ProcessingRestricted", true],

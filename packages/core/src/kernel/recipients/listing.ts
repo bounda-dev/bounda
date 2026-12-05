@@ -260,7 +260,7 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
     storage.recipients.summary(),
   ]);
   // A former port's declaration, until the store joins it to its successor's, is the successor's.
-  const portOf = (port: string): string => recipients.byPort[port]?.port ?? port;
+  const portOf = currentPort(recipients);
   const ports = [
     ...new Set([
       ...recipients.all.map(({ port }) => port),

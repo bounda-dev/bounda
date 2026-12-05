@@ -1,6 +1,9 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-store.ts";
-import type { DeclaredRecipient } from "../../adapter/storage/recipient-store.ts";
+import {
+  type DeclaredRecipient,
+  mergedDeclaration,
+} from "../../adapter/storage/recipient-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
@@ -521,10 +524,15 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
       await storage.recipients.caughtUp(declared.port, through);
     }
     // The store joins a former port's declaration to its successor's once neither is behind.
-    for (const { port } of declarations) {
-      const successor = recipients.byPort[port]?.port;
-      if (successor === undefined || successor === port) continue;
-      await storage.transact((transaction) => transaction.recipients.rename(port, successor));
+    const caughtUp = await storage.recipients.declared();
+    for (const former of caughtUp) {
+      const successor = recipients.byPort[former.port]?.port;
+      if (successor === undefined || successor === former.port) continue;
+      const held = caughtUp.find(({ port }) => port === successor);
+      if (held !== undefined && mergedDeclaration(former, held) === null) continue;
+      await storage.transact((transaction) =>
+        transaction.recipients.rename(former.port, successor),
+      );
     }
     return told;
   },
