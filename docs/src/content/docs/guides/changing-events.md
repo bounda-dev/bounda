@@ -92,7 +92,9 @@ without an annotation from you: each upcaster must accept what the one before it
 last one must return the current payload, so a change to `payload` in the event module fails to
 compile until the upcast module catches up. The first upcaster may take no parameter at all, when
 it ignores what was stored; a later one that takes none is refused, since it would drop what the
-chain built so far.
+chain built so far. None, the first included, may ask for more than it is given, the payload and
+[the event's context](#what-an-upcaster-knows-about-the-event): a second parameter of another
+type, or a third, is refused.
 
 The check needs `upcasts` to be a tuple, which `satisfies Event.Upcasts` and `as const` both make
 it. A plain array, `export const upcasts = [...]`, forgets how many upcasters there are and which
@@ -129,7 +131,8 @@ export const upcasts = [
   parse it with `new Date(timestamp)`.
 - `version`: its position in its stream, not its schema version.
 
-That is all of it: no metadata, so an upcaster stays a function of the event's own history.
+That is all of it, frozen: no metadata, so an upcaster stays a function of the event's own
+history.
 [Testing](/guides/testing/#history-from-an-older-version) shows how to run one end to end.
 
 ## What the runtime checks

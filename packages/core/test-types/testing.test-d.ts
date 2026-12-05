@@ -21,6 +21,7 @@ import {
   type ForgottenValueFound,
   type NotForgottenError,
   type SeededEvent,
+  type SeededMarks,
   type Witness as TestingWitness,
 } from "@bounda-dev/core/testing";
 import { describe, expectTypeOf, it } from "vitest";
@@ -177,5 +178,16 @@ describe("createTestApp events", () => {
   it("leave out the schema version of a payload's shape, which metadata does not set", () => {
     expectTypeOf<NonNullable<SeededEvent["metadata"]>>().not.toHaveProperty("schemaVersion");
     expectTypeOf<NonNullable<SeededEvent["metadata"]>>().toHaveProperty("actor");
+  });
+
+  it("take the marks the storing version gave, and the person they name, both optional", () => {
+    expectTypeOf<SeededEvent["marks"]>().toEqualTypeOf<SeededMarks | null | undefined>();
+    expectTypeOf<SeededEvent["person"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<SeededMarks>().toEqualTypeOf<{
+      readonly person?: string | null;
+      readonly fields: readonly string[];
+      readonly categories?: Readonly<Record<string, string>>;
+    }>();
+    expectTypeOf<{ fields: ["email"] }>().toExtend<SeededMarks>();
   });
 });

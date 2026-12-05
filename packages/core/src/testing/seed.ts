@@ -127,8 +127,8 @@ const seededSets = (
   return [...sets.values()];
 };
 
-// Ids are `seed-1` on by the seed's place in the list, never an app's `id-N`: what tells a store a
-// boot seeded already, so a later boot over it appends none again.
+// Ids run from `seed-1` in the order given, never meeting an app's `id-N`: they are what tells that
+// an earlier boot seeded the store, so a later one appends none again.
 export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, events, clock }) => {
   if (events.length === 0) return NOTHING_TO_SEAL;
   const problems = seedProblems({ events, aggregates });

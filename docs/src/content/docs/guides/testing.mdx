@@ -500,10 +500,40 @@ result.
 - `schemaVersion` defaults to 1, `timestamp` to the clock's start. Add `timestamp` when the
   upcaster reads it.
 - Each stream's versions follow one another in the order given, from where the store stands.
-- They go in below upcasting and personal data: a personal field is stored as given, unsealed.
+- `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
 - Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own still start at `id-1`.
-- A `schemaVersion` above what the code reads refuses to boot, as it would for an event newer code
-  wrote.
+- They are written once per store: a later `createTestApp` over the same adapter, as in a restart
+  test that boots twice, appends none again, so it can pass the same `events` both times. One that
+  passes other seeds refuses to boot.
+- A seed no version could have stored refuses to boot: an aggregate the registry does not have, a
+  `schemaVersion` that is not a positive integer, or one above what the code reads, as for an event
+  newer code wrote.
+
+### Personal data in old history
+
+A seed is stored as the version that wrote it stored it, personal data included. Give `marks`, what
+that version's payload schema marked, and the fields they name are stored sealed for the person
+they name, the value of their `person` field or else the stream's id, and the app finds those marks
+recorded, as that version's start recorded them:
+
+```ts
+const history: readonly SeededEvent[] = [
+  {
+    aggregateType: "invoice",
+    aggregateId: INVOICE,
+    type: "InvoiceSent",
+    payload: { payerId: "ada", amount: 120 },
+    marks: { person: "payerId", fields: ["amount"], categories: { amount: "invoices" } },
+  },
+];
+```
+
+`person` states whom the event names, and must be the one the marks name. Without `marks`, a seed is
+history written before its schema marked anything: its fields stay in the clear and it names
+nobody, until the [backfill walk](/guides/personal-data/#marking-a-field-later) seals them under
+today's marks. The walk runs in the background, so call `await app.runUntilIdle()` before asserting
+what a `forget` left of such a seed. A retired type has no marks today: one of its seeds without
+`marks` keeps its fields in the clear for good.
 
 ## What is worth testing
 
