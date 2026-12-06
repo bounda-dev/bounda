@@ -1031,6 +1031,7 @@ describe("readExports", () => {
     for (const source of [
       'const triggers = ["OrderPaid"];\nexport { triggers as "o\\u006e" };',
       "export = handlers;",
+      "export = class SourceMap {}",
       "export as namespace Bounda;",
     ]) {
       expect([...readExports(source).names], source).toEqual([]);
