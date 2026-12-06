@@ -48,9 +48,9 @@ A policy, a projection or a process handler named after a name an event type had
 the files named after it as they are ([renaming an event
 type](/guides/changing-events/#renaming-an-event-type)). One named after a type merged into
 another, one its `merged` lists, would react to every event of the type it was merged into, so it
-is refused, unless a policy or a projection exports `on`, which then says what it reacts to and keeps it under its
-name; a process handler is renamed after that type instead ([merging event
-types](/guides/changing-events/#merging-event-types)).
+is refused unless a policy or a projection exports `on`: fold it into the reaction to that type,
+or make it tell the events apart by their payload and name the type, in its `on` or, for a process
+handler, in its file's name ([merging event types](/guides/changing-events/#merging-event-types)).
 
 Any other module or directory at the root of an aggregate or a read model is yours: a value
 object, a domain service, a helper the handlers import. The generator leaves it alone, and so it
@@ -86,8 +86,10 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   of one process for one event under two of its names, and a policy or a projection that exports no
   `on` and whose name gives a retired event or one of its former names: nothing reacts to one;
 - an `on` that is not written as a string literal or an array of them, that names no event or one
-  more than once, or that names an event its aggregate, or the runtime for `bounda`, does not have,
-  has retired, or had under that name before, which is refused saying the name it has now;
+  more than once, or that names an event its aggregate, or the runtime for `bounda`, does not have
+  or has retired, one it had under that name before, which is refused saying the name it has now,
+  or one merged into another, which is refused saying that naming that one would react to its
+  every event;
 - two projections of one read model that export no `on`, or two policies of one aggregate and one
   source that export no `on` and differ only in the event their names end with, named after two
   names of one event: `order-created.ts` next to `order-placed.ts` once `OrderCreated` is in the
@@ -157,10 +159,11 @@ Some rules need the modules themselves, so the app checks them when it is create
 `ConfigurationError`:
 
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
-  runtime's own `bounda` included, or is a retired one or a name an event had before, saying the
-  name it has now, an `on` that names no event or one more than once, and a process whose `config`
-  or `correlate` name a retired event or a former name, whose handlers are named after a retired
-  event, or two of whose handlers are named after two names of one event;
+  runtime's own `bounda` included, or is a retired one, a name an event had before, saying the
+  name it has now, or a merged one, an `on` that names no event or one more than once, and a
+  process whose `config` or `correlate` name a retired event, a former name or a merged one, whose
+  handlers are named after a retired event, or two of whose handlers are named after two names of
+  one event;
 - a `formerly` or a `merged` that is not a non-empty array of event type names, listed once, none
   of them an event or a retired event of its aggregate, a name the other of the two lists, a name
   another event lists in either or `ScheduledCommandFailed`, and an upcast module that exports

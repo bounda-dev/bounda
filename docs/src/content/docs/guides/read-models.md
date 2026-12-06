@@ -58,11 +58,12 @@ A projection `projections/<aggregate>/<event>.ts` reacts to that aggregate's eve
 `on` for several of that aggregate's events: a string or an array of strings written as literals,
 `export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads, so `event` is
 typed as each of them, told apart by its `type`, and the generator refuses an `on` it cannot read or
-that names an event the aggregate does not have, has retired or has renamed. A projection named
-after a name in its event's [`formerly`](/guides/changing-events/#renaming-an-event-type) projects
-the event it became, under its own name, so renaming an event leaves its projections as they are;
-one named after a name in its `merged` exports `on` ([merging event
-types](/guides/changing-events/#merging-event-types)):
+that names an event the aggregate does not have, has retired, renamed or merged into another. A
+projection named after a name in its event's
+[`formerly`](/guides/changing-events/#renaming-an-event-type) projects the event it became, under
+its own name, so renaming an event leaves its projections as they are; one named after a name in
+its `merged` is refused, since it would project every event of the type it was merged into
+([merging event types](/guides/changing-events/#merging-event-types)):
 
 ```ts
 // app/read/order-summary/projections/order/order-placed.ts

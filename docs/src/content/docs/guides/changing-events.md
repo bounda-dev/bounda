@@ -248,10 +248,11 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   `correlate`, a check of `event.type` and a redaction target written in code. `bounda generate`
   and the start refuse a former name in an `on`, a `config` or a `correlate`, saying the current
   one. A file named after the old name and one named after the new, both reacting the same way,
-  are refused as one reaction twice: keep one. Renaming a reaction's own file, on the other hand,
-  makes it another reaction, under [another key](/concepts/ids-causation-and-correlation/#what-stays-outside):
+  are refused as one reaction twice: keep one. Renaming a policy's own file, on the other hand,
+  makes it another policy, under [another key](/concepts/ids-causation-and-correlation/#what-stays-outside):
   the old name's delayed runs and letters to retry are left behind, and during a rolling deploy
-  both names react.
+  both names react. The file of a projection or of a process handler is no key: its read model
+  and its process are, so renaming one changes nothing they keep.
 - **Only the global stream shows what is stored.** [Reading the stream](/guides/reading-the-stream/)
   hands out an event under the name and version it was stored with. Everything else hands it out
   under the current name: dead letters and last failures, a person's and a tenant's export, the
@@ -310,27 +311,50 @@ events list between them. As `formerly` does, it folds the aggregate's
   // app/domain/order/order-contact-set.upcast.ts
   export const formerly = ["OrderAddressSet"];
   export const merged = ["OrderPhoneSet"];
+  // and the same upcasts
   ```
 
   The marks name the event by the first name in `formerly`, never by a merged one, so the answers
   remembered before stay as long as the merge changes no mark: `OrderPhoneSet` marked nothing
   personal, and `OrderContactSet` marks what `OrderAddressSet` did.
 - **Into a type that stays.** Delete the module of the type taken in and list it in the upcast
-  module of the one that stays, which keeps its name and its identity:
+  module of the one that stays, which keeps its name and its identity. `OrderRejected`, a
+  `{ reason }`, taken into `OrderCancelled`, a `{ reason }` too:
 
   ```ts
-  // app/domain/order/order-address-set.upcast.ts
-  export const merged = ["OrderPhoneSet"];
+  // app/domain/order/order-cancelled.upcast.ts
+  import type { Event } from "./+types/order-cancelled";
+
+  export const merged = ["OrderRejected"];
+
+  export const upcasts = [
+    // v1 → v2: says who cancelled it, which only the type it was stored under told
+    (payload: { readonly reason: string }, { type }) => ({
+      ...payload,
+      by: type === "OrderRejected" ? "shop" : "customer",
+    }),
+  ] satisfies Event.Upcasts;
   ```
+
+  The upcaster tells them apart, and the version it adds is what runs it: an event stored in the
+  version its event has now goes through no upcaster. Merged in version 1 as it was, every
+  `OrderRejected` would read as a cancellation like any other, and nothing would say so:
+  `bounda generate` and the start cannot tell two payloads that look alike from two that mean the
+  same. Leave the version as it is only when they mean the same.
 
 - **Review what reacts to it.** A policy, a projection or a process handler named after the
   event's current name, or a name in its `formerly`, now receives the events of every type merged
   in, those still to handle and those a rebuild replays: merging into a type means that, so read
-  each one again. One named after a merged name would receive them all too, every event of the type
-  it was merged into, so `bounda generate` and the start refuse it unless a policy or a projection
-  exports `on`, naming what it reacts to, usually the current type: it then keeps its file's name, and with it its place in
-  the stream and its letters. A process handler takes no `on`: name it after the current type,
-  which leaves its process as it was.
+  each one again. One named after a merged name, and an `on`, a process `config` or a `correlate`
+  that names one, reacted to that type alone, and reacting to the type it was merged into instead
+  takes every event of it, so the start refuses a merged name in any of them, and
+  `bounda generate` in a file's name or an `on`. Fold the reaction into the one to the current
+  type, when there is one: beside it, both would react to every event. Otherwise make it tell the
+  events apart by their payload, which an upcaster shapes by the type each was stored under, since
+  `event.type` is the current one for all, and name the current type: in the `on` of a policy or a
+  projection, which keeps its file's name, and a policy its place in the stream and its letters
+  with it; in the name of a process handler's file, which leaves its process as it was; in a
+  process's `config` and `correlate`.
 - **The backfill walks once.** When the event marks personal data, the backfill walks the store
   once more after a merge, and while code from before it runs, neither the walk nor a redaction
   writes an event in its current shape, since that code reads each merged type in its own
