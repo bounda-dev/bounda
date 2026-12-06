@@ -1050,7 +1050,6 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/order/policies/stale.ts: "OrderShipped" is not an event of the aggregate "order"',
       'app/domain/order/policies/twice.ts: "on" names "OrderPlaced" more than once',
       'app/read/orders/projections/order/joined.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
-      'app/read/orders/projections/order/order-placed.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
       'app/read/orders/projections/order/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
       'app/read/orders/projections/order/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects; take it out of "on"',
     ]);
