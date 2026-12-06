@@ -673,9 +673,12 @@ again, since that instance takes the same walk. Each name after the first in `fo
 rename or a [merge](/guides/changing-events/#merging-event-types), walks the store once more, and
 while code from before it runs, neither the walk nor a redaction writes an event in its current
 shape: that code may read the events stored under that name as a type of its own, in its own
-versions. Reordering the `formerly` of a type that marks personal data, or merging types that
-each mark personal data, names the marks otherwise, once: the answers remembered before are
-erased, as after any change of marks. A new upcaster walks again, as it always does.
+versions. Reordering the `formerly` of a type that marks personal data, renaming it back to a name
+it had, which then leaves the first place of `formerly` to the name it leaves, or merging types of
+which more than one marks personal data, or of which the first listed is not the one that does,
+names the marks otherwise, once: the answers remembered before are erased, as after any change of
+marks. In a merge, list first the type whose marks the merged event keeps. A new upcaster walks
+again, as it always does.
 
 A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
 a name its type had: an export taken before the rename names it so, and `redact` reaches the event
@@ -1295,12 +1298,17 @@ field there, so it reads, and is listed in the export, as redacted under the nam
 While an instance on other marks runs, as one still running the previous code in a rolling deploy,
 which may not read the current shape, the backfill leaves such an event as it is, and so does
 `redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
-from, which the upcasters tell by what each reads as `null`, as after a forgetting: first those that
-hold the value as the field reads it, together, then every one whose `null` still changes it, so a
-field that only selects the value is sealed with it, never in its place; a field the current shape
-marks is reached even where the value it comes from is still in the clear, and refused where the
-upcasters make it of nothing the event holds, `its upcasts make "address" of nothing it holds for
-the person`, since no seal would make it unreadable. A
+from, which the upcasters tell by what each reads as `null`, as after a forgetting. It takes the
+fewest: those sealed or marked first, one alone and then together, and only when the field still
+holds a value, a field held in the clear that nothing marks; a clear field that holds an equal
+value, or one that only selects the value, stays as it is, and keeps its category. Then it reads the
+whole current shape with those fields gone: when another field of it changes too, as when one
+stored field gives two, `redact` refuses, `redacting "address" would also change "phone"`, and a
+reconciliation leaves that field; ask for both, or redact once the deploy has finished and the
+event is written in its current shape. A field the current shape marks is reached even where the
+value it comes from is still in the clear, and refused where the upcasters make it of nothing the
+event holds, `its upcasts make "address" of nothing it holds for the person`, since no seal would
+make it unreadable. A
 field named as an earlier shape held it, as a ledger's entry recorded then names it, is reached the
 same way. An upcaster that cannot read as `null` a value sealed for the person cannot have that
 value sealed for good beside such an instance without leaving the event unreadable, so `redact`
@@ -1527,8 +1535,9 @@ longer matches anything, nor tells two forgotten rows apart, and its key field t
 
 A column that SQL must sort or filter by range is kept in the clear with
 `.personal({ clear: true })`. It is stored as it is, so the read model must project
-`PersonalDataForgotten` from `projections/bounda/personal-data-forgotten.ts`, or
-`.bounda/types.ts` does not compile and the app does not start:
+`PersonalDataForgotten`, from `projections/bounda/personal-data-forgotten.ts` or from another
+projection of `projections/bounda/` whose `on` names it, or `.bounda/types.ts` does not compile and
+the app does not start:
 
 ```ts
 // app/read/customer-directory/projections/bounda/personal-data-forgotten.ts

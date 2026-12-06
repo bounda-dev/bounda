@@ -7,8 +7,10 @@ sidebar:
 
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
 `bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
-imports no module. The text it reads is what a module exports, and two values written as literals:
-the `formerly` of an upcast module and the `on` of a policy or a projection. This page is the contract in one place. [Project layout](/guides/project-layout/) and
+imports no module. The text it reads is what a module exports, and two values written as literals
+in a top-level `export` of the module: the `formerly` of an upcast module and the `on` of a policy
+or a projection. Anything else that may export either, such as a destructuring, a `let`, a
+re-export `from` another module or an expression after `as` or `satisfies`, is refused. This page is the contract in one place. [Project layout](/guides/project-layout/) and
 [Read models](/guides/read-models/) explain each kind of module with an example, and
 [Names](/guides/project-layout/#names) how a file name becomes the key and the type your code sees.
 
@@ -35,7 +37,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `bounda.personal-data.ts`, at the project root | optional: `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/guides/personal-data/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without it, every personal field is in the default category |
 | `app/read/<read-model>/view.ts` | `fields`; `.person()` on at most one field, `.personal()` on those that hold that person's data, `.notPersonal()` on those that hold none; `holdsPersonalData = false` (optional) to state it keeps nothing of anyone's data though it projects events with personal fields |
 | `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional, a string literal or an array of them, as a policy's |
-| `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`, required once its view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()` |
+| `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`. A projection of `PersonalDataForgotten`, this one or another of `projections/bounda/` whose `on` names it, is required once the view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()`; this file counts only when it is handed `PersonalDataForgotten`, so an `on` that leaves it out does not |
 | `app/read/<read-model>/projections/bounda/processing-restricted.ts`, `processing-restriction-lift-announced.ts`, `processing-restriction-lifted.ts` | `project`, optional |
 | `app/read/<read-model>/queries/<query>.ts` | `payload` (optional), `repository` (optional), `handler` |
 | `app/read/<read-model>/<port>.ts`, `infrastructure/<port>/<implementation>.ts` | as in an aggregate, `recipient`, its handlers and `returnsPersonalData` included; only the queries' `handler` receives them |
@@ -76,6 +78,11 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - an `on` that is not written as a string literal or an array of them, that names no event or one
   more than once, or that names an event its aggregate, or the runtime for `bounda`, does not have,
   has retired, or had under that name before, which is refused saying the name it has now;
+- two projections of one read model that export no `on`, or two policies of one aggregate and one
+  source that export no `on` and differ only in the event their names end with, named after two
+  names of one event: `order-created.ts` next to `order-placed.ts` once `OrderCreated` is in the
+  `formerly` of `OrderPlaced`. Each would react to every event twice, so keep one; an `on` reacts
+  twice on purpose. Boot refuses the same;
 - a port's module that exports a recipient's handler and no `recipient`;
 - a port whose module does not export an interface or a type alias named after it, a port
   directory with no implementation or with subdirectories, an implementation with no port, and a
@@ -95,7 +102,8 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 Some rules are checked by the compiler rather than the generator, at the `<ReadModel>Forgetting`
 type of `.bounda/types.ts`, which says what to add: a read model that keeps a field in the clear
 with `.personal({ clear: true })`, or projects an event with a field marked `personal` and marks no
-field `.personal()`, and has no `projections/bounda/personal-data-forgotten.ts`; one that marks a
+field `.personal()`, and has no projection of `PersonalDataForgotten`, by its file's name or by its
+`on`; one that marks a
 field `.personal()` and none
 `.person()`; one that projects an event with a field marked `personal` and marks no field
 `.person()` without its view exporting `holdsPersonalData = false`, or one that exports it and marks

@@ -221,11 +221,15 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Each name after
   the first makes it walk once more, as a merge does: code that had that name may read its events
   in other versions. Reordering the list names the marks otherwise, once, as a change of marks
-  does.
+  does, and so does renaming the event back to a name it had: a name is current or former, never
+  both, so `formerly` then starts with the name it leaves, and the answers remembered before are
+  erased once and the backfill walks once more.
 - **The schema version counts on.** The version belongs to the event, not to its name: an
   `OrderCreated` stored in version 2 goes through the upcasters from version 2 on, as an
   `OrderPlaced` of version 2 does. Move the old type's upcasters into the new upcast module as they
-  are; the next change of shape is one more at the end.
+  are; the next change of shape is one more at the end. Left behind, the start refuses the store:
+  `order.OrderCreated was written in schema version 3, past the 1 OrderPlaced, the event it is now,
+  reads`, saying to carry them over.
 - **A former name is no other type.** `bounda generate` reads `formerly` without running the
   module, so it is an array of string literals, `as const` or not. Each one is the name of an event
   type, listed once, that no event or retired event of the aggregate has now and no other event of
@@ -236,10 +240,16 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   under it, it is a type no module names, and [the start refuses the store](#what-a-start-refuses).
 - **Reactions keep their names.** A policy, a projection or a process handler whose file is named
   after the old name, `notify-on-order-created.ts`, reacts to the event it became under its own
-  name, so a policy keeps its place in the stream, and renaming an event touches no other file.
-  Its `+types` give it the current event. An `on`, and a process's `config` and `correlate`, name
-  the current type: `bounda generate` and the start refuse a former name there, saying the current
-  one.
+  name, so a policy keeps its place in the stream, and the files named after the event stay as
+  they are. Its `+types` give it the current event. What names the event in code changes with it:
+  the commands that record it (`events.orderPlaced(…)`), every `on`, a process's `config` and
+  `correlate`, a check of `event.type` and a redaction target written in code. `bounda generate`
+  and the start refuse a former name in an `on`, a `config` or a `correlate`, saying the current
+  one. A file named after the old name and one named after the new, both reacting the same way,
+  are refused as one reaction twice: keep one. Renaming a reaction's own file, on the other hand,
+  makes it another reaction, under [another key](/concepts/ids-causation-and-correlation/#what-stays-outside):
+  the old name's delayed runs and letters to retry are left behind, and during a rolling deploy
+  both names react.
 - **Only the global stream shows what is stored.** [Reading the stream](/guides/reading-the-stream/)
   hands out an event under the name and version it was stored with. Everything else hands it out
   under the current name: dead letters and last failures, a person's and a tenant's export, the
@@ -281,9 +291,11 @@ differ enter the chain at different links; the upcasters must carry each from wh
 
 When the event they become marks personal data, the backfill walks once more, and while code from
 before the merge runs, neither the walk nor a redaction writes an event in its current shape,
-since that code reads each merged type in its own versions. When more than one of them marked
-personal data, the merge changes their marks, as reordering `formerly` does: answers remembered
-before it are erased, as after any change of marks.
+since that code reads each merged type in its own versions. The first name in `formerly` names the
+marks of what they merge into: when more than one of them marked personal data, or the first one
+listed is not the one that did, the merge changes their marks, as reordering `formerly` does, and
+answers remembered before it are erased, as after any change of marks. List first the type whose
+marks the merged event keeps.
 
 ## Retiring an event type
 
@@ -351,12 +363,15 @@ of them seal them. Without the upcast module, the events stored as `OrderCreated
 module names, and the start refuses the store.
 
 Taking a retired type back under another name is a rename as well: delete its retired module, and
-list its name in the `formerly` of the event that takes it. Every fold applies its events again,
+list its name in the `formerly` of the event that takes it. If it was itself renamed before it was
+retired, its upcast module holds its own `formerly`: move those names too, oldest first and ahead
+of its name, and delete that module. Every fold applies its events again,
 so the aggregate's snapshots are folded again; the marks of today seal them, and the backfill walks
 once more. A [projection](/guides/read-models/) sees them only after a
 [rebuild](/guides/deployment/#rebuilding-a-read-model), as a new projection would. They keep the
 schema versions they were stored with, so the event's upcasters must reach those: the start
-refuses one written past the version this code reads, as for an event newer code wrote.
+refuses one written past the version this code reads, saying the upcasters of the event it is now
+must reach it.
 
 ### What a start refuses
 
