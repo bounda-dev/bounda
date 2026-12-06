@@ -441,14 +441,12 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         kind: "policy",
         handler: payload.policy,
         eventId: payload.eventId,
-        // As the run read it, under its current name: the payload names it as it was scheduled.
-        eventType:
-          event?.type ??
-          typeOfStored({
-            aggregates,
-            aggregateType: payload.aggregateType,
-            type: payload.eventType,
-          }),
+        // Under its current name: the payload names it as it was when the run was scheduled.
+        eventType: typeOfStored({
+          aggregates,
+          aggregateType: payload.aggregateType,
+          type: payload.eventType,
+        }),
         aggregateType: payload.aggregateType,
         aggregateId: entry.command.aggregateId,
         person,

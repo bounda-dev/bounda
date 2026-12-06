@@ -20,7 +20,13 @@ import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import { storedTypeOf, upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
+import {
+  contextOf,
+  storedTypeOf,
+  upcastPayload,
+  withReadGuard,
+  withUpcasting,
+} from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;
@@ -671,6 +677,22 @@ describe("events stored under a former name", () => {
       ["OrderCreated", 2],
       ["OrderPlaced", 3],
     ]);
+  });
+
+  it("gives an event read under its current name the context of the name it was stored under", async () => {
+    const { raw, start } = await history();
+    const [read] = await withReadGuard({
+      eventStore: raw,
+      aggregates: lineage,
+      stored: start,
+    }).readAll({ afterPosition: 0, limit: 1 });
+    expect(read?.type).toBe("OrderPlaced");
+    expect(contextOf(read as StoredEvent)).toEqual({
+      type: "OrderCreated",
+      aggregateId: "o-1",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      version: 1,
+    });
   });
 
   it("renames one and nothing else through withReadGuard", async () => {

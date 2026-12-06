@@ -513,6 +513,24 @@ describe.each([
     ]);
   });
 
+  it("files a reminder scheduled before the rename, whose policy is gone, under the current name", async () => {
+    const store = storeOf();
+    await written(store);
+    const order = after.aggregates.order as Registry["aggregates"][string];
+    const { remindOnOrderCreated: _gone, ...policies } = order.policies;
+    const { app, clock } = await start(store, {
+      ...after,
+      aggregates: { order: { ...order, policies } },
+    });
+    clock.advance(HOUR);
+    await app.runUntilIdle();
+    expect(
+      (await app.deadLetters.list())
+        .filter(({ handler }) => handler === "order.remindOnOrderCreated")
+        .map(({ eventType, aggregateId }) => [eventType, aggregateId]),
+    ).toEqual([["OrderPlaced", "o-1"]]);
+  });
+
   it("replays an answer remembered before the rename, and catches read models up through one, under the current name", async () => {
     const store = storeOf();
     const { first, third } = await written(store, unmarked(before));
