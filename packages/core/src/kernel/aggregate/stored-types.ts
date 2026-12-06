@@ -207,9 +207,9 @@ export interface CheckRetiredMarksFunction {
 }
 
 /**
- * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of but
- * no marks for: no start recorded what it marked, so its values written in the clear could never
- * be sealed. A start records the marks of every type it has a module for, unless the tenant is
+ * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of, under
+ * any name it had, but no marks for, under any of them: no start recorded what it marked, so its
+ * values written in the clear could never be sealed. A start records the marks of every type it has a module for, unless the tenant is
  * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
  * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
  * clear is sealed under would depend on the order instances started in, and one whose recorded
@@ -217,8 +217,21 @@ export interface CheckRetiredMarksFunction {
  * or exemption would keep what is sealed under it by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
-  const problems = kindsOf(types)
-    .filter(({ aggregateType, type }) => aggregates.byName[aggregateType]?.retired.has(type))
+  // Each retired type once, under the name it was retired as, whichever of its names the store
+  // holds events under: the sets of every one of them are its.
+  const retired = new Map<string, { readonly aggregateType: string; readonly type: string }>();
+  for (const { aggregateType, type } of kindsOf(types)) {
+    const lineage = aggregates.byName[aggregateType]?.lineage.get(type);
+    if (lineage?.retired !== true) continue;
+    retired.set(JSON.stringify([aggregateType, lineage.type]), {
+      aggregateType,
+      type: lineage.type,
+    });
+  }
+  const problems = [...retired.values()]
+    .sort(
+      (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
+    )
     .flatMap(({ aggregateType, type }) => {
       const qualified = `${aggregateType}.${type}`;
       const sets = aggregates.storedMarks.of(aggregateType, type);

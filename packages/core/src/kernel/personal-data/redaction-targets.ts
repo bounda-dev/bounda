@@ -1,6 +1,8 @@
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { RedactedEvent } from "../../modules/bounda-events.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
+import { typeOfStored } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
@@ -79,6 +81,44 @@ export const unsealedFor: UnsealedForFunction = (holder, field, personId) => {
     : `it holds "${field}" sealed for another person`;
 };
 
+export interface TargetUnderCurrentNameFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
+}
+
+// The target under the name its event reads as now, as `typeOfStored` gives it: one named before a
+// rename, by an export taken then or a ledger's entry, reaches the event all the same.
+export const targetUnderCurrentName: TargetUnderCurrentNameFunction = (aggregates, target) => {
+  const type = typeOfStored({ aggregates, aggregateType: target.aggregateType, type: target.type });
+  return type === target.type ? target : { ...target, type };
+};
+
+export interface TargetsUnderCurrentNamesFunction {
+  (
+    aggregates: Pick<AggregatesRuntime, "byName">,
+    targets: readonly RedactedEvent[],
+  ): readonly RedactedEvent[];
+}
+
+// Each target as `targetUnderCurrentName` names it; the same array when none changes.
+export const targetsUnderCurrentNames: TargetsUnderCurrentNamesFunction = (aggregates, targets) => {
+  const named = targets.map((target) => targetUnderCurrentName(aggregates, target));
+  return named.every((target, index) => target === targets[index]) ? targets : named;
+};
+
+export interface EntryUnderCurrentNamesFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+}
+
+// A forget ledger's entry as it is handed out: a redaction's targets under their current names, as
+// `targetsUnderCurrentNames` names them; the entry itself when none changes.
+export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (aggregates, entry) => {
+  if (entry.redaction === undefined) return entry;
+  const events = targetsUnderCurrentNames(aggregates, entry.redaction.events);
+  return events === entry.redaction.events
+    ? entry
+    : { ...entry, redaction: { ...entry.redaction, events } };
+};
+
 export interface CheckRedactionTargetsArgs {
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
@@ -95,9 +135,9 @@ const invalid = (path: readonly (string | number)[], message: string): Validatio
   new ValidationError(`redact ${message}`, [{ path: [...path], message }]);
 
 // The targets of `redact(person, { events })`, each event once with its fields once each, in the
-// order asked. Throws `ValidationError` for none, for a target that is not one, and for a stream
-// and type the app knows nothing of. Each field is checked against the stored event, by
-// `checkReachable`.
+// order asked, under its current name. Throws `ValidationError` for none, for a target that is not
+// one, and for a stream and type the app knows nothing of. Each field is checked against the stored
+// event, by `checkReachable`.
 export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
   aggregates,
   processes,
@@ -118,7 +158,8 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     ) {
       throw invalid(path, "needs each event's aggregateType, aggregateId, type and id");
     }
-    const { id, aggregateType, aggregateId, type, fields } = target;
+    const { id, aggregateType, aggregateId, fields } = target;
+    const type = typeOfStored({ aggregates, aggregateType, type: target.type });
     if (!Array.isArray(fields) || fields.length === 0 || !fields.every(isName)) {
       throw invalid([...path, "fields"], "needs the fields of each event to redact");
     }

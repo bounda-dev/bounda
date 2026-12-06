@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table as RowTable } from "../../adapter/storage/table.ts";
-import { pendingEvent, testContext, testDeadLetter } from "../../adapter/testing/fixtures.ts";
+import {
+  pendingEvent,
+  testContext,
+  testDeadLetter,
+  testMetadata,
+} from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
@@ -13,6 +18,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { failureUnderCurrentName } from "../aggregate/lineage.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
@@ -77,6 +83,8 @@ const registry: Registry = {
           evolve: () => ({}),
         },
       },
+      // `OrderPlaced` was `OrderCreated`.
+      upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
       commands: {},
       policies: {},
       processes: {},
@@ -208,6 +216,10 @@ const setup = async () => {
     streamTenantExport({
       storage,
       aggregates,
+      failureUnderCurrentName: failureUnderCurrentName({
+        eventStore: written.eventStore,
+        aggregates,
+      }),
       // A process whose state marks an email, as its schema would.
       processes: {
         byName: {
@@ -1340,6 +1352,147 @@ describe("streamTenantExport", () => {
       ).toEqual(entries);
     }
     expect(of(await exported(), "forgetLedgerEntry")).toEqual([]);
+  });
+
+  it("names under the current name the event a letter, a failure, an answer, a redaction and a ledger's entry kept from before a rename name", async () => {
+    const { exported, storage, written, keyed } = await setup();
+    await keyed("c-1");
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          id: "o-created",
+          aggregateType: "order",
+          aggregateId: "o-1",
+          version: 1,
+          type: "OrderCreated",
+          payload: { customerId: "c-1", total: 1 },
+        }),
+      ],
+    });
+    await written.eventStore.append({
+      aggregateType: "bounda",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...pendingEvent({
+            id: "redacted",
+            aggregateType: "bounda",
+            aggregateId: "c-1",
+            version: 1,
+            type: "PersonalDataRedacted",
+            payload: {
+              personId: "c-1",
+              events: [
+                {
+                  id: "o-created",
+                  aggregateType: "order",
+                  aggregateId: "o-1",
+                  type: "OrderCreated",
+                  fields: ["note"],
+                },
+              ],
+              categories: ["invoices"],
+              cancelledCommands: [],
+              removedDeadLetters: [],
+            },
+            person: "c-1",
+          }),
+          metadata: { ...testMetadata, system: true },
+        },
+      ],
+    });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("dl-1"),
+      kind: "policy",
+      handler: "order.notify",
+      aggregateType: "order",
+      aggregateId: "o-1",
+      eventId: "o-created",
+      eventType: "OrderCreated",
+    });
+    await storage.subscriberFailures.record({
+      subscriber: "projection:orders",
+      position: 1,
+      eventId: "o-created",
+      eventType: "OrderCreated",
+      person: null,
+      errorName: "Error",
+      errorMessage: "no index",
+      failedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const sealed = await sealAnswer({
+      keys: storage.personalKeys,
+      atRest: storage.atRest,
+      answer: {
+        key: "place-o-1",
+        fingerprint: "fp",
+        outcome: {
+          scheduled: false,
+          aggregateType: "order",
+          aggregateId: "o-1",
+          version: 1,
+          eventIds: ["o-created"],
+          eventTypes: ["OrderCreated"],
+          position: 1,
+        },
+      },
+      person: "c-1",
+      marks: null,
+      payload: {},
+      read: [],
+    });
+    await storage.idempotencyStore.put({
+      key: "place-o-1",
+      answer: sealed.answer,
+      persons: sealed.persons,
+      expiresAt: "2026-01-02T00:00:00.000Z",
+      now: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    const redaction: ForgetLedgerEntry = {
+      ...entry("c-1", 1),
+      redaction: {
+        events: [
+          {
+            id: "o-created",
+            aggregateType: "order",
+            aggregateId: "o-1",
+            type: "OrderCreated",
+            fields: ["note"],
+          },
+        ],
+      },
+    };
+    const parts = await exported({ ledger: ledgerOf([redaction]) });
+    const types = {
+      event: of(parts, "event").map(({ event }) => event.type),
+      redacted: of(parts, "event").flatMap(({ event }) =>
+        event.type === "PersonalDataRedacted"
+          ? (event.payload as { events: { type: string }[] }).events.map(({ type }) => type)
+          : [],
+      ),
+      letter: of(parts, "deadLetter").map(({ deadLetter }) => deadLetter.eventType),
+      failure: of(parts, "subscriberFailure").map(
+        ({ subscriberFailure }) => subscriberFailure.eventType,
+      ),
+      answer: of(parts, "answer").map(({ answer }) =>
+        "eventTypes" in answer.outcome ? answer.outcome.eventTypes : [],
+      ),
+      entry: of(parts, "forgetLedgerEntry").map(({ entry: kept }) =>
+        kept.redaction?.events.map(({ type }) => type),
+      ),
+    };
+    expect(types).toEqual({
+      event: ["OrderPlaced", "PersonalDataRedacted"],
+      redacted: ["OrderPlaced"],
+      letter: ["OrderPlaced"],
+      failure: ["OrderPlaced"],
+      answer: [["OrderPlaced"]],
+      entry: [["OrderPlaced"]],
+    });
   });
 
   it("ends with how many parts of each kind it handed out", async () => {

@@ -11,6 +11,8 @@ import {
   dispatchUnderCurrentNames,
   failureUnderCurrentName,
   letterUnderCurrentName,
+  lineageIdentityOf,
+  qualifiedUnderCurrentName,
   typeOfStored,
 } from "./lineage.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
@@ -59,6 +61,32 @@ describe("typeOfStored", () => {
     expect(
       typeOfStored({ aggregates, aggregateType: BOUNDA_AGGREGATE, type: "OrderCreated" }),
     ).toBe("OrderCreated");
+  });
+});
+
+describe("lineageIdentityOf", () => {
+  it("keys every name of a lineage by its first, and anything else by itself", () => {
+    const of = (aggregateType: string, type: string) =>
+      lineageIdentityOf({ aggregates, aggregateType, type });
+    expect(of("order", "OrderPlaced")).toBe("OrderCreated");
+    expect(of("order", "OrderCreated")).toBe("OrderCreated");
+    expect(of("invoice", "OrderCreated")).toBe("OrderCreated");
+    expect(of("order", "OrderShipped")).toBe("OrderShipped");
+    expect(of(BOUNDA_AGGREGATE, "OrderPlaced")).toBe("OrderPlaced");
+  });
+});
+
+describe("qualifiedUnderCurrentName", () => {
+  it("names a qualified former name under its current one, and leaves anything else as it is", () => {
+    expect(qualifiedUnderCurrentName(aggregates, "order.OrderCreated")).toBe("order.OrderPlaced");
+    expect(qualifiedUnderCurrentName(aggregates, "order.OrderPlaced")).toBe("order.OrderPlaced");
+    expect(qualifiedUnderCurrentName(aggregates, "invoice.OrderCreated")).toBe(
+      "invoice.OrderCreated",
+    );
+    expect(qualifiedUnderCurrentName(aggregates, "process:order.fulfilment.ProcessHandled")).toBe(
+      "process:order.fulfilment.ProcessHandled",
+    );
+    expect(qualifiedUnderCurrentName(aggregates, "OrderCreated")).toBe("OrderCreated");
   });
 });
 

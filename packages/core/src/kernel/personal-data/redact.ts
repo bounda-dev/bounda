@@ -38,7 +38,7 @@ import {
   redactWithin,
   scrubStores,
 } from "./redaction.ts";
-import { checkRedactionTargets } from "./redaction-targets.ts";
+import { checkRedactionTargets, targetsUnderCurrentNames } from "./redaction-targets.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -127,13 +127,14 @@ const withdrawRefused = async (
 export const redactIntended: RedactIntendedFunction = async ({
   redactions,
   personId,
-  targets,
+  targets: asked,
   identity,
   context,
   strict,
   record,
 }) => {
   const { storage, wrapping, intentions, aggregates, processes, ids, clock } = redactions;
+  const targets = targetsUnderCurrentNames(aggregates, asked);
   if (record) {
     await intentions.record({
       personId,

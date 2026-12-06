@@ -56,7 +56,8 @@ const entryOf = (
       ];
 
 // A retired type is named by every set the store recorded for it, which the walk seals under: one
-// set names it as it was named while current.
+// set names it as it was named while current. An event is named by its lineage's identity, so a
+// rename alone names the same marks, and code from before it takes the same walk and answers.
 const fingerprintOf = (
   { aggregates, processes }: MarksFingerprintArgs,
   versions: boolean,
@@ -66,18 +67,14 @@ const fingerprintOf = (
     for (const entry of entries) marked.add(entry);
   };
   for (const aggregate of Object.values(aggregates.byName)) {
+    const named = (type: string): string =>
+      `event:${aggregate.name}.${aggregate.lineage.get(type)?.identity ?? type}`;
     for (const event of Object.values(aggregate.eventsByType)) {
-      add(
-        entryOf(
-          `event:${aggregate.name}.${event.type}`,
-          event.personal,
-          versions ? event.schemaVersion : 1,
-        ),
-      );
+      add(entryOf(named(event.type), event.personal, versions ? event.schemaVersion : 1));
     }
     for (const type of aggregate.retired) {
       for (const set of aggregates.storedMarks.of(aggregate.name, type)) {
-        add(entryOf(`event:${aggregate.name}.${type}`, set));
+        add(entryOf(named(type), set));
       }
     }
     for (const command of Object.values(aggregate.commands)) {

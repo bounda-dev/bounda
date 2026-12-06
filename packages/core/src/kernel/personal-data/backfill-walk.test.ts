@@ -26,12 +26,19 @@ import { currentMarkSets, NO_STORED_MARKS } from "./stored-marks.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
+// `CustomerRegistered` was `CustomerSignedUp`.
+const signedUp = { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" };
+
 const aggregates = {
   byName: {
     customer: {
       name: "customer",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map([
+        ["CustomerSignedUp", signedUp],
+        ["CustomerRegistered", signedUp],
+      ]),
       eventsByType: {
         CustomerRegistered: { personal: { person: null, fields: ["email"], categories: {} } },
       },
@@ -40,6 +47,7 @@ const aggregates = {
       name: "order",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map(),
       eventsByType: {
         OrderPlaced: { personal: { person: "customerId", fields: ["address"], categories: {} } },
       },
@@ -49,6 +57,7 @@ const aggregates = {
       name: "contact",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map(),
       eventsByType: {
         ContactAdded: {
           personal: { person: null, fields: ["email"], categories: {} },
@@ -1063,6 +1072,39 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(await sealed()).toEqual({ own: 1, older: null });
+  });
+
+  it("tells the set of its type sealed furthest among those of every name it had, and records its own again once a former name's is", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    const former = { ...own, type: "CustomerSignedUp", fingerprint: "former", marks: null };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: null, CustomerRegistered: 1 });
+
+    // A walk of code from before the rename, stalled until now, sealed as far under its own set
+    // since: as far is not further, and this one's set was recorded after, so it stays the last.
+    await storage.eventStore.recordSealed({ sets: [former], through: 1 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 1, CustomerRegistered: 1 });
+
+    // Then further, over an event written meanwhile: this walk follows and records its own again.
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    await storage.eventStore.recordSealed({ sets: [former], through: 2 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 2, CustomerRegistered: 2 });
   });
 
   it("tells the set of its type sealed furthest by aggregate, type and marks, and records its own again only once it is not", async () => {

@@ -238,7 +238,7 @@ describe("checkStoredTypes", () => {
     });
     const check = (begins: boolean) => () =>
       checkStoredTypes({
-        aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)]) },
+        aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)], aggregates) },
         types: [kind("order", "OrderNoteAdded", 1, true)],
       });
     expect(aggregates.byName.order?.opensWithBegin).toBe(false);
@@ -336,6 +336,66 @@ describe("checkStoredTypes of renamed types", () => {
       }),
     ).not.toThrow();
   });
+
+  const recorded = (type: string, begins = false): StoredEventTypeMarks => ({
+    aggregateType: "order",
+    type,
+    fingerprint: "f",
+    marks: { person: null, fields: ["note"], categories: { note: "default" } },
+    begins,
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    sealedThrough: null,
+  });
+  const withSets = (begins: boolean, ...sets: StoredEventTypeMarks[]) => {
+    const lineage = renamed(begins);
+    return { ...lineage, storedMarks: storedMarksOf(sets, lineage) };
+  };
+
+  it("refuses a retired event that opened streams by a set of a former name that said its module exported begin", () => {
+    expect(() =>
+      checkStoredTypes({
+        aggregates: withSets(false, recorded("OrderRemarked", true)),
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
+    ).toThrow(
+      '- order.OrderNoteAdded is retired, but it opened streams of "order", whose state begin sets up',
+    );
+    expect(() =>
+      checkStoredTypes({
+        aggregates: withSets(false, recorded("OrderRemarked")),
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
+    ).not.toThrow();
+  });
+
+  it("refuses, once under the name it was retired as, a retired event the store holds under any of its names with no set recorded under any, and seals by the sets of a former name", () => {
+    const unrecorded = () =>
+      checkRetiredMarks({
+        aggregates: withSets(false),
+        types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
+      });
+    expect(unrecorded).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        "- order.OrderNoteAdded is retired, but no start has recorded what it marks personal yet",
+      ].join("\n"),
+    );
+    expect(unrecorded).not.toThrow("- order.OrderRemarked");
+    expect(() =>
+      checkRetiredMarks({
+        aggregates: withSets(false),
+        types: [kind("order", "OrderRemarked", 1)],
+      }),
+    ).toThrow("- order.OrderNoteAdded is retired, but no start has recorded");
+    for (const type of ["OrderRemarked", "OrderNoteAdded"]) {
+      expect(() =>
+        checkRetiredMarks({
+          aggregates: withSets(false, recorded(type)),
+          types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
+        }),
+      ).not.toThrow();
+    }
+  });
 });
 
 describe("checkRetiredMarks", () => {
@@ -361,7 +421,7 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...beginning,
-          storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])]),
+          storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])], aggregates),
         },
         types: [
           kind("order", "OrderOpened", 1),
@@ -385,10 +445,10 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...beginning,
-          storedMarks: storedMarksOf([
-            marks("order", "OrderOpened", null),
-            marks("order", "OrderNoteAdded", ["note"]),
-          ]),
+          storedMarks: storedMarksOf(
+            [marks("order", "OrderOpened", null), marks("order", "OrderNoteAdded", ["note"])],
+            aggregates,
+          ),
         },
         types: [
           kind("order", "OrderOpened", 1),
@@ -421,10 +481,13 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...aggregates,
-          storedMarks: storedMarksOf([
-            sealedIn({ note: "invoices", phone: "default" }, 3),
-            sealedIn({ note: "billing" }, null),
-          ]),
+          storedMarks: storedMarksOf(
+            [
+              sealedIn({ note: "invoices", phone: "default" }, 3),
+              sealedIn({ note: "billing" }, null),
+            ],
+            aggregates,
+          ),
         },
         types: [kind("order", "OrderNoteAdded", 1)],
       });
@@ -442,10 +505,13 @@ describe("checkRetiredMarks", () => {
         aggregates: {
           ...beginning,
           categories: new Set([...beginning.categories, "billing"]),
-          storedMarks: storedMarksOf([
-            sealedIn({ note: "invoices", phone: "default" }, 3),
-            sealedIn({ note: "billing" }, null),
-          ]),
+          storedMarks: storedMarksOf(
+            [
+              sealedIn({ note: "invoices", phone: "default" }, 3),
+              sealedIn({ note: "billing" }, null),
+            ],
+            aggregates,
+          ),
         },
         types: [kind("order", "OrderNoteAdded", 1)],
       }),
@@ -471,7 +537,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     (...sets: StoredEventTypeMarks[]) =>
     () =>
       checkRetiredMarks({
-        aggregates: { ...beginning, storedMarks: storedMarksOf(sets) },
+        aggregates: { ...beginning, storedMarks: storedMarksOf(sets, aggregates) },
         types: [kind("order", "OrderNoteAdded", 1)],
       });
   const refusal = (field: string, categories: string) =>

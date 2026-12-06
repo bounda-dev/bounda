@@ -6,7 +6,13 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { checkReachable } from "./redaction.ts";
-import { checkRedactionTargets, redactionReach, unsealedFor } from "./redaction-targets.ts";
+import {
+  checkRedactionTargets,
+  entryUnderCurrentNames,
+  redactionReach,
+  targetsUnderCurrentNames,
+  unsealedFor,
+} from "./redaction-targets.ts";
 
 const registry = {
   aggregates: {
@@ -37,6 +43,11 @@ const registry = {
         },
       },
       retired: { customerNoted: { retired: true } },
+      // `CustomerMoved` was `CustomerRelocated`; `CustomerNoted` was `CustomerCommented`.
+      upcasts: {
+        customerMoved: { formerly: ["CustomerRelocated"] },
+        customerNoted: { formerly: ["CustomerCommented"] },
+      },
       commands: {},
       policies: {},
       processes: {},
@@ -209,6 +220,97 @@ describe("checkRedactionTargets", () => {
       ]);
       expect(error.issues).toEqual([{ path: ["events", 1], message }]);
     }
+  });
+});
+
+describe("checkRedactionTargets of renamed types", () => {
+  const moved = {
+    aggregateType: "customer",
+    aggregateId: "c-1",
+    type: "CustomerRelocated",
+    id: "e-4",
+    fields: ["address"],
+  };
+
+  it("names a target under a former name as its event reads now, a retired one's too, and takes it with one named as now as one event", () => {
+    const noted = { ...registered, id: "e-5", type: "CustomerCommented", fields: ["text"] };
+    expect(
+      checkRedactionTargets({
+        aggregates,
+        processes,
+        events: [moved, { ...moved, type: "CustomerMoved", fields: ["address", "street"] }, noted],
+      }),
+    ).toEqual([
+      { ...moved, type: "CustomerMoved", fields: ["address", "street"] },
+      { ...noted, type: "CustomerNoted" },
+    ]);
+    expect(refusal([{ ...moved, aggregateType: "member" }]).message).toBe(
+      "redact cannot reach member.CustomerRelocated: the app has no such event type",
+    );
+  });
+
+  it("names each target and a ledger's redaction as their events read now, handing back what names none under a former name as it is", () => {
+    const targets = [registered, moved];
+    expect(targetsUnderCurrentNames(aggregates, targets)).toEqual([
+      registered,
+      { ...moved, type: "CustomerMoved" },
+    ]);
+    const current = [registered];
+    expect(targetsUnderCurrentNames(aggregates, current)).toBe(current);
+    const entry = {
+      personId: "c-1",
+      categories: null,
+      eventId: "r-1",
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      reason: "requested" as const,
+    };
+    expect(
+      entryUnderCurrentNames(aggregates, { ...entry, redaction: { events: targets } }),
+    ).toEqual({
+      ...entry,
+      redaction: { events: [registered, { ...moved, type: "CustomerMoved" }] },
+    });
+    const named = { ...entry, redaction: { events: current } };
+    expect(entryUnderCurrentNames(aggregates, named)).toBe(named);
+    expect(entryUnderCurrentNames(aggregates, entry)).toBe(entry);
+  });
+
+  it("reaches, under a former name, the event a read names as it is now", async () => {
+    const storage = await memory().createStorage();
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "CustomerMoved",
+          id: "e-4",
+          person: "ana",
+          payload: { address: "Bilbao" },
+        }),
+      ],
+    });
+    await expect(
+      checkReachable({
+        eventStore: storage.eventStore,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets: [moved],
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      checkReachable({
+        eventStore: storage.eventStore,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets: [{ ...moved, type: "CustomerRegistered" }],
+      }),
+    ).rejects.toThrow("it is a CustomerMoved, not a CustomerRegistered");
   });
 });
 

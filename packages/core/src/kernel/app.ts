@@ -56,7 +56,11 @@ import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registr
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
-import { dispatchUnderCurrentNames, failureUnderCurrentName } from "./aggregate/lineage.ts";
+import {
+  dispatchUnderCurrentNames,
+  failureUnderCurrentName,
+  qualifiedUnderCurrentName,
+} from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { checkRetiredMarks, checkStoredTypes } from "./aggregate/stored-types.ts";
@@ -2492,7 +2496,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         batchSize: config.runtime.dispatcher.batchSize,
       }),
       redactionScrubs: {
-        advance: async ({ position, types }) => {
+        advance: async ({ position, types: reached }) => {
+          // A scrub scheduled before a rename names its types as they were stored.
+          const types = reached.map((type) => qualifiedUnderCurrentName(aggregates, type));
           for (const { name, storage: own, layout, projectionsByEvent } of Object.values(
             readModels.byName,
           )) {
@@ -3178,6 +3184,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               },
               readModels,
               aggregates,
+              failureUnderCurrentName: failureNames,
               processes: processDefinitions,
               sealing,
               clock,

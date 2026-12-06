@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
+import type { EventLineage } from "../../modules/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { keysOver, newStoredKey, openedKey } from "../test-support.ts";
@@ -24,18 +25,78 @@ interface Marked {
   readonly events?: Readonly<Record<string, PersonalMarks | null>>;
   readonly commands?: Readonly<Record<string, PersonalMarks | null>>;
   readonly process?: PersonalMarks | null;
+  // The names an event had before, oldest first, by its type.
+  readonly formerly?: Readonly<Record<string, readonly string[]>>;
+  readonly versions?: Readonly<Record<string, number>>;
 }
 
-const runtimes = ({ events = {}, commands = {}, process = null }: Marked) => {
+// `CustomerRegistered`, retired, was `CustomerSignedUp`: each set recorded under the name given.
+const retiredRenamed = (
+  sets: readonly { readonly type: string; readonly marks: PersonalMarks | null }[],
+) => {
+  const { aggregates, processes } = runtimes({});
+  const customer = aggregates.byName.customer as unknown as {
+    retired: Set<string>;
+    lineage: Map<string, EventLineage>;
+  };
+  customer.retired = new Set(["CustomerRegistered"]);
+  const of = { type: "CustomerRegistered", retired: true, identity: "CustomerSignedUp" };
+  customer.lineage = new Map([
+    ["CustomerSignedUp", of],
+    ["CustomerRegistered", of],
+  ]);
+  return {
+    aggregates: {
+      ...aggregates,
+      storedMarks: storedMarksOf(
+        sets.map(({ type, marks }) => ({
+          aggregateType: "customer",
+          type,
+          fingerprint: marksSetFingerprint(marks),
+          marks,
+          firstSeenAt: "2026-01-01T00:00:00.000Z",
+          sealedThrough: null,
+          begins: false,
+        })),
+        aggregates,
+      ),
+    },
+    processes,
+  };
+};
+
+const runtimes = ({
+  events = {},
+  commands = {},
+  process = null,
+  formerly = {},
+  versions = {},
+}: Marked) => {
   const eventsByType = Object.fromEntries(
-    Object.entries(events).map(([type, personal]) => [type, { type, personal }]),
+    Object.entries(events).map(([type, personal]) => [
+      type,
+      { type, personal, schemaVersion: versions[type] ?? 1 },
+    ]),
+  );
+  const lineage = new Map(
+    Object.keys(events).flatMap((type) => {
+      const names = formerly[type] ?? [];
+      const of = { type, retired: false, identity: names[0] ?? type };
+      return [...names, type].map((name) => [name, of] as const);
+    }),
   );
   const commandRuntimes = Object.fromEntries(
     Object.entries(commands).map(([type, personal]) => [type, { type, personal }]),
   );
   const aggregates = {
     byName: {
-      customer: { name: "customer", eventsByType, retired: new Set(), commands: commandRuntimes },
+      customer: {
+        name: "customer",
+        eventsByType,
+        retired: new Set(),
+        lineage,
+        commands: commandRuntimes,
+      },
     },
     commandsByType: {},
     storedMarks: NO_STORED_MARKS,
@@ -108,6 +169,39 @@ describe("walkFingerprint", () => {
 });
 
 describe("marksFingerprint", () => {
+  it("names a renamed event as its first name, so a rename alone keeps both fingerprints, and a merge or a new upcast does not", () => {
+    const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+    const other: PersonalMarks = { person: null, fields: ["phone"], categories: {} };
+    const before = runtimes({ events: { CustomerSignedUp: marks } });
+    const renamed = runtimes({
+      events: { CustomerRegistered: marks },
+      formerly: { CustomerRegistered: ["CustomerSignedUp"] },
+    });
+    const twice = runtimes({
+      events: { CustomerJoined: marks },
+      formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerRegistered"] },
+    });
+    for (const fingerprint of [marksFingerprint, walkFingerprint]) {
+      expect(fingerprint(renamed)).toEqual(fingerprint(before));
+      expect(fingerprint(twice)).toEqual(fingerprint(before));
+    }
+    const two = runtimes({ events: { CustomerSignedUp: marks, CustomerImported: other } });
+    const merged = runtimes({
+      events: { CustomerJoined: marks },
+      formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      versions: { CustomerJoined: 2 },
+    });
+    expect(marksFingerprint(merged)).not.toEqual(marksFingerprint(two));
+    expect(walkFingerprint(merged)).not.toEqual(walkFingerprint(two));
+    const reshaped = runtimes({
+      events: { CustomerRegistered: marks },
+      formerly: { CustomerRegistered: ["CustomerSignedUp"] },
+      versions: { CustomerRegistered: 2 },
+    });
+    expect(marksFingerprint(reshaped)).toEqual(marksFingerprint(before));
+    expect(walkFingerprint(reshaped)).not.toEqual(walkFingerprint(before));
+  });
+
   it("is null when nothing is marked, and names each set of marks apart, whatever their order", () => {
     expect(marksFingerprint(runtimes({ events: { CustomerRegistered: null } }))).toBeNull();
     const one = marksFingerprint(
@@ -715,6 +809,7 @@ describe("marksFingerprint of a retired type", () => {
             sealedThrough: null,
             begins: false,
           })),
+          aggregates,
         ),
       },
       processes,
@@ -726,6 +821,21 @@ describe("marksFingerprint of a retired type", () => {
     expect(marksFingerprint(retiredWith([marks]))).toEqual(marksFingerprint(current));
     expect(marksFingerprint(retiredWith([null, marks]))).toEqual(marksFingerprint(current));
     expect(walkFingerprint(retiredWith([marks]))).toEqual(walkFingerprint(current));
+  });
+
+  it("names one that was renamed by the first name it had, and by the sets recorded under any of its names", () => {
+    const current = runtimes({ events: { CustomerSignedUp: marks } });
+    const recorded = retiredRenamed([{ type: "CustomerSignedUp", marks }]);
+    expect(marksFingerprint(recorded)).toEqual(marksFingerprint(current));
+    expect(walkFingerprint(recorded)).toEqual(walkFingerprint(current));
+    expect(
+      marksFingerprint(
+        retiredRenamed([
+          { type: "CustomerSignedUp", marks },
+          { type: "CustomerRegistered", marks },
+        ]),
+      ),
+    ).toEqual(marksFingerprint(current));
   });
 
   it("names it by every set recorded for it, so a set it did not have while current walks again", () => {
@@ -763,6 +873,7 @@ describe("planEventReseal of a retired type", () => {
             sealedThrough: index === sealedLast ? 1 : null,
             begins: false,
           })),
+          aggregates,
         ),
       },
       processes,
@@ -792,6 +903,22 @@ describe("planEventReseal of a retired type", () => {
     expect(value.email).toMatchObject({ $personal: { person: "c-1", category: "profile" } });
     expect(value.phone).toMatchObject({ $personal: { person: "c-1" } });
     expect(categoryOf(value.phone as never)).toBe("default");
+  });
+
+  it("seals by the sets recorded under a former name an event stored under it, read under the name it was retired as", async () => {
+    const { aggregates, processes } = retiredRenamed([
+      { type: "CustomerSignedUp", marks: { person: null, fields: ["email"], categories: {} } },
+    ]);
+    const sealed = await sealedWith(
+      planEventReseal({
+        event: event({ payload: { email: "ana@example.com", name: "Ana" } }),
+        aggregates,
+        processes,
+      }),
+    );
+    const value = sealed.value as Record<string, unknown>;
+    expect(value.email).toMatchObject({ $personal: { person: "c-1" } });
+    expect(value.name).toBe("Ana");
   });
 
   it("leaves in the clear, unsealable, a field its sets give different categories with no walk sealed under one of them last, and the whole event when it names nobody", async () => {

@@ -93,6 +93,7 @@ const RULES: ReconciliationRules = {
           },
         },
         retired: new Set(),
+        lineage: new Map(),
       },
     },
     commandsByType: {},

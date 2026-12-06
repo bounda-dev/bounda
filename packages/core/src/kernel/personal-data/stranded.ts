@@ -21,6 +21,7 @@ import {
   withTenantStorage,
 } from "./ledger-prune.ts";
 import { eitherReads, type ReconciledReads, reconciledReadsOf } from "./reconciled-reads.ts";
+import { entryUnderCurrentNames } from "./redaction-targets.ts";
 import { reachTenants, type UnreachedTenant } from "./tenant-reach.ts";
 
 export interface ListStrandedForgetLedgerEntriesArgs {
@@ -217,7 +218,14 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
         return found;
       },
     });
-    return { tenant, entries, unreached: [...unreached, ...unopened] };
+    // Each event named as it reads now, as a dead letter names it, ready to apply again.
+    const { aggregates } =
+      rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] });
+    return {
+      tenant,
+      entries: entries.map((entry) => entryUnderCurrentNames(aggregates, entry)),
+      unreached: [...unreached, ...unopened],
+    };
   } finally {
     await named?.close?.();
   }

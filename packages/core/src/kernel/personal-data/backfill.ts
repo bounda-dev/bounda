@@ -1,10 +1,15 @@
-import type { EventStore, EventTypeMarksKey } from "../../adapter/storage/event-store.ts";
+import type {
+  EventStore,
+  EventTypeMarksKey,
+  StoredEventTypeMarks,
+} from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { lineageIdentityOf } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -531,28 +536,24 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // set says, through the walk's position: the type's set a retired type's values left in the
   // clear later are sealed as, so this records it on each set some other walk recorded since. Only
   // while no lease of other marks was taken or renewed since `listed` read none running: the
-  // transaction runs one at a time with those that take one.
+  // transaction runs one at a time with those that take one. A type's sets are those of every name
+  // of its lineage, the one sealed last the one `StoredMarks.authority` names. The store clears the
+  // others of a name only: a former name's set recorded after a set and sealed as far stays the
+  // authority, and that set is recorded again, changing nothing, until the walk seals further.
   const recordSealed = async (listed: readonly BackfillRow[]): Promise<void> => {
-    const stored = await storage.eventStore.marksOf();
+    const lineageOf = ({ aggregateType, type }: EventTypeMarksKey): string =>
+      JSON.stringify([aggregateType, lineageIdentityOf({ aggregates, aggregateType, type })]);
+    const last = new Map<string, StoredEventTypeMarks>();
+    for (const held of await storage.eventStore.marksOf()) {
+      if (held.sealedThrough === null) continue;
+      const before = last.get(lineageOf(held))?.sealedThrough;
+      if (before === undefined || before === null || held.sealedThrough >= before) {
+        last.set(lineageOf(held), held);
+      }
+    }
     const sealedLast = (set: EventTypeMarksKey): boolean => {
-      const own = stored.find(
-        (held) =>
-          held.aggregateType === set.aggregateType &&
-          held.type === set.type &&
-          held.fingerprint === set.fingerprint,
-      )?.sealedThrough;
-      return (
-        own !== undefined &&
-        own !== null &&
-        stored.every(
-          (held) =>
-            held.aggregateType !== set.aggregateType ||
-            held.type !== set.type ||
-            held.fingerprint === set.fingerprint ||
-            held.sealedThrough === null ||
-            held.sealedThrough < own,
-        )
-      );
+      const held = last.get(lineageOf(set));
+      return held !== undefined && held.type === set.type && held.fingerprint === set.fingerprint;
     };
     const sets = currentMarkSets(aggregates).filter((set) => !sealedLast(set));
     if (sets.length === 0) return;

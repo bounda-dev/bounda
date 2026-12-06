@@ -32,6 +32,34 @@ export interface TypeOfStoredFunction {
 export const typeOfStored: TypeOfStoredFunction = ({ aggregates, aggregateType, type }) =>
   aggregates.byName[aggregateType]?.lineage.get(type)?.type ?? type;
 
+/**
+ * What keys an event stored as `type` of `aggregateType` across renames: its lineage's identity,
+ * or `type` itself where no event of the aggregate reads it, as `typeOfStored` leaves it.
+ */
+export const lineageIdentityOf: TypeOfStoredFunction = ({ aggregates, aggregateType, type }) =>
+  aggregates.byName[aggregateType]?.lineage.get(type)?.identity ?? type;
+
+export interface QualifiedUnderCurrentNameFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, qualified: string): string;
+}
+
+/**
+ * A qualified event type, `order.OrderCreated`, under its current name, as `typeOfStored` reads
+ * it: one copied before a rename names it as it was stored.
+ */
+export const qualifiedUnderCurrentName: QualifiedUnderCurrentNameFunction = (
+  aggregates,
+  qualified,
+) => {
+  // An event type never holds a dot; a process's stream may.
+  const dot = qualified.lastIndexOf(".");
+  if (dot < 0) return qualified;
+  const aggregateType = qualified.slice(0, dot);
+  const type = qualified.slice(dot + 1);
+  const current = typeOfStored({ aggregates, aggregateType, type });
+  return current === type ? qualified : qualifiedEventType(aggregateType, current);
+};
+
 export interface DispatchUnderCurrentNamesFunction {
   <Dispatch extends DispatchResult>(
     aggregates: Pick<AggregatesRuntime, "byName">,

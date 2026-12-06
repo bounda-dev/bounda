@@ -12,6 +12,7 @@ import { ConcurrencyError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
+import { letterUnderCurrentName, outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -34,6 +35,7 @@ import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
+import { entryUnderCurrentNames } from "./redaction-targets.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import {
@@ -69,6 +71,12 @@ export interface StreamTenantExportArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * Names the event of a subscriber failure kept from before a rename as it reads now.
+   */
+  readonly failureUnderCurrentName: (
+    failure: StoredSubscriberFailure,
+  ) => Promise<StoredSubscriberFailure>;
   /**
    * Whose state schemas mark the fields their lifecycle events hold.
    */
@@ -230,6 +238,7 @@ async function* mergedIds(
 export const streamTenantExport: StreamTenantExportFunction = async ({
   storage,
   aggregates: started,
+  failureUnderCurrentName,
   processes,
   readModels,
   sealing,
@@ -538,7 +547,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             payload: stored,
             persons: _persons,
             ...rest
-          } = letter;
+          } = letterUnderCurrentName(aggregates, letter);
           const { payload: opened, envelopes } = await openCommandPayload({
             payload: stored,
             keys: storage.personalKeys,
@@ -575,7 +584,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         errorMessage: _errorMessage,
         errorStack: _errorStack,
         ...rest
-      }: StoredSubscriberFailure = failure;
+      }: StoredSubscriberFailure = await failureUnderCurrentName(failure);
       return {
         kind: "subscriberFailure",
         subscriberFailure: {
@@ -615,7 +624,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             answer: {
               idempotencyKey: remembered.key ?? record.key,
               expiresAt: record.expiresAt,
-              outcome: remembered.outcome,
+              outcome: outcomeUnderCurrentNames(aggregates, remembered.outcome),
               persons,
               restricted: anyRestricted(await restrictionsOfAll(restrictionsOf, persons))
                 ? ["outcome"]
@@ -703,7 +712,10 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
           : { after: { forgottenAt: after.forgottenAt, eventId: after.eventId } }),
         limit: batchSize,
       });
-      yield page.map((entry) => ({ kind: "forgetLedgerEntry", entry }));
+      yield page.map((entry) => ({
+        kind: "forgetLedgerEntry",
+        entry: entryUnderCurrentNames(aggregates, entry),
+      }));
       if (page.length < batchSize) return;
       after = page.at(-1);
     }

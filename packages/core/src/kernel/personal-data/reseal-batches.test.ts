@@ -386,6 +386,21 @@ describe("resealing a retired type's events", () => {
       customer: {
         ...aggregates.byName.customer,
         retired: new Set(["CustomerImported", "CustomerMerged"]),
+        // `CustomerImported` was `CustomerLoaded` before it was retired.
+        lineage: new Map(
+          [
+            ["CustomerImported", "CustomerLoaded"],
+            ["CustomerLoaded", "CustomerLoaded"],
+            ["CustomerMerged", "CustomerMerged"],
+          ].map(([name, identity]) => [
+            name,
+            {
+              type: name === "CustomerMerged" ? name : "CustomerImported",
+              retired: true,
+              identity,
+            },
+          ]),
+        ),
       },
     },
   } as unknown as AggregatesRuntime;
@@ -414,7 +429,7 @@ describe("resealing a retired type's events", () => {
       logger: silentLogger,
       recordsActivity: false,
     });
-    const read = async () => storedMarksOf(await storage.eventStore.marksOf());
+    const read = async () => storedMarksOf(await storage.eventStore.marksOf(), retiring);
     return { storage, append, reseal, read };
   };
 
@@ -471,6 +486,39 @@ describe("resealing a retired type's events", () => {
       resealed: 2,
       left: 0,
     });
+  });
+
+  it("seals by the sets of every name of the type's lineage, and leaves its events once a set of a former name changed since they were read", async () => {
+    const formerly: RecordedPersonalMarks = { person: null, fields: ["phone"], categories: {} };
+    const { storage, append, reseal, read } = await retired({
+      CustomerLoaded: [formerly],
+      CustomerImported: [byAggregate],
+    });
+    await append(
+      event("customer", "c-1", 1, "CustomerImported", { email: "ada@example.com", phone: "600" }),
+    );
+    const before = await read();
+    await storage.eventStore.recordSealed({
+      sets: [
+        {
+          aggregateType: "customer",
+          type: "CustomerLoaded",
+          fingerprint: marksSetFingerprint(formerly),
+        },
+      ],
+      through: 1,
+    });
+    expect(await reseal.events(await all(storage), true, before)).toMatchObject({
+      resealed: 0,
+      left: 1,
+    });
+    expect(await reseal.events(await all(storage), true, await read())).toMatchObject({
+      resealed: 1,
+      left: 0,
+    });
+    const [imported] = await all(storage);
+    expect(isSealed(fieldOf(imported?.payload, "email"))).toBe(true);
+    expect(isSealed(fieldOf(imported?.payload, "phone"))).toBe(true);
   });
 });
 

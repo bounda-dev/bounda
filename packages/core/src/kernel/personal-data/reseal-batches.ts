@@ -283,7 +283,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // A retired type's events are sealed as the sets the store recorded, read before; the
   // transaction that seals them runs one at a time with the one a walk records its sets sealed in,
   // so it reads them again: one that sealed under another of them alone since changes how they
-  // seal, and they are left to be read again.
+  // seal, and they are left to be read again. Every set is read, since a type's are those of every
+  // name of its lineage, in the one order the store recorded them in.
   const plannedUnder = async (
     transaction: StorageTransaction,
     marks: StoredMarks,
@@ -294,11 +295,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       if (aggregates.byName[aggregateType]?.retired.has(type) !== true) continue;
       types.set(JSON.stringify([aggregateType, type]), { aggregateType, type });
     }
-    for (const { aggregateType, type } of types.values()) {
-      const now = storedMarksOf(await transaction.eventStore.marksOf({ aggregateType, type }));
-      if (!marksAgree({ read: marks, now, aggregateType, type })) return false;
-    }
-    return true;
+    if (types.size === 0) return true;
+    const now = storedMarksOf(await transaction.eventStore.marksOf(), aggregates);
+    return [...types.values()].every(({ aggregateType, type }) =>
+      marksAgree({ read: marks, now, aggregateType, type }),
+    );
   };
 
   const events = async (
