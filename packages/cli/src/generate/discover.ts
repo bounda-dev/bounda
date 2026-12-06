@@ -741,8 +741,8 @@ interface DiscoveredUpcast {
 }
 
 const UNREADABLE: Readonly<Record<LineageExport, string>> = {
-  formerly: `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, so bounda generate can read it: export const formerly = ["OrderCreated"]`,
-  merged: `export "${MERGED_EXPORT}" as an array of string literals, so bounda generate can read it: export const merged = ["OrderCreated"]`,
+  formerly: `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, declared with const and never changed after, so bounda generate can read it: export const formerly = ["OrderCreated"]`,
+  merged: `export "${MERGED_EXPORT}" as an array of string literals, declared with const and never changed after, so bounda generate can read it: export const merged = ["OrderCreated"]`,
 };
 
 // An event's `<event>.upcast.ts`: its schema history, its former names and the types merged into
@@ -1359,7 +1359,7 @@ const declaredOn = (
   if (on.kind === "literal") return on.value;
   context.problems.add(
     path,
-    `export "${ON_EXPORT}" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]`,
+    `export "${ON_EXPORT}" as a string literal or an array of them, declared with const and never changed after, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]`,
   );
   return undefined;
 };
