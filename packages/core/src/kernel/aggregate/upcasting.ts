@@ -116,8 +116,9 @@ interface GuardArgs extends WithUpcastingArgs {
   readonly current: boolean;
 }
 
-// The event as `change` makes it, carrying what the personal-data store knows of it and the type it
-// was stored under, and so its variant with what a forgetting kept read as `null`.
+// What `change` makes of an event read, and of its variant that reads what a forgetting kept as
+// `null`, each carrying what the personal-data store knew of the event and the name it was stored
+// under.
 const rewritten = (event: StoredEvent, change: (held: StoredEvent) => StoredEvent): StoredEvent => {
   const changed = change(event);
   if (changed === event) return event;
@@ -144,7 +145,8 @@ const guarded = ({
     const type = lineage?.type ?? storedType;
     const named = (held: StoredEvent): StoredEvent =>
       held.type === type ? held : { ...held, type };
-    // No module reads a retired type, so it is read as stored, whatever version wrote it.
+    // No module reads a retired type, so it is read as stored, whatever version wrote it, under
+    // its current name.
     if (lineage?.retired === true) return { event: rewritten(event, named) };
     const known = knownVersionOf({ aggregates, aggregateType, type });
     const from = metadata.schemaVersion;
