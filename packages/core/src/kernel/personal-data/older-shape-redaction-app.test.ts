@@ -1039,6 +1039,144 @@ const nestedAfter = registryOf({
   processes: {},
 });
 
+// An email of then kept beside the consent to use it; the code of now reads it only with that
+// consent.
+const consentedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    emailGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ consent: personal(z.boolean()), email: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveEmail: command("emailGiven", ["customerId", "consent", "email"], ({ consent, email }) => ({
+      consent: consent === "yes",
+      email,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const consentedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    emailGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ email: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    emailGiven: {
+      upcasts: [
+        ({ consent, email }: { consent: boolean | null; email: string | null }) => ({
+          email: consent ? email : null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// A name of then in two parts, joined since, and only while both are there.
+const namedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    customerNamed: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ firstName: personal(z.string()), lastName: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    nameCustomer: command(
+      "customerNamed",
+      ["customerId", "firstName", "lastName"],
+      ({ firstName, lastName }) => ({ firstName, lastName }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const namedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    customerNamed: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ fullName: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    customerNamed: {
+      upcasts: [
+        ({ firstName, lastName }: { firstName: string | null; lastName: string | null }) => ({
+          fullName: firstName === null || lastName === null ? null : `${firstName} ${lastName}`,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// A contact of then whose value nothing marked, and the kind that tells where it goes; the code of
+// now marks what it becomes.
+const notedInTheClear = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactNoted: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({
+          value: notPersonal(z.string()),
+          kind: notPersonal(z.string()),
+          note: personal(z.string()).optional(),
+        }),
+      evolve: same,
+    },
+  },
+  commands: {
+    noteContact: command("contactNoted", ["customerId", "value", "kind"], ({ value, kind }) => ({
+      value,
+      kind,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const notedMarked = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactNoted: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).nullable().optional(),
+          phone: personal(z.string()).nullable().optional(),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactNoted: {
+      upcasts: [
+        ({ value, kind }: { value: string | null; kind: string | null }) =>
+          kind === "home" ? { address: value === null ? null : value.trim() } : { phone: value },
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
 describe.each([
   ["memory", inMemory],
   ["SQLite file", onFile],
@@ -1105,6 +1243,71 @@ describe.each([
       const [kept] = await contactOf(adapter);
       expect(redactedIn(kept, "value")).toBe(true);
       expect(kept?.payload).toMatchObject({ kind: "home" });
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ address: null }]);
+    });
+
+    it("seals the value a consent guards, never the consent", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        consentedBefore,
+        consentedAfter,
+        (then) =>
+          send(then, "giveEmail", { customerId: "c-1", consent: "yes", email: "ann@example.com" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "EmailGiven", ["email"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "email")).toBe(true);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([[{ type: "EmailGiven", fields: ["email"] }]]);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ email: null }]);
+      expect(await contactData(older.app)).toEqual([
+        { type: "EmailGiven", data: { consent: true, email: null }, redacted: ["email"] },
+      ]);
+    });
+
+    it("seals every value a field is made of, though the null of each alone empties it", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        namedBefore,
+        namedAfter,
+        (then) =>
+          send(then, "nameCustomer", { customerId: "c-1", firstName: "Ann", lastName: "Smith" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "CustomerNamed", ["fullName"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "firstName")).toBe(true);
+      expect(redactedIn(kept, "lastName")).toBe(true);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ fullName: null }]);
+      expect(await contactData(older.app)).toEqual([
+        {
+          type: "CustomerNamed",
+          data: { firstName: null, lastName: null },
+          redacted: ["firstName", "lastName"],
+        },
+      ]);
+    });
+
+    it("seals a value held in the clear that nothing marked then, never the kind that tells where it goes", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(
+        store,
+        notedInTheClear,
+        notedMarked,
+        (then) => send(then, "noteContact", { customerId: "c-1", value: " Bilbao ", kind: "home" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "ContactNoted", ["address"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "value")).toBe(true);
+      expect(kept?.payload).toMatchObject({ kind: "home" });
+      expect(await redactedOf(adapter)).toEqual([[{ type: "ContactNoted", fields: ["value"] }]]);
       expect((await contactData(app)).map(({ data }) => data)).toEqual([{ address: null }]);
     });
 

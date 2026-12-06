@@ -378,11 +378,14 @@ const reachOlder = async ({
         recorded.some((set) => set?.fields.includes(field) === true),
     ),
   );
-  // A field of the current shape is personal whatever stored field its value comes from, and a
-  // stored field the current shape holds unmarked under its own name is not, whatever it feeds.
-  const categoryOf = (field: string, derived: string | null): string | null =>
+  // A field of the current shape is personal whatever stored field its value comes from; a stored
+  // field the current shape holds unmarked under its own name is not, whatever it feeds, nor one
+  // that only selects where the value goes.
+  const categoryOf = (field: string, derived: string | null, selectors: readonly string[]) =>
     markedCategory(marks, field) ??
-    (isRecord(current) && current[field] !== undefined ? null : derived);
+    ((isRecord(current) && current[field] !== undefined) || selectors.includes(field)
+      ? null
+      : derived);
   const reached = new Map<string, ReachedField>();
   for (const asked of target.fields) {
     const at = shapeHolding(shapes, asked);
@@ -393,7 +396,7 @@ const reachOlder = async ({
     const derived = at === last ? markedCategory(marks, asked) : null;
     const sources =
       at === 0
-        ? { fields: [asked], unread: false, held: true }
+        ? { fields: [asked], selectors: [], unread: false, held: true }
         : sourcesOf({
             shape: older,
             payload: read,
@@ -419,7 +422,7 @@ const reachOlder = async ({
     const fields = sources.fields.map((field) => ({
       field,
       asked,
-      category: categoryOf(field, derived),
+      category: categoryOf(field, derived, sources.selectors),
     }));
     if (strict) checkFields(holder, fields, target, personId);
     // Sealed for good, they would take with them what else the shape makes of them: a client asks

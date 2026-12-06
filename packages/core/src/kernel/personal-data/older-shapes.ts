@@ -88,6 +88,9 @@ export interface SourcesOfFunction {
 
 export interface Sources {
   readonly fields: readonly string[];
+  // Those of `fields` whose `null` moves a value into another field of the shape: they tell where
+  // the value goes, not what it is, and are taken only where nothing else empties it.
+  readonly selectors: readonly string[];
   // Whether the upcasts cannot read as `null` a sealed candidate while the field still holds a
   // value: it is never taken, since sealing it for good would leave the event unreadable. Any
   // other candidate they cannot read so, as an id they read as text, gives nothing.
@@ -104,10 +107,23 @@ const textOf = (value: unknown): string => JSON.stringify([value]);
 const holds = (value: unknown): boolean =>
   value !== null && value !== undefined && value !== NO_SHAPE;
 
+// A field one reading holds as `null` and the other lacks differs too, though `textOf` reads both
+// alike.
+const differing = (
+  before: Readonly<Record<string, unknown>>,
+  after: Readonly<Record<string, unknown>>,
+): string[] =>
+  [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+    (field) =>
+      (before[field] === undefined) !== (after[field] === undefined) ||
+      textOf(before[field]) !== textOf(after[field]),
+  );
+
 // The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
-// it for the upcasts: the fewest, of those that hold personal data before any other. One sealed or
-// marked alone where it leaves the field nothing, so an equal value beside it, `billing` and
-// `shipping`, stays; else those together; else, while the field still holds a value, any with them.
+// it for the upcasts: the fewest, those that hold personal data before any other. One that holds
+// the value as it reads goes before one that only guards it, `consent ? email : null`, and one of
+// `selectors` only where nothing else empties the field: sealed for good in their place, the value
+// would stay readable where it is stored.
 export const sourcesOf: SourcesOfFunction = ({
   shape,
   payload,
@@ -117,25 +133,53 @@ export const sourcesOf: SourcesOfFunction = ({
   at,
   field,
 }) => {
-  const valueWith = (nulled: ReadonlySet<string>): unknown => {
+  const shapeWith = (nulled: ReadonlySet<string>): unknown => {
     const shapes = shape.shapesOf(payload, nulled);
-    if (shapes === null) return NO_SHAPE;
-    const held = shapes[at];
+    return shapes === null ? NO_SHAPE : shapes[at];
+  };
+  const valueWith = (nulled: ReadonlySet<string>): unknown => {
+    const held = shapeWith(nulled);
+    if (held === NO_SHAPE) return NO_SHAPE;
     return isRecord(held) ? held[field] : undefined;
   };
-  // Those that hold the value as it reads first, together, since either may stand in for the
-  // other, `contact ?? email`, and taking one that only selects it instead, `channel === "email" ?
-  // contact : undefined`, would leave the value where it is; then every one whose `null` changes
-  // it, round after round, until it holds nothing they give it: what only selects is taken with
-  // what it selects, never in its place.
-  const together = (pool: readonly string[], from: readonly string[]): Sources => {
-    const fields = new Set(from);
+  // Whether its `null`, beside those taken, moves a value into another field of the shape, as
+  // `kind === "home" ? { address: value } : { phone: value }` does.
+  const selects = (taken: ReadonlySet<string>, candidate: string): boolean => {
+    const before = shapeWith(taken);
+    const after = shapeWith(new Set([...taken, candidate]));
+    return (
+      isRecord(before) &&
+      isRecord(after) &&
+      differing(before, after).some((other) => other !== field && holds(after[other]))
+    );
+  };
+  const reach = (pool: readonly string[], from?: Sources): Sources => {
+    const fields = new Set(from?.fields);
+    const selectors = new Set(from?.selectors);
+    const reached = (unread: boolean, held: boolean): Sources => ({
+      fields: [...fields],
+      selectors: [...selectors],
+      unread,
+      held,
+    });
     let base = valueWith(fields);
-    // Whether the upcasts cannot read as `null` together sealed fields that hold the value.
-    let unreadTogether = false;
     const same = pool.filter(
       (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
     );
+    // Alone, so an equal value beside it, `billing` and `shipping`, stays.
+    const alone = holds(base)
+      ? same.find((candidate) => {
+          const value = valueWith(new Set([...fields, candidate]));
+          return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
+        })
+      : undefined;
+    if (alone !== undefined) {
+      fields.add(alone);
+      return reached(false, false);
+    }
+    // Whether the upcasts cannot read as `null` together sealed fields that hold the value, which
+    // may stand in for each other, `contact ?? email`.
+    let unreadTogether = false;
     if (holds(base) && same.length > 0) {
       const nulled = valueWith(new Set([...fields, ...same]));
       if (nulled === NO_SHAPE) {
@@ -154,25 +198,21 @@ export const sourcesOf: SourcesOfFunction = ({
         unread ||= sealed.has(candidate);
         return false;
       });
-      if (changing.length === 0) return { fields: [...fields], unread, held: true };
-      for (const candidate of changing) fields.add(candidate);
+      if (changing.length === 0) return reached(unread, true);
+      const sourcing = changing.filter((candidate) => !selects(fields, candidate));
+      if (sourcing.length === 0) for (const candidate of changing) selectors.add(candidate);
+      for (const candidate of sourcing.length > 0 ? sourcing : changing) fields.add(candidate);
       base = valueWith(fields);
     }
     // Each read as `null` alone, but not all of them together: sealing them would leave the event
     // unreadable.
-    if (base === NO_SHAPE) return { fields: [...fields], unread: true, held: true };
-    return { fields: [...fields], unread: false, held: false };
+    if (base === NO_SHAPE) return reached(true, true);
+    return reached(false, false);
   };
-  const personal = candidates.filter((candidate) => sealed.has(candidate) || marked.has(candidate));
-  if (holds(valueWith(new Set()))) {
-    const alone = personal.find((candidate) => {
-      const value = valueWith(new Set([candidate]));
-      return value !== NO_SHAPE && !holds(value);
-    });
-    if (alone !== undefined) return { fields: [alone], unread: false, held: false };
-  }
-  const theirs = together(personal, []);
-  return theirs.held ? together(candidates, theirs.fields) : theirs;
+  const theirs = reach(
+    candidates.filter((candidate) => sealed.has(candidate) || marked.has(candidate)),
+  );
+  return theirs.held ? reach(candidates, theirs) : theirs;
 };
 
 export interface ChangedByArgs {
@@ -188,12 +228,10 @@ export interface ChangedByFunction {
 }
 
 // The fields of the shape at `at` whose value changes once `nulled` read as `null` in the stored
-// one; none where the upcasts cannot read it either way.
+// one, those that appear or go included; none where the upcasts cannot read it either way.
 export const changedBy: ChangedByFunction = ({ shape, payload, at, nulled }) => {
   const before = shape.shapesOf(payload)?.[at];
   const after = shape.shapesOf(payload, nulled)?.[at];
   if (!isRecord(before) || !isRecord(after)) return [];
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-    (field) => textOf(before[field]) !== textOf(after[field]),
-  );
+  return differing(before, after);
 };

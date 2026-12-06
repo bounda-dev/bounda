@@ -212,37 +212,6 @@ export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry,
   }
 };
 
-interface CompileReadModelArgs {
-  readonly name: string;
-  readonly entry: ReadModelEntry;
-  readonly aggregates: Registry["aggregates"];
-  readonly fields: FieldsRecord;
-  readonly layout: SealedLayout;
-  readonly personalData: ReadModelPersonalData | null;
-  readonly storage: ReadModelStorage;
-}
-
-interface CompileReadModelFunction {
-  (args: CompileReadModelArgs): ReadModelRuntime;
-}
-
-const compileReadModel: CompileReadModelFunction = ({
-  name,
-  entry,
-  aggregates,
-  fields,
-  layout,
-  personalData,
-  storage,
-}) => ({
-  ...compileProjections({ name, entry, aggregates }),
-  fields,
-  layout,
-  personalData,
-  storage,
-  queries: entry.queries,
-});
-
 const buildReadModel = async (
   name: string,
   entry: ReadModelEntry,
@@ -254,6 +223,7 @@ const buildReadModel = async (
   const fields = entry.view.fields({ f: fieldBuilder });
   const personalData = personalDataOf({ name, entry, aggregates, fields });
   const layout = sealedLayoutOf({ readModel: name, fields, categories });
+  const projections = compileProjections({ name, entry, aggregates });
   const storage = await adapterForReadModel({ name, config }).createReadModel<
     Record<string, unknown>
   >({
@@ -261,12 +231,7 @@ const buildReadModel = async (
     fields: layout.stored,
     logger,
   });
-  try {
-    return compileReadModel({ name, entry, aggregates, fields, layout, personalData, storage });
-  } catch (error) {
-    await storage.close().catch(() => undefined);
-    throw error;
-  }
+  return { ...projections, fields, layout, personalData, storage, queries: entry.queries };
 };
 
 export interface BuildReadModelsArgs {
