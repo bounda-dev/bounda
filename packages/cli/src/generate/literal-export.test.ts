@@ -418,6 +418,8 @@ describe("readExports", () => {
       "namespace on.inner {}",
       "namespace on\n{}",
       "declare namespace on {}",
+      "module on {}",
+      "declare module on.inner { type Trigger = string }",
     ]) {
       const source = `${declaration}\nconst on = ["OrderPaid"];\nexport { on };`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
@@ -511,6 +513,9 @@ describe("readExports", () => {
       'export type * from "./triggers";\n',
       "export namespace on { export type Trigger = string; }\n",
       "export declare namespace on {}\n",
+      "export module on { export type Trigger = string; }\n",
+      "export @sealed class Order {}\n",
+      "export @sealed",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(ABSENT);
       expect(exportedLiteralOf(source, "formerly"), source).toEqual(ABSENT);
@@ -545,9 +550,21 @@ describe("readExports", () => {
       'export declare const on = "OrderPaid";',
       'export declare const on = ["OrderPaid"] as const;',
       "export declare namespace on { const other: number; }",
+      "export module on { export const other = 1; }",
+      "export @sealed class on {}",
+      "export @sealed abstract class on {}",
+      "export @sealed\nclass on {}",
+      'export @register({ on: ["OrderPaid"] }) @sealed class on {}',
+      "export @(decorators.sealed) class on {}",
+      "export @decorators.class class on {}",
+      "export @Entity<Order>() class on {}",
+      "@sealed export class on {}",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
+    expect(exportedLiteralOf("export @sealed abstract class formerly {}", "formerly")).toEqual(
+      COMPUTED,
+    );
   });
 
   it("tells what a module exports by name from what it re-exports whole", () => {
@@ -565,10 +582,12 @@ describe("readExports", () => {
         "export interface P {}",
         "export enum Q {}",
         'export * from "./r";',
+        "export @sealed class S {}",
+        "export module T { export const u = 1; }",
       ].join("\n"),
     );
     expect([...exports.names].sort()).toEqual(
-      ["a", "b", "c", "d", "default", "f", "g", "h", "j", "n", "Q"].sort(),
+      ["a", "b", "c", "d", "default", "f", "g", "h", "j", "n", "Q", "S", "T"].sort(),
     );
     expect(exports.reExportsAll).toBe(true);
     expect([

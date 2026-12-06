@@ -397,7 +397,7 @@ export const readExports: ReadExportsFunction = (source) => {
     if (following?.kind !== "name" || following.newline) return null;
     if (is(token, "type")) return statementEnd(start);
     if (is(token, "interface")) return bodyEnd(start);
-    if (!is(token, "namespace")) return null;
+    if (!is(token, "namespace") && !is(token, "module")) return null;
     let body = index + 2;
     while (is(tokens[body], ".")) body += 2;
     if (!is(tokens[body], "{")) return null;
@@ -408,6 +408,14 @@ export const readExports: ReadExportsFunction = (source) => {
       at = end;
     }
     return close + 1;
+  };
+
+  // The `class` that the decorators at `index` decorate, past whatever they hold.
+  const decoratedClass = (index: number): number | null => {
+    for (let at = index; at < tokens.length; at = next(at)) {
+      if (is(tokens[at], "class") && !is(tokens[at - 1], ".")) return at;
+    }
+    return null;
   };
 
   // A declaration at `index`, past `export` or `declare`, of a statement that began at `start`;
@@ -431,7 +439,11 @@ export const readExports: ReadExportsFunction = (source) => {
       return named(is(tokens[index + 2], "*") ? index + 3 : index + 2);
     }
     if (is(token, "abstract") && sameLine && is(following, "class")) return named(index + 2);
-    const namespace = is(token, "enum") || is(token, "namespace");
+    if (is(token, "@")) {
+      const decorated = decoratedClass(index);
+      return decorated === null ? null : declaration(decorated, start, exports);
+    }
+    const namespace = ["enum", "namespace", "module"].some((word) => is(token, word));
     if (namespace && sameLine && following.kind === "name") {
       return typesEnd(index, start) ?? named(index + 1);
     }
