@@ -315,7 +315,7 @@ describe("checkStoredTypes of renamed types", () => {
     ).not.toThrow();
   });
 
-  it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code", () => {
+  it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code, which a merge must tell apart", () => {
     expect(() =>
       checkStoredTypes({
         aggregates: renamed(false),
@@ -329,7 +329,7 @@ describe("checkStoredTypes of renamed types", () => {
     ).toThrow(
       [
         "The store holds events this code does not account for:",
-        "- order.OrderCopied was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCopied had into order-placed.upcast.ts",
+        "- order.OrderCopied was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. It was merged in, so they read OrderPlaced's own events too: make those in order-placed.upcast.ts tell the payloads apart by the context's type",
         "- order.OrderCreated was written in schema version 3, 4, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
         "- order.OrderPlaced was written in schema version 3, past the 2 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
       ].join("\n"),
