@@ -2,9 +2,15 @@ import type { StoredEvent } from "../contracts/event.ts";
 
 /**
  * What an upcast may know about the stored event it is upgrading, besides its payload: where the
- * event sits and when it was recorded. Read-only, and it carries no metadata.
+ * event sits, when it was recorded and the name it was stored under. Read-only, and it carries no
+ * metadata.
  */
 export interface UpcastContext {
+  /**
+   * The type the event was stored under: the current one, or one of its `formerly`. Tells apart
+   * the payloads of event types merged into one, which enter the chain at the same version.
+   */
+  readonly type: StoredEvent["type"];
   readonly aggregateId: StoredEvent["aggregateId"];
   readonly timestamp: StoredEvent["timestamp"];
   /**
@@ -34,9 +40,15 @@ export type Upcast<From, To> = (payload: From, context: UpcastContext) => To;
  */
 export type Upcasts<Final> = readonly [...Upcast<never, unknown>[], Upcast<never, Final>];
 
-export interface UpcastsModule {
-  readonly upcasts: Upcasts<unknown>;
-}
+/**
+ * An `<event>.upcast.ts` module: the event's schema history, `upcasts`, its former names,
+ * `formerly`, or both. `formerly` lists the types the event was stored under before, oldest
+ * first; their events are read as this one, through `upcasts` from the version they were stored
+ * in, which counts on across the renames. A retired event's module exports only `formerly`.
+ */
+export type UpcastsModule =
+  | { readonly upcasts: Upcasts<unknown>; readonly formerly?: readonly string[] }
+  | { readonly upcasts?: undefined; readonly formerly: readonly string[] };
 
 declare const upcastsError: unique symbol;
 

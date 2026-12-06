@@ -12,6 +12,7 @@ import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
+import { typeOfStored } from "./lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
@@ -33,8 +34,9 @@ export interface KnownVersionFunction {
 /**
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
- * version the runtime writes them in. The aggregate type and the type alone tell whose a kind is,
- * as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`.
+ * version the runtime writes them in, and a type stored under a former name in its event's. The
+ * aggregate type and the type alone tell whose a kind is, as the catalogue keeps it, since no
+ * event of the app can be named `ScheduledCommandFailed`, nor formerly.
  */
 export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
@@ -44,7 +46,8 @@ export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType
     return PROCESS_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
   if (type === SCHEDULED_COMMAND_FAILED_EVENT) return RUNTIME_SCHEMA_VERSION;
-  return aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion ?? null;
+  const current = typeOfStored({ aggregates, aggregateType, type });
+  return aggregates.byName[aggregateType]?.eventsByType[current]?.schemaVersion ?? null;
 };
 
 /**
@@ -140,8 +143,9 @@ const problemOf = (
 ): string | null => {
   const aggregate = aggregates.byName[aggregateType];
   const qualified = `${aggregateType}.${type}`;
-  // A retired type is read as stored in whatever version wrote it, but a fold skips it.
-  if (aggregate?.retired.has(type) === true) {
+  // A retired type, or one a retired type was formerly, is read as stored in whatever version wrote
+  // it, but a fold skips it.
+  if (aggregate?.lineage.get(type)?.retired === true) {
     return opened
       ? retiredOpenerProblem({
           aggregate,
@@ -160,7 +164,7 @@ const problemOf = (
     const file = toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
     return aggregate === undefined
       ? null
-      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${file}.ts to the aggregate, exporting only \`export const retired = true\``;
+      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${file}.ts to the aggregate, exporting only \`export const retired = true\`; or, if it was renamed, add "${type}" to \`formerly\` in the <event>.upcast.ts of the event it became`;
   }
   const ahead = versions.filter((version) => version > known);
   if (ahead.length === 0) return null;

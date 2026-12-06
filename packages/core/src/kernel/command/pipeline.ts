@@ -38,6 +38,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
+import { dispatchUnderCurrentNames } from "../aggregate/lineage.ts";
 import {
   type AggregateLoader,
   type LoadedAggregate,
@@ -455,6 +456,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
 }) => {
   // Only streams written before `begin` existed land here, so the set stays small.
   const warnedOpenings = new Set<string>();
+
   // Whose personal data a rejection's state held, whose keys its answer is sealed under too.
   const rejectedPersons = new WeakMap<DomainError, readonly KeyedPerson[]>();
   const execute = async (
@@ -905,7 +907,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
           span.setAttribute(ATTRIBUTES.outcome, "replayed");
           count(type, "replayed");
           const { outcome } = remembered;
-          if (!("rejected" in outcome)) return outcome;
+          if (!("rejected" in outcome)) return dispatchUnderCurrentNames(aggregates, outcome);
           span.addEvent(SPAN_EVENTS.commandRejected, { [ATTRIBUTES.rejected]: outcome.rejected });
           return rejected(new DomainError(rejectionOf(outcome.rejected, outcome.message)), {
             type,

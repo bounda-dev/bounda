@@ -9,6 +9,8 @@ import type { Clock } from "../../contracts/clock.ts";
 import { DeadLetterSettledError, NotFoundError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CallOutcome } from "../../modules/audit.ts";
+import { letterUnderCurrentName } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "../personal-data/commands.ts";
@@ -82,6 +84,10 @@ export interface DeadLetters {
 
 export interface CreateDeadLettersArgs {
   readonly storage: AppStorage;
+  /**
+   * Whose lineage names the event of a letter written before a rename as it reads now.
+   */
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly retries: DeadLetterRetry;
   readonly processes: Pick<ProcessDeadLetters, "parkedBehind" | "stillParked" | "abandon">;
   readonly clock: Clock;
@@ -111,6 +117,7 @@ const personsOf = (
 
 export const createDeadLetters: CreateDeadLettersFunction = ({
   storage,
+  aggregates,
   retries,
   processes,
   clock,
@@ -133,12 +140,16 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   // A forgotten person's error text and fields read as `null`, as an event's do; a restricted
   // person's stay sealed, read as `null` too, unless the view lets them out.
   const opened = async (
-    { errorMessage, errorStack, payload, ...letter }: StoredDeadLetter,
+    stored: StoredDeadLetter,
     keyOf: KeyOfFunction = sealedKeys(storage.personalKeys),
     view: RestrictionView = "unrestricted",
     restricted: (person: string) => Promise<boolean> = restrictedAmong(storage.persons),
     letThrough: Set<string> = new Set(),
   ): Promise<DeadLetter> => {
+    const { errorMessage, errorStack, payload, ...letter } = letterUnderCurrentName(
+      aggregates,
+      stored,
+    );
     const sealed = (): DeadLetter => ({
       ...letter,
       errorMessage: null,

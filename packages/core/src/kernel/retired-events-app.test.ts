@@ -300,8 +300,8 @@ describe("an app whose store holds events of a type no module names", () => {
     await expect(start(adapter, dropped)).rejects.toThrow(
       [
         "The store holds events this code does not account for:",
-        '- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`',
-        '- payment.PaymentCaptured: no module of the aggregate "payment" names it. Retire it: add payment-captured.ts to the aggregate, exporting only `export const retired = true`',
+        '- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderNoted" to `formerly` in the <event>.upcast.ts of the event it became',
+        '- payment.PaymentCaptured: no module of the aggregate "payment" names it. Retire it: add payment-captured.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "PaymentCaptured" to `formerly` in the <event>.upcast.ts of the event it became',
       ].join("\n"),
     );
     await expect(start(adapter, retired)).resolves.toBeDefined();

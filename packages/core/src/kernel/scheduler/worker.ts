@@ -12,6 +12,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { UnrestrictAccess } from "../../modules/audit.ts";
 import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
+import { typeOfStored } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   type CommandPipeline,
@@ -440,7 +441,14 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         kind: "policy",
         handler: payload.policy,
         eventId: payload.eventId,
-        eventType: payload.eventType,
+        // As the run read it, under its current name: the payload names it as it was scheduled.
+        eventType:
+          event?.type ??
+          typeOfStored({
+            aggregates,
+            aggregateType: payload.aggregateType,
+            type: payload.eventType,
+          }),
         aggregateType: payload.aggregateType,
         aggregateId: entry.command.aggregateId,
         person,

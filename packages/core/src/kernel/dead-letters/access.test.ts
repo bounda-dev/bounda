@@ -35,6 +35,7 @@ describe("the access log of dead letters", () => {
     });
     const recorded: Recorded[] = [];
     const deadLetters = createDeadLetters({
+      aggregates: { byName: {} },
       tracer,
       storage,
       retries: {} as DeadLetterRetry,
@@ -65,6 +66,7 @@ describe("the access log of dead letters", () => {
     await storage.deadLetterStore.add({ ...testDeadLetter("dl-1"), person: "ana" });
     const outcomes: unknown[] = [];
     const deadLetters = createDeadLetters({
+      aggregates: { byName: {} },
       tracer,
       storage,
       retries: {} as DeadLetterRetry,

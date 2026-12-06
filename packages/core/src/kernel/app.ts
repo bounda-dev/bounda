@@ -56,6 +56,7 @@ import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registr
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
+import { dispatchUnderCurrentNames, failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { checkRetiredMarks, checkStoredTypes } from "./aggregate/stored-types.ts";
@@ -1525,6 +1526,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const notices = createRecipientNotices({
       tracer: appTracer,
       recipients,
+      aggregates,
       storage,
       config,
       clock,
@@ -1640,6 +1642,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const toldNotices = createRecipientNotices({
         tracer: appTracer,
         recipients,
+        aggregates,
         storage: told,
         config,
         clock,
@@ -1649,6 +1652,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       return createForgottenRunner({
         tracer: appTracer,
         storage: told,
+        aggregates,
         config,
         notices: toldNotices,
         delivery: createRecipientDelivery({
@@ -3215,6 +3219,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const failures = createSubscriberFailures({
         tracer: appTracer,
         store: written.subscriberFailures,
+        underCurrentName: failureUnderCurrentName({
+          eventStore: writtenRaw.eventStore,
+          aggregates,
+        }),
         keys: storage.personalKeys,
         persons: storage.persons,
         actor,
@@ -3225,6 +3233,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const letters = createDeadLetters({
         tracer: appTracer,
         storage,
+        aggregates,
         retries,
         processes,
         clock,
@@ -3748,7 +3757,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         if (entering !== null) return;
         if (through === undefined) return dispatcher.catchUp("projection");
         if (through.scheduled) return;
-        await dispatcher.catchUpThrough(through);
+        await dispatcher.catchUpThrough(dispatchUnderCurrentNames(aggregates, through));
       },
       rebuildReadModel: (name, options) => operations.rebuildReadModel(name, options),
       forgetAgain: (entries, options) => operations.forgetAgain(entries, options),

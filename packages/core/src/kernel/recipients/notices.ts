@@ -20,6 +20,8 @@ import {
   RECIPIENT_HANDLERS,
   type RecipientHandlerName,
 } from "../../modules/recipient.ts";
+import { currentNamesIn } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
@@ -125,6 +127,11 @@ export interface RecipientNotices {
 
 export interface CreateRecipientNoticesArgs {
   readonly recipients: RecipientsRuntime;
+  /**
+   * Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
+   * the store as written, which leaves payloads as stored.
+   */
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly storage: Pick<AppStorage, "eventStore" | "recipients" | "personalKeys">;
   /**
    * What the port's calls return of whom: read as the notice's, and never refused, since telling
@@ -199,116 +206,125 @@ const disclosedTo = (
 
 export const createRecipientNotices: CreateRecipientNoticesFunction = ({
   recipients,
+  aggregates,
   storage,
   config,
   tracer,
   clock,
   recordAccess,
   returns,
-}) => ({
-  // A notice writes nothing: the unit it runs on commits the claim, or the letter, alone.
-  run: async ({ port, event, attempt, retryId, actor, told: given, within: unit }) => {
-    const recipient = recipients.byPort[port];
-    const handler = HANDLER_OF[event.type];
-    if (handler === undefined) return;
-    const told =
-      given ??
-      noticesOf(event).find((notice) => notice.port === port) ??
-      (recipient === undefined
-        ? undefined
-        : presumedNotice(await presumptionOf(storage, recipient, port), event));
-    if (told === undefined) return;
-    if (recipient === undefined) {
-      throw new ConfigurationError(
-        `Port ${port} is not declared any more, so its recipient cannot be told of ${event.type} ${event.id}: declare it again, or name it in recipient.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
-      );
-    }
-    const context = { ...causedBy(event), ...actedBy(actor) };
-    const tenantWide = event.type === TENANT_FORGOTTEN_EVENT;
-    const record = (outcome: "ok" | "failed", skipped: boolean, error: unknown) =>
-      recordAccess({
-        operation: "recipientNotice",
-        detail: {
-          recipient: recipient.port,
-          event: event.type,
-          eventId: event.id,
-          categories: [...told.categories, ...told.retained],
-          superseded: skipped,
-        },
-        actor: context.actor,
-        // A notice of a change names no one, as the record of the change does.
-        persons: [],
-        personCount: tenantWide ? 0 : 1,
-        outcome,
-        error,
-      });
-    if (await superseded(storage, recipients, recipient, event)) {
-      await record("ok", true, undefined);
-      return;
-    }
-    // By the key the notice is filed under, as its claim and letter are: a port renamed to one
-    // declared already is told under each key apart until the store joins the two.
-    const idempotencyKey = deriveIdempotencyKey({
-      kind: "recipient",
-      handler: port,
-      subject: event.id,
-      retryId,
-    });
-    const { policies } = config.forAggregate(recipient.owner);
-    await recorded(
-      (outcome, error) => record(outcome, false, error),
-      () =>
-        traced({
-          tracer,
-          errorText: config.runtime.telemetry.errorText,
-          name: `bounda.recipient ${recipient.port}`,
-          attributes: {
-            [ATTRIBUTES.recipient]: recipient.port,
-            [ATTRIBUTES.eventId]: event.id,
-            [ATTRIBUTES.eventType]: event.type,
-            [ATTRIBUTES.correlationId]: event.metadata.correlationId,
-            [ATTRIBUTES.attempt]: attempt,
-            ...actorAttribute(context.actor),
+}) => {
+  // The event as the recipient's handler is told of it, the types it copied under their current
+  // names, as every event of the app reads.
+  const underCurrentNames = (event: StoredEvent): StoredEvent => {
+    const payload = currentNamesIn(event, { aggregates });
+    return payload === event.payload ? event : { ...event, payload };
+  };
+  return {
+    // A notice writes nothing: the unit it runs on commits the claim, or the letter, alone.
+    run: async ({ port, event, attempt, retryId, actor, told: given, within: unit }) => {
+      const recipient = recipients.byPort[port];
+      const handler = HANDLER_OF[event.type];
+      if (handler === undefined) return;
+      const told =
+        given ??
+        noticesOf(event).find((notice) => notice.port === port) ??
+        (recipient === undefined
+          ? undefined
+          : presumedNotice(await presumptionOf(storage, recipient, port), event));
+      if (told === undefined) return;
+      if (recipient === undefined) {
+        throw new ConfigurationError(
+          `Port ${port} is not declared any more, so its recipient cannot be told of ${event.type} ${event.id}: declare it again, or name it in recipient.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
+        );
+      }
+      const context = { ...causedBy(event), ...actedBy(actor) };
+      const tenantWide = event.type === TENANT_FORGOTTEN_EVENT;
+      const record = (outcome: "ok" | "failed", skipped: boolean, error: unknown) =>
+        recordAccess({
+          operation: "recipientNotice",
+          detail: {
+            recipient: recipient.port,
+            event: event.type,
+            eventId: event.id,
+            categories: [...told.categories, ...told.retained],
+            superseded: skipped,
           },
-          run: () =>
-            withTimeout({
-              run: async (signal) => {
-                await (recipient.handlers[handler] as (args: unknown) => unknown)({
-                  event,
-                  categories: told.categories,
-                  ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
-                    ? { retained: told.retained }
-                    : {}),
-                  ...(tenantWide ? { persons: disclosedTo(storage, recipient.port) } : {}),
-                  presumed: told.presumed,
-                  idempotencyKey,
-                  signal,
-                  ...(returns === undefined
-                    ? { [recipient.name]: recipient.implementation() }
-                    : bindReturns(
-                        returns,
-                        recipient.owner,
-                        {
-                          get [recipient.name]() {
-                            return recipient.implementation();
+          actor: context.actor,
+          // A notice of a change names no one, as the record of the change does.
+          persons: [],
+          personCount: tenantWide ? 0 : 1,
+          outcome,
+          error,
+        });
+      if (await superseded(storage, recipients, recipient, event)) {
+        await record("ok", true, undefined);
+        return;
+      }
+      // By the key the notice is filed under, as its claim and letter are: a port renamed to one
+      // declared already is told under each key apart until the store joins the two.
+      const idempotencyKey = deriveIdempotencyKey({
+        kind: "recipient",
+        handler: port,
+        subject: event.id,
+        retryId,
+      });
+      const { policies } = config.forAggregate(recipient.owner);
+      await recorded(
+        (outcome, error) => record(outcome, false, error),
+        () =>
+          traced({
+            tracer,
+            errorText: config.runtime.telemetry.errorText,
+            name: `bounda.recipient ${recipient.port}`,
+            attributes: {
+              [ATTRIBUTES.recipient]: recipient.port,
+              [ATTRIBUTES.eventId]: event.id,
+              [ATTRIBUTES.eventType]: event.type,
+              [ATTRIBUTES.correlationId]: event.metadata.correlationId,
+              [ATTRIBUTES.attempt]: attempt,
+              ...actorAttribute(context.actor),
+            },
+            run: () =>
+              withTimeout({
+                run: async (signal) => {
+                  await (recipient.handlers[handler] as (args: unknown) => unknown)({
+                    event: underCurrentNames(event),
+                    categories: told.categories,
+                    ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
+                      ? { retained: told.retained }
+                      : {}),
+                    ...(tenantWide ? { persons: disclosedTo(storage, recipient.port) } : {}),
+                    presumed: told.presumed,
+                    idempotencyKey,
+                    signal,
+                    ...(returns === undefined
+                      ? { [recipient.name]: recipient.implementation() }
+                      : bindReturns(
+                          returns,
+                          recipient.owner,
+                          {
+                            get [recipient.name]() {
+                              return recipient.implementation();
+                            },
                           },
-                        },
-                        {
-                          read: async (reads) => {
-                            unit.read(await keyedReturned(storage.personalKeys, reads));
+                          {
+                            read: async (reads) => {
+                              unit.read(await keyedReturned(storage.personalKeys, reads));
+                            },
                           },
-                        },
-                      )),
-                });
-              },
-              timeoutMs: policies.timeoutMs,
-              subject: `recipient ${recipient.port}`,
-              clock,
-            }),
-        }),
-    );
-  },
-});
+                        )),
+                  });
+                },
+                timeoutMs: policies.timeoutMs,
+                subject: `recipient ${recipient.port}`,
+                clock,
+              }),
+          }),
+      );
+    },
+  };
+};
 
 export interface RecipientDelivery {
   /**

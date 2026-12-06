@@ -11,6 +11,7 @@ import type { Logger } from "../contracts/logger.ts";
 import { checkActor } from "../contracts/metadata.ts";
 import type { ForgetTenantAccess } from "../modules/audit.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registry.ts";
+import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import type { AppLag, BoundaApp, BoundaClient } from "./app.ts";
 import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRecipientLetterRetry } from "./dead-letters/retry.ts";
@@ -50,6 +51,10 @@ export interface ForgottenRunner {
 
 export interface CreateForgottenRunnerArgs {
   readonly storage: AppStorage;
+  /**
+   * Whose lineage names the event of a letter written before a rename as it reads now.
+   */
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly config: ResolvedConfig;
   readonly notices: RecipientNotices;
   readonly delivery: RecipientDelivery;
@@ -104,6 +109,7 @@ export interface CreateForgottenRunnerFunction {
 
 export const createForgottenRunner: CreateForgottenRunnerFunction = ({
   storage,
+  aggregates,
   config,
   notices,
   delivery,
@@ -241,6 +247,7 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
     deadLetters: (actor) =>
       createDeadLetters({
         storage,
+        aggregates,
         retries,
         processes: {
           parkedBehind: async () => 0,

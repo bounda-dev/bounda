@@ -1,11 +1,12 @@
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
+import { lineageOf } from "../../modules/lineage.ts";
 import { policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
-import { eventTypesOf, retiredTypesOf } from "../../modules/validate.ts";
+import { eventTypesOf } from "../../modules/validate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 
@@ -42,23 +43,6 @@ export interface PoliciesRuntime {
   readonly byEvent: Readonly<Record<string, readonly PolicyRuntime[]>>;
 }
 
-const declaredTriggers = (
-  path: string,
-  key: string,
-  module: PolicyModule,
-  source: string,
-  events: readonly string[],
-): readonly string[] => {
-  if (module.on !== undefined) return typeof module.on === "string" ? [module.on] : module.on;
-  const derived = policyTrigger({ key, events });
-  if (derived === null) {
-    throw new ConfigurationError(
-      `${path}: its name ends with no event of the aggregate "${source}"; name the file "<action>-on-<event>.ts" or export "on"`,
-    );
-  }
-  return [derived];
-};
-
 const triggersOf = (
   registry: Registry,
   aggregate: string,
@@ -72,25 +56,44 @@ const triggersOf = (
       `${path}: there is no aggregate "${source}" whose events to react to`,
     );
   }
-  const types = eventTypesOf(registry.aggregates, source);
-  const retired = retiredTypesOf(registry.aggregates, source);
-  const known = new Set<string>(types);
-  // With the retired types, a name that ends with one resolves to it, to be refused, rather than
-  // to a shorter current type it also ends with.
-  const triggers = declaredTriggers(path, key, module, source, [...types, ...retired]);
-  for (const trigger of triggers) {
-    if (retired.has(trigger)) {
+  const known = new Set<string>(eventTypesOf(registry.aggregates, source));
+  const lineage = lineageOf(registry.aggregates, source);
+  const declared = module.on !== undefined;
+  // With the retired and former names, a name that ends with one resolves to it, to be refused or
+  // read as its event, rather than to a shorter current type it also ends with.
+  const triggers = declared
+    ? typeof module.on === "string"
+      ? [module.on]
+      : (module.on as readonly string[])
+    : [policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] })];
+  return triggers.map((trigger) => {
+    if (trigger === null) {
       throw new ConfigurationError(
-        `${path}: "${trigger}" is a retired event of the aggregate "${source}", which nothing reacts to`,
+        `${path}: its name ends with no event of the aggregate "${source}"; name the file "<action>-on-<event>.ts" or export "on"`,
       );
     }
-    if (!known.has(trigger)) {
+    if (known.has(trigger)) return trigger;
+    const of = lineage.get(trigger);
+    if (of === undefined) {
       throw new ConfigurationError(
         `${path}: "${trigger}" is not an event of the aggregate "${source}"`,
       );
     }
-  }
-  return triggers;
+    if (of.retired) {
+      throw new ConfigurationError(
+        of.type === trigger
+          ? `${path}: "${trigger}" is a retired event of the aggregate "${source}", which nothing reacts to`
+          : `${path}: "${trigger}" is now "${of.type}", a retired event of the aggregate "${source}", which nothing reacts to`,
+      );
+    }
+    // A file named after a former name reacts to the current event, keeping its name; "on" names it.
+    if (declared) {
+      throw new ConfigurationError(
+        `${path}: "${trigger}" is now "${of.type}" in the aggregate "${source}"; name that in "on"`,
+      );
+    }
+    return of.type;
+  });
 };
 
 const delayOf = (aggregate: string, key: string, module: PolicyModule): number | null => {

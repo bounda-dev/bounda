@@ -94,7 +94,7 @@ describe("validateRegistry", () => {
           '  aggregates.order.retired.orderNoteAdded: export "retired" must be true',
           '  aggregates.order.retired.orderLost: export "retired" must be true',
           "  aggregates.order.retired.orderPlaced: is also aggregates.order.events.orderPlaced; an event is current or retired",
-          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored',
+          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
         ].join("\n"),
       ),
     );

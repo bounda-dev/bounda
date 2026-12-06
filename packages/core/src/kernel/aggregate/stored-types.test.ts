@@ -159,8 +159,8 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(
       [
         "The store holds events this code does not account for:",
-        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`',
-        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`',
+        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderCancelledByCustomer" to `formerly` in the <event>.upcast.ts of the event it became',
+        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderLost" to `formerly` in the <event>.upcast.ts of the event it became',
       ].join("\n"),
     );
   });

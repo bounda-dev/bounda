@@ -19,6 +19,7 @@ describe("createSubscriberFailures", () => {
     });
     const records: { readonly operation: string; readonly persons: Iterable<string> }[] = [];
     const failures = createSubscriberFailures({
+      underCurrentName: async (failure) => failure,
       tracer,
       store: storage.subscriberFailures,
       keys: testWrapping().over(storage.personalKeys),
@@ -53,6 +54,7 @@ describe("createSubscriberFailures", () => {
     });
     const records: unknown[] = [];
     const failures = createSubscriberFailures({
+      underCurrentName: async (failure) => failure,
       tracer,
       store: storage.subscriberFailures,
       keys: testWrapping().over(storage.personalKeys),
@@ -106,6 +108,7 @@ describe("createSubscriberFailures", () => {
     });
     const records: { readonly persons: readonly string[]; readonly restricted: unknown }[] = [];
     const failures = createSubscriberFailures({
+      underCurrentName: async (failure) => failure,
       tracer,
       store: storage.subscriberFailures,
       keys: testWrapping().over(storage.personalKeys),
@@ -184,6 +187,7 @@ describe("createSubscriberFailures", () => {
     });
     const outcomes: unknown[] = [];
     const failures = createSubscriberFailures({
+      underCurrentName: async (failure) => failure,
       tracer,
       store: storage.subscriberFailures,
       keys: testWrapping().over(storage.personalKeys),

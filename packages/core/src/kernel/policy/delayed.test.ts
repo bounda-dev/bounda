@@ -244,6 +244,7 @@ describe("delayed policies", () => {
     expect(await orderEvents(harness)).toEqual(["OrderPlaced"]);
 
     const deadLetters = createDeadLetters({
+      aggregates: { byName: {} },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,

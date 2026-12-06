@@ -127,7 +127,15 @@ const append = async (
   });
 
 const notices = () =>
-  createRecipientNotices({ tracer, recipients: runtime, storage, config, clock, recordAccess });
+  createRecipientNotices({
+    tracer,
+    recipients: runtime,
+    aggregates: { byName: {} },
+    storage,
+    config,
+    clock,
+    recordAccess,
+  });
 
 const unit = () => ({}) as never;
 
@@ -440,6 +448,7 @@ describe("createRecipientNotices, superseded", () => {
     };
     const event = await append("ProcessingRestricted", { recipients: [notice("customer.mailer")] });
     const running = createRecipientNotices({
+      aggregates: { byName: {} },
       tracer,
       recipients: slow,
       storage,
@@ -506,6 +515,7 @@ describe("createRecipientDelivery", () => {
       createRecipientDelivery({
         recipients: slow,
         notices: createRecipientNotices({
+          aggregates: { byName: {} },
           tracer,
           recipients: slow,
           storage,

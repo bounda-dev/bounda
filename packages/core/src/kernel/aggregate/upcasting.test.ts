@@ -114,7 +114,12 @@ const stored = (
   person: overrides.person ?? null,
 });
 
-const context = { aggregateId: "o-1", timestamp: "2026-01-01T00:00:00.000Z", version: 4 };
+const context = {
+  type: "OrderPlaced",
+  aggregateId: "o-1",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  version: 4,
+};
 
 describe("upcastPayload", () => {
   it("hands every step the context of the event, and lets a step ignore it", () => {
@@ -205,7 +210,7 @@ describe("withUpcasting", () => {
     expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
   });
 
-  it("hands an upcast the aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
+  it("hands an upcast the type, aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
     const contexts: unknown[] = [];
     const spying = buildAggregates({
       registry: {
@@ -241,7 +246,12 @@ describe("withUpcasting", () => {
     const store = withUpcasting({ eventStore: raw, aggregates: spying, stored: storedTypesOf([]) });
     await store.load({ aggregateType: "order", aggregateId: "o-4" });
     expect(contexts).toStrictEqual([
-      { aggregateId: "o-4", timestamp: "2026-01-01T00:00:00.000Z", version: 1 },
+      {
+        type: "OrderPlaced",
+        aggregateId: "o-4",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        version: 1,
+      },
     ]);
     // So no step changes what the next one is handed.
     expect(Object.isFrozen(contexts[0])).toBe(true);

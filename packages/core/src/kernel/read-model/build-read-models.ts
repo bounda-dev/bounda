@@ -4,7 +4,8 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { projectionTriggers } from "../../modules/projection.ts";
+import { lineageOf } from "../../modules/lineage.ts";
+import { projectedTypes } from "../../modules/projection.ts";
 import type { QueryModule } from "../../modules/query.ts";
 import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
@@ -56,14 +57,16 @@ export interface ReadModelsRuntime {
 
 const groupByEvent = (
   projections: ReadModelEntry["projections"],
+  aggregates: Registry["aggregates"],
 ): Record<string, readonly ProjectionRuntime[]> => {
   const grouped: Record<string, ProjectionRuntime[]> = {};
   for (const [aggregate, modules] of Object.entries(projections)) {
+    const lineage = lineageOf(aggregates, aggregate);
     for (const [key, module] of Object.entries(modules)) {
       const runtime: ProjectionRuntime = {
         key: `${aggregate}.${key}`,
         aggregate,
-        on: projectionTriggers(key, module),
+        on: projectedTypes(key, module, lineage),
         project: module.project as ProjectionRuntime["project"],
       };
       for (const type of runtime.on) {
@@ -100,15 +103,20 @@ export const adapterForReadModel: AdapterForReadModelFunction = ({ name, config 
 export interface CompileProjectionsArgs {
   readonly name: string;
   readonly entry: ReadModelEntry;
+  /**
+   * The registry's aggregates, whose lineage tells the event a projection named after a former
+   * name is handed.
+   */
+  readonly aggregates: Registry["aggregates"];
 }
 
 export interface CompileProjectionsFunction {
   (args: CompileProjectionsArgs): Pick<ReadModelRuntime, "name" | "projectionsByEvent">;
 }
 
-export const compileProjections: CompileProjectionsFunction = ({ name, entry }) => ({
+export const compileProjections: CompileProjectionsFunction = ({ name, entry, aggregates }) => ({
   name,
-  projectionsByEvent: groupByEvent(entry.projections),
+  projectionsByEvent: groupByEvent(entry.projections, aggregates),
 });
 
 export interface PersonalDataOfArgs {
@@ -202,6 +210,7 @@ export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry,
 interface CompileReadModelArgs {
   readonly name: string;
   readonly entry: ReadModelEntry;
+  readonly aggregates: Registry["aggregates"];
   readonly fields: FieldsRecord;
   readonly layout: SealedLayout;
   readonly personalData: ReadModelPersonalData | null;
@@ -215,12 +224,13 @@ interface CompileReadModelFunction {
 const compileReadModel: CompileReadModelFunction = ({
   name,
   entry,
+  aggregates,
   fields,
   layout,
   personalData,
   storage,
 }) => ({
-  ...compileProjections({ name, entry }),
+  ...compileProjections({ name, entry, aggregates }),
   fields,
   layout,
   personalData,
@@ -231,6 +241,7 @@ const compileReadModel: CompileReadModelFunction = ({
 const buildReadModel = async (
   name: string,
   entry: ReadModelEntry,
+  aggregates: Registry["aggregates"],
   config: ResolvedConfig,
   logger: Logger,
   categories: readonly string[],
@@ -246,7 +257,7 @@ const buildReadModel = async (
     logger,
   });
   try {
-    return compileReadModel({ name, entry, fields, layout, personalData, storage });
+    return compileReadModel({ name, entry, aggregates, fields, layout, personalData, storage });
   } catch (error) {
     await storage.close().catch(() => undefined);
     throw error;
@@ -272,7 +283,14 @@ export const buildReadModels: BuildReadModelsFunction = async ({ registry, confi
       async ([name, entry]) =>
         [
           name,
-          await buildReadModel(name, entry, config, logger, categoryNamesOf(registry)),
+          await buildReadModel(
+            name,
+            entry,
+            registry.aggregates,
+            config,
+            logger,
+            categoryNamesOf(registry),
+          ),
         ] as const,
     ),
   );

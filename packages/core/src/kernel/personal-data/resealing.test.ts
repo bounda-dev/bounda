@@ -918,7 +918,7 @@ describe("planUpcastReseal", () => {
     expect(plan(upcasting(marked), { payload: { mail: "ana@example.com" } })).toBe("unsealable");
   });
 
-  it("hands the upcasts the aggregate id, timestamp and version of the event, and nothing else", () => {
+  it("hands the upcasts the type, aggregate id, timestamp and version of the event, and nothing else", () => {
     const contexts: unknown[] = [];
     const aggregates = {
       byName: {
@@ -945,6 +945,7 @@ describe("planUpcastReseal", () => {
     const held = older({ aggregateId: "c-7", version: 5, payload: { note: "x" } });
     planUpcastReseal({ event: held, aggregates });
     expect(contexts[0]).toStrictEqual({
+      type: "CustomerRegistered",
       aggregateId: "c-7",
       timestamp: held.timestamp,
       version: 5,

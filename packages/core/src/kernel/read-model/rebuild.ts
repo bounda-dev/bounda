@@ -459,7 +459,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
           await rebuild.checkpointStore.remove(subscriber);
         }
       }
-      const readModel = compileProjections({ name, entry });
+      const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();

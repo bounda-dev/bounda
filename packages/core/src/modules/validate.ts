@@ -4,6 +4,7 @@ import {
   BOUNDA_EVENTS,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
+import { formerlyProblems, lineageOf } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
 import { projectionTriggers } from "./projection.ts";
@@ -105,23 +106,46 @@ const validateAggregate = (
       problems.push({ path, message: 'export "retired" must be true' });
     }
   }
+  const formerly: Record<string, unknown> = {};
   for (const [key, module] of Object.entries(aggregate.upcasts ?? {})) {
     const path = `${base}.upcasts.${key}`;
+    const upcasts: unknown = Reflect.get(module, "upcasts");
+    const former: unknown = Reflect.get(module, "formerly");
+    if (former !== undefined) formerly[key] = former;
     if (key in (aggregate.retired ?? {})) {
-      problems.push({
-        path,
-        message: `"${key}" is retired, and a retired event is read as stored`,
-      });
-    } else if (!(key in aggregate.events)) {
+      if (upcasts !== undefined) {
+        problems.push({
+          path,
+          message: `"${key}" is retired, and a retired event is read as stored: its upcast module exports only "formerly"`,
+        });
+      } else if (former === undefined) {
+        problems.push({ path, message: 'missing export "formerly"' });
+      }
+      continue;
+    }
+    if (!(key in aggregate.events)) {
       problems.push({ path, message: `there is no event "${key}" to upcast` });
     }
-    const upcasts: unknown = Reflect.get(module, "upcasts");
-    if (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction)) {
+    if (upcasts === undefined && former === undefined) {
+      problems.push({ path, message: 'missing export "upcasts" or "formerly"' });
+    } else if (
+      upcasts !== undefined &&
+      (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction))
+    ) {
       problems.push({
         path,
         message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
       });
     }
+  }
+  for (const { key, message } of formerlyProblems({
+    aggregate: name,
+    formerly,
+    events: Object.keys(aggregate.events),
+    retired: Object.keys(aggregate.retired ?? {}),
+    reserved: [SCHEDULED_COMMAND_FAILED_EVENT],
+  })) {
+    problems.push({ path: `${base}.upcasts.${key}`, message });
   }
   requireImplementations(problems, aggregate.ports, `${base}.ports`);
   for (const [key, entry] of Object.entries(aggregate.commands)) {
@@ -179,16 +203,6 @@ export const eventTypesOf: EventTypesOfFunction = (aggregates, aggregate) =>
     ? Object.values(BOUNDA_EVENTS)
     : Object.keys(aggregates[aggregate]?.events ?? {}).map(capitalize);
 
-export interface RetiredTypesOfFunction {
-  (aggregates: Registry["aggregates"], aggregate: string): ReadonlySet<string>;
-}
-
-/**
- * The event types an aggregate of the registry retired; none for the runtime's own.
- */
-export const retiredTypesOf: RetiredTypesOfFunction = (aggregates, aggregate) =>
-  new Set(Object.keys(aggregates[aggregate]?.retired ?? {}).map(capitalize));
-
 const validateReadModel = (
   problems: Problem[],
   name: string,
@@ -206,20 +220,34 @@ const validateReadModel = (
       });
     }
     const events = new Set<string>(eventTypesOf(aggregates, aggregate));
-    const retired = retiredTypesOf(aggregates, aggregate);
+    const lineage = lineageOf(aggregates, aggregate);
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
       requireFunction(problems, projection, path, "project");
       if (!known) continue;
-      for (const trigger of projectionTriggers(key, projection).filter(
-        (type) => !events.has(type),
-      )) {
-        problems.push({
-          path,
-          message: retired.has(trigger)
-            ? `"${trigger}" is a retired event of the aggregate "${aggregate}", which nothing projects`
-            : `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
-        });
+      for (const trigger of projectionTriggers(key, projection)) {
+        if (events.has(trigger)) continue;
+        const of = lineage.get(trigger);
+        if (of === undefined) {
+          problems.push({
+            path,
+            message: `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
+          });
+        } else if (of.retired) {
+          problems.push({
+            path,
+            message:
+              of.type === trigger
+                ? `"${trigger}" is a retired event of the aggregate "${aggregate}", which nothing projects`
+                : `"${trigger}" is now "${of.type}", a retired event of the aggregate "${aggregate}", which nothing projects`,
+          });
+        } else if (projection.on !== undefined) {
+          // A file named after a former name projects the current event; "on" names it.
+          problems.push({
+            path,
+            message: `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
+          });
+        }
       }
     }
   }

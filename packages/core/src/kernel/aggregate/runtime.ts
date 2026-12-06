@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { NewEvent, StoredEvent } from "../../contracts/event.ts";
+import type { EventLineage } from "../../modules/lineage.ts";
 import type { Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
@@ -70,6 +71,12 @@ export interface AggregateRuntime {
    * The event types the aggregate retired, `OrderNoteAdded`: read as stored, never folded.
    */
   readonly retired: ReadonlySet<string>;
+  /**
+   * Every type the aggregate's events may be stored under, current, retired and former, by name:
+   * what an event stored under it is read as now. `eventsByType` and `retired` hold only current
+   * names, for what writes.
+   */
+  readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
 }

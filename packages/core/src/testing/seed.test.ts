@@ -109,7 +109,7 @@ describe("createTestApp events", () => {
     await app.stop();
   });
 
-  it("hands the upcaster the seeded aggregate id, timestamp and stream version", async () => {
+  it("hands the upcaster the seeded type, aggregate id, timestamp and stream version", async () => {
     const seen: Seen[] = [];
     const { app } = await createTestApp({
       registry: appWith(seen),
@@ -126,6 +126,7 @@ describe("createTestApp events", () => {
     });
     await app.runUntilIdle();
     expect(seen[0]?.context).toEqual({
+      type: "OrderPlaced",
       aggregateId: "o-1",
       timestamp: "2025-03-04T05:06:07.000Z",
       version: 1,
