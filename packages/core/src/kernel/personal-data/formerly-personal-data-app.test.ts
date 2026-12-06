@@ -380,13 +380,17 @@ const onFile = (): Store => {
 let starts = 0;
 
 // An instance of the app, with ids of its own, as each instance over one store has.
-// Each start later than the one before, past the lease of the backfill's walk it left.
+// Each start later than the one before, past the lease of the backfill's walk it left, unless it
+// starts `beside` one still running, at the same time, as a rolling deploy starts it.
 const start = async (
   store: Store,
   registry: Registry,
   through: (adapter: Adapter) => Adapter = (adapter) => adapter,
+  beside?: { readonly startedAt: Date },
 ) => {
   starts += 1;
+  const startedAt =
+    beside === undefined ? new Date(START.getTime() + starts * 10 * 60_000) : beside.startedAt;
   const adapter = store.open();
   const app = await createApp<Registry>({
     registry,
@@ -395,7 +399,7 @@ const start = async (
       runtime: { policies: { retry: { strategy: "none" } }, personalData: store.personalData },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
-    clock: createFixedClock(new Date(START.getTime() + starts * 10 * 60_000)),
+    clock: createFixedClock(startedAt),
     logger: silentLogger,
   });
   let stopped = false;
@@ -405,7 +409,7 @@ const start = async (
     await app.stop();
   };
   stops.push(stop);
-  return { app, adapter, stop };
+  return { app, adapter, stop, startedAt };
 };
 
 // Every transaction of the store fails while `failing` holds "transact".
@@ -658,20 +662,23 @@ describe.each([
     expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
   });
 
-  it("lets code from before the rename, on the instance that takes a redaction's scrub, rebuild what derives from the event", async () => {
+  it("lets code from before the rename, running beside it, take a redaction's scrub and rebuild what derives from the event, which the redaction leaves in the shape that code reads", async () => {
     const store = storeOf();
     const first = await start(store, before);
     await noteOn(first.app, "o-1");
     await first.app.runUntilIdle();
     await first.stop();
-    const renamed = await start(store, after);
+    const older = await start(store, before);
+    const renamed = await start(store, after, undefined, older);
     const [note] = await notesOf(renamed.adapter);
     await renamed.app.redact("c-1", { events: [target(note, "RemarkAdded")] } as never);
+    const [redacted] = await notesOf(renamed.adapter);
+    expect(redacted).toMatchObject({ type: "NoteAdded", metadata: { schemaVersion: 1 } });
+    expect(redacted?.payload).toHaveProperty("length", 10);
     await renamed.stop();
 
-    const { app, adapter } = await start(store, before);
-    await app.runUntilIdle();
-    expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
+    await older.app.runUntilIdle();
+    expect(await rowsOf(older.adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
   });
 
   it("hides, once it projects a redaction from before the rename, what a read model derived from the event, until the rebuild", async () => {

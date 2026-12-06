@@ -67,18 +67,24 @@ const unknownTarget = ({ processes, aggregateType }: UnknownTargetArgs): string 
 };
 
 export interface UnsealedForFunction {
-  (holder: Readonly<Record<string, unknown>>, field: string, personId: string): string | null;
+  (
+    holder: Readonly<Record<string, unknown>>,
+    field: string,
+    personId: string,
+    // The field as the redaction asked for it, when the holder names its value otherwise.
+    asked?: string,
+  ): string | null;
 }
 
 // Why a redaction cannot reach the field by its envelope, `null` when the event holds it sealed
 // for the person.
-export const unsealedFor: UnsealedForFunction = (holder, field, personId) => {
+export const unsealedFor: UnsealedForFunction = (holder, field, personId, asked = field) => {
   const stored = holder[field];
-  if (stored === undefined) return `it holds no "${field}"`;
-  if (!isSealed(stored)) return `it holds "${field}" in the clear`;
+  if (stored === undefined) return `it holds no "${asked}"`;
+  if (!isSealed(stored)) return `it holds "${asked}" in the clear`;
   return stored.$personal.person === personId
     ? null
-    : `it holds "${field}" sealed for another person`;
+    : `it holds "${asked}" sealed for another person`;
 };
 
 export interface TargetUnderCurrentNameFunction {

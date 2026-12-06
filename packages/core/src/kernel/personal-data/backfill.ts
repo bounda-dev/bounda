@@ -172,6 +172,33 @@ const backfillRowsOf = (
     return [{ subscriber, owner, name, position }];
   });
 
+const runsOther =
+  (marks: string, at: number) =>
+  ({ owner, name, position }: BackfillRow): boolean =>
+    owner !== marks && name === "lease" && position + BACKFILL_FOLLOW_INTERVAL_MS > at;
+
+export interface OthersRunningArgs {
+  readonly checkpoints: readonly { readonly subscriber: string; readonly position: number }[];
+  /**
+   * The fingerprint of this code's walk, as `walkFingerprint` names it; `null` for code that
+   * marks nothing, which has none.
+   */
+  readonly marks: string | null;
+  readonly at: number;
+}
+
+export interface OthersRunningFunction {
+  (args: OthersRunningArgs): boolean;
+}
+
+/**
+ * Whether an instance on other marks renewed its walk's lease within a follow interval, as the
+ * checkpoints tell it at `at`: one still running, as in a rolling deploy, which may not read the
+ * shape an event is rewritten in, nor know a type this code does, or this one a type it does.
+ */
+export const othersRunningIn: OthersRunningFunction = ({ checkpoints, marks, at }) =>
+  backfillRowsOf(checkpoints).some(runsOther(marks ?? "", at));
+
 const rowsOf = (marks: string) => {
   const row = (name: string): string => `${BACKFILL_PREFIX}${marks}:${name}`;
   return {
@@ -376,10 +403,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // in a rolling deploy, which may not know the shape an event is rewritten in, and stores
   // commands, letters and answers as its marks say.
   const othersRunning = (at: number, listed: readonly BackfillRow[]): boolean =>
-    listed.some(
-      ({ owner, name, position }) =>
-        owner !== marks && name === "lease" && position + BACKFILL_FOLLOW_INTERVAL_MS > at,
-    );
+    listed.some(runsOther(marks, at));
 
   // Marks walked since these were: what they sealed follows them, as a field moved to another
   // category, so these walk again from the first event, as when a deploy goes back to them.

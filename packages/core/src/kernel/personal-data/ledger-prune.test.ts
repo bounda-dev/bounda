@@ -90,6 +90,8 @@ const RULES: ReconciliationRules = {
         eventsByType: {
           CustomerRegistered: {
             personal: { person: "customerId", fields: ["email"], categories: {} },
+            schemaVersion: 1,
+            upcasts: [],
           },
         },
         retired: new Set(),
@@ -938,6 +940,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
         type,
         person: "p-1",
         payload: { customerId: "c-1", email },
+        metadata: { schemaVersion: 1 },
       }) as unknown as StoredEvent;
     const redaction = {
       events: [
@@ -999,6 +1002,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
         customerId: "c-1",
         email: { $personal: { person: "p-1", key: "f-1", iv: "iv", data: "data" } },
       },
+      metadata: { schemaVersion: 1 },
     } as unknown as StoredEvent;
     const held = { stored: [registered], keys: [key("f-1")] };
     const pruned = async (

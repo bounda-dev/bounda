@@ -296,6 +296,9 @@ describe("checkRedactionTargets of renamed types", () => {
     await expect(
       checkReachable({
         eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
         aggregates,
         processes,
         personId: "ana",
@@ -305,6 +308,9 @@ describe("checkRedactionTargets of renamed types", () => {
     await expect(
       checkReachable({
         eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
         aggregates,
         processes,
         personId: "ana",
@@ -401,6 +407,9 @@ describe("checkReachable", () => {
     const reach = (id: string) =>
       checkReachable({
         eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
         aggregates,
         processes,
         personId: "ana",

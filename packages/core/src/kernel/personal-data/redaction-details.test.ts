@@ -758,6 +758,7 @@ describe("redact, in detail", () => {
             strict: true,
             refusals,
             portOf: (port) => port,
+            rewrites: async () => false,
           }),
         );
 

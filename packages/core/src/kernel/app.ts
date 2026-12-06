@@ -1,6 +1,6 @@
 import type { ObservableResult } from "@opentelemetry/api";
 import { type Adapter, isAdapter, type Storage } from "../adapter/adapter.ts";
-import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { DeadLetterKind } from "../adapter/storage/dead-letter-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
 import type { DeclaredRecipient } from "../adapter/storage/recipient-store.ts";
@@ -106,7 +106,11 @@ import {
   forgetEntriesAgain,
 } from "./personal-data/applied-again.ts";
 import { appliedTally } from "./personal-data/applied-tally.ts";
-import { createBackfillLease, createPersonalDataBackfill } from "./personal-data/backfill.ts";
+import {
+  createBackfillLease,
+  createPersonalDataBackfill,
+  othersRunningIn,
+} from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import {
   buildPersonalCategories,
@@ -2138,6 +2142,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
       recordAccess,
     });
+    // Code of other marks running, as in a rolling deploy, as the backfill's walk tells it.
+    const othersRunningOf = (checkpoints: readonly Checkpoint[]): boolean =>
+      othersRunningIn({ checkpoints, marks: walked, at: clock.now().getTime() });
     const redactions: Redactions = {
       storage: written,
       wrapping,
@@ -2150,6 +2157,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       concurrencyRetries,
       portOf: currentPort(recipients),
       ledgered: forgetLedger !== null,
+      rewrites: async (checkpoints) =>
+        walked !== null && !othersRunningOf(await checkpoints.list()),
       onRedacted: watching?.onRedacted,
     };
     const retentionDue = appRetentionDue({

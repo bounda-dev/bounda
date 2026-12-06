@@ -26,6 +26,7 @@ import type { PersonalKey } from "./crypto.ts";
 import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
+import { olderShapeOf } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import {
   checkReachable,
@@ -36,6 +37,7 @@ import {
   type RedactOutcome,
   type RedactWithinArgs,
   type RefusedRedaction,
+  type RewritesFunction,
   redactedMatcher,
   redactWithin,
   scrubStores,
@@ -49,7 +51,7 @@ import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 export interface Redactions {
   readonly storage: Pick<
     Storage,
-    "transact" | "eventStore" | "personalKeys" | "subscriberFailures"
+    "transact" | "eventStore" | "personalKeys" | "subscriberFailures" | "checkpointStore"
   >;
   readonly wrapping: PersonalKeyWrapping;
   readonly intentions: Pick<ForgetIntentions, "record">;
@@ -63,6 +65,7 @@ export interface Redactions {
   // Whether a forget ledger keeps the intentions, which only a refusal row stops a reconciliation
   // from applying.
   readonly ledgered: boolean;
+  readonly rewrites: RewritesFunction;
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -191,6 +194,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             strict,
             portOf: redactions.portOf,
             refusals: record && redactions.ledgered,
+            rewrites: redactions.rewrites,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.
@@ -303,8 +307,11 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
   });
   await checkReachable({
     eventStore: redactions.storage.eventStore,
+    checkpoints: redactions.storage.checkpointStore,
+    keys: redactions.wrapping.over(redactions.storage.personalKeys),
     aggregates: redactions.aggregates,
     processes: redactions.processes,
+    rewrites: redactions.rewrites,
     personId,
     targets,
   });
@@ -362,10 +369,34 @@ const openValues = async (
   return opened;
 };
 
+const textOf = (value: unknown): string => JSON.stringify([value]);
+
+// Of an event an instance not yet upgraded wrote in an older shape, the fields of its current
+// shape whose value it takes from what it holds sealed and that hold an old value: the names a
+// redaction reaches them by as an export gives them, whichever shape it finds the event in.
+const currentHolding = (
+  aggregates: AggregatesRuntime,
+  event: StoredEvent,
+  opened: Readonly<Record<string, unknown>>,
+  sealed: readonly string[],
+  equal: (value: unknown) => boolean,
+): readonly string[] => {
+  const older = olderShapeOf({ event, aggregates });
+  const current = older?.shapesOf(opened)?.at(-1);
+  if (older === null || !isRecord(current)) return [];
+  const without = older.shapesOf(opened, new Set(sealed))?.at(-1);
+  return Object.keys(current).filter(
+    (field) =>
+      equal(current[field]) &&
+      (!isRecord(without) || textOf(without[field]) !== textOf(current[field])),
+  );
+};
+
 // The person's events appended after the redaction whose sealed fields hold an old value: a
 // command or a reaction that read it just before the redaction committed wrote it after, or an
 // instance not yet upgraded wrote it in a type now retired, or of an aggregate or a process this
-// code no longer has. Each is reached by its envelopes, whatever its type marks.
+// code no longer has, or in an older shape. Each is reached by its envelopes, whatever its type
+// marks.
 const writtenSince = async (
   redactions: Redactions,
   keys: PersonalKeys,
@@ -373,7 +404,7 @@ const writtenSince = async (
   equal: (value: unknown) => boolean,
   batchSize: number,
 ): Promise<readonly RedactedEvent[]> => {
-  const { storage } = redactions;
+  const { storage, aggregates } = redactions;
   const found: RedactedEvent[] = [];
   const keyOf = sealedKeys(keys);
   for (let after = payload.position; ; ) {
@@ -388,13 +419,19 @@ const writtenSince = async (
           ? event.payload
           : lifecycleStateOf(event.payload);
       if (!isRecord(holder)) continue;
-      const fields: string[] = [];
+      const opened: Record<string, unknown> = { ...holder };
+      const sealed: string[] = [];
+      const holding: string[] = [];
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        if (key !== null && equal(await unseal({ key, sealed: stored }))) fields.push(field);
+        opened[field] = key === null ? null : await unseal({ key, sealed: stored });
+        sealed.push(field);
+        if (key !== null && equal(opened[field])) holding.push(field);
       }
+      const current = currentHolding(aggregates, event, opened, sealed, equal);
+      const fields = current.length > 0 ? current : holding;
       if (fields.length > 0) {
         found.push({
           id: event.id,
