@@ -99,10 +99,11 @@ aggregate, a `stateFingerprint` of the modules that shape its state and of the t
 it, which its [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for) are valid for.
 Files whose content did not change are left alone; `+types` files whose module is gone are removed, and so are the folders
 their removal empties; a folder holding nothing but `+types` (and Finder's `.DS_Store`) is not
-taken for a module. It runs no module: besides what each exports, it reads two values written as
-literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) of an upcast module,
-held to the rules the start holds it to, and the `on` of a policy or a projection, which types its
-handler and must name events as they are named now
+taken for a module. It runs no module: besides what each exports, it reads three values written
+as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) and
+[`merged`](/guides/changing-events/#merging-event-types) of an upcast module, held to the rules the
+start holds them to, and the `on` of a policy or a projection, which types its handler and must
+name events as they are named now
 ([what the generator refuses](/reference/conventions/#what-the-generator-refuses)).
 
 ```bash

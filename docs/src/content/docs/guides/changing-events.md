@@ -127,9 +127,9 @@ export const upcasts = [
 ] satisfies Event.Upcasts;
 ```
 
-- `type`: the name it was stored under, the current one or one of its
-  [former names](#renaming-an-event-type), which tells apart the payloads of
-  [types merged into one](#merging-event-types).
+- `type`: the name it was stored under, the current one, one of its
+  [former names](#renaming-an-event-type) or one of the [types merged into it](#merging-event-types),
+  which tells apart the payloads of the types merged.
 - `aggregateId`: the stream the event belongs to.
 - `timestamp`: when it was stored, as an ISO-8601 string: compare it with another ISO string, or
   parse it with `new Date(timestamp)`.
@@ -187,7 +187,7 @@ schema version wrote it.
   its type.
 - **A type renamed**: its former name in `formerly`, next to the upcasters, if any
   ([renaming an event type](#renaming-an-event-type)). **Two types that now record one thing**:
-  both names in `formerly`, and an upcaster that tells their payloads apart
+  the names of the one taken in, in `merged`, and an upcaster that tells their payloads apart
   ([merging event types](#merging-event-types)).
 
 Upcasters are cheap but not free: they run on every read of an old event. An aggregate with
@@ -216,14 +216,14 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
 - **Oldest first.** A type renamed twice lists both names, oldest first:
   `["OrderCreated", "OrderSubmitted"]`. The first one names the event's
   [marks of personal data](/guides/personal-data/#renamed-event-types) for as long as the event
-  lives, so a rename never erases the answers remembered for
-  [idempotent commands](/guides/idempotent-commands/), and the first one does not send the
-  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Each name after
-  the first makes it walk once more, as a merge does: code that had that name may read its events
-  in other versions. Reordering the list names the marks otherwise, once, as a change of marks
-  does, and so does renaming the event back to a name it had: a name is current or former, never
-  both, so `formerly` then starts with the name it leaves, and the answers remembered before are
-  erased once and the backfill walks once more.
+  lives, so a rename, the first or a later one, never erases the answers remembered for
+  [idempotent commands](/guides/idempotent-commands/) nor sends the
+  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Reordering the
+  list names the marks otherwise, once, as a change of marks does, and so does renaming the event
+  back to a name it had: a name is current or former, never both, so `formerly` then starts with
+  the name it leaves, and the answers remembered before are erased once and the backfill walks
+  once more. `formerly` holds the event's own names only: a type merged into it goes in
+  [`merged`](#merging-event-types).
 - **The schema version counts on.** The version belongs to the event, not to its name: an
   `OrderCreated` stored in version 2 goes through the upcasters from version 2 on, as an
   `OrderPlaced` of version 2 does. Move the old type's upcasters into the new upcast module as they
@@ -232,12 +232,14 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   reads`, saying to carry them over.
 - **A former name is no other type.** `bounda generate` reads `formerly` without running the
   module, so it is an array of string literals, `as const` or not. Each one is the name of an event
-  type, listed once, that no event or retired event of the aggregate has now and no other event of
-  it lists, and none is `ScheduledCommandFailed`: a name a new event takes back is refused. The
-  generator and the start refuse the same, in the same words. A name the store never held is no
-  error: a type can be renamed before any event of it is written.
-- **A name stays as long as its events do.** Taken out of `formerly` while the store holds events
-  under it, it is a type no module names, and [the start refuses the store](#what-a-start-refuses).
+  type, listed once, that no event or retired event of the aggregate has now, that neither the
+  event's `merged` nor another event of it lists, and none is `ScheduledCommandFailed`: a name a
+  new event takes back is refused. The generator and the start refuse the same, in the same words.
+  A name the store never held is no error: a type can be renamed before any event of it is
+  written.
+- **A name stays as long as its events do.** Taken out of `formerly`, or `merged`, while the store
+  holds events under it, it is a type no module names, and
+  [the start refuses the store](#what-a-start-refuses).
 - **Reactions keep their names.** A policy, a projection or a process handler whose file is named
   after the old name, `notify-on-order-created.ts`, reacts to the event it became under its own
   name, so a policy keeps its place in the stream, and the files named after the event stay as
@@ -267,14 +269,15 @@ and a backup taken before the rename restores as it is: its events are read by t
 
 ## Merging event types
 
-Two types whose events now record one thing become one by listing both names. `OrderAddressSet`
-and `OrderPhoneSet`, both `{ value }`, merged into `OrderContactSet`:
+Two types whose events now record one thing become one: the event they become lists in `merged`
+the types it takes in. `OrderAddressSet` and `OrderPhoneSet`, both `{ value }`, merged into
+`OrderContactSet`:
 
 ```ts
 // app/domain/order/order-contact-set.upcast.ts
 import type { Event } from "./+types/order-contact-set";
 
-export const formerly = ["OrderAddressSet", "OrderPhoneSet"];
+export const merged = ["OrderAddressSet", "OrderPhoneSet"];
 
 export const upcasts = [
   // v1 → v2: one event for both, which says what it set by the type it was stored under
@@ -289,13 +292,51 @@ each was stored under. The payload of today holds what either said, `{ address?,
 event's `payload` admits each part alone, and its `evolve` reads either. Two types whose versions
 differ enter the chain at different links; the upcasters must carry each from where it was stored.
 
-When the event they become marks personal data, the backfill walks once more, and while code from
-before the merge runs, neither the walk nor a redaction writes an event in its current shape,
-since that code reads each merged type in its own versions. The first name in `formerly` names the
-marks of what they merge into: when more than one of them marked personal data, or the first one
-listed is not the one that did, the merge changes their marks, as reordering `formerly` does, and
-answers remembered before it are erased, as after any change of marks. List first the type whose
-marks the merged event keeps.
+`merged` is a set, in any order, and lists every name the types it takes in were stored under: one
+of them that was renamed before brings its own former names. Everything a former name is read as,
+a merged one is too: the current name, in every reader, a redaction target and a dead letter
+included. `bounda generate` and the start hold it to the rules of
+[`formerly`](#renaming-an-event-type), in the same words, and refuse a name both list, or two
+events list between them. As `formerly` does, it folds the aggregate's
+[snapshots](/concepts/long-streams/#snapshots) again, once.
+
+- **A new type, or one of the two renamed.** `merged` alone makes `OrderContactSet` a new type,
+  whose [marks of personal data](/guides/personal-data/#renamed-event-types) are named after it,
+  so when either type marked personal data, the answers remembered before the merge are erased
+  once, as after any change of marks. To keep them, make the new event the one type renamed, which
+  took the other in:
+
+  ```ts
+  // app/domain/order/order-contact-set.upcast.ts
+  export const formerly = ["OrderAddressSet"];
+  export const merged = ["OrderPhoneSet"];
+  ```
+
+  The marks name the event by the first name in `formerly`, never by a merged one, so the answers
+  remembered before stay as long as the merge changes no mark: `OrderPhoneSet` marked nothing
+  personal, and `OrderContactSet` marks what `OrderAddressSet` did.
+- **Into a type that stays.** Delete the module of the type taken in and list it in the upcast
+  module of the one that stays, which keeps its name and its identity:
+
+  ```ts
+  // app/domain/order/order-address-set.upcast.ts
+  export const merged = ["OrderPhoneSet"];
+  ```
+
+- **Review what reacts to it.** A policy, a projection or a process handler named after the
+  event's current name, or a name in its `formerly`, now receives the events of every type merged
+  in, those still to handle and those a rebuild replays: merging into a type means that, so read
+  each one again. One named after a merged name would receive them all too, every event of the type
+  it was merged into, so `bounda generate` and the start refuse it unless a policy or a projection
+  exports `on` naming the current type: it then keeps its file's name, and with it its place in
+  the stream and its letters. A process handler takes no `on`: name it after the current type,
+  which leaves its process as it was.
+- **The backfill walks once.** When the event marks personal data, the backfill walks the store
+  once more after a merge, and while code from before it runs, neither the walk nor a redaction
+  writes an event in its current shape, since that code reads each merged type in its own
+  versions. The marks a start recorded for each merged type are the event's own: when the types
+  merged in marked otherwise than the event does, the merge changes the marks, and the answers
+  remembered before it are erased once.
 
 ## Retiring an event type
 
@@ -345,8 +386,8 @@ events were written, let the backfill catch up first, as `personalDataBackfill.c
 
 ### Retiring a renamed type
 
-A type that was renamed keeps its former names when it is retired: its module exports only
-`retired`, and its upcast module only `formerly`.
+A type that was renamed, or took others in, keeps their names when it is retired: its module
+exports only `retired`, and its upcast module only `formerly` and `merged`.
 
 ```ts
 // app/domain/order/order-placed.ts
@@ -365,9 +406,10 @@ module names, and the start refuses the store.
 Taking a retired type back under another name is a rename as well: delete its retired module, and
 list its name in the `formerly` of the event that takes it. If it was itself renamed before it was
 retired, its upcast module holds its own `formerly`: move those names too, oldest first and ahead
-of its name, and delete that module. Every fold applies its events again,
-so the aggregate's snapshots are folded again; the marks of today seal them, and the backfill walks
-once more. A [projection](/guides/read-models/) sees them only after a
+of its name, and its `merged` into that event's `merged`, and delete that module. Every fold
+applies its events again, so the aggregate's snapshots are folded again; the marks of today seal
+them, and the backfill walks once more when that changes the marks it seals them by or the shape
+it writes them in. A [projection](/guides/read-models/) sees them only after a
 [rebuild](/guides/deployment/#rebuilding-a-read-model), as a new projection would. They keep the
 schema versions they were stored with, so the event's upcasters must reach those: the start
 refuses one written past the version this code reads, saying the upcasters of the event it is now
@@ -381,12 +423,12 @@ line:
 
 ```
 The store holds events this code does not account for:
-- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderNoted" to `formerly` in the <event>.upcast.ts of the event it became
+- order.OrderNoted: no module of the aggregate "order" names it. Retire it: add order-noted.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderNoted" to `formerly` in the <event>.upcast.ts of the event it became, or to `merged` in that of the event it was merged into
 ```
 
 A type of one of the app's aggregates that no module names is one whose module was deleted, or
-renamed without its old name in `formerly`: retire it, or [list the name](#renaming-an-event-type),
-as the message says. A retired type is refused in the same list when its events opened streams of
+renamed or merged without its old name in `formerly` or `merged`: retire it, or list the name
+([renaming](#renaming-an-event-type), [merging](#merging-event-types)), as the message says. A retired type is refused in the same list when its events opened streams of
 an aggregate whose state `begin` sets up, since a fold that skips the event that opened a stream
 leaves its state without what it began with:
 
@@ -435,9 +477,9 @@ same message, as the next start is.
 
 ## What is not covered yet
 
-- **Moving an event type to another aggregate.** `formerly` renames a type within its aggregate:
-  its events stay in the streams of the aggregate that wrote them, and another aggregate's
-  `formerly` cannot take them.
+- **Moving an event type to another aggregate.** `formerly` renames a type within its aggregate,
+  and `merged` merges types within it: its events stay in the streams of the aggregate that wrote
+  them, and another aggregate's `formerly` or `merged` cannot take them.
 - **Renaming or retyping a field of a process state.** A process keeps its state in its own
   lifecycle events and parses it with its `state` schema whenever it loads an instance, so a field
   added with a default and a field taken out need nothing. A renamed or retyped field has no

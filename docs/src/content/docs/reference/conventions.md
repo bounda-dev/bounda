@@ -7,10 +7,11 @@ sidebar:
 
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
 `bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
-imports no module. The text it reads is what a module exports, and two values written as literals
-in a top-level `export` of the module: the `formerly` of an upcast module and the `on` of a policy
-or a projection. Anything else that may export either, such as a destructuring, a `let`, a
-re-export `from` another module or an expression after `as` or `satisfies`, is refused. This page is the contract in one place. [Project layout](/guides/project-layout/) and
+imports no module. The text it reads is what a module exports, and three values written as
+literals in a top-level `export` of the module: the `formerly` and `merged` of an upcast module and
+the `on` of a policy or a projection. Anything else that may export one of them, such as a
+destructuring, a `let`, a re-export `from` another module or an expression after `as` or
+`satisfies`, is refused. This page is the contract in one place. [Project layout](/guides/project-layout/) and
 [Read models](/guides/read-models/) explain each kind of module with an example, and
 [Names](/guides/project-layout/#names) how a file name becomes the key and the type your code sees.
 
@@ -23,7 +24,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/state.ts` | optional: `initialState`, and `aggregateId` (the payload field holding the id) |
 | `app/domain/<aggregate>/<event>.ts` | `payload` (optional), and `begin` for the event that opens the aggregate or `evolve`, or both; nothing else at run time |
 | `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/changing-events/#retiring-an-event-type)) |
-| `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly` or both. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). Next to a retired event, `formerly` alone |
+| `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly`, `merged`, or any of them together. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type itself was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). `merged`, every name the types merged into it were stored under, in any order: an array of string literals (see [merging event types](/guides/changing-events/#merging-event-types)). Next to a retired event, `formerly` and `merged` alone |
 | `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `recipient`, `satisfies Port.Recipient`, and the six handlers that tell it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
 | `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>` |
 | `app/domain/<aggregate>/commands/<command>.ts` | `payload` (optional), `rejections` (optional), `handler` |
@@ -45,7 +46,11 @@ Names are kebab-case. `<x>` is a name you choose.
 A policy, a projection or a process handler named after a name an event type had before, one its
 `formerly` lists, reacts to the event it became, under its own name: renaming an event type leaves
 the files named after it as they are ([renaming an event
-type](/guides/changing-events/#renaming-an-event-type)).
+type](/guides/changing-events/#renaming-an-event-type)). One named after a type merged into
+another, one its `merged` lists, would react to every event of the type it was merged into, so it
+is refused, unless a policy or a projection exports `on` naming that type, which keeps it under its
+name; a process handler is renamed after that type instead ([merging event
+types](/guides/changing-events/#merging-event-types)).
 
 Any other module or directory at the root of an aggregate or a read model is yours: a value
 object, a domain service, a helper the handlers import. The generator leaves it alone, and so it
@@ -66,12 +71,17 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   aggregate does not have;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
-  `<event>.upcast.ts` with no event next to it, that exports neither `upcasts` nor `formerly`, or
-  that exports `upcasts` next to a retired event; an upcast module, a policy or a projection that
-  re-exports with `export *`, which hides the `formerly` or the `on` the generator reads;
-- a `formerly` that is not written as an array of string literals, is empty, or names something
-  that is not an event type's name, a name twice, an event or a retired event of its aggregate, a
-  name another event of it lists, or `ScheduledCommandFailed`, which boot refuses in the same words;
+  `<event>.upcast.ts` with no event next to it, that exports none of `upcasts`, `formerly` and
+  `merged`, or that exports `upcasts` next to a retired event; an upcast module, a policy or a
+  projection that re-exports with `export *`, which hides the `formerly`, the `merged` or the `on`
+  the generator reads;
+- a `formerly` or a `merged` that is not written as an array of string literals, is empty, or names
+  something that is not an event type's name, a name twice, an event or a retired event of its
+  aggregate, a name the other of the two lists, a name another event of it lists in either, or
+  `ScheduledCommandFailed`, which boot refuses in the same words;
+- a policy, a projection or a process handler named after a name in `merged`, unless a policy or a
+  projection exports `on`: it would react to every event of the type it was merged into, which
+  boot refuses in the same words;
 - a process handler `on-<event>.ts` of a retired event or of one of its former names, two handlers
   of one process for one event under two of its names, and a policy or a projection that exports no
   `on` and whose name gives a retired event or one of its former names: nothing reacts to one;
@@ -151,10 +161,12 @@ Some rules need the modules themselves, so the app checks them when it is create
   name it has now, an `on` that names no event or one more than once, and a process whose `config`
   or `correlate` name a retired event or a former name, whose handlers are named after a retired
   event, or two of whose handlers are named after two names of one event;
-- a `formerly` that is not a non-empty array of event type names, listed once, none of them an
-  event or a retired event of its aggregate, another event's former name or
-  `ScheduledCommandFailed`, and an upcast module that exports `upcasts` next to a retired event, or
-  neither `upcasts` nor `formerly`; an event, a command or a process `state` that marks two fields
+- a `formerly` or a `merged` that is not a non-empty array of event type names, listed once, none
+  of them an event or a retired event of its aggregate, a name the other of the two lists, a name
+  another event lists in either or `ScheduledCommandFailed`, and an upcast module that exports
+  `upcasts` next to a retired event, or none of `upcasts`, `formerly` and `merged`; a policy, a
+  projection or a process handler named after a name in `merged`, unless a policy or a projection
+  exports `on`; an event, a command or a process `state` that marks two fields
   with `person`, and a process `state` that starts with a `personal` or `person` field set; a
   field given two of `personal`, `person` and `notPersonal`; a field or a column that can hold
   text and has none of them, and a payload or a state that holds text out of a mark's reach;

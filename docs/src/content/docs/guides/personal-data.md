@@ -658,35 +658,37 @@ them in their time.
 
 ### Renamed event types
 
-An event type [renamed](/guides/changing-events/#renaming-an-event-type) is one type for its
-personal data, under every name in its `formerly`. Its events stored under a former name are read,
+An event type [renamed](/guides/changing-events/#renaming-an-event-type), or one that
+[took others in](/guides/changing-events/#merging-event-types), is one type for its personal data,
+under every name in its `formerly` and its `merged`. Its events stored under any of them are read,
 sealed by the backfill, forgotten, exported, restricted and redacted as its events of today. The
 sets of marks a start recorded under any of its names are its own: the walk seals what a
 [retired](/guides/changing-events/#retiring-a-renamed-type) renamed type holds in the clear by
-every set of its names, and a renamed type keeps its upcast module, with `formerly` alone, when it
-is retired, or the sets recorded under its former names would belong to no type.
+every set of its names, and a renamed type keeps its upcast module, with only `formerly` and
+`merged`, when it is retired, or the sets recorded under its other names would belong to no type.
 
-The marks name an event by the first name of its `formerly`, so a rename alone changes none of what
-is sealed under them: an answer [remembered](#remembered-answers) before the rename replays after
-it, even from an instance of the code before it, and the first rename does not walk the store
-again, since that instance takes the same walk. Each name after the first in `formerly`, a later
-rename or a [merge](/guides/changing-events/#merging-event-types), walks the store once more, and
-while code from before it runs, neither the walk nor a redaction writes an event in its current
-shape: that code may read the events stored under that name as a type of its own, in its own
-versions. Reordering the `formerly` of a type that marks personal data, renaming it back to a name
-it had, which then leaves the first place of `formerly` to the name it leaves, or merging types of
-which more than one marks personal data, or of which the first listed is not the one that does,
-names the marks otherwise, once: the answers remembered before are erased, as after any change of
-marks. In a merge, list first the type whose marks the merged event keeps. A new upcaster walks
-again, as it always does.
+The marks name an event by the first name of its `formerly`, or its own name without one, so a
+rename, the first or a later one, changes none of what is sealed under them: an answer
+[remembered](#remembered-answers) before the rename replays after it, even from an instance of the
+code before it, and the rename does not walk the store again, since that instance takes the same
+walk. A [merge](/guides/changing-events/#merging-event-types) walks the store once more, and while
+code from before it runs, neither the walk nor a redaction writes an event in its current shape:
+that code reads the events stored under each merged name as a type of its own, in its own
+versions. A merged name never names the marks. Reordering the `formerly` of a type that marks
+personal data, renaming it back to a name it had, which then leaves the first place of `formerly`
+to the name it leaves, or merging into it types that marked otherwise than it does, names the
+marks otherwise, once: the answers remembered before are erased, as after any change of marks.
+Merging into a new name with `merged` alone names them after that name, so to keep the answers of
+one of the types, list it in `formerly` instead. A new upcaster walks again, as it always does.
 
 A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
-a name its type had: an export taken before the rename names it so, and `redact` reaches the event
-by it. What a redaction records names each event by the type it was stored under, so code from
-before the rename, an instance of a rolling deploy or one started on a backup, finds it: the
-`events` of its `PersonalDataRedacted`, the read models whose scrub it schedules and its entry in
-the ledger. What the app hands out names the current type: a `PersonalDataRedacted` as policies,
-projections and [recipients](#recipients) receive it, a tenant's export and
+any name it was stored under: an export taken before a rename or a merge names it so, and `redact`
+reaches the event by it. What a redaction records names each event by the type it was stored
+under, so code from before the rename or the merge, an instance of a rolling deploy or one started
+on a backup, finds it: the `events` of its `PersonalDataRedacted`, the read models whose scrub it
+schedules and its entry in the ledger. What the app hands out names the current type: a
+`PersonalDataRedacted` as policies, projections and [recipients](#recipients) receive it, a
+tenant's export and
 [`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
 
 ## Forgetting a person

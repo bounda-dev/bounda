@@ -136,7 +136,9 @@ a reaction does not retry.
 When a payload changes shape after events are stored, `<event>.upcast.ts` next to it brings the
 old ones up to date as they are read: see [Changing an event's shape](/guides/changing-events/).
 The same module lists, in `formerly`, the names a renamed type was stored under, so its old events
-are read under the name it has now ([renaming an event type](/guides/changing-events/#renaming-an-event-type)).
+are read under the name it has now ([renaming an event type](/guides/changing-events/#renaming-an-event-type)),
+and, in `merged`, the types merged into it, whose events are read as its own
+([merging event types](/guides/changing-events/#merging-event-types)).
 
 ### State
 
