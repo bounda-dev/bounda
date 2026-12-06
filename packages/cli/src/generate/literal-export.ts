@@ -88,9 +88,9 @@ const DECLARATION_WORDS: ReadonlySet<string> = new Set(["export", "import", "con
 // in.
 const VARIABLE_WORDS: ReadonlySet<string> = new Set(["const", "let", "var"]);
 // After these `const` declares nothing: `x.const`, `<const T>`, `<A, const B>`, `as const`.
-const NOT_DECLARING_AFTER: ReadonlySet<string | undefined> = new Set([".", "?.", "<", ",", "as"]);
+const NOT_DECLARING_AFTER: ReadonlySet<string> = new Set([".", "?.", "<", ",", "as"]);
 // What a statement, and so a `function` or a `class` declaration, starts after on its line.
-const STATEMENT_AFTER: ReadonlySet<string | undefined> = new Set([undefined, "{", "}", ";"]);
+const STATEMENT_AFTER: ReadonlySet<string> = new Set(["{", "}", ";"]);
 // Words before a `(` that opens a statement's head, which a block follows as a body follows a
 // function's parameters: `for await (`, `if (`.
 const HEAD_WORDS: ReadonlySet<string> = new Set(["if", "for", "while", "switch", "with", "await"]);
@@ -169,7 +169,7 @@ const PATTERN_ENDS: ReadonlySet<string | undefined> = new Set(["=", "of", "in"])
 // What a reference may stand in parentheses with, as an assignment's target too: `(on[0] as T) = …`.
 const TYPE_CLAUSES: ReadonlySet<string | undefined> = new Set(["as", "satisfies"]);
 // What a `(` never calls, so that it groups what it holds: `{}\n(on[0]) = …`, `++(on[0])`.
-const NEVER_CALLED: ReadonlySet<string | undefined> = new Set(["}", "++", "--"]);
+const NEVER_CALLED: ReadonlySet<string> = new Set(["}", "++", "--"]);
 const COMPARISONS: ReadonlySet<string | undefined> = new Set(["===", "!==", "==", "!="]);
 // What stands around a property of an object literal, when the name is its value.
 const PROPERTY_BEFORE: ReadonlySet<string | undefined> = new Set(["{", ",", ":"]);
@@ -372,8 +372,7 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
     if (is(list[arrow + 1], "{")) return next(arrow + 1);
     for (let index = arrow + 1; index < list.length; index = next(index)) {
       const text = (list[index] as Token).text;
-      const ends = index > arrow + 1 && (ARROW_BODY_ENDS.has(text) || breaks(index));
-      if (ends || CLOSERS.has(text)) return index;
+      if (ARROW_BODY_ENDS.has(text) || CLOSERS.has(text) || breaks(index)) return index;
     }
     return list.length;
   };
@@ -423,14 +422,17 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
   // that an expression names binds its name inside itself alone.
   const declares = (index: number): boolean => {
     const token = list[index] as Token;
-    const previous = list[index - 1];
+    const previous = list[index - 1] as Token;
     if (VARIABLE_WORDS.has(token.text)) {
-      return !NOT_DECLARING_AFTER.has(previous?.text) && bindsAt(index + 1);
+      return !NOT_DECLARING_AFTER.has(previous.text) && bindsAt(index + 1);
     }
     if (!is(token, "function") && !is(token, "class")) return false;
     const name = is(list[index + 1], "*") ? index + 2 : index + 1;
     const start = is(previous, "async") ? index - 1 : index;
-    return is(list[name], local) && (STATEMENT_AFTER.has(list[start - 1]?.text) || breaks(start));
+    return (
+      is(list[name], local) &&
+      (STATEMENT_AFTER.has((list[start - 1] as Token).text) || breaks(start))
+    );
   };
 
   const spans: Span[] = [];
@@ -467,7 +469,7 @@ const changes = (
   // Whether the `(` at `open` groups what it holds rather than calls what comes before it.
   const groups = (open: number): boolean =>
     is(list[open], "(") &&
-    (open === 0 || !canEnd(list, open - 1) || NEVER_CALLED.has(list[open - 1]?.text));
+    (open === 0 || !canEnd(list, open - 1) || NEVER_CALLED.has((list[open - 1] as Token).text));
 
   // Whether the token at `index` stands in a pattern that is assigned to: `[on[0]] = …`.
   const inPattern = (index: number): boolean => {
@@ -525,7 +527,7 @@ const changes = (
   // argument is an arrow function that takes no more parameters, none of them a rest.
   const takesAtMost = (open: number, limit: number): boolean => {
     const arrow = is(list[open + 1], "async") && !is(list[open + 2], "=>") ? open + 2 : open + 1;
-    if (list[arrow]?.kind === "name" && is(list[arrow + 1], "=>")) return true;
+    if (is(list[arrow + 1], "=>")) return true;
     const close = closers[arrow] as number;
     if (!is(list[arrow], "(") || !is(list[close + 1], "=>")) return false;
     let parameters = 0;
@@ -820,12 +822,13 @@ export const readExports: ReadExportsFunction = (source) => {
     return close + 1;
   };
 
-  // The `class` that the decorators at `index` decorate, past whatever they hold.
-  const decoratedClass = (index: number): number | null => {
+  // The `class` that the decorators at `index` decorate, past whatever they hold, or the end of the
+  // module, where no declaration starts.
+  const decoratedClass = (index: number): number => {
     for (let at = index; at < tokens.length; at = next(at)) {
       if (is(tokens[at], "class") && !is(tokens[at - 1], ".")) return at;
     }
-    return null;
+    return tokens.length;
   };
 
   // A declaration at `index`, past `export` or `declare`, of a statement that began at `start`;
@@ -851,10 +854,7 @@ export const readExports: ReadExportsFunction = (source) => {
       return named(is(tokens[index + 2], "*") ? index + 3 : index + 2);
     }
     if (is(token, "abstract") && sameLine && is(following, "class")) return named(index + 2);
-    if (is(token, "@")) {
-      const decorated = decoratedClass(index);
-      return decorated === null ? null : declaration(decorated, start, exports);
-    }
+    if (is(token, "@")) return declaration(decoratedClass(index), start, exports);
     const namespace = ["enum", "namespace", "module"].some((word) => is(token, word));
     if (namespace && sameLine && following.kind === "name") return named(index + 1);
     return null;
@@ -976,7 +976,6 @@ export const readExports: ReadExportsFunction = (source) => {
       index = (closers[start] as number) + 1;
       value = is(first, "(") ? literalBetween(start + 1, index - 1) : elements(start);
     }
-    if (value === null) return null;
     while (is(tokens[index], "as") || is(tokens[index], "satisfies")) index = typeEnd(index + 1);
     return index === end ? value : null;
   };
