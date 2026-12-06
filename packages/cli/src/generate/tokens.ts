@@ -13,6 +13,9 @@ export interface Token {
   readonly value: string | null;
   // Whether a line break comes before it, where a statement may end without a `;`.
   readonly newline: boolean;
+  // The tokens of a template literal's placeholders, a template among them holding its own; no other
+  // token has any.
+  readonly placeholders: readonly Token[];
 }
 
 export interface TokenizeFunction {
@@ -90,10 +93,13 @@ interface Scanned {
   readonly end: number;
 }
 
-interface Literal {
+interface Template {
   readonly end: number;
   readonly value: string | null;
+  readonly placeholders: readonly Token[];
 }
+
+const NONE: readonly Token[] = [];
 
 const stringValue = (text: string): string | null => {
   const closed = text.length > 1 && text.endsWith(text.charAt(0));
@@ -116,8 +122,14 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
   let newline = false;
   // Whether the last token ends an operand, after which a `/` divides.
   let operand = false;
-  const push = (kind: TokenKind, end: number, ends: boolean, value: string | null = null): void => {
-    tokens.push({ kind, text: source.slice(at, end), value, newline });
+  const push = (
+    kind: TokenKind,
+    end: number,
+    ends: boolean,
+    value: string | null = null,
+    placeholders = NONE,
+  ): void => {
+    tokens.push({ kind, text: source.slice(at, end), value, newline, placeholders });
     operand = ends;
     newline = false;
     at = end;
@@ -140,7 +152,7 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
     const char = source.charAt(at);
     if (char === "`") {
       const template = templateAt(source, at);
-      push("template", template.end, true, template.value);
+      push("template", template.end, true, template.value, template.placeholders);
       continue;
     }
     const string = matchEnd(STRING, source, at);
@@ -174,22 +186,27 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
   return { tokens, end: at };
 };
 
-const templateAt = (source: string, from: number): Literal => {
+const templateAt = (source: string, from: number): Template => {
   let plain = true;
+  let placeholders = NONE;
   for (let at = from + 1; at < source.length; ) {
     const char = source.charAt(at);
-    if (char === "`") return { end: at + 1, value: plain ? source.slice(from + 1, at) : null };
+    if (char === "`") {
+      return { end: at + 1, value: plain ? source.slice(from + 1, at) : null, placeholders };
+    }
     if (char === "\\" || char === "\r") {
       plain = false;
       at += char === "\\" ? 2 : 1;
     } else if (char === "$" && source.charAt(at + 1) === "{") {
       plain = false;
-      at = scan(source, at + 2, true).end;
+      const placeholder = scan(source, at + 2, true);
+      placeholders = [...placeholders, ...placeholder.tokens];
+      at = placeholder.end;
     } else {
       at += 1;
     }
   }
-  return { end: source.length, value: null };
+  return { end: source.length, value: null, placeholders };
 };
 
 export const tokenize: TokenizeFunction = (source) => scan(source, 0, false).tokens;

@@ -388,6 +388,7 @@ describe("readExports", () => {
     }
     for (const source of [
       'import type Triggers from "./triggers";\nconst type = ["OrderPaid"];\nexport { type as on };',
+      'const type = ["OrderPaid"];\nexport { type as on };\ntype Trigger = string;',
       'import data from "./data.json" with { type: "json" };\nconst json = ["OrderPaid"];\nexport { json as on };',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
@@ -492,6 +493,52 @@ describe("readExports", () => {
       "export const on = <T,>(trigger: T) => trigger;",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
+  it("refuses a literal its module names again where its code may change it", () => {
+    const placeholder = ["$", "{"].join("");
+    for (const source of [
+      'export const on = ["OrderPlaced"];\non.push("OrderPaid");',
+      'export const on = ["OrderPlaced"]\non[1] = "OrderPaid"',
+      'export const on = ["OrderPlaced"];\nObject.assign(on, ["OrderPlaced", "OrderPaid"]);',
+      'export const on = ["OrderPlaced"];\nconst triggers = on;\ntriggers.push("OrderPaid");',
+      'export const on = ["OrderPlaced"];\nconst config = { on };',
+      'export const on = ["OrderPlaced"];\n(paid ? on : []).push("OrderPaid");',
+      'export const on = ["OrderPlaced"];\nimport { run } from "./run";\non.push("OrderPaid");',
+      'export const on = ["OrderPlaced"];\non?.push("OrderPaid");',
+      'export const on = ["OrderPlaced"];\nexport const handler = () => {\n  on.length = 0;\n};',
+      'export const on = ["OrderPlaced"];\nexport const handler = () => {\n  {\n    const on = [];\n  }\n  on.push("OrderPaid");\n};',
+      `export const on = ["OrderPlaced"];\nconst note = \`${placeholder}on.push("OrderPaid")}\`;`,
+      'export const on = ["OrderPaid"];\nvar on;',
+      'const triggers = ["OrderPlaced"];\ntriggers.push("OrderPaid");\nexport { triggers as on };',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    expect(
+      exportedLiteralOf(
+        'export const formerly = ["OrderCreated"];\nformerly.splice(0);',
+        "formerly",
+      ),
+    ).toEqual(COMPUTED);
+  });
+
+  it("reads a literal whose name stands for something else wherever its module names it again", () => {
+    for (const source of [
+      'export const on = ["OrderPaid"];\nexport const handler = ({ event }) => event.on;',
+      'export const on = ["OrderPaid"];\nexport const handler = ({ event }) => event?.on;',
+      'export const on = ["OrderPaid"] as const;\nexport const handler = (trigger: (typeof on)[number]) => trigger;',
+      'export const on = ["OrderPaid"];\nexport const view = { on: "OrderPaid", other: 1 };',
+      'export const on = ["OrderPaid"];\nexport const handler = (row: { on?: string; at: number }) => row.at;',
+      'export const on = ["OrderPaid"];\nexport const emitter = { on(event: string) { return event; } };',
+      'const triggers = ["OrderPaid"];\nexport { triggers as on };\nexport * as triggers from "./triggers";',
+      'export const on = ["OrderPaid"];\nexport const handler = () => (on ? 1 : 0);',
+      ...["const", "let", "var", "function", "class"].map(
+        (word) =>
+          `export const on = ["OrderPaid"];\nexport const handler = () => {\n  ${word} on${word === "function" ? "() {}" : word === "class" ? " {}" : " = []"}\n  return on;\n};`,
+      ),
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
     }
   });
 

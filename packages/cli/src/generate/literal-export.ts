@@ -14,9 +14,10 @@ export interface ModuleExports {
   readonly names: ReadonlySet<string>;
   // What it exports as `name`: a literal only for a lone `const` declarator, not `declare`d,
   // exported or listed, whose initializer is a string literal or an array of them, in parentheses
-  // or after a type assertion too, followed by nothing but `as` and `satisfies` clauses. Anything
-  // else that may export the name is `computed`, and so is every name of a module the reader cannot
-  // read whole: one whose brackets it cannot pair up, or that spells a name with an escape.
+  // or after a type assertion too, followed by nothing but `as` and `satisfies` clauses, and that the
+  // module names nowhere else where its code may change it. Anything else that may export the name
+  // is `computed`, and so is every name of a module the reader cannot read whole: one whose
+  // brackets it cannot pair up, or that spells a name with an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -32,10 +33,14 @@ interface Span {
   readonly end: number;
 }
 
-// What a name a module declares or exports stands for: the span of its value, which the reader
-// reads only for a lone `const` declarator and is `null` otherwise, or the local an export list
-// names.
-type Binding = { readonly value: Span | null } | { readonly local: string };
+// The span of a lone `const` declarator's initializer, and where the declarator names its binding.
+interface Initializer extends Span {
+  readonly name: number;
+}
+
+// What a name a module declares or exports stands for: its initializer, which the reader reads
+// only for a lone `const` declarator and is `null` otherwise, or the local an export list names.
+type Binding = { readonly value: Initializer | null } | { readonly local: string };
 
 interface Exported {
   // `null` for a name written as a string with an escape, which may be any name.
@@ -48,7 +53,7 @@ const UNREAD: Binding = { value: null };
 interface Declarator {
   // Every name its binding holds, since the reader does not tell a pattern's keys from its bindings.
   readonly names: readonly string[];
-  readonly value: Span | null;
+  readonly value: Initializer | null;
 }
 
 interface Brackets {
@@ -75,6 +80,18 @@ const CLOSERS: ReadonlySet<string> = new Set(CLOSER_OF.values());
 // Words that start a declaration wherever they stand at the top level, so that a statement there
 // never goes on past one.
 const DECLARATION_WORDS: ReadonlySet<string> = new Set(["export", "import", "const", "let", "var"]);
+// Words that declare the name after them, in the block they stand in.
+const DECLARING_WORDS: ReadonlySet<string | undefined> = new Set([
+  "const",
+  "let",
+  "var",
+  "function",
+  "class",
+]);
+// What makes the name after it a property's or a type's.
+const NAMING_BEFORE: ReadonlySet<string | undefined> = new Set([".", "?.", "typeof"]);
+// What makes the name before it a method or a call, a condition or an optional key.
+const READING_AFTER: ReadonlySet<string | undefined> = new Set(["(", "?"]);
 // Words after which an expression or a type goes on, past a line break too.
 const OPERAND_WORDS: ReadonlySet<string> = new Set([
   "typeof",
@@ -161,6 +178,35 @@ const nameOf = (token: Token | undefined): string | null =>
 
 const isOpener = (token: Token): boolean => CLOSER_OF.has(token.text);
 
+const NEVER = (): boolean => false;
+
+// Whether `list` names `local`, past the tokens `skip` takes, where its code may change the value:
+// not as a property or a type (after `.`, `?.` or `typeof`), a method or a call, which would throw
+// (before `(`), a condition or an optional key (before `?`), or a key or a parameter (before a `:`
+// that ends no conditional's branch), nor in a block that declares a `local` of its own.
+const namesValue = (
+  list: readonly Token[],
+  local: string,
+  skip: (index: number) => boolean,
+): boolean => {
+  // For each bracket still open, whether it declares a `local` of its own.
+  const shadows: boolean[] = [];
+  for (const [index, token] of list.entries()) {
+    if (namesValue(token.placeholders, local, NEVER)) return true;
+    if (isOpener(token)) shadows.push(false);
+    if (CLOSERS.has(token.text)) shadows.pop();
+    if (token.text !== local || shadows.includes(true) || skip(index)) continue;
+    const previous = list[index - 1]?.text;
+    const following = list[index + 1]?.text;
+    if (DECLARING_WORDS.has(previous) && shadows.length > 0) {
+      shadows[shadows.length - 1] = true;
+    } else if (!NAMING_BEFORE.has(previous) && !READING_AFTER.has(following)) {
+      if (following !== ":" || previous === "?") return true;
+    }
+  }
+  return false;
+};
+
 const canEnd = (token: Token): boolean => {
   if (token.kind === "name") return !OPERAND_WORDS.has(token.text);
   if (token.kind === "punctuator") return OPERAND_ENDS.has(token.text);
@@ -206,10 +252,18 @@ export const readExports: ReadExportsFunction = (source) => {
   // A `\` outside a literal is a name's escape, which may spell any name.
   const readable = balanced && !tokens.some((token) => token.text === "\\");
   const exported: Exported[] = [];
-  const locals = new Map<string, (Span | null)[]>();
+  const locals = new Map<string, (Initializer | null)[]>();
+  // Statements whose names stand for no value of the module: imports, export lists and
+  // declarations of types alone.
+  const quiet: Span[] = [];
   let reExportsAll = false;
 
-  const bind = (name: string | null, value: Span | null, exports: boolean): void => {
+  const quietly = (start: number, end: number): number => {
+    quiet.push({ start, end });
+    return end;
+  };
+
+  const bind = (name: string | null, value: Initializer | null, exports: boolean): void => {
     if (name === null) return;
     locals.set(name, [...(locals.get(name) ?? []), value]);
     if (exports) exported.push({ name, binding: { value } });
@@ -366,13 +420,14 @@ export const readExports: ReadExportsFunction = (source) => {
     const declarators: Declarator[] = [];
     let at = index + 1;
     while (at < tokens.length && !endsBefore(at, start)) {
+      const name = at;
       const pattern = is(tokens[at], "{") || is(tokens[at], "[");
       const names = namesIn(at, next(at));
       at = declaratorEnd(next(at), start);
-      let value: Span | null = null;
+      let value: Initializer | null = null;
       if (is(tokens[at], "=")) {
         const end = expressionEnd(at + 1, start);
-        value = pattern ? null : { start: at + 1, end };
+        value = pattern ? null : { name, start: at + 1, end };
         at = end;
       }
       declarators.push({ names, value });
@@ -421,6 +476,8 @@ export const readExports: ReadExportsFunction = (source) => {
   // A declaration at `index`, past `export` or `declare`, of a statement that began at `start`;
   // `null` when none starts there.
   const declaration = (index: number, start: number, exports: boolean): number | null => {
+    const types = typesEnd(index, start);
+    if (types !== null) return quietly(start, types);
     const token = tokens[index];
     const following = tokens[index + 1];
     const named = (at: number): number => {
@@ -444,9 +501,7 @@ export const readExports: ReadExportsFunction = (source) => {
       return decorated === null ? null : declaration(decorated, start, exports);
     }
     const namespace = ["enum", "namespace", "module"].some((word) => is(token, word));
-    if (namespace && sameLine && following.kind === "name") {
-      return typesEnd(index, start) ?? named(index + 1);
-    }
+    if (namespace && sameLine && following.kind === "name") return named(index + 1);
     return null;
   };
 
@@ -471,7 +526,7 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   const importStatement = (start: number): number => {
-    const end = statementEnd(start);
+    const end = quietly(start, statementEnd(start));
     // `import type` binds no name at run time; before `from`, `,` or `=`, `type` is the name a
     // default import or an `import =` alias binds.
     const types =
@@ -503,7 +558,7 @@ export const readExports: ReadExportsFunction = (source) => {
       } else {
         reExportsAll = true;
       }
-      return statementEnd(start);
+      return quietly(start, statementEnd(start));
     }
     if (is(token, "{")) {
       const from = is(tokens[next(index)], "from");
@@ -512,7 +567,7 @@ export const readExports: ReadExportsFunction = (source) => {
         const local = from ? null : nameOf(first);
         exported.push({ name: nameOf(last), binding: local === null ? UNREAD : { local } });
       }
-      return statementEnd(start);
+      return quietly(start, statementEnd(start));
     }
     if (is(token, "default")) {
       exported.push({ name: "default", binding: UNREAD });
@@ -571,9 +626,18 @@ export const readExports: ReadExportsFunction = (source) => {
     return index === end ? value : null;
   };
 
-  const literalIn = (span: Span | null): ExportedLiteral => {
-    const value = span === null ? null : literalBetween(span.start, span.end);
-    return value === null ? COMPUTED : { kind: "literal", value };
+  // A binding its module names again may be changed before its export is read: `on.push(…)`.
+  const namedAgain = ({ name }: Initializer): boolean =>
+    namesValue(
+      tokens,
+      (tokens[name] as Token).text,
+      (index) => index === name || quiet.some((span) => index >= span.start && index < span.end),
+    );
+
+  const literalIn = (initializer: Initializer | null): ExportedLiteral => {
+    if (initializer === null) return COMPUTED;
+    const value = literalBetween(initializer.start, initializer.end);
+    return value === null || namedAgain(initializer) ? COMPUTED : { kind: "literal", value };
   };
 
   return {
