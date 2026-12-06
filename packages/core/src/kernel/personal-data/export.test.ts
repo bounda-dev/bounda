@@ -237,6 +237,7 @@ const setup = async (from: Registry = registry) => {
   };
   const exportOf = (personId: string, batchSize = 2, includeWithheld = false) =>
     exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       processes: { byName: {} },
@@ -255,6 +256,7 @@ const setup = async (from: Registry = registry) => {
     streamPersonalData({
       storage,
       aggregates,
+      failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels,
       sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
@@ -904,6 +906,7 @@ describe("exportPersonalData", () => {
         },
       };
       const exported = await exportPersonalData({
+        failureUnderCurrentName: async (failure) => failure,
         storage,
         aggregates,
         processes: { byName: {} },
@@ -948,6 +951,7 @@ describe("exportPersonalData", () => {
     );
     await expect(
       exportPersonalData({
+        failureUnderCurrentName: async (failure) => failure,
         storage: {
           ...storage,
           eventStore: { ...storage.eventStore, readByPerson: () => Promise.reject(down) },
@@ -1069,6 +1073,7 @@ describe("exportPersonalData", () => {
       lastActiveAt: "2026-01-05T00:00:00.000Z",
     });
     const exported = await exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       readModels,
@@ -1089,6 +1094,7 @@ describe("exportPersonalData", () => {
   it("names the default category without a basis, and without a retention when the app sets none", async () => {
     const { exportOf, storage, aggregates, readModels } = await setup();
     const exported = await exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       readModels,
@@ -1536,6 +1542,7 @@ describe("streamPersonalData's checks", () => {
     return streamPersonalData({
       storage: reading,
       aggregates,
+      failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels: {
         ...readModels,

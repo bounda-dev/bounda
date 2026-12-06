@@ -11,6 +11,7 @@ import type { Logger } from "../contracts/logger.ts";
 import { checkActor } from "../contracts/metadata.ts";
 import type { ForgetTenantAccess } from "../modules/audit.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registry.ts";
+import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import type { AppLag, BoundaApp, BoundaClient } from "./app.ts";
 import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
@@ -236,6 +237,10 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
           forgetLedger: null,
         }),
         failures: storage.subscriberFailures,
+        failureUnderCurrentName: failureUnderCurrentName({
+          eventStore: storage.eventStore,
+          aggregates,
+        }),
         restores,
         tenant: () => tenantKeys.status(),
         forgottenTenant: async () => ({

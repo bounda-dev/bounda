@@ -219,6 +219,15 @@ describe("failureUnderCurrentName", () => {
     });
   });
 
+  it("keeps a failure's name when the event at its position cannot be read", async () => {
+    const named = failureUnderCurrentName({
+      eventStore: { readAll: () => Promise.reject(new Error("newer code wrote it")) },
+      aggregates,
+    });
+    const failure = { position: 1, eventId: "e-1", eventType: "OrderCreated" };
+    expect(await named(failure)).toBe(failure);
+  });
+
   it("reads nothing for a name no lineage holds as former, and keeps one whose event is gone", async () => {
     const eventStore = await stored();
     const reads: unknown[] = [];

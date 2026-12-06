@@ -1,6 +1,7 @@
 import type { ReadModelStorage } from "../../adapter/adapter.ts";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { ExportOutcome } from "../../modules/audit.ts";
@@ -9,6 +10,7 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
+import { outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -64,6 +66,12 @@ export interface StreamPersonalDataArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * Names the event of a subscriber failure kept from before a rename as it reads now.
+   */
+  readonly failureUnderCurrentName: (
+    failure: StoredSubscriberFailure,
+  ) => Promise<StoredSubscriberFailure>;
   /**
    * Whose state schemas mark the fields their lifecycle events hold.
    */
@@ -293,6 +301,7 @@ async function* exportedRedactions(
 export const streamPersonalData: StreamPersonalDataFunction = async ({
   storage,
   aggregates: started,
+  failureUnderCurrentName,
   processes,
   readModels,
   sealing,
@@ -540,9 +549,10 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // One row per subscriber: few enough to read whole, as one page.
   const failuresPage = async (): Promise<readonly PersonalDataExportRecord[]> => {
     const { openText } = opener();
-    return built(await storage.subscriberFailures.list(), async (failure) => {
-      const sealedUnder = textPersons(failure);
+    return built(await storage.subscriberFailures.list(), async (stored) => {
+      const sealedUnder = textPersons(stored);
       if (!sealedUnder.includes(personId)) return null;
+      const failure = await failureUnderCurrentName(stored);
       const text = await exportedText(openText, sealedUnder, failure);
       return {
         kind: "subscriberFailure",
@@ -587,7 +597,10 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
           if (remembered === null) return null;
           const opened = await shared(
             record.persons.map(({ person }) => person),
-            { idempotencyKey: remembered.key ?? record.key, outcome: remembered.outcome },
+            {
+              idempotencyKey: remembered.key ?? record.key,
+              outcome: outcomeUnderCurrentNames(aggregates, remembered.outcome),
+            },
             ANSWER_FIELDS,
           );
           return {

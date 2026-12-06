@@ -291,6 +291,55 @@ describe("createRecipientNotices", () => {
     ]);
   });
 
+  it("hands a redaction written before a rename the events it names under their current names", async () => {
+    const redacted = [
+      {
+        id: "e-1",
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        type: "CustomerSignedUp",
+        fields: ["email"],
+      },
+      {
+        id: "e-2",
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        type: "CustomerNoted",
+        fields: ["note"],
+      },
+    ];
+    const event = await append("PersonalDataRedacted", {
+      events: redacted,
+      categories: ["contact"],
+      recipients: [notice("customer.mailer")],
+    });
+    const lineage = new Map([
+      [
+        "CustomerSignedUp",
+        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" },
+      ],
+      [
+        "CustomerRegistered",
+        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" },
+      ],
+    ]);
+    await createRecipientNotices({
+      tracer,
+      recipients: runtime,
+      aggregates: { byName: { customer: { lineage } } } as never,
+      storage,
+      config,
+      clock,
+      recordAccess,
+    }).run({ port: "customer.mailer", event, attempt: 1, within: unit() });
+    const handed = told[0]?.args.event as StoredEvent;
+    expect((handed.payload as { events: unknown }).events).toEqual([
+      { ...redacted[0], type: "CustomerRegistered" },
+      redacted[1],
+    ]);
+    expect({ ...handed, payload: undefined }).toEqual({ ...event, payload: undefined });
+  });
+
   it("tells a port presumed, for an event that names it not, what its stored declaration names, or its successor's once the two joined, else what the code declares", async () => {
     const event = await append("PersonalDataRedacted", { categories: ["invoices", "profile"] });
     const run = (port: string) => notices().run({ port, event, attempt: 1, within: unit() });

@@ -1336,6 +1336,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     );
     // What the runtime's own work reads events through, which never takes in what newer code wrote.
     const written = withEventGuard({ storage: writtenRaw, aggregates, stored });
+    // A subscriber failure kept from before a rename names its event as it reads now.
+    const failureNames = failureUnderCurrentName({ eventStore: writtenRaw.eventStore, aggregates });
     // What settles the tenant's forgetting, and tells its recipients after it, writes through the
     // fence of a forgotten tenant.
     const writtenForgottenRaw = withPendingDeclarations(
@@ -2633,6 +2635,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         lag: async () => ({ ...(await dispatcher.standings()), ...known() }),
         backfill: backfill === undefined ? undefined : () => backfill.status(),
         failures: written.subscriberFailures,
+        failureUnderCurrentName: failureNames,
         restores,
         reconciliation,
         rotation,
@@ -3102,6 +3105,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
               storage,
               readModels,
               aggregates,
+              failureUnderCurrentName: failureNames,
               processes: processDefinitions,
               sealing,
               clock,
@@ -3219,10 +3223,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       const failures = createSubscriberFailures({
         tracer: appTracer,
         store: written.subscriberFailures,
-        underCurrentName: failureUnderCurrentName({
-          eventStore: writtenRaw.eventStore,
-          aggregates,
-        }),
+        underCurrentName: failureNames,
         keys: storage.personalKeys,
         persons: storage.persons,
         actor,

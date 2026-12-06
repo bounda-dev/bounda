@@ -212,6 +212,12 @@ export interface ReadAppStatusArgs {
   readonly lag: () => Promise<StatusLag>;
   readonly backfill?: (() => Promise<PersonalDataBackfillLag>) | undefined;
   readonly failures: SubscriberFailureStore;
+  /**
+   * Names the event of a failure kept from before a rename as it reads now.
+   */
+  readonly failureUnderCurrentName: (
+    failure: StoredSubscriberFailure,
+  ) => Promise<StoredSubscriberFailure>;
   readonly restores: RestoreWatch;
   readonly reconciliation?: Pick<ForgetLedgerReconciliation, "status"> | undefined;
   readonly rotation?: Pick<KeyRotation, "status"> | undefined;
@@ -306,6 +312,7 @@ export const readAppStatus: ReadAppStatusFunction = async ({
   lag,
   backfill,
   failures,
+  failureUnderCurrentName,
   restores,
   reconciliation,
   rotation,
@@ -358,7 +365,9 @@ export const readAppStatus: ReadAppStatusFunction = async ({
     ).then((all) => all.flat()),
     readable("restoresFound", () => restores.found()),
     readable("lag", lag),
-    readable("subscriberFailures", () => failures.list()),
+    readable("subscriberFailures", async () =>
+      Promise.all((await failures.list()).map(failureUnderCurrentName)),
+    ),
     readable("personalDataBackfill", async () => (await backfill?.()) ?? null),
     readable("forgetLedger", async () => (await reconciliation?.status()) ?? null),
     readable("keyRotation", async () => (await rotation?.status()) ?? null),

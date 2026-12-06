@@ -1,5 +1,6 @@
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts";
 import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { DispatchResult } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -56,6 +57,17 @@ export const dispatchUnderCurrentNames: DispatchUnderCurrentNamesFunction = (
     : { ...dispatch, eventTypes };
 };
 
+export interface OutcomeUnderCurrentNamesFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, outcome: DispatchOutcome): DispatchOutcome;
+}
+
+/**
+ * A remembered answer's outcome as it is handed out: a dispatch's events under their current names,
+ * a rejection as it is.
+ */
+export const outcomeUnderCurrentNames: OutcomeUnderCurrentNamesFunction = (aggregates, outcome) =>
+  "rejected" in outcome ? outcome : dispatchUnderCurrentNames(aggregates, outcome);
+
 export interface LetterUnderCurrentNameFunction {
   <Letter extends Pick<StoredDeadLetter, "kind" | "aggregateType" | "eventType">>(
     aggregates: Pick<AggregatesRuntime, "byName">,
@@ -97,7 +109,8 @@ export interface FailureUnderCurrentNameFunction {
 /**
  * Names the event of a subscriber failure as it reads now, as `letterUnderCurrentName` does a
  * letter's. The failure keeps no aggregate, so only one naming a former name of some aggregate
- * reads the event at its position for it; one whose event is no longer there keeps its name.
+ * reads the event at its position for it; one whose event is no longer there, or cannot be read,
+ * keeps its name.
  */
 export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
   eventStore,
@@ -110,7 +123,10 @@ export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
   );
   return async (failure) => {
     if (!former.has(failure.eventType)) return failure;
-    const [event] = await eventStore.readAll({ afterPosition: failure.position - 1, limit: 1 });
+    // Only a name is at stake: an event that cannot be read, as one newer code wrote, leaves it.
+    const [event] = await eventStore
+      .readAll({ afterPosition: failure.position - 1, limit: 1 })
+      .catch(() => []);
     if (event?.id !== failure.eventId) return failure;
     const eventType = typeOfStored({
       aggregates,
