@@ -329,7 +329,7 @@ export const readExports: ReadExportsFunction = (source) => {
         return index;
       } else if (is(token, "=>") && !is(previous, ")")) {
         // A type holds a `=>` only after a function type's parameters: this one is an arrow's.
-        return stop(index);
+        return index;
       } else if (token.kind === "punctuator" && !isOpener(token)) {
         const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
         // A type holds a `-` only as a number's sign: after an operand it subtracts.

@@ -163,6 +163,13 @@ describe("readExports", () => {
       const upcast = source.replace("on =", "formerly =");
       expect(exportedLiteralOf(upcast, "formerly"), upcast).toEqual(literal(["OrderPaid"]));
     }
+    const listed = [
+      'const triggers = ["OrderPaid"]',
+      "const small = total < 100",
+      "export { triggers as on }",
+      'total > (100) && log("big")',
+    ].join("\n");
+    expect(exportedLiteralOf(listed, "on")).toEqual(literal(["OrderPaid"]));
     for (const source of [
       'export const small = total < 10, on = ["OrderPaid"], big = total > (100);',
       'export const small = (n: number): boolean => n < 10, on = ["OrderPaid"], big = (n: number): boolean => n > 1;',
@@ -444,6 +451,7 @@ describe("readExports", () => {
       'export const on = ["OrderPaid"] satisfies\n  readonly string[];',
       'export const on = ["OrderPaid"] satisfies ReadonlyArray<\n  Event["type"]\n>;',
       'export const on = ["OrderPaid"] satisfies Triggers\n  & Iterable<string>;',
+      'export const on = ["OrderPaid"] as unknown as () => string[];',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(
         literal(source.includes("[") ? ["OrderPaid"] : "OrderPaid"),
@@ -462,6 +470,7 @@ describe("readExports", () => {
       'export const on = "OrderPaid" as string > "OrderPlaced";',
       'export const on = "OrderPaid" as any < 1;',
       'export const on = "OrderPaid" as any < 1',
+      'export const on = "OrderPaid" as any < 1\nexport const other = 1',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
@@ -490,6 +499,7 @@ describe("readExports", () => {
       "export const on = <const>triggers;",
       'export const on = <const>["OrderPaid"] + "";',
       'export const on = <const ["OrderPaid"];',
+      'export const on = <Trigger - "OrderPaid";',
       "export const on = <T,>(trigger: T) => trigger;",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
