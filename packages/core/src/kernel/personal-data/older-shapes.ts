@@ -117,19 +117,20 @@ export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, seale
   };
   const fields = new Set<string>();
   let base = valueWith(fields);
+  // Whether the upcasts cannot read as `null` together sealed fields that hold the value.
+  let unreadTogether = false;
   const same = candidates.filter((candidate) => textOf(payload[candidate]) === textOf(base));
-  const together = valueWith(new Set(same));
-  if (
-    holds(base) &&
-    same.length > 0 &&
-    together !== NO_SHAPE &&
-    textOf(together) !== textOf(base)
-  ) {
-    for (const candidate of same) fields.add(candidate);
-    base = together;
+  if (holds(base) && same.length > 0) {
+    const together = valueWith(new Set(same));
+    if (together === NO_SHAPE) {
+      unreadTogether = same.some((candidate) => sealed.has(candidate));
+    } else if (textOf(together) !== textOf(base)) {
+      for (const candidate of same) fields.add(candidate);
+      base = together;
+    }
   }
   while (holds(base)) {
-    let unread = false;
+    let unread = unreadTogether;
     const changing = candidates.filter((candidate) => {
       if (fields.has(candidate)) return false;
       const value = valueWith(new Set([...fields, candidate]));
@@ -141,5 +142,8 @@ export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, seale
     for (const candidate of changing) fields.add(candidate);
     base = valueWith(fields);
   }
+  // Each read as `null` alone, but not all of them together: sealing them would leave the event
+  // unreadable.
+  if (base === NO_SHAPE) return { fields: [...fields], unread: true, held: true };
   return { fields: [...fields], unread: false, held: false };
 };

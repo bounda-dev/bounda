@@ -185,6 +185,39 @@ describe("sourcesOf", () => {
     });
     expect(found(() => ({ floor: 2 }), { value: "Bilbao" }, "floor").held).toBe(true);
     expect(found(({ value }) => ({ address: value }), { value: null }, "address").held).toBe(false);
+    expect(
+      found(({ value }) => ({ address: value ?? undefined }), { value: "Bilbao" }, "address"),
+    ).toEqual({ fields: ["value"], unread: false, held: false });
+    // A stored field that holds the value the upcasts ignore is not where it comes from.
+    expect(found(() => ({ floor: 2 }), { value: 2 }, "floor")).toEqual({
+      fields: [],
+      unread: false,
+      held: true,
+    });
+  });
+
+  it("tells, of sealed fields the upcasts read as null one at a time but not together, that it cannot take them", () => {
+    const either: Upcast = ({ first, second }) => ({
+      address: ((first ?? second) as string).trim(),
+    });
+    const payload = { first: "Bilbao", second: "Bilbao" };
+    expect(found(either, payload, "address", ["first", "second"])).toEqual({
+      fields: [],
+      unread: true,
+      held: true,
+    });
+    expect(found(either, payload, "address")).toEqual({ fields: [], unread: false, held: true });
+    const joined: Upcast = ({ first, second }) => ({
+      address:
+        first === null && second === null
+          ? (null as unknown as string).trim()
+          : `${first ?? ""}${second ?? ""}`,
+    });
+    expect(found(joined, { first: "Bil", second: "bao" }, "address")).toEqual({
+      fields: ["first", "second"],
+      unread: true,
+      held: true,
+    });
   });
 
   it("takes the stored fields that hold the value together, as either stands in for the other", () => {
