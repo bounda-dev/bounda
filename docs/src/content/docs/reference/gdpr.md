@@ -239,8 +239,9 @@ read `null` in every copy restored from then on, removes the snapshots and remem
 that may quote them, cancels the scheduled commands that hold them and removes their dead letters,
 seals for good the error text that quotes them, and appends `PersonalDataRedacted`. Read models
 write over their copies, those that projected the events reached are rebuilt, by code that reads
-every type the redaction reached, never by an instance of the code before a deploy that added one,
-and every recipient that received data of a category redacted is told. It reaches a field by what the stored event
+every type the redaction reached, never by an instance of the code before a deploy that added one
+(code before 0.6.0 does not wait for it), and every recipient that received data of a category
+redacted is told. It reaches a field by what the stored event
 holds: a value sealed for the person, in an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
 in the clear that its type marks, named as the export gives it, in an event still stored in an older
