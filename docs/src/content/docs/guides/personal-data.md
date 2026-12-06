@@ -1300,8 +1300,10 @@ which may not read the current shape, the backfill leaves such an event as it is
 `redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
 from, which the upcasters tell by what each reads as `null`, as after a forgetting. It takes the
 fewest: those sealed or marked first, one alone and then together, and only when the field still
-holds a value, a field held in the clear that nothing marks; a clear field that holds an equal
-value, or one that only selects the value, stays as it is, and keeps its category. Then it reads the
+holds a value, a field held in the clear that nothing marks. It seals the value rather than a field
+that guards it, every part of a value made of several, and never a field held in the clear that only
+selects the value or holds an equal one, which keeps its category; a redaction that needs such a
+field is refused as `it holds "address" in the clear`. Then it reads the
 whole current shape with those fields gone: when another field of it changes too, as when one
 stored field gives two, `redact` refuses, `redacting "address" would also change "phone"`, and a
 reconciliation leaves that field; ask for both, or redact once the deploy has finished and the
