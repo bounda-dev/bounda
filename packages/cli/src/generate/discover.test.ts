@@ -1006,6 +1006,30 @@ describe("discoverProject and renamed event types", () => {
     ]);
   });
 
+  it("folds a process handler named after a merged name into no handler of another event, or of another aggregate's event of the same name", async () => {
+    const root = await project([
+      "app/domain/customer/contact-changed.ts",
+      ["app/domain/customer/contact-changed.upcast.ts", merged('["EmailChanged", "PhoneChanged"]')],
+      "app/domain/customer/account-opened.ts",
+      "app/domain/customer/processes/onboarding/index.ts",
+      "app/domain/customer/processes/onboarding/on-account-closed.ts",
+      "app/domain/customer/processes/onboarding/on-account-opened.ts",
+      "app/domain/customer/processes/onboarding/on-email-changed.ts",
+      "app/domain/lead/contact-changed.ts",
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/customer/on-account-closed.ts",
+      "app/domain/order/processes/checkout/customer/on-phone-changed.ts",
+      "app/domain/order/processes/checkout/lead/on-contact-changed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/customer/processes/onboarding/on-account-closed.ts: "accountClosed" is not an event of this aggregate',
+      'app/domain/customer/processes/onboarding/on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; make it tell them apart by the payload and rename it on-contact-changed.ts',
+      'app/domain/order/processes/checkout/customer/on-account-closed.ts: "accountClosed" is not an event of the aggregate "customer"',
+      'app/domain/order/processes/checkout/customer/on-phone-changed.ts: "PhoneChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as PhoneChanged; make it tell them apart by the payload and rename it on-contact-changed.ts',
+    ]);
+  });
+
   it("reads on as a literal and types the reaction with what it names, the runtime's events included", async () => {
     const root = await project([
       "app/domain/order/order-placed.ts",
