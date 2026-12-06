@@ -43,7 +43,14 @@ describe("tokenize", () => {
       "",
       "",
     ]);
-    expect(values('"a\\"b" `c${d}e` `f\\`g` name 1')).toEqual([null, null, null, null, null]);
+    const open = ["$", "{"].join("");
+    expect(values(`"a\\"b" \`c${open}d}e\` \`f\\\`g\` name 1`)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
     expect(values("`a\r\nb` `a\r` 1")).toEqual([null, null, null]);
     for (const source of ['"OrderPaid', "'OrderPaid", '"', "`OrderPaid", "`"]) {
       expect(tokenize(source), source).toStrictEqual([
@@ -92,7 +99,7 @@ describe("tokenize", () => {
     expect(read("for await (a of b) /[(]/")[7]).toBe("regex /[(]/");
   });
 
-  it("reads a template whole, the code of its ${} included", () => {
+  it("reads a template whole, the code of its placeholders included", () => {
     const placeholder = ["$", "{"].join("");
     for (const template of [
       `\`${placeholder}{ a: 1 }.a}\``,
