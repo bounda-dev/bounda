@@ -53,12 +53,7 @@ import { openTextWith } from "./errors.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
-import {
-  redactionReach,
-  targetsUnderCurrentNames,
-  targetUnderCurrentName,
-  unsealedFor,
-} from "./redaction-targets.ts";
+import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
@@ -603,9 +598,7 @@ const scrubbed = async (
 // good, and the old values wait, as the events held them, for the read models to write over their
 // copies.
 export const redactWithin: RedactWithinFunction = async (args) => {
-  const { transaction, ids, clock, personId, identity, context, portOf } = args;
-  // What it appends and schedules names each event as it reads now.
-  const targets = targetsUnderCurrentNames(args.aggregates, args.targets);
+  const { transaction, ids, clock, personId, identity, context, targets, portOf } = args;
   const applied = await transaction.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,

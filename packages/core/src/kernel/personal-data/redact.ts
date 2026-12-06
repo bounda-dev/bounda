@@ -134,6 +134,8 @@ export const redactIntended: RedactIntendedFunction = async ({
   record,
 }) => {
   const { storage, wrapping, intentions, aggregates, processes, ids, clock } = redactions;
+  // What the ledger and the store are given names each event as it reads now: an entry of the
+  // ledger applied again may name it as it was stored before a rename.
   const targets = targetsUnderCurrentNames(aggregates, asked);
   if (record) {
     await intentions.record({

@@ -87,10 +87,10 @@ const configOf = (
 
 let starts = 0;
 
-const start = async (config: Config) => {
+const start = async (config: Config, registered: Registry = registry) => {
   starts += 1;
   const app = await createApp({
-    registry,
+    registry: registered,
     config,
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock: createFixedClock(START),
@@ -1794,5 +1794,94 @@ describe("a tenant's entries in a store its definition opens only for another te
     }
     // The store it moved from, untouched.
     expect(await entriesOf(betaInFirst)).toEqual(["bob"]);
+  });
+});
+
+// The app once `CustomerRegistered` is `CustomerJoined`.
+const renamed = {
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        customerJoined: {
+          payload: ({ z, personal }: EventPayloadArgs) => z.object({ name: personal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+      upcasts: { customerJoined: { formerly: ["CustomerRegistered"] } },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
+describe("an entry that names an event as it was stored before a rename", () => {
+  // ana registered under the name of then, and a redaction's intention, never committed, that
+  // names her event that way.
+  const written = async (config: Config) => {
+    const app = await start(config);
+    await register(app, "ana");
+    const [registered] = await app.events.read({ limit: 1 });
+    if (registered === undefined) throw new Error("ana registered");
+    await app.stop();
+    const target = {
+      id: registered.id,
+      aggregateType: "customer",
+      aggregateId: "ana",
+      type: "CustomerRegistered",
+      fields: ["name"],
+    };
+    return {
+      target,
+      intention: intention("ana", "redaction-ana", START, { redaction: { events: [target] } }),
+    };
+  };
+
+  it("is kept by a prune while it would seal the event, and listed as stranded under the name of now", async () => {
+    const storage = memory();
+    const before = memory();
+    const now = memory();
+    const { target, intention: asked } = await written(configOf(storage, before, "30d"));
+    const left = await before.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await left.append([asked]);
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: renamed,
+        config: configOf(storage, before, "30d"),
+        now: LATER,
+      }),
+    ).toMatchObject({ before: START.toISOString(), unapplied: true });
+    expect(await entriesOf(left)).toEqual(["ana"]);
+
+    // The ledger moved since: no app reads it where it was.
+    const project: ProjectConfig = ({ tenant }) =>
+      tenant === "holder" ? configOf(memory(), before) : configOf(storage, now, "30d");
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: project,
+          registry: renamed,
+          tenants: ["holder"],
+          now: LATER,
+        })
+      ).entries,
+    ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
+  });
+
+  it("is applied by hand", async () => {
+    const config: Config = {
+      storage: memory(),
+      runtime: { personalData: { formerForgetLedgers: [memory()] } },
+    };
+    const { intention: asked } = await written(config);
+    const app = await start(config, renamed);
+    expect(await app.applyAgain([asked])).toEqual([
+      { personId: "ana", eventId: "redaction-ana", kind: "redaction", outcome: "applied" },
+    ]);
+    const [joined] = (await app.exportPersonalData("ana")).events;
+    expect(joined).toMatchObject({ type: "CustomerJoined", data: { name: null } });
   });
 });
