@@ -36,7 +36,9 @@ export interface AppliedAgain {
    * `reconciled` when the forget ledger the configuration names holds it where the reconciliation
    * reads it, which applies it, and counts the restore its loss tells; so too a redaction it
    * cannot apply whole while an instance of the previous code, which reads an event it names in an
-   * older shape, runs beside this one: the record made now waits there until that instance stops.
+   * older shape, runs beside this one: the record made now waits there until that instance stops,
+   * or, for a field it names as only that shape holds it, until the event is written in its current
+   * shape.
    * `inapplicable` when nothing of it applies to the database as it stands, as the reconciliation
    * decides it: the person holds no key the forgetting covers and names, or the retention would not
    * forget them now; a later change of the person's restrictions is held, or the restrictions held

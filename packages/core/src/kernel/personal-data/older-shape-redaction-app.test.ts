@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
-import type { RuntimeConfig } from "../../config/types.ts";
+import type { Config, RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -20,6 +20,8 @@ import type { UpcastContext } from "../../modules/upcast.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { isSealed } from "./crypto.ts";
+import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
@@ -1884,6 +1886,56 @@ describe.each([
       expect(kept?.payload).toMatchObject({ optIn: true });
       expect(await redactedOf(adapter)).toEqual([[{ type: "NameGiven", fields: ["name"] }]]);
       expect((await contactData(app)).map(({ data }) => data)).toEqual([{ greeting: "Hi " }]);
+    });
+
+    it("applies nothing of an entry naming a field as the stored shape holds it, which its upcast cannot read as null, and keeps it due once code before it stops: the prune keeps it, and nothing is stranded", async () => {
+      const store = storeOf();
+      const first = await start(store, before);
+      await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await send(first.app, "setPhone", { customerId: "c-1", value: "600" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, before);
+      const { app, adapter } = await start(store, shouting(true), { beside: older });
+      const [addressSet, phoneSet] = await contactOf(adapter);
+      // As code before it recorded it, naming the fields as that code names them.
+      const targets = [
+        asked(addressSet, "AddressSet", ["value"]),
+        asked(phoneSet, "PhoneSet", ["value"]),
+      ];
+
+      expect(await app.applyAgain([intended(targets)])).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
+      ]);
+      await older.stop();
+      const later = await start(store, shouting(true));
+
+      expect(await redactedOf(later.adapter)).toEqual([]);
+      expect((await contactOf(later.adapter)).map((event) => redactedIn(event, "value"))).toEqual([
+        false,
+        false,
+      ]);
+      await later.stop();
+      const registry = shouting(true);
+      const config: Config = {
+        storage: store.open(),
+        runtime: {
+          personalData: {
+            ...store.personalData,
+            forgetLedger: { store: store.ledger, keepFor: "30d" },
+          },
+        },
+      };
+      const now = new Date(START.getTime() + 40 * 24 * 60 * 60_000);
+      expect(
+        await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now }),
+      ).toMatchObject({ unapplied: true });
+      expect((await listStrandedForgetLedgerEntries({ config, registry, now })).entries).toEqual(
+        [],
+      );
+      expect((await ledgerOf(store)).map(({ redaction }) => redaction?.events)).toContainEqual(
+        targets,
+      );
     });
 
     it("applies nothing of a redaction the reconciliation cannot apply whole, and all of it once code before it stops", async () => {

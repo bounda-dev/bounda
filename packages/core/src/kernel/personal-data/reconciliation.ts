@@ -399,9 +399,8 @@ export interface ApplyEntryAgainFunction {
 
 // Applies the entry again when the database lacks it and it is due, as each kind decides it in the
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
-// applied nothing, and `waiting` for a redaction that applies nothing until no code before it runs
-// beside it, as `WaitingRedaction` tells. What the reconciliation applies and what is applied again
-// by hand.
+// applied nothing, and `waiting` for a redaction that applies nothing until it can apply whole, as
+// `WaitingRedaction` tells. What the reconciliation applies and what is applied again by hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,

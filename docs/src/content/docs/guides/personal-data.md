@@ -1316,20 +1316,27 @@ needs such a field is refused, naming it: `it holds "kind", which "address" come
 clear`. Then it reads the whole current shape with those fields gone: when another field of it
 changes too, as when one stored field gives two, `redact` refuses, `redacting "address" would also
 change "phone"`; ask for both, or redact once the deploy has finished and the event is written in
-its current shape. A redaction applied again, by a reconciliation or `applyAgain`, that would
+its current shape. A field the current shape marks is reached even where the value it comes from is
+still in the clear, and refused where the upcasters make it of nothing the event holds, `its
+upcasts make "address" of nothing it holds for the person`, since no seal would make it
+unreadable. A field named as an earlier shape held it, as a ledger's entry recorded then names it,
+is reached the same way. An upcaster that cannot read as `null` a value sealed for the person
+cannot have that value sealed for good beside such an instance without leaving the event
+unreadable, so `redact` refuses there: `its upcasts cannot read "address" once what it comes from
+is gone`; once that instance has stopped, the same call reaches it.
+
+A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
+and not the others, which would count it applied and leave the rest readable. One that would
 change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
-as below, applies none of its fields until that instance has stopped, rather than some of them,
-which would count it applied and leave the rest readable: the reconciliation reads its entry again
-until then, and then writes the event in its current shape first. A field the current shape marks
-is reached even where the
-value it comes from is still in the clear, and refused where the upcasters make it of nothing the
-event holds, `its upcasts make "address" of nothing it holds for the person`, since no seal would
-make it unreadable. A
-field named as an earlier shape held it, as a ledger's entry recorded then names it, is reached the
-same way. An upcaster that cannot read as `null` a value sealed for the person cannot have that
-value sealed for good beside such an instance without leaving the event unreadable, so `redact`
-refuses there: `its upcasts cannot read "address" once what it comes from is gone`; once that
-instance has stopped, the same call reaches it.
+applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
+again on every pass, so the prune keeps it and `bounda forget-ledger stranded` does not list it.
+Once that instance has stopped, the reconciliation writes the event in its current shape first and
+seals each field there, when every field the entry names is one of that shape. A field it names as
+only an older shape holds it, as an entry the previous code recorded names it, can be sealed
+neither in that shape nor in the current one, which has no such name, so the entry keeps waiting
+after that instance has stopped, until the backfill writes the event in its current shape; from
+then on it applies nothing of that field, whose value that shape holds under another name if at
+all, and only what else it names.
 
 A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
 the store does not hold, of another type or that does not name the person; a stream and type the app
@@ -3934,7 +3941,8 @@ it, since what the reconciliation applies of an entry the database lost tells it
 nothing applies any more is refused. A redaction that applies none of its fields while an instance of
 the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
 shape may, is left to the reconciliation too: the record of its application waits in the ledger
-until that instance stops. `--actor` names who does it in each event appended and its
+until that instance stops, or, for a field it names as only that shape holds it, until the backfill
+writes the event in its current shape. `--actor` names who does it in each event appended and its
 log line. A backup taken between an entry's time and when it was applied again lacks it, and its
 cursor read past the entry's time: restored, its reconciliation reads the record of the application,
 made after, and applies the entry again, counting the restore its loss tells as it counts any

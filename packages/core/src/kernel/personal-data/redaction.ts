@@ -199,10 +199,12 @@ export interface RefusedRedaction {
 }
 
 // A redaction that is not strict and committed nothing: a field it asks of an event stored in an
-// older shape comes from stored fields it cannot seal alone while code before it runs beside it, as
-// one that gives another field too. Applied in part, it would count as applied and leave that field
-// readable; once that code stops, the event is written in its current shape, each field sealed
-// where it is.
+// older shape comes from stored fields it cannot seal alone in that shape, as one that gives
+// another field too or that the upcasts cannot read as `null`. Applied in part, it would count as
+// applied and leave that field readable. Once no code before it runs, the event is written in its
+// current shape, each field sealed where it is, when every field it asks is one of that shape; one
+// it names as only an older shape holds it waits until the walk writes the event in its current
+// shape, which holds nothing under that name.
 export interface WaitingRedaction {
   readonly waiting: true;
 }
@@ -432,8 +434,7 @@ const reachOlder = async ({
         throw refusal(target, `its upcasts cannot read "${asked}" once what it comes from is gone`);
       }
       if (open === null) return anyValue;
-      if (plan !== null) return WAITS;
-      continue;
+      return WAITS;
     }
     if (sources.fields.length === 0 && strict) {
       if (derived === null) throw refusal(target, `it holds "${asked}" in the clear`);
@@ -458,8 +459,7 @@ const reachOlder = async ({
     }).find((field) => !target.fields.includes(field));
     if (other !== undefined) {
       if (strict) throw refusal(target, `redacting "${asked}" would also change "${other}"`);
-      if (plan !== null) return WAITS;
-      continue;
+      return WAITS;
     }
     for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
   }

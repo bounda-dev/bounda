@@ -749,7 +749,7 @@ describe("redactionSeals of an event stored in an older shape", () => {
     );
   });
 
-  it("seals a stored field that feeds a field of the current shape besides those asked once the event is written in that shape, and leaves it where nothing writes it so", async () => {
+  it("seals a stored field that feeds a field of the current shape besides those asked once the event is written in that shape, and counts it as waiting where nothing writes it so", async () => {
     const split: Upcast = ({ contact }) => {
       const held = contact as { address?: string; phone?: string } | null;
       return { address: held?.address ?? null, phone: held?.phone ?? null };
@@ -757,9 +757,9 @@ describe("redactionSeals of an event stored in an older shape", () => {
     const payload = { contact: { address: "Bilbao", phone: "600" } };
     expect(await seals(split, payload, ["address"])).toBe(true);
     expect(await seals(split, payload, ["address", "phone"])).toBe(true);
-    // The phone only a shape between holds.
+    // The phone only a shape between holds: no part of the redaction applies, and it waits.
     const dropped: Upcast[] = [split, ({ address }) => ({ address })];
-    expect(await seals(dropped, payload, ["phone"])).toBe(false);
+    expect(await seals(dropped, payload, ["phone"])).toBe(true);
   });
 
   it("seals a personal object sealed for the person, which the upcasts read as one that holds nothing", async () => {
