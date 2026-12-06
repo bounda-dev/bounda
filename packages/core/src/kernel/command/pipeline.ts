@@ -456,7 +456,6 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
 }) => {
   // Only streams written before `begin` existed land here, so the set stays small.
   const warnedOpenings = new Set<string>();
-
   // Whose personal data a rejection's state held, whose keys its answer is sealed under too.
   const rejectedPersons = new WeakMap<DomainError, readonly KeyedPerson[]>();
   const execute = async (

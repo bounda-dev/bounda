@@ -15,11 +15,9 @@ export interface LineageOfFunction {
   (aggregate: Pick<AggregateModel, "events" | "retired">): Lineage;
 }
 
-/**
- * Every type name an aggregate's events answer to, current, retired and former, as core's
- * `lineageOf` reads the registry. A current or retired name wins over a former one, which the
- * rules of `formerly` refuse anyway.
- */
+// Every type name an aggregate's events answer to, current, retired and former, as core's
+// `lineageOf` reads the registry. A current or retired name wins over a former one, which the
+// rules of `formerly` refuse anyway.
 export const lineageOf: LineageOfFunction = ({ events, retired }) => {
   const lineage = new Map<string, LineageEntry>();
   const owners = [

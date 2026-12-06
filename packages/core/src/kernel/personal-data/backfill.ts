@@ -191,11 +191,9 @@ export interface OthersRunningFunction {
   (args: OthersRunningArgs): boolean;
 }
 
-/**
- * Whether an instance on other marks renewed its walk's lease within a follow interval, as the
- * checkpoints tell it at `at`: one still running, as in a rolling deploy, which may not read the
- * shape an event is rewritten in, nor know a type this code does, or this one a type it does.
- */
+// Whether an instance on other marks renewed its walk's lease within a follow interval, as the
+// checkpoints tell it at `at`: one still running, as in a rolling deploy, which may not read the
+// shape an event is rewritten in, nor know a type this code does, or this one a type it does.
 export const othersRunningIn: OthersRunningFunction = ({ checkpoints, marks, at }) =>
   backfillRowsOf(checkpoints).some(runsOther(marks ?? "", at));
 

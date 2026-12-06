@@ -24,18 +24,14 @@ export interface TypeOfStoredFunction {
   (args: TypeOfStoredArgs): string;
 }
 
-/**
- * The name an event stored as `type` of `aggregateType` is read as now: the event it became under
- * a rename, or `type` itself, as for the runtime's own events, a process's, and those of an
- * aggregate this code does not know.
- */
+// The name an event stored as `type` of `aggregateType` is read as now: the event it became under
+// a rename, or `type` itself, as for the runtime's own events, a process's, and those of an
+// aggregate this code does not know.
 export const typeOfStored: TypeOfStoredFunction = ({ aggregates, aggregateType, type }) =>
   aggregates.byName[aggregateType]?.lineage.get(type)?.type ?? type;
 
-/**
- * What keys an event stored as `type` of `aggregateType` across renames: its lineage's identity,
- * or `type` itself where no event of the aggregate reads it, as `typeOfStored` leaves it.
- */
+// What keys an event stored as `type` of `aggregateType` across renames: its lineage's identity,
+// or `type` itself where no event of the aggregate reads it, as `typeOfStored` leaves it.
 export const lineageIdentityOf: TypeOfStoredFunction = ({ aggregates, aggregateType, type }) =>
   aggregates.byName[aggregateType]?.lineage.get(type)?.identity ?? type;
 
@@ -43,10 +39,8 @@ export interface QualifiedUnderCurrentNameFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, qualified: string): string;
 }
 
-/**
- * A qualified event type, `order.OrderCreated`, under its current name, as `typeOfStored` reads
- * it: one copied before a rename names it as it was stored.
- */
+// A qualified event type, `order.OrderCreated`, under its current name, as `typeOfStored` reads
+// it: one copied before a rename names it as it was stored.
 export const qualifiedUnderCurrentName: QualifiedUnderCurrentNameFunction = (
   aggregates,
   qualified,
@@ -67,10 +61,8 @@ export interface DispatchUnderCurrentNamesFunction {
   ): Dispatch;
 }
 
-/**
- * A dispatch's result with the types of its events under their current names: one remembered, or
- * kept by a host, from before a rename names them as they were stored.
- */
+// A dispatch's result with the types of its events under their current names: one remembered, or
+// kept by a host, from before a rename names them as they were stored.
 export const dispatchUnderCurrentNames: DispatchUnderCurrentNamesFunction = (
   aggregates,
   dispatch,
@@ -89,10 +81,8 @@ export interface OutcomeUnderCurrentNamesFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, outcome: DispatchOutcome): DispatchOutcome;
 }
 
-/**
- * A remembered answer's outcome as it is handed out: a dispatch's events under their current names,
- * a rejection as it is.
- */
+// A remembered answer's outcome as it is handed out: a dispatch's events under their current names,
+// a rejection as it is.
 export const outcomeUnderCurrentNames: OutcomeUnderCurrentNamesFunction = (aggregates, outcome) =>
   "rejected" in outcome ? outcome : dispatchUnderCurrentNames(aggregates, outcome);
 
@@ -103,11 +93,9 @@ export interface LetterUnderCurrentNameFunction {
   ): Letter;
 }
 
-/**
- * A dead letter as it is handed out: a policy's or a process's names its event under the current
- * name, as the event reads, while its row keeps the name it was written with. A scheduled
- * command's names the command, and a recipient's an event of the runtime's.
- */
+// A dead letter as it is handed out: a policy's or a process's names its event under the current
+// name, as the event reads, while its row keeps the name it was written with. A scheduled
+// command's names the command, and a recipient's an event of the runtime's.
 export const letterUnderCurrentName: LetterUnderCurrentNameFunction = (aggregates, letter) => {
   if (letter.kind !== "policy" && letter.kind !== "process") return letter;
   const eventType = typeOfStored({
@@ -119,9 +107,7 @@ export const letterUnderCurrentName: LetterUnderCurrentNameFunction = (aggregate
 };
 
 export interface FailureUnderCurrentNameArgs {
-  /**
-   * The store as written: the event at a failure's position tells its aggregate.
-   */
+  // The store as written: the event at a failure's position tells its aggregate.
   readonly eventStore: Pick<EventStore, "readAll">;
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
 }
@@ -134,12 +120,10 @@ export interface FailureUnderCurrentNameFunction {
   ) => Promise<Failure>;
 }
 
-/**
- * Names the event of a subscriber failure as it reads now, as `letterUnderCurrentName` does a
- * letter's. The failure keeps no aggregate, so only one naming a former name of some aggregate
- * reads the event at its position for it; one whose event is no longer there, or cannot be read,
- * keeps its name.
- */
+// Names the event of a subscriber failure as it reads now, as `letterUnderCurrentName` does a
+// letter's. The failure keeps no aggregate, so only one naming a former name of some aggregate
+// reads the event at its position for it; one whose event is no longer there, or cannot be read,
+// keeps its name.
 export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
   eventStore,
   aggregates,
@@ -167,10 +151,8 @@ export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
 
 export interface CurrentNamesArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
-  /**
-   * Whose sources tell which aggregate the event a `ProcessHandled` names is of; without them,
-   * that name is left as stored.
-   */
+  // Whose sources tell which aggregate the event a `ProcessHandled` names is of; without them,
+  // that name is left as stored.
   readonly processes?: Pick<ProcessesRuntime, "byName"> | undefined;
 }
 
@@ -205,11 +187,9 @@ const handledTypeOf = (
   return read.size === 1 ? ([...read][0] as string) : type;
 };
 
-/**
- * The payload of one of the runtime's events with the types of the app it copied read as their
- * current names, as every event is: a `PersonalDataRedacted`'s events, a `ProcessEventParked`'s
- * and a `ProcessHandled`'s. The same payload, by identity, when it names none under a former name.
- */
+// The payload of one of the runtime's events with the types of the app it copied read as their
+// current names, as every event is: a `PersonalDataRedacted`'s events, a `ProcessEventParked`'s
+// and a `ProcessHandled`'s. The same payload, by identity, when it names none under a former name.
 export const currentNamesIn: CurrentNamesFunction = (event, args) => {
   const { aggregates } = args;
   const { aggregateType, type, payload } = event;

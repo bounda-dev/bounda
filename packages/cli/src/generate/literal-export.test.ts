@@ -59,6 +59,15 @@ describe("exportedLiteralOf", () => {
     expect(exportedLiteralOf('// export const on = "OrderPaid";\n', "on")).toEqual(ABSENT);
     expect(exportedLiteralOf('const on = "OrderPaid";\n', "on")).toEqual(ABSENT);
     for (const source of [
+      "export const handler = (event, { on }) => on(event);",
+      'export const handler = ({ on = "x" }) => on, other = 1;',
+      'export const trigger = { on: "OrderPaid" };\nconst on = 1;',
+      'export const other = 1\nconst on = "OrderPaid";',
+      "export const once = 1, onward = 2;",
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(ABSENT);
+    }
+    for (const source of [
       'export let on = "OrderPaid";',
       'export var on = ["OrderPaid"];',
       'export function on() { return "OrderPaid"; }',
@@ -71,6 +80,13 @@ describe("exportedLiteralOf", () => {
       'export const on = ["OrderPaid"]\n  .filter(Boolean);',
       `export const on = \`Order\${kind}\`;`,
       'export const on = "OrderPaid", other = 1;',
+      'export const other = 1, on = "OrderPaid";',
+      'export const other = [1, 2],\n  on = ["OrderPaid"];',
+      "export const { on } = triggers;",
+      "export const [on] = triggers;",
+      "export const { triggers: on } = module;",
+      "export const on = 'Order\\'s';",
+      'export const on = ["Order\\"Paid"];',
       'export { on } from "./triggers";',
       "const triggers = make();\nexport { triggers as on };",
       "export { triggers as on };",

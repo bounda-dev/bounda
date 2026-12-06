@@ -2,19 +2,13 @@ import { capitalize } from "./naming.ts";
 import type { Registry } from "./registry.ts";
 import type { UpcastsModule } from "./upcast.ts";
 
-/**
- * What an event stored under a type is read as now.
- */
+// What an event stored under a type is read as now.
 export interface EventLineage {
-  /**
-   * The current name of its event, or of the retired event it became.
-   */
+  // The current name of its event, or of the retired event it became.
   readonly type: string;
   readonly retired: boolean;
-  /**
-   * The first of the event's `formerly`, or its current name when it has none: the same across
-   * every rename, so what is keyed by it survives them.
-   */
+  // The first of the event's `formerly`, or its current name when it has none: the same across
+  // every rename, so what is keyed by it survives them.
   readonly identity: string;
 }
 
@@ -22,10 +16,8 @@ export interface FormerlyOfFunction {
   (module: UpcastsModule | undefined): readonly string[];
 }
 
-/**
- * The names an `<event>.upcast.ts` module says its event was stored under before, oldest first;
- * what is not a name is left out, for `validateRegistry` to refuse.
- */
+// The names an `<event>.upcast.ts` module says its event was stored under before, oldest first;
+// what is not a name is left out, for `validateRegistry` to refuse.
 export const formerlyOf: FormerlyOfFunction = (module) => {
   const formerly: unknown = module?.formerly;
   return Array.isArray(formerly)
@@ -37,11 +29,9 @@ export interface LineageOfFunction {
   (aggregates: Registry["aggregates"], aggregate: string): ReadonlyMap<string, EventLineage>;
 }
 
-/**
- * Every type the events of an aggregate of the registry may be stored under, current, retired and
- * former, by name; none for the runtime's own aggregate or one the registry lacks. A current or
- * retired name wins over a former one, which `validateRegistry` refuses anyway.
- */
+// Every type the events of an aggregate of the registry may be stored under, current, retired and
+// former, by name; none for the runtime's own aggregate or one the registry lacks. A current or
+// retired name wins over a former one, which `validateRegistry` refuses anyway.
 export const lineageOf: LineageOfFunction = (aggregates, aggregate) => {
   const lineage = new Map<string, EventLineage>();
   const entry = aggregates[aggregate];

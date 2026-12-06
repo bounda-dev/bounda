@@ -45,10 +45,8 @@ export interface ProjectedTypesFunction {
   ): readonly string[];
 }
 
-/**
- * The event types a projection is handed: its `on`, or the current name of the event its file
- * names, which may be one of its former names.
- */
+// The event types a projection is handed: its `on`, or the current name of the event its file
+// names, which may be one of its former names.
 export const projectedTypes: ProjectedTypesFunction = (key, module, lineage) =>
   projectionTriggers(key, module).map((type) =>
     module.on === undefined ? (lineage.get(type)?.type ?? type) : type,

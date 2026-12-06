@@ -24,10 +24,8 @@ export interface StoredTypeOfFunction {
   (event: StoredEvent): string;
 }
 
-/**
- * The type `event` was stored under: a former name when a read handed it out under its current
- * one, else its `type`.
- */
+// The type `event` was stored under: a former name when a read handed it out under its current
+// one, else its `type`.
 export const storedTypeOf: StoredTypeOfFunction = (event) => storedTypes.get(event) ?? event.type;
 
 export interface ContextOfFunction {

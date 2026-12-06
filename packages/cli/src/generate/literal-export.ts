@@ -1,7 +1,5 @@
-/**
- * What a module exports under a name, as far as the generator reads it: not at all, as something
- * it cannot read without running the module, or as a string literal or an array of them.
- */
+// What a module exports under a name, as far as the generator reads it: not at all, as something
+// it cannot read without running the module, or as a string literal or an array of them.
 export type ExportedLiteral =
   | { readonly kind: "absent" }
   | { readonly kind: "computed" }
@@ -33,14 +31,21 @@ const skipBlank = (code: string, from: number): number => {
   return at;
 };
 
+const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
+
+// Where the string literal at `from` ends, `null` when none starts there.
+const stringEnd = (code: string, from: number): number | null => {
+  STRING.lastIndex = from;
+  return STRING.exec(code) === null ? null : STRING.lastIndex;
+};
+
+// A string literal read as written: one with an escape or a template's `${}` is no name to read.
 const stringAt = (code: string, from: number): Parsed<string> | null => {
-  const quote = code[from];
-  if (quote === undefined || !QUOTES.has(quote)) return null;
-  const close = code.indexOf(quote, from + 1);
-  if (close === -1) return null;
-  const value = code.slice(from + 1, close);
-  if (quote === "`" && value.includes("${")) return null;
-  return { value, end: close + 1 };
+  const end = stringEnd(code, from);
+  if (end === null) return null;
+  const value = code.slice(from + 1, end - 1);
+  if (value.includes("\\") || (code[from] === "`" && value.includes("${"))) return null;
+  return { value, end };
 };
 
 const arrayAt = (code: string, from: number): Parsed<readonly string[]> | null => {
@@ -98,6 +103,34 @@ const OTHER_DECLARATION = (name: string): RegExp =>
     "m",
   );
 
+const DECLARATION = /^export\s+(?:const|let|var)\s+/gm;
+const STATEMENT_START = /^\n\s*(?:export|import|const|let|var|function|class|type|interface)\b/;
+const OPENING = new Set(["(", "[", "{"]);
+const CLOSING = new Set([")", "]", "}"]);
+
+// Whether an exported declaration names `name` past its first declarator, `export const a = 1,
+// on = "X"`, or in a destructuring pattern, `export const { on } = triggers`: either exports it.
+const declaredOtherwise = (code: string, name: string): boolean => {
+  for (const match of code.matchAll(DECLARATION)) {
+    let depth = 0;
+    // Before the `=` of a declarator, where its names are.
+    let naming = true;
+    for (let at = match.index + match[0].length; at < code.length; ) {
+      const char = code[at] as string;
+      if (depth === 0 && (char === ";" || STATEMENT_START.test(code.slice(at)))) break;
+      const string = QUOTES.has(char) ? stringEnd(code, at) : null;
+      const word = naming ? /^[A-Za-z_$][\w$]*/.exec(code.slice(at))?.[0] : undefined;
+      if (word === name) return true;
+      if (OPENING.has(char)) depth += 1;
+      else if (CLOSING.has(char)) depth -= 1;
+      else if (depth === 0 && char === "=") naming = false;
+      else if (depth === 0 && char === ",") naming = true;
+      at = string ?? at + (word?.length ?? 1);
+    }
+  }
+  return false;
+};
+
 const LISTED = /^export\s*\{([^}]*)\}(\s*from\b)?/gm;
 
 // The local name a list exports as `name`, `null` for a re-export from another module, and
@@ -114,11 +147,9 @@ const listedLocal = (code: string, name: string): string | null | undefined => {
   return undefined;
 };
 
-/**
- * Reads, without running the module, what it exports as `name`: a string literal, or an array of
- * string literals, declared with `const` and optionally followed by `as const` or `satisfies` a
- * type. Anything else it exports under that name is `computed`.
- */
+// Reads, without running the module, what it exports as `name`: a string literal, or an array of
+// string literals, declared with `const` and optionally followed by `as const` or `satisfies` a
+// type. Anything else it exports under that name is `computed`.
 export const exportedLiteralOf: ExportedLiteralOfFunction = (source, name) => {
   const code = withoutComments(source);
   const declared = new RegExp(
@@ -126,7 +157,9 @@ export const exportedLiteralOf: ExportedLiteralOfFunction = (source, name) => {
     "m",
   ).exec(code);
   if (declared !== null) return literalAt(code, declared.index + declared[0].length);
-  if (OTHER_DECLARATION(name).test(code)) return { kind: "computed" };
+  if (OTHER_DECLARATION(name).test(code) || declaredOtherwise(code, name)) {
+    return { kind: "computed" };
+  }
   const local = listedLocal(code, name);
   if (local === undefined) return { kind: "absent" };
   if (local === null) return { kind: "computed" };

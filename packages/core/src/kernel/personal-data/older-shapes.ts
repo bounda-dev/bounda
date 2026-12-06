@@ -5,15 +5,11 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { contextOf } from "../aggregate/upcasting.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 
-/**
- * An event stored in an older shape than its type's current one, and the upcasts between.
- */
+// An event stored in an older shape than its type's current one, and the upcasts between.
 export interface OlderShape {
-  /**
-   * The shapes `payload`, read as the event's stored one, takes through its upcasts, the stored
-   * one first and the current one last, with each field `nulled` names read as `null` in the
-   * stored one; `null` when an upcast throws.
-   */
+  // The shapes `payload`, read as the event's stored one, takes through its upcasts, the stored
+  // one first and the current one last, with each field `nulled` names read as `null` in the
+  // stored one; `null` when an upcast throws.
   shapesOf(payload: unknown, nulled?: ReadonlySet<string>): readonly unknown[] | null;
 }
 
@@ -28,10 +24,8 @@ export interface OlderShapeOfFunction {
 
 type Upcast = (payload: unknown, context: UpcastContext) => unknown;
 
-/**
- * The upcasts of an event of the app stored in an older shape than its type's current one, under
- * any name of its lineage; `null` for any other.
- */
+// The upcasts of an event of the app stored in an older shape than its type's current one, under
+// any name of its lineage; `null` for any other.
 export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
   if (event.metadata.system) return null;
   const type = typeOfStored({ aggregates, aggregateType: event.aggregateType, type: event.type });
@@ -64,10 +58,8 @@ export interface ShapeHoldingFunction {
   (shapes: readonly unknown[], field: string): number | null;
 }
 
-/**
- * The index of the latest of the shapes that holds `field`, `null` when none does: a field the
- * current shape names is read there first, as an export gives it.
- */
+// The index of the latest of the shapes that holds `field`, `null` when none does: a field the
+// current shape names is read there first, as an export gives it.
 export const shapeHolding: ShapeHoldingFunction = (shapes, field) => {
   for (let index = shapes.length - 1; index >= 0; index -= 1) {
     const shape = shapes[index];
@@ -78,17 +70,11 @@ export const shapeHolding: ShapeHoldingFunction = (shapes, field) => {
 
 export interface SourcesOfArgs {
   readonly shape: OlderShape;
-  /**
-   * The stored payload as the upcasts read it.
-   */
+  // The stored payload as the upcasts read it.
   readonly payload: Readonly<Record<string, unknown>>;
-  /**
-   * The stored fields that may give a value: those a redaction could seal.
-   */
+  // The stored fields that may give a value: those a redaction could seal.
   readonly candidates: readonly string[];
-  /**
-   * Those of them the store holds sealed, whose `null` the upcasts read as a forgetting leaves them.
-   */
+  // Those of them the store holds sealed, whose `null` the upcasts read as a forgetting leaves them.
   readonly sealed: ReadonlySet<string>;
   readonly at: number;
   readonly field: string;
@@ -100,11 +86,9 @@ export interface SourcesOfFunction {
 
 export interface Sources {
   readonly fields: readonly string[];
-  /**
-   * Whether the upcasts cannot read as `null` a sealed candidate while the field still holds a
-   * value: it is never taken, since sealing it for good would leave the event unreadable. Any
-   * other candidate they cannot read so, as an id they read as text, gives nothing.
-   */
+  // Whether the upcasts cannot read as `null` a sealed candidate while the field still holds a
+  // value: it is never taken, since sealing it for good would leave the event unreadable. Any
+  // other candidate they cannot read so, as an id they read as text, gives nothing.
   readonly unread: boolean;
 }
 
@@ -112,11 +96,9 @@ const NO_SHAPE = Symbol("no shape");
 
 const textOf = (value: unknown): string => JSON.stringify([value]);
 
-/**
- * The stored fields whose value `field` of the shape at `at` takes: each candidate whose `null`
- * changes it, taken one at a time until it holds nothing they give it, as a redaction of them
- * leaves it for the upcasts.
- */
+// The stored fields whose value `field` of the shape at `at` takes: each candidate whose `null`
+// changes it, taken one at a time until it holds nothing they give it, as a redaction of them
+// leaves it for the upcasts.
 export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, sealed, at, field }) => {
   const valueWith = (nulled: ReadonlySet<string>): unknown => {
     const shapes = shape.shapesOf(payload, nulled);
