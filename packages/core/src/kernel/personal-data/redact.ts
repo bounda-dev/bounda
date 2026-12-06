@@ -369,27 +369,17 @@ const openValues = async (
   return opened;
 };
 
-const textOf = (value: unknown): string => JSON.stringify([value]);
-
-// Of an event an instance not yet upgraded wrote in an older shape, the fields of its current
-// shape whose value it takes from what it holds sealed and that hold an old value: the names a
-// redaction reaches them by as an export gives them, whichever shape it finds the event in.
+// Of an event an instance not yet upgraded wrote in an older shape, the fields of its current shape
+// that hold an old value: the names a redaction reaches them by as an export gives them, whichever
+// shape it finds the event in.
 const currentHolding = (
   aggregates: AggregatesRuntime,
   event: StoredEvent,
   opened: Readonly<Record<string, unknown>>,
-  sealed: readonly string[],
   equal: (value: unknown) => boolean,
 ): readonly string[] => {
-  const older = olderShapeOf({ event, aggregates });
-  const current = older?.shapesOf(opened)?.at(-1);
-  if (older === null || !isRecord(current)) return [];
-  const without = older.shapesOf(opened, new Set(sealed))?.at(-1);
-  return Object.keys(current).filter(
-    (field) =>
-      equal(current[field]) &&
-      (!isRecord(without) || textOf(without[field]) !== textOf(current[field])),
-  );
+  const current = olderShapeOf({ event, aggregates })?.shapesOf(opened)?.at(-1);
+  return isRecord(current) ? Object.keys(current).filter((field) => equal(current[field])) : [];
 };
 
 // The person's events appended after the redaction whose sealed fields hold an old value: a
@@ -420,17 +410,15 @@ const writtenSince = async (
           : lifecycleStateOf(event.payload);
       if (!isRecord(holder)) continue;
       const opened: Record<string, unknown> = { ...holder };
-      const sealed: string[] = [];
       const holding: string[] = [];
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
         opened[field] = key === null ? null : await unseal({ key, sealed: stored });
-        sealed.push(field);
         if (key !== null && equal(opened[field])) holding.push(field);
       }
-      const current = currentHolding(aggregates, event, opened, sealed, equal);
+      const current = currentHolding(aggregates, event, opened, equal);
       const fields = current.length > 0 ? current : holding;
       if (fields.length > 0) {
         found.push({

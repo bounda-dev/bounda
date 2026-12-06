@@ -134,9 +134,10 @@ export const scrubWaits: ScrubWaitsFunction = async ({
 }) => {
   const unread = types.flatMap((qualified) => unreadKind(aggregates, qualified) ?? []);
   if (unread.length === 0) return false;
-  return unread.some(({ aggregateType, type }) => !heldAtStart(aggregateType, type))
-    ? true
-    : othersRunning();
+  return (
+    unread.some(({ aggregateType, type }) => !heldAtStart(aggregateType, type)) ||
+    (await othersRunning())
+  );
 };
 
 // A value a redaction made unreadable, as it read before.
@@ -206,11 +207,9 @@ interface Resealed {
   readonly schemaVersion?: number;
 }
 
-/**
- * Whether an event stored in an older shape may be written in its current one now, as the
- * backfill's walk tells it from the checkpoints: while an instance on other marks runs, as in a
- * rolling deploy, it may not read that shape, and the event stays in the one it has.
- */
+// Whether an event stored in an older shape may be written in its current one now, as the
+// backfill's walk tells it from the checkpoints: while an instance on other marks runs, as in a
+// rolling deploy, it may not read that shape, and the event stays in the one it has.
 export interface RewritesFunction {
   (checkpoints: Pick<CheckpointStore, "list">): Promise<boolean>;
 }
