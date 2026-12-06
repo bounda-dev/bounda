@@ -27,7 +27,7 @@ interface Parsed<T> {
 
 const skipBlank = (code: string, from: number): number => {
   let at = from;
-  while (at < code.length && /\s/.test(code[at] as string)) at += 1;
+  while (/\s/.test(code[at] ?? "")) at += 1;
   return at;
 };
 
@@ -68,12 +68,12 @@ const arrayAt = (code: string, from: number): Parsed<readonly string[]> | null =
 const TYPE_CLAUSE = /^(?:as|satisfies)\b[^;\n]*/;
 const CONTINUATION = /^(?:[.?+\-*/%|&^,[(<>=!]|(?:in|instanceof)\b)/;
 
+// Valid code puts only an operator after the literal on its own line, so what follows on the next
+// one, past no operator, is the next statement.
 const endsStatement = (code: string, from: number): boolean => {
   let at = from;
-  let crossedLine = false;
   for (;;) {
     const next = skipBlank(code, at);
-    crossedLine ||= code.slice(at, next).includes("\n");
     const clause = TYPE_CLAUSE.exec(code.slice(next));
     if (clause === null) {
       at = next;
@@ -82,7 +82,7 @@ const endsStatement = (code: string, from: number): boolean => {
     at = next + clause[0].length;
   }
   if (at >= code.length || code[at] === ";") return true;
-  return crossedLine && !CONTINUATION.test(code.slice(at));
+  return !CONTINUATION.test(code.slice(at));
 };
 
 const literalAt = (code: string, from: number): ExportedLiteral => {
@@ -137,10 +137,10 @@ const LISTED = /^export\s*\{([^}]*)\}(\s*from\b)?/gm;
 // `undefined` when no list exports it.
 const listedLocal = (code: string, name: string): string | null | undefined => {
   for (const match of code.matchAll(LISTED)) {
-    for (const entry of (match[1] ?? "").split(",").map((part) => part.trim())) {
-      if (entry === "" || entry.startsWith("type ")) continue;
-      const [local, exported = local] = entry.split(/\s+as\s+/);
-      if (exported !== name || local === undefined) continue;
+    for (const entry of (match[1] as string).split(",").map((part) => part.trim())) {
+      if (entry.startsWith("type ")) continue;
+      const [local = "", exported = local] = entry.split(/\s+as\s+/);
+      if (exported !== name) continue;
       return match[2] === undefined ? local : null;
     }
   }

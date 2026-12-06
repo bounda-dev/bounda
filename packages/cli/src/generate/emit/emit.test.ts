@@ -640,6 +640,12 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
     ).toContain(`    never,
     false,
     typeof import("../app/read/shipments/view.ts")`);
+    // Only the runtime's forgetting counts, whatever an aggregate names its events.
+    expect(
+      typesOf([projection("shipment", "personalDataForgotten", ["personalDataForgotten"])]),
+    ).toContain(`    ShipmentEvents[keyof ShipmentEvents],
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
     expect(typesOf([])).toContain(`    never,
     false,
     typeof import("../app/read/shipments/view.ts")`);
@@ -1129,6 +1135,13 @@ describe("emitProject with renamed event types", () => {
                 relativePath: "app/domain/order/policies/settle.ts",
               },
               {
+                key: "notifyOnOrderShipped",
+                triggerKeys: [],
+                source: null,
+                path: "/project/app/domain/order/policies/notify-on-order-shipped.ts",
+                relativePath: "app/domain/order/policies/notify-on-order-shipped.ts",
+              },
+              {
                 key: "boundaAudit",
                 triggerKeys: ["personalDataForgotten", "processingRestricted"],
                 source: "bounda",
@@ -1176,6 +1189,10 @@ describe("emitProject with renamed event types", () => {
     expect(ofFile("policies/+types/settle.ts")).toContain(`core.PolicyHandlerArgs<\n    ${both},`);
     expect(ofFile("projections/order/+types/settled.ts")).toContain(
       `core.ProjectionArgs<\n    ${both},`,
+    );
+    // One whose name gives no event, which boot refuses, is typed with every event meanwhile.
+    expect(ofFile("policies/+types/notify-on-order-shipped.ts")).toContain(
+      "core.PolicyHandlerArgs<\n    core.StoredEventOf<generated.OrderEvents, keyof generated.OrderEvents>,",
     );
     expect(ofFile("policies/bounda/+types/audit.ts")).toContain(
       "core.PolicyHandlerArgs<\n    core.PersonalDataForgottenEvent | core.ProcessingRestrictedEvent,",

@@ -643,6 +643,10 @@ describe("discoverProject and renamed event types", () => {
         'export const formerly = ["PaymentTaken"] satisfies readonly string[];\n',
       ],
       "app/domain/order/order-cancelled.ts",
+      [
+        "app/domain/order/order-cancelled.upcast.ts",
+        "export const upcasts = [(payload) => payload];\n",
+      ],
       ["app/domain/order/order-note-added.ts", RETIRED],
       [
         "app/domain/order/order-note-added.upcast.ts",
@@ -659,7 +663,7 @@ describe("discoverProject and renamed event types", () => {
         event.upcasts?.relativePath ?? null,
       ]),
     ).toEqual([
-      ["orderCancelled", null, null, null],
+      ["orderCancelled", true, [], "app/domain/order/order-cancelled.upcast.ts"],
       ["orderPaid", false, ["PaymentTaken"], "app/domain/order/order-paid.upcast.ts"],
       [
         "orderPlaced",

@@ -149,7 +149,7 @@ const anyEvent = (aggregate: AggregateModel): string =>
 // Core declares each of the runtime's events as `<Type>Event`; discovery only lets known keys
 // through, so none here is a policy that names no event and gets them all.
 const boundaEventOf = (eventKeys: readonly string[]): string => {
-  const types = eventKeys.flatMap((key) => BOUNDA_EVENTS[key] ?? []);
+  const types = eventKeys.map((key) => BOUNDA_EVENTS[key] as string);
   return (types.length === 0 ? Object.values(BOUNDA_EVENTS) : types)
     .map((typeName) => `core.${typeName}Event`)
     .join(" | ");
@@ -165,10 +165,9 @@ const eventOf = (
   if (aggregateName === BOUNDA_AGGREGATE) return boundaEventOf(eventKeys);
   const aggregate = model.aggregates.find((candidate) => candidate.name === aggregateName);
   if (aggregate === undefined) return "core.StoredEvent";
-  const known = eventKeys.filter((key) => aggregate.events.some((event) => event.key === key));
-  return known.length === 0
+  return eventKeys.length === 0
     ? anyEvent(aggregate)
-    : known.map((key) => storedEvent(aggregate, key)).join(" | ");
+    : eventKeys.map((key) => storedEvent(aggregate, key)).join(" | ");
 };
 
 const policyFiles = (

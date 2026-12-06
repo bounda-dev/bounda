@@ -787,8 +787,8 @@ const checkFormerly = (
     retired: retired.map((event) => event.key),
     reserved: [SCHEDULED_COMMAND_FAILED_EVENT],
   })) {
-    const upcast = upcastOf.get(key);
-    if (upcast !== undefined) context.problems.add(upcast.model.path, message);
+    // Only a module that exports `formerly` has a problem with it.
+    context.problems.add((upcastOf.get(key) as DiscoveredUpcast).model.path, message);
   }
 };
 
@@ -875,7 +875,7 @@ const discoverAggregate = async (
     const eventName = module.slice(0, -UPCAST_SUFFIX.length);
     if (!checkName(context, path, eventName, "Event")) continue;
     if (eventNames.has(eventName) || retiredNames.has(eventName)) {
-      const upcast = discoverUpcast(context, path, upcastTexts[index] ?? "", {
+      const upcast = discoverUpcast(context, path, upcastTexts[index] as string, {
         event: eventName,
         retired: retiredNames.has(eventName),
       });
@@ -1098,19 +1098,17 @@ const resolveHandlers = (
       const handlers: ProcessHandlerModel[] = [];
       const files = new Map<string, string>();
       for (const handler of process.handlers) {
-        let resolved = handler;
-        if (handler.aggregate !== aggregate.name) {
-          const handled = handledEvent(
-            lineages.get(handler.aggregate) ?? new Map(),
-            handler.eventKey,
-            `the aggregate "${handler.aggregate}"`,
-          );
-          if ("problem" in handled) {
-            context.problems.add(handler.path, handled.problem);
-            continue;
-          }
-          resolved = { ...handler, triggerKey: handled.event.key };
+        // Its own aggregate's were checked with the process; this resolves them again, alike.
+        const handled = handledEvent(
+          lineages.get(handler.aggregate) ?? new Map(),
+          handler.eventKey,
+          `the aggregate "${handler.aggregate}"`,
+        );
+        if ("problem" in handled) {
+          context.problems.add(handler.path, handled.problem);
+          continue;
         }
+        const resolved = { ...handler, triggerKey: handled.event.key };
         const event = `${resolved.aggregate}.${resolved.triggerKey}`;
         const other = files.get(event);
         if (other !== undefined) {
@@ -1352,16 +1350,17 @@ const resolvePolicyTriggers = async (
     ...aggregate,
     policies: aggregate.policies.map((policy): PolicyModel => {
       const source = sourceOf(policy.source ?? aggregate.name);
-      const on = declaredOn(context, policy.path, texts.get(policy.path) ?? "");
+      const on = declaredOn(context, policy.path, texts.get(policy.path) as string);
       if (on === undefined) return { ...policy, triggerKeys: [] };
       if (on !== null) {
         const triggers = triggersOfOn(source, on, "reacts to");
         addAll(context, policy.path, triggers.problems);
         return { ...policy, triggerKeys: triggers.keys };
       }
-      const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] });
-      const event = type === null ? undefined : source.lineage.get(type);
-      if (type === null || event === undefined) {
+      // A name the rule gives is one of the lineage's.
+      const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] }) ?? "";
+      const event = source.lineage.get(type);
+      if (event === undefined) {
         warnAbout(
           context,
           aggregate.name,
@@ -1399,7 +1398,7 @@ const resolveProjectionTriggers = async (
     ...readModel,
     projections: readModel.projections.map((projection): ProjectionModel => {
       const source = sourceOf(projection.aggregate);
-      const on = declaredOn(context, projection.path, texts.get(projection.path) ?? "");
+      const on = declaredOn(context, projection.path, texts.get(projection.path) as string);
       if (on === undefined) return { ...projection, triggerKeys: [] };
       if (on !== null) {
         const triggers = triggersOfOn(source, on, "projects");

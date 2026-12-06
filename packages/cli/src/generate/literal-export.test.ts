@@ -41,6 +41,12 @@ describe("exportedLiteralOf", () => {
     expect(exportedLiteralOf('export const on = "Order//Paid";', "on")).toEqual(
       literal("Order//Paid"),
     );
+    expect(exportedLiteralOf('export const/* triggers */on = "OrderPaid";', "on")).toEqual(
+      literal("OrderPaid"),
+    );
+    expect(exportedLiteralOf('export const on = "Order${kind}";', "on")).toEqual(
+      literal("Order${kind}"),
+    );
   });
 
   it("reads one exported by a list, under its own name or another", () => {
@@ -51,6 +57,12 @@ describe("exportedLiteralOf", () => {
       exportedLiteralOf('const triggers = "OrderPaid";\nexport { handler, triggers as on };', "on"),
     ).toEqual(literal("OrderPaid"));
     expect(exportedLiteralOf('const on = "OrderPaid";\nexport { type on };', "on")).toEqual(ABSENT);
+    expect(
+      exportedLiteralOf(
+        'import { run } from "./run";\nconst trigger$ = ["OrderPaid"];\nexport { trigger$  as  on };',
+        "on",
+      ),
+    ).toEqual(literal(["OrderPaid"]));
   });
 
   it("tells a module that does not export the name from one that exports what it cannot read", () => {
@@ -58,6 +70,16 @@ describe("exportedLiteralOf", () => {
     expect(exportedLiteralOf('export const once = "OrderPaid";\n', "on")).toEqual(ABSENT);
     expect(exportedLiteralOf('// export const on = "OrderPaid";\n', "on")).toEqual(ABSENT);
     expect(exportedLiteralOf('const on = "OrderPaid";\n', "on")).toEqual(ABSENT);
+    expect(
+      exportedLiteralOf("type Triggers = string[];\nexport { type Triggers as on };", "on"),
+    ).toEqual(ABSENT);
+    for (const source of [
+      'export const other = 1;\nlet more, on = "OrderPaid";',
+      'export const other = 1; let more, on = "OrderPaid";',
+      'export const other = 1\nlet more, on = "OrderPaid";',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(ABSENT);
+    }
     for (const source of [
       "export const handler = (event, { on }) => on(event);",
       'export const handler = ({ on = "x" }) => on, other = 1;',
@@ -85,6 +107,11 @@ describe("exportedLiteralOf", () => {
       "export const { on } = triggers;",
       "export const [on] = triggers;",
       "export const { triggers: on } = module;",
+      "export const { other = 1, on } = triggers;",
+      'export const check = () => { run(); }, on = "OrderPaid";',
+      'import { run } from "./run";\nexport let on = "OrderPaid";',
+      'import { run } from "./run";\nexport function on() { return "OrderPaid"; }',
+      'const on = ["OrderPaid"];\nexport { on } from "./triggers";',
       "export const on = 'Order\\'s';",
       'export const on = ["Order\\"Paid"];',
       'export { on } from "./triggers";',
