@@ -566,10 +566,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const last = new Map<string, StoredEventTypeMarks>();
     for (const held of await storage.eventStore.marksOf()) {
       if (held.sealedThrough === null) continue;
-      const before = last.get(lineageOf(held))?.sealedThrough;
-      if (before === undefined || before === null || held.sealedThrough >= before) {
-        last.set(lineageOf(held), held);
-      }
+      const before = last.get(lineageOf(held))?.sealedThrough ?? Number.NEGATIVE_INFINITY;
+      if (held.sealedThrough >= before) last.set(lineageOf(held), held);
     }
     const sealedLast = (set: EventTypeMarksKey): boolean => {
       const held = last.get(lineageOf(set));

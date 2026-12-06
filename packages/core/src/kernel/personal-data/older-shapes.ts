@@ -10,7 +10,10 @@ export interface OlderShape {
   // The shapes `payload`, read as the event's stored one, takes through its upcasts, the stored
   // one first and the current one last, with each field `nulled` names read as `null` in the
   // stored one; `null` when an upcast throws.
-  shapesOf(payload: unknown, nulled?: ReadonlySet<string>): readonly unknown[] | null;
+  shapesOf(
+    payload: Readonly<Record<string, unknown>>,
+    nulled?: ReadonlySet<string>,
+  ): readonly unknown[] | null;
 }
 
 export interface OlderShapeOfArgs {
@@ -36,10 +39,10 @@ export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
   const context = contextOf(event);
   return {
     shapesOf: (payload, nulled = new Set()) => {
-      let shape =
-        isRecord(payload) && nulled.size > 0
-          ? { ...payload, ...Object.fromEntries([...nulled].map((field) => [field, null])) }
-          : payload;
+      let shape: unknown = {
+        ...payload,
+        ...Object.fromEntries([...nulled].map((field) => [field, null])),
+      };
       const shapes = [shape];
       try {
         for (const step of steps) {
@@ -61,11 +64,8 @@ export interface ShapeHoldingFunction {
 // The index of the latest of the shapes that holds `field`, `null` when none does: a field the
 // current shape names is read there first, as an export gives it.
 export const shapeHolding: ShapeHoldingFunction = (shapes, field) => {
-  for (let index = shapes.length - 1; index >= 0; index -= 1) {
-    const shape = shapes[index];
-    if (isRecord(shape) && shape[field] !== undefined) return index;
-  }
-  return null;
+  const index = shapes.findLastIndex((shape) => isRecord(shape) && shape[field] !== undefined);
+  return index < 0 ? null : index;
 };
 
 export interface SourcesOfArgs {
@@ -163,24 +163,22 @@ export const sourcesOf: SourcesOfFunction = ({
       held,
     });
     let base = valueWith(fields);
-    const same = pool.filter(
-      (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
-    );
-    // Alone, so an equal value beside it, `billing` and `shipping`, stays.
-    const alone = holds(base)
-      ? same.find((candidate) => {
-          const value = valueWith(new Set([...fields, candidate]));
-          return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
-        })
-      : undefined;
-    if (alone !== undefined) {
-      fields.add(alone);
-      return reached(false, false);
-    }
     // Whether the upcasts cannot read as `null` together sealed fields that hold the value, which
     // may stand in for each other, `contact ?? email`.
     let unreadTogether = false;
-    if (holds(base) && same.length > 0) {
+    if (holds(base)) {
+      const same = pool.filter(
+        (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
+      );
+      // Alone, so an equal value beside it, `billing` and `shipping`, stays.
+      const alone = same.find((candidate) => {
+        const value = valueWith(new Set([...fields, candidate]));
+        return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
+      });
+      if (alone !== undefined) {
+        fields.add(alone);
+        return reached(false, false);
+      }
       const nulled = valueWith(new Set([...fields, ...same]));
       if (nulled === NO_SHAPE) {
         unreadTogether = same.some((candidate) => sealed.has(candidate));
@@ -192,7 +190,6 @@ export const sourcesOf: SourcesOfFunction = ({
     while (holds(base)) {
       let unread = unreadTogether;
       const changing = pool.filter((candidate) => {
-        if (fields.has(candidate)) return false;
         const value = valueWith(new Set([...fields, candidate]));
         if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
         unread ||= sealed.has(candidate);

@@ -64,10 +64,11 @@ import {
 import { lifecycleStateOf } from "./process-state.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
+import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
 import {
   createResealKeys,
   type OpenSealedFunction,
-  planUpcastReseal,
+  planUpcastRewrite,
   type ResealKeys,
   type UpcastPlan,
 } from "./resealing.ts";
@@ -282,7 +283,6 @@ interface ReachedTarget {
   // The payload, or, for a process's lifecycle event, the state it carries: for an event written
   // in its current shape first, that shape.
   readonly holder: Readonly<Record<string, unknown>>;
-  readonly lifecycle: boolean;
   readonly fields: readonly ReachedField[];
   // The schema version of the current shape an event stored in an older one is written in.
   readonly rewritten: number | null;
@@ -340,7 +340,6 @@ const reachOlder = async ({
   const anyValue: ReachedTarget = {
     event,
     holder,
-    lifecycle: false,
     fields: values.map((field) => ({ field, asked: field, category: DEFAULT_PERSONAL_CATEGORY })),
     rewritten: null,
   };
@@ -354,18 +353,13 @@ const reachOlder = async ({
     isRecord(current) &&
     target.fields.every((field) => current[field] !== undefined)
   ) {
-    const plan = planUpcastReseal({ event, aggregates });
-    if (
-      plan !== null &&
-      plan !== "unsealable" &&
-      !("bare" in plan) &&
-      (await rewriting.allowed())
-    ) {
+    const plan = planUpcastRewrite({ event, aggregates, person: personId });
+    if (plan !== null && (await rewriting.allowed())) {
       const payload = await rewriting.payload(plan, event);
       if (isRecord(payload)) {
         const fields = asNamed(marks, target.fields);
         if (strict) checkFields(payload, fields, target, personId);
-        return { event, holder: payload, lifecycle: false, fields, rewritten: plan.schemaVersion };
+        return { event, holder: payload, fields, rewritten: plan.schemaVersion };
       }
     }
   }
@@ -439,7 +433,7 @@ const reachOlder = async ({
     }
     for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
   }
-  return { event, holder, lifecycle: false, fields: [...reached.values()], rewritten: null };
+  return { event, holder, fields: [...reached.values()], rewritten: null };
 };
 
 // The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
@@ -459,16 +453,17 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | null>
   const marks =
     redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
       ?.marks ?? eventMarksOf({ aggregates, event });
-  const lifecycle = processOfStream(event.aggregateType) !== null;
-  const holder = lifecycle ? lifecycleStateOf(event.payload) : event.payload;
-  const older = !lifecycle && isRecord(holder) ? olderShapeOf({ event, aggregates }) : null;
-  if (older !== null && isRecord(holder)) {
-    return reachOlder({ args, event, marks, holder, older });
+  const holder =
+    processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
+  // A process's lifecycle event is of no aggregate, so never in an older shape.
+  if (isRecord(holder)) {
+    const older = olderShapeOf({ event, aggregates });
+    if (older !== null) return reachOlder({ args, event, marks, holder, older });
   }
   const fields = asNamed(marks, target.fields);
   if (strict) checkFields(isRecord(holder) ? holder : {}, fields, target, personId);
   if (!isRecord(holder)) return null;
-  return { event, holder, lifecycle, fields, rewritten: null };
+  return { event, holder, fields, rewritten: null };
 };
 
 // Opens a value under the key its envelope names, of any person, while they still hold it.
@@ -531,7 +526,7 @@ export const checkReachable: CheckReachableFunction = async ({
     payload: async (plan) => {
       const opened = await plan.opened(open);
       const key = await createDisposableKey();
-      return opened === null ? null : opened.seal(() => key);
+      return opened.seal(() => key);
     },
   };
   for (const target of targets) {
@@ -680,10 +675,13 @@ const resealEvent = async (
   if (reached === null) return null;
   const done = await redactFields(args, reached, disposable, values);
   if (done.fields.length === 0) return null;
-  const { event, lifecycle, rewritten } = reached;
+  const { event, rewritten } = reached;
   return {
     event,
-    payload: lifecycle ? { ...(event.payload as object), state: done.holder } : done.holder,
+    payload:
+      processOfStream(event.aggregateType) === null
+        ? done.holder
+        : { ...(event.payload as object), state: done.holder },
     fields: done.fields,
     ...(rewritten === null ? {} : { schemaVersion: rewritten }),
   };
@@ -897,16 +895,10 @@ const rewritingIn = (
   allowed: once(() => rewrites(transaction.checkpointStore)),
   payload: async (plan, event) => {
     const opened = await plan.opened(keys.open);
-    if (opened === null) return null;
-    const chosen = new Map<string, PersonalKey>();
-    for (const category of opened.categories) {
-      chosen.set(category, (await keys.event(plan.person, category, event.position)).key);
-    }
-    return opened.seal((category) => {
-      const key = chosen.get(category);
-      if (key === undefined) throw new Error(`No key was chosen for the category "${category}"`);
-      return key;
-    });
+    const chosen = await chosenFor(opened.categories, (category) =>
+      keys.event(plan.person, category, event.position),
+    );
+    return opened.seal(keyOfChosen(chosen));
   },
 });
 

@@ -49,9 +49,10 @@ export const qualifiedUnderCurrentName: QualifiedUnderCurrentNameFunction = (
   const dot = qualified.lastIndexOf(".");
   if (dot < 0) return qualified;
   const aggregateType = qualified.slice(0, dot);
-  const type = qualified.slice(dot + 1);
-  const current = typeOfStored({ aggregates, aggregateType, type });
-  return current === type ? qualified : qualifiedEventType(aggregateType, current);
+  return qualifiedEventType(
+    aggregateType,
+    typeOfStored({ aggregates, aggregateType, type: qualified.slice(dot + 1) }),
+  );
 };
 
 export interface DispatchUnderCurrentNamesFunction {
@@ -98,12 +99,14 @@ export interface LetterUnderCurrentNameFunction {
 // command's names the command, and a recipient's an event of the runtime's.
 export const letterUnderCurrentName: LetterUnderCurrentNameFunction = (aggregates, letter) => {
   if (letter.kind !== "policy" && letter.kind !== "process") return letter;
-  const eventType = typeOfStored({
-    aggregates,
-    aggregateType: letter.aggregateType,
-    type: letter.eventType,
-  });
-  return eventType === letter.eventType ? letter : { ...letter, eventType };
+  return {
+    ...letter,
+    eventType: typeOfStored({
+      aggregates,
+      aggregateType: letter.aggregateType,
+      type: letter.eventType,
+    }),
+  };
 };
 
 export interface FailureUnderCurrentNameArgs {
@@ -140,12 +143,14 @@ export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
       .readAll({ afterPosition: failure.position - 1, limit: 1 })
       .catch(() => []);
     if (event?.id !== failure.eventId) return failure;
-    const eventType = typeOfStored({
-      aggregates,
-      aggregateType: event.aggregateType,
-      type: failure.eventType,
-    });
-    return eventType === failure.eventType ? failure : { ...failure, eventType };
+    return {
+      ...failure,
+      eventType: typeOfStored({
+        aggregates,
+        aggregateType: event.aggregateType,
+        type: failure.eventType,
+      }),
+    };
   };
 };
 

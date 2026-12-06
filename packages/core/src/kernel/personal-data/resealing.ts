@@ -11,7 +11,7 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
 import { contextOf, upcastPayload } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -598,7 +598,12 @@ export interface NeedsUpcastRewriteFunction {
   (args: UpcastRewriteArgs): boolean;
 }
 
-const rewriteOf = ({ event, aggregates }: UpcastRewriteArgs) => {
+interface UpcastRewrite {
+  readonly runtime: EventRuntime;
+  readonly marks: PersonalMarks;
+}
+
+const rewriteOf = ({ event, aggregates }: UpcastRewriteArgs): UpcastRewrite | null => {
   if (event.metadata.system) return null;
   const runtime = aggregates.byName[event.aggregateType]?.eventsByType[event.type];
   if (runtime === undefined || runtime.personal === null) return null;
@@ -623,10 +628,12 @@ export interface BareRewrite {
 }
 
 /**
- * A plan that writes the event in its current shape, at `schemaVersion`.
+ * A plan that writes the event in its current shape, at `schemaVersion`, which always has it to
+ * write.
  */
 export interface UpcastPlan extends ResealPlan<unknown> {
   readonly schemaVersion: number;
+  opened(open: OpenSealedFunction): Promise<OpenedReseal<unknown>>;
 }
 
 export interface PlanUpcastResealFunction {
@@ -693,43 +700,17 @@ const unopenedShape = (shape: () => unknown): unknown => {
   }
 };
 
-/**
- * For an event of a marked type stored in an older shape: every value it holds sealed is opened,
- * `null` when no key the person holds opens it any more, as the upcasts read it; the payload is
- * brought to its current shape, and what the marks of today name in it is sealed as the event
- * store seals it as it appends, under the person it was sealed for, or else the one the current
- * shape names. Nothing it held sealed is written back in the clear under a key the current schema
- * does not declare: an envelope the upcasts carried there keeps it, unopened, and a value they
- * made there from an opened one is sealed in the default category. `null` for any other event.
- */
-export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
-  const rewrite = rewriteOf(args);
-  if (rewrite === null) return null;
-  const { event } = args;
+const shapedOf =
+  (event: StoredEvent, { runtime }: UpcastRewrite) =>
+  (payload: unknown): unknown =>
+    upcastPayload(runtime.upcasts, event.metadata.schemaVersion, payload, contextOf(event));
+
+const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string): UpcastPlan => {
   const { runtime, marks } = rewrite;
-  const { schemaVersion } = runtime;
-  const from = event.metadata.schemaVersion;
-  const shaped = (payload: unknown): unknown =>
-    upcastPayload(runtime.upcasts, from, payload, contextOf(event));
-  const marked = (payload: unknown): readonly string[] =>
-    isRecord(payload) ? marks.fields.filter((field) => payload[field] !== undefined) : [];
-  let person = event.person;
-  if (person === null) {
-    const current = shaped(event.payload);
-    person =
-      marks.person === null
-        ? event.aggregateId
-        : isRecord(current)
-          ? personNamedBy(current[marks.person])
-          : null;
-    if (person === null) {
-      return marked(current).length > 0 ? "unsealable" : { bare: current, schemaVersion };
-    }
-  }
-  const named = person;
+  const shaped = shapedOf(event, rewrite);
   return {
-    person: named,
-    schemaVersion,
+    person,
+    schemaVersion: runtime.schemaVersion,
     opened: async (open) => {
       const stored: Record<string, unknown> | null = isRecord(event.payload)
         ? { ...event.payload }
@@ -752,8 +733,56 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
         categories: categoriesOf(sealing, pending),
         movedFrom: [],
         seal: async (keyOf) =>
-          isRecord(current) ? sealFields(current, sealing, pending, named, keyOf) : current,
+          isRecord(current) ? sealFields(current, sealing, pending, person, keyOf) : current,
       };
     },
   };
+};
+
+/**
+ * For an event of a marked type stored in an older shape: every value it holds sealed is opened,
+ * `null` when no key the person holds opens it any more, as the upcasts read it; the payload is
+ * brought to its current shape, and what the marks of today name in it is sealed as the event
+ * store seals it as it appends, under the person it was sealed for, or else the one the current
+ * shape names. Nothing it held sealed is written back in the clear under a key the current schema
+ * does not declare: an envelope the upcasts carried there keeps it, unopened, and a value they
+ * made there from an opened one is sealed in the default category. `null` for any other event.
+ */
+export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
+  const rewrite = rewriteOf(args);
+  if (rewrite === null) return null;
+  const { event } = args;
+  const { runtime, marks } = rewrite;
+  const marked = (payload: unknown): readonly string[] =>
+    isRecord(payload) ? marks.fields.filter((field) => payload[field] !== undefined) : [];
+  let person = event.person;
+  if (person === null) {
+    const current = shapedOf(event, rewrite)(event.payload);
+    person =
+      marks.person === null
+        ? event.aggregateId
+        : isRecord(current)
+          ? personNamedBy(current[marks.person])
+          : null;
+    if (person === null) {
+      return marked(current).length > 0
+        ? "unsealable"
+        : { bare: current, schemaVersion: runtime.schemaVersion };
+    }
+  }
+  return upcastPlanOf(event, rewrite, person);
+};
+
+export interface PlanUpcastRewriteArgs extends UpcastRewriteArgs {
+  readonly person: string;
+}
+
+export interface PlanUpcastRewriteFunction {
+  (args: PlanUpcastRewriteArgs): UpcastPlan | null;
+}
+
+// `planUpcastReseal` of an event that names `person`.
+export const planUpcastRewrite: PlanUpcastRewriteFunction = ({ person, ...args }) => {
+  const rewrite = rewriteOf(args);
+  return rewrite === null ? null : upcastPlanOf(args.event, rewrite, person);
 };

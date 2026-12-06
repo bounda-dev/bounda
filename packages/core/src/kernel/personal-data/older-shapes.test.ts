@@ -138,9 +138,12 @@ describe("olderShapeOf of an event stored past the first version", () => {
         },
       },
     } as unknown as Registry;
-    const event = stored({ address: "Bilbao" }, { schemaVersion: 2 });
-    const shape = olderShapeOf({ event, aggregates: aggregatesOf(twice) });
-    expect(shape?.shapesOf(event.payload)).toEqual([
+    const payload = { address: "Bilbao" };
+    const shape = olderShapeOf({
+      event: stored(payload, { schemaVersion: 2 }),
+      aggregates: aggregatesOf(twice),
+    });
+    expect(shape?.shapesOf(payload)).toEqual([
       { address: "Bilbao" },
       { address: "Bilbao", floor: 2 },
     ]);

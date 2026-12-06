@@ -415,7 +415,7 @@ const writtenSince = async (
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        opened[field] = key === null ? null : await unseal({ key, sealed: stored });
+        opened[field] = await unseal({ key, sealed: stored });
         if (key !== null && equal(opened[field])) holding.push(field);
       }
       const current = currentHolding(aggregates, event, opened, equal);

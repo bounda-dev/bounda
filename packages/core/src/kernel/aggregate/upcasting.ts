@@ -120,10 +120,8 @@ const rewritten = (event: StoredEvent, change: (held: StoredEvent) => StoredEven
   if (changed === event) return event;
   const held = retainedHidden(event);
   const hidden = held === null ? undefined : change(held);
-  if (changed.type !== event.type) {
-    for (const each of [changed, hidden]) {
-      if (each !== undefined) storedTypes.set(each, storedTypeOf(event));
-    }
+  for (const each of [changed, hidden]) {
+    if (each !== undefined) storedTypes.set(each, storedTypeOf(event));
   }
   return carryOpening(event, changed, hidden);
 };

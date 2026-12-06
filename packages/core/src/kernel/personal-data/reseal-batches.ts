@@ -161,16 +161,20 @@ const mergedPersons = (
   return [...merged.values()];
 };
 
-interface Chosen {
+export interface Chosen {
   readonly keys: ReadonlyMap<string, PersonalKey>;
   readonly discarded: boolean;
 }
 
+export interface ChosenForFunction {
+  (
+    categories: readonly string[],
+    choose: (category: string) => Promise<ChosenKey>,
+  ): Promise<Chosen>;
+}
+
 // The key of each category a plan seals, chosen by `choose`.
-const chosenFor = async (
-  categories: readonly string[],
-  choose: (category: string) => Promise<ChosenKey>,
-): Promise<Chosen> => {
+export const chosenFor: ChosenForFunction = async (categories, choose) => {
   const keys = new Map<string, PersonalKey>();
   let discarded = false;
   for (const category of categories) {
@@ -181,9 +185,13 @@ const chosenFor = async (
   return { keys, discarded };
 };
 
-const keyOfChosen =
-  ({ keys }: Chosen) =>
-  (category: string): PersonalKey => {
+export interface KeyOfChosenFunction {
+  (chosen: Chosen): (category: string) => PersonalKey;
+}
+
+export const keyOfChosen: KeyOfChosenFunction =
+  ({ keys }) =>
+  (category) => {
     const key = keys.get(category);
     if (key === undefined) throw new Error(`No key was chosen for the category "${category}"`);
     return key;

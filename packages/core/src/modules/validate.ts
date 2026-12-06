@@ -118,7 +118,7 @@ const validateAggregate = (
     const formerly: unknown = Reflect.get(module, "formerly");
     const merged: unknown = Reflect.get(module, "merged");
     const hasNames = formerly !== undefined || merged !== undefined;
-    if (hasNames) declared[key] = { formerly, merged };
+    declared[key] = { formerly, merged };
     if (key in (aggregate.retired ?? {})) {
       if (upcasts !== undefined) {
         problems.push({
