@@ -1295,8 +1295,12 @@ field there, so it reads, and is listed in the export, as redacted under the nam
 While an instance on other marks runs, as one still running the previous code in a rolling deploy,
 which may not read the current shape, the backfill leaves such an event as it is, and so does
 `redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
-from, which the upcasters tell by what each reads as `null` in turn, as after a forgetting; a field
-the current shape marks is reached even where the value it comes from is still in the clear. A
+from, which the upcasters tell by what each reads as `null`, as after a forgetting: first those that
+hold the value as the field reads it, together, then every one whose `null` still changes it, so a
+field that only selects the value is sealed with it, never in its place; a field the current shape
+marks is reached even where the value it comes from is still in the clear, and refused where the
+upcasters make it of nothing the event holds, `its upcasts make "address" of nothing it holds for
+the person`, since no seal would make it unreadable. A
 field named as an earlier shape held it, as a ledger's entry recorded then names it, is reached the
 same way. An upcaster that cannot read as `null` a value sealed for the person cannot have that
 value sealed for good beside such an instance without leaving the event unreadable, so `redact`
