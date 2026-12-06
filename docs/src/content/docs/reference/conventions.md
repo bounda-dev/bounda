@@ -48,7 +48,7 @@ A policy, a projection or a process handler named after a name an event type had
 the files named after it as they are ([renaming an event
 type](/guides/changing-events/#renaming-an-event-type)). One named after a type merged into
 another, one its `merged` lists, would react to every event of the type it was merged into, so it
-is refused, unless a policy or a projection exports `on` naming that type, which keeps it under its
+is refused, unless a policy or a projection exports `on`, which then says what it reacts to and keeps it under its
 name; a process handler is renamed after that type instead ([merging event
 types](/guides/changing-events/#merging-event-types)).
 

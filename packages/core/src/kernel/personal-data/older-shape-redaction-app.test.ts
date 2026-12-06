@@ -783,8 +783,13 @@ describe("a redaction of an event stored in an older shape, reached by its upcas
     const [stored] = await contactOf(adapter);
 
     await app.applyAgain([intended([address(stored)])]);
+    // Named as the stored shape holds it, a field its upcasts cannot read as null is left too.
+    await app.applyAgain([
+      { ...intended([{ ...address(stored), fields: ["value"] }]), eventId: "by-hand-stored" },
+    ]);
 
     expect(redactedIn((await contactOf(adapter))[0], "value")).toBe(false);
+    await app.runUntilIdle();
   });
 
   it("records the intention applied again by hand naming each target as asked where the store holds no such event", async () => {

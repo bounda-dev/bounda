@@ -676,7 +676,7 @@ code from before it runs, neither the walk nor a redaction writes an event in it
 that code reads the events stored under each merged name as a type of its own, in its own
 versions. A merged name never names the marks. Reordering the `formerly` of a type that marks
 personal data, renaming it back to a name it had, which then leaves the first place of `formerly`
-to the name it leaves, or merging into it types that marked otherwise than it does, names the
+to the name it leaves, or merging into it a type that marked personal data, names the
 marks otherwise, once: the answers remembered before are erased, as after any change of marks.
 Merging into a new name with `merged` alone names them after that name, so to keep the answers of
 one of the types, list it in `formerly` instead. A new upcaster walks again, as it always does.

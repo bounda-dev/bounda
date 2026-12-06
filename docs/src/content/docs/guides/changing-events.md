@@ -328,15 +328,15 @@ events list between them. As `formerly` does, it folds the aggregate's
   in, those still to handle and those a rebuild replays: merging into a type means that, so read
   each one again. One named after a merged name would receive them all too, every event of the type
   it was merged into, so `bounda generate` and the start refuse it unless a policy or a projection
-  exports `on` naming the current type: it then keeps its file's name, and with it its place in
+  exports `on`, naming what it reacts to, usually the current type: it then keeps its file's name, and with it its place in
   the stream and its letters. A process handler takes no `on`: name it after the current type,
   which leaves its process as it was.
 - **The backfill walks once.** When the event marks personal data, the backfill walks the store
   once more after a merge, and while code from before it runs, neither the walk nor a redaction
   writes an event in its current shape, since that code reads each merged type in its own
-  versions. The marks a start recorded for each merged type are the event's own: when the types
-  merged in marked otherwise than the event does, the merge changes the marks, and the answers
-  remembered before it are erased once.
+  versions. The marks a start recorded for each merged type are the event's own: when a type merged
+  in marked personal data, the merge changes the marks, even to the same ones, since they now name
+  one event where they named two, and the answers remembered before it are erased once.
 
 ## Retiring an event type
 

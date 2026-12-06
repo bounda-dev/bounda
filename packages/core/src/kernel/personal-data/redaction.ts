@@ -391,10 +391,11 @@ const reachOlder = async ({
     const sources =
       at === 0
         ? {
-            fields: [asked],
+            ...(older.shapesOf(read, new Set([asked])) === null
+              ? // Sealed for good, it would read as `null`, which the upcasts cannot read: never taken.
+                { fields: [], unread: true }
+              : { fields: [asked], unread: false }),
             selectors: [],
-            // Sealed for good, the field reads as `null`, which the upcasts must still read.
-            unread: older.shapesOf(read, new Set([asked])) === null,
             held: true,
           }
         : sourcesOf({

@@ -345,8 +345,9 @@ remembers, or that someone else listens to, is an event instead: see
 
 A policy reacts to an event with commands. `<action>-on-<event>.ts` names the event: the longest
 event the name ends with, so `put-on-hold-on-payment-failed.ts` reacts to `PaymentFailed`, and a
-name an event [had before](/guides/changing-events/#renaming-an-event-type) names the event it
-became. A policy whose name ends with no event exports `on` with the event type names it reacts to,
+name in an event's [`formerly`](/guides/changing-events/#renaming-an-event-type) names the event
+it became, while one named after a name in its `merged` exports `on` ([merging event
+types](/guides/changing-events/#merging-event-types)). A policy whose name ends with no event exports `on` with the event type names it reacts to,
 a string or an array of strings written as literals, `export const on = ["OrderPaid",
 "OrderCancelled"]`, which `bounda generate` reads to type its `event` with each event it names; it
 refuses an `on` it cannot read, and one that names an event the aggregate does not have, has
