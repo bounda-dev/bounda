@@ -535,21 +535,27 @@ describe.each([
     ]);
   });
 
-  it("replays an answer remembered before the rename, and catches read models up through one, under the current name", async () => {
-    const store = storeOf();
-    const { first, third } = await written(store, unmarked(before));
-    expect(first.eventTypes).toEqual(["OrderCreated"]);
-    const { app, adapter } = await start(store, unmarked(after));
-    const replayed = await create(app, "o-1", 10, { idempotencyKey: "create-o-1" });
-    expect(replayed).toEqual({ ...first, eventTypes: ["OrderPlaced"] });
-    // `o-3` was never projected: catching up through what its command answered projects it.
-    await app.catchUpReadModels({ through: third });
-    expect(await rowsOf(adapter)).toContainEqual({
-      orderId: "o-3",
-      status: "OrderPlaced",
-      total: 30,
-    });
-  });
+  it.each([
+    ["marked", (registry: Registry) => registry],
+    ["unmarked", unmarked],
+  ])(
+    "replays an answer remembered before the rename, %s, and catches read models up through one, under the current name",
+    async (_marking, marking) => {
+      const store = storeOf();
+      const { first, third } = await written(store, marking(before));
+      expect(first.eventTypes).toEqual(["OrderCreated"]);
+      const { app, adapter } = await start(store, marking(after));
+      const replayed = await create(app, "o-1", 10, { idempotencyKey: "create-o-1" });
+      expect(replayed).toEqual({ ...first, eventTypes: ["OrderPlaced"] });
+      // `o-3` was never projected: catching up through what its command answered projects it.
+      await app.catchUpReadModels({ through: third });
+      expect(await rowsOf(adapter)).toContainEqual({
+        orderId: "o-3",
+        status: "OrderPlaced",
+        total: 30,
+      });
+    },
+  );
 
   it("lists a subscriber failure from before the rename, and the status, under the current name", async () => {
     const store = storeOf();
