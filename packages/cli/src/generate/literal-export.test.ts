@@ -149,6 +149,46 @@ describe("readExports", () => {
     }
   });
 
+  it("reads a < that does not close before its statement ends as a comparison, without semicolons too", () => {
+    for (const [comparison, closing] of [
+      ["const small = total < 100", "const big = total > (100)"],
+      [
+        "const isSmall = (n: number): boolean => n < 10",
+        "export const isBig = (n: number): boolean => n > 100",
+      ],
+      ["const sign = paid ? (1) : total < 0", "const over = total > limit"],
+    ]) {
+      const source = `${comparison}\nexport const on = ["OrderPaid"]\n${closing}\nexport const project = () => {}\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+      const upcast = source.replace("on =", "formerly =");
+      expect(exportedLiteralOf(upcast, "formerly"), upcast).toEqual(literal(["OrderPaid"]));
+    }
+    for (const source of [
+      'export const small = total < 10, on = ["OrderPaid"], big = total > (100);',
+      'export const small = (n: number): boolean => n < 10, on = ["OrderPaid"], big = (n: number): boolean => n > 1;',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    expect([
+      ...readExports("export const pick = <A = string, B = A>(a: A, b: B): B => b;\n").names,
+    ]).toEqual(["pick"]);
+  });
+
+  it("reads a module without semicolons in time linear in its length", () => {
+    // Far above what the reader takes, and far below what reading each comparison to the end of
+    // the module took.
+    const BUDGET_MS = 1_500;
+    const lines = Array.from(
+      { length: 5_000 },
+      (_, index) =>
+        `const small${index} = total < ${index}\nconst isSmall${index} = (n: number): boolean => n < ${index}\n`,
+    );
+    const source = `${lines.join("")}export const on = ["OrderPaid"]\n`;
+    const start = performance.now();
+    expect(exportedLiteralOf(source, "on")).toEqual(literal(["OrderPaid"]));
+    expect(performance.now() - start).toBeLessThan(BUDGET_MS);
+  });
+
   it("ends a statement at a line break only where the next line cannot go on with it", () => {
     expect(
       exportedLiteralOf(

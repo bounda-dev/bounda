@@ -143,12 +143,15 @@ const TYPE_OPERANDS: ReadonlySet<string> = new Set([
 // Punctuators a type may end with, besides a name or a literal.
 const TYPE_ENDS: ReadonlySet<string> = new Set([")", "]", "}", ">"]);
 // What type arguments in an expression hold: no `?` or `:`, which make `a < b ? c : d > (e)` a
-// conditional.
-const EXPRESSION_TYPE_ARGUMENT_PUNCTUATORS: ReadonlySet<string> = new Set([
+// conditional, and `=` only for an arrow's type parameters.
+const TYPE_ARGUMENT_LIST_PUNCTUATORS: ReadonlySet<string> = new Set([
   ...TYPE_PUNCTUATORS,
   ",",
-  "=",
   "...",
+]);
+const TYPE_PARAMETER_LIST_PUNCTUATORS: ReadonlySet<string> = new Set([
+  ...TYPE_ARGUMENT_LIST_PUNCTUATORS,
+  "=",
 ]);
 
 const is = (token: Token | undefined, text: string): boolean => token?.text === text;
@@ -251,16 +254,16 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   // Past the type of an `as` or `satisfies` clause, or of an arrow's return, that starts at `start`:
-  // at the first token a type cannot hold, or at `start` itself when it holds a `<` that never closes:
-  // that `<` compares, so the clause holds no type.
+  // at the first token a type cannot hold, or at `start` itself when it holds a `<` that does not
+  // close before its statement ends: that `<` compares, so the clause holds no type.
   const typeEnd = (start: number): number => {
     let angles = 0;
     const stop = (index: number): number => (angles === 0 ? index : start);
     for (let index = start; index < tokens.length; index = next(index)) {
       const token = tokens[index] as Token;
       const previous = tokens[index - 1] as Token;
+      if (index > start && startsDeclaration(index)) return stop(index);
       if (index > start && angles === 0) {
-        if (startsDeclaration(index)) return index;
         const goesOn = is(token, "|") || is(token, "&") || TYPE_OPERANDS.has(previous.text);
         if (token.newline && !goesOn) return index;
       }
@@ -270,6 +273,9 @@ export const readExports: ReadExportsFunction = (source) => {
         angles -= 1;
       } else if (angles === 0 && OPERATOR_WORDS.has(token.text)) {
         return index;
+      } else if (is(token, "=>") && !is(previous, ")")) {
+        // A type holds a `=>` only after a function type's parameters: this one is an arrow's.
+        return stop(index);
       } else if (token.kind === "punctuator" && !isOpener(token)) {
         const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
         // A type holds a `-` only as a number's sign: after an operand it subtracts.
@@ -281,20 +287,22 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   // Past the type arguments or parameters a `<` opens in an expression, which a call or an arrow's
-  // parameters follow: `null` when it compares.
+  // parameters follow: `null` when it compares, as one that does not close before its statement
+  // ends does.
   const typeArgumentsEnd = (start: number): number | null => {
+    // After an operand they are a call's arguments, which hold no default as parameters may.
+    const allowed = canEnd(tokens[start - 1] as Token)
+      ? TYPE_ARGUMENT_LIST_PUNCTUATORS
+      : TYPE_PARAMETER_LIST_PUNCTUATORS;
     let angles = 0;
     for (let index = start; index < tokens.length; index = next(index)) {
       const token = tokens[index] as Token;
+      if (startsDeclaration(index)) return null;
       if (is(token, "<")) angles += 1;
       else if (is(token, ">")) {
         angles -= 1;
         if (angles === 0) return is(tokens[index + 1], "(") ? index + 1 : null;
-      } else if (
-        token.kind === "punctuator" &&
-        !isOpener(token) &&
-        !EXPRESSION_TYPE_ARGUMENT_PUNCTUATORS.has(token.text)
-      ) {
+      } else if (token.kind === "punctuator" && !isOpener(token) && !allowed.has(token.text)) {
         return null;
       }
     }
