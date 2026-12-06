@@ -276,6 +276,7 @@ import type { Process as OnOrderCreated } from "./fixtures/order-app/app/domain/
 import type { Process as OnOrderPaid } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/on-order-paid.ts";
 import type { Process as OnCustomerRegistered } from "./fixtures/order-app/app/domain/order/processes/order-payment/customer/+types/on-customer-registered.ts";
 import type { Projection as ProjectCustomerRegistered } from "./fixtures/order-app/app/read/customer-directory/projections/customer/+types/customer-registered.ts";
+import type { Projection as ProjectOrderCreated } from "./fixtures/order-app/app/read/customer-directory/projections/order/+types/order-created.ts";
 import type { Query as GetCustomer } from "./fixtures/order-app/app/read/customer-directory/queries/+types/get-customer.ts";
 import type { Projection as ProjectForgotten } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/personal-data-forgotten.ts";
 import type { Projection as ProjectRestricted } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/processing-restricted.ts";
@@ -811,7 +812,7 @@ describe("personal data", () => {
     >().toEqualTypeOf<true>();
     expectTypeOf<
       ForgetsPersonalData<"customers", never, false, typeof clearView>
-    >().toEqualTypeOf<"Read model customers keeps fields marked .personal({ clear: true }), so it needs projections/bounda/personal-data-forgotten.ts">();
+    >().toEqualTypeOf<"Read model customers keeps fields marked .personal({ clear: true }), so it needs a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts">();
     const unidentified = {
       fields: ({ f }: FieldsArgs) => ({
         id: f.string().primaryKey(),
@@ -1174,7 +1175,7 @@ describe("personal data", () => {
     >().toEqualTypeOf<true>();
     expectTypeOf<
       ForgetsPersonalData<"orderSummary", OrderPaidModule | OrderPlacedModule, false>
-    >().toEqualTypeOf<"Read model orderSummary projects personal data, so it needs fields marked .personal() or projections/bounda/personal-data-forgotten.ts">();
+    >().toEqualTypeOf<"Read model orderSummary projects personal data, so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts">();
   });
 
   it("types the runtime's event for the projections and policies that handle it", () => {
@@ -2564,7 +2565,8 @@ describe("reactions typed by what triggers them", () => {
     expectTypeOf<Cancelled["aggregateId"]>().toEqualTypeOf<string>();
   });
 
-  it("hands a policy and a process handler named after a former name the event it became", () => {
+  it("hands a policy, a projection and a process handler named after a former name the event it became", () => {
+    expectTypeOf<ProjectOrderCreated.Args["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
     expectTypeOf<
       ArchiveOnOrderCreated.HandlerArgs["event"]["type"]
     >().toEqualTypeOf<"OrderPlaced">();

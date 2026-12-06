@@ -1001,6 +1001,65 @@ describe("a policy whose event was renamed", () => {
     expect(Object.keys(policies.byEvent)).toEqual(["order.OrderPlaced"]);
   });
 
+  it("refuses two policies named for one action after two names of one event", () => {
+    const withPolicies = (policies: Registry["aggregates"][string]["policies"]): Registry => ({
+      readModels: {},
+      aggregates: {
+        order: {
+          ...orderAggregateEntry(),
+          upcasts: { orderPlaced: { formerly: ["OrderCreated", "OrderOpened"] } },
+          policies,
+        },
+        ledger: {
+          events: { orderPlaced: { evolve: () => ({}) } },
+          upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+          commands: {},
+          policies: {},
+          processes: {},
+        },
+      },
+    });
+    const handler = () => {};
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          notifyOnOrderCreated: { module: { handler } },
+          notifyOnOrderPlaced: { module: { handler } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.notifyOnOrderPlaced: "OrderPlaced" is reacted to by aggregates.order.policies.notifyOnOrderCreated too, named after another of its names; keep one of them',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          notifyOnOrderOpened: { module: { handler } },
+          notifyOnOrderCreated: { module: { handler } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.notifyOnOrderCreated: "OrderPlaced" is reacted to by aggregates.order.policies.notifyOnOrderOpened too, named after another of its names; keep one of them',
+    );
+    const legal = policiesOf(
+      withPolicies({
+        notifyOnOrderPlaced: { module: { handler } },
+        archiveOnOrderCreated: { module: { handler } },
+        notify: { module: { on: "OrderPlaced", handler } },
+        alsoNotify: { module: { on: ["OrderPlaced"], handler } },
+        notifyOnOrderCreated: { module: { handler }, source: "ledger" },
+      }),
+    );
+    expect(legal.byEvent["order.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.notifyOnOrderPlaced",
+      "order.archiveOnOrderCreated",
+      "order.notify",
+      "order.alsoNotify",
+    ]);
+    expect(legal.byEvent["ledger.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.notifyOnOrderCreated",
+    ]);
+  });
+
   it("refuses an on that names a former name, saying the current one, and a former name of a retired event", () => {
     expect(() =>
       policiesOf(

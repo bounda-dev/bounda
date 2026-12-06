@@ -43,14 +43,20 @@ export interface PoliciesRuntime {
   readonly byEvent: Readonly<Record<string, readonly PolicyRuntime[]>>;
 }
 
+interface Triggers {
+  readonly on: readonly string[];
+  // For a policy its file's name triggers, what the name says it does, `notify` in
+  // `notifyOnOrderPlaced`, and the event it reacts to; `null` for one that exports `on`.
+  readonly named: { readonly action: string; readonly type: string } | null;
+}
+
 const triggersOf = (
   registry: Registry,
-  aggregate: string,
+  path: string,
   key: string,
   module: PolicyModule,
   source: string,
-): readonly string[] => {
-  const path = `aggregates.${aggregate}.policies.${key}`;
+): Triggers => {
   if (source !== BOUNDA_AGGREGATE && registry.aggregates[source] === undefined) {
     throw new ConfigurationError(
       `${path}: there is no aggregate "${source}" whose events to react to`,
@@ -62,17 +68,7 @@ const triggersOf = (
   const on = typeof module.on === "string" ? [module.on] : module.on;
   const [problem] = on === undefined ? [] : onProblems(on);
   if (problem !== undefined) throw new ConfigurationError(`${path}: ${problem}`);
-  // With the retired and former names, a name that ends with one resolves to it, to be refused or
-  // read as its event, rather than to a shorter current type it also ends with.
-  const triggers = on ?? [
-    policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] }),
-  ];
-  return triggers.map((trigger) => {
-    if (trigger === null) {
-      throw new ConfigurationError(
-        `${path}: its name ends with no event of the aggregate "${source}"; name the file "<action>-on-<event>.ts" or export "on"`,
-      );
-    }
+  const resolve = (trigger: string): string => {
     if (known.has(trigger)) return trigger;
     const of = lineage.get(trigger);
     if (of === undefined) {
@@ -94,7 +90,18 @@ const triggersOf = (
       );
     }
     return of.type;
-  });
+  };
+  if (on !== undefined) return { on: on.map(resolve), named: null };
+  // With the retired and former names, a name that ends with one resolves to it, to be refused or
+  // read as its event, rather than to a shorter current type it also ends with.
+  const trigger = policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] });
+  if (trigger === null) {
+    throw new ConfigurationError(
+      `${path}: its name ends with no event of the aggregate "${source}"; name the file "<action>-on-<event>.ts" or export "on"`,
+    );
+  }
+  const type = resolve(trigger);
+  return { on: [type], named: { action: key.slice(0, -`On${trigger}`.length), type } };
 };
 
 const delayOf = (aggregate: string, key: string, module: PolicyModule): number | null => {
@@ -138,23 +145,37 @@ export interface BuildPoliciesFunction {
  * it would never run.
  */
 export const buildPolicies: BuildPoliciesFunction = ({ registry, aggregates }) => {
-  const all = Object.entries(registry.aggregates).flatMap(([aggregate, entry]) =>
-    Object.entries(entry.policies).map(
-      ([key, policy]): PolicyRuntime => ({
+  const all = Object.entries(registry.aggregates).flatMap(([aggregate, entry]) => {
+    // By source, action and event, the path of the first policy named after one of its names.
+    const reactions = new Map<string, string>();
+    return Object.entries(entry.policies).map(([key, policy]): PolicyRuntime => {
+      const path = `aggregates.${aggregate}.policies.${key}`;
+      const source = policy.source ?? aggregate;
+      const { on, named } = triggersOf(registry, path, key, policy.module, source);
+      // Files that name one action on two names of one event both react to it, under two
+      // identities, which a rename left behind; an "on" stays the way to react twice on purpose.
+      if (named !== null) {
+        const reaction = JSON.stringify([source, named.action, named.type]);
+        const other = reactions.get(reaction);
+        if (other !== undefined) {
+          throw new ConfigurationError(
+            `${path}: "${named.type}" is reacted to by ${other} too, named after another of its names; keep one of them`,
+          );
+        }
+        reactions.set(reaction, path);
+      }
+      return {
         name: `${aggregate}.${key}`,
         aggregate,
-        source: policy.source ?? aggregate,
-        on: triggersOf(registry, aggregate, key, policy.module, policy.source ?? aggregate),
+        source,
+        on,
         handler: policy.module.handler as PolicyRuntime["handler"],
         delayMs: delayOf(aggregate, key, policy.module),
-        restricted: restrictionBasisOf(
-          `aggregates.${aggregate}.policies.${key}`,
-          policy.module.restricted,
-        ),
+        restricted: restrictionBasisOf(path, policy.module.restricted),
         ports: aggregates.byName[aggregate]?.ports ?? {},
-      }),
-    ),
-  );
+      };
+    });
+  });
   const byEvent: Record<string, PolicyRuntime[]> = {};
   for (const policy of all) {
     for (const type of policy.on) {

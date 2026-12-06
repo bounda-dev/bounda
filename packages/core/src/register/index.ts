@@ -77,16 +77,28 @@ type EntryModulesOf<Aggregate, Key extends "commands" | "processes"> = Aggregate
 
 type ViewOf<ReadModel> = ReadModel extends { readonly view: infer View } ? View : never;
 
+// What a projection of bounda's events is handed: what its `on` names, which an `on` typed as any
+// string may, or else the event its file names.
+type HandedForgetting<Key, Module> = Module extends { readonly on: infer On }
+  ? "PersonalDataForgotten" extends (On extends readonly (infer Each)[] ? Each : On)
+    ? true
+    : false
+  : Key extends "personalDataForgotten"
+    ? true
+    : false;
+
 type ProjectsForgetting<ReadModel> = ReadModel extends {
-  readonly projections: { readonly bounda: { readonly personalDataForgotten: unknown } };
+  readonly projections: { readonly bounda: infer Bounda };
 }
-  ? true
+  ? true extends { [Key in keyof Bounda]: HandedForgetting<Key, Bounda[Key]> }[keyof Bounda]
+    ? true
+    : false
   : false;
 
 /**
  * Whether a registry declares personal data: it marks a field `personal()` or `person()`, of an
  * event's or a command's payload, of a process's state, or of a read model, or a read model
- * projects bounda's `PersonalDataForgotten`.
+ * projects bounda's `PersonalDataForgotten`, by its file's name or by an `on` that names it.
  */
 export type RegistryDeclaresPersonalData<R extends Registry> = true extends
   | MarksPersonalData<EventModulesOf<AggregateOf<R>>>

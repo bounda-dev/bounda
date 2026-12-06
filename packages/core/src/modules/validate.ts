@@ -7,7 +7,7 @@ import {
 import { formerlyProblems, lineageOf } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
-import { projectionTriggers } from "./projection.ts";
+import { projectedTypes, projectionTriggers } from "./projection.ts";
 import type { Registry } from "./registry.ts";
 
 interface Problem {
@@ -234,6 +234,8 @@ const validateReadModel = (
     }
     const events = new Set<string>(eventTypesOf(aggregates, aggregate));
     const lineage = lineageOf(aggregates, aggregate);
+    // By event, the key of the first projection named after one of its names.
+    const named = new Map<string, string>();
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
       requireFunction(problems, projection, path, "project");
@@ -261,6 +263,21 @@ const validateReadModel = (
           problems.push({
             path,
             message: `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
+          });
+        }
+      }
+      // Files named after two names of one event both project it, which a rename left behind; an
+      // "on" stays the way to project an event twice on purpose.
+      if (projection.on !== undefined) continue;
+      for (const type of projectedTypes(key, projection, lineage)) {
+        if (!events.has(type)) continue;
+        const other = named.get(type);
+        if (other === undefined) {
+          named.set(type, key);
+        } else {
+          problems.push({
+            path,
+            message: `"${type}" is projected by ${base}.projections.${aggregate}.${other} too, named after another of its names; keep one of them`,
           });
         }
       }

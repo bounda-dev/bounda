@@ -137,6 +137,9 @@ export const retiredOpenerProblem: RetiredOpenerFunction = ({
     ? `${aggregateType}.${type} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
     : null;
 
+// The file an event type's modules are named after: `OrderPlaced` is `order-placed`.
+const fileOf = (type: string): string => toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
+
 const problemOf = (
   aggregates: AggregatesRuntime,
   { aggregateType, type, versions, opened }: StoredKind,
@@ -161,13 +164,17 @@ const problemOf = (
     if (runtime) {
       return `${qualified} is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it`;
     }
-    const file = toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
     return aggregate === undefined
       ? null
-      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${file}.ts to the aggregate, exporting only \`export const retired = true\`; or, if it was renamed, add "${type}" to \`formerly\` in the <event>.upcast.ts of the event it became`;
+      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${fileOf(type)}.ts to the aggregate, exporting only \`export const retired = true\`; or, if it was renamed, add "${type}" to \`formerly\` in the <event>.upcast.ts of the event it became`;
   }
   const ahead = versions.filter((version) => version > known);
   if (ahead.length === 0) return null;
+  const current = aggregate?.lineage.get(type)?.type ?? type;
+  // A former name's versions are the event's: its upcasters were left behind, not code ahead.
+  if (current !== type) {
+    return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} ${current}, the event it is now, reads: the schema version counts on across a rename, so the upcasters of ${current} must reach it. Carry those ${type} had into ${fileOf(current)}.upcast.ts`;
+  }
   return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
 };
 

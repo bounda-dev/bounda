@@ -213,6 +213,72 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("refuses two projections of one read model named after two names of one event, but not two by on", () => {
+    const registry = (projections: Registry["readModels"][string]["projections"]): Registry => ({
+      aggregates: {
+        order: {
+          ...order,
+          events: { ...order.events, contactChanged: { evolve: noop } },
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: { formerly: ["OrderCreated"] },
+            contactChanged: { formerly: ["EmailChanged", "PhoneChanged"] },
+            orderNoteAdded: { formerly: ["OrderRemarked"] },
+          },
+        },
+      },
+      readModels: { orderSummary: { ...orderSummary, projections } },
+    });
+    expect(() =>
+      validateRegistry(
+        registry({
+          order: {
+            orderCreated: { project: noop },
+            orderPlaced: { project: noop },
+            emailChanged: { project: noop },
+            phoneChanged: { project: noop },
+            contactChanged: { project: noop },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.orderPlaced: "OrderPlaced" is projected by readModels.orderSummary.projections.order.orderCreated too, named after another of its names; keep one of them',
+          '  readModels.orderSummary.projections.order.phoneChanged: "ContactChanged" is projected by readModels.orderSummary.projections.order.emailChanged too, named after another of its names; keep one of them',
+          '  readModels.orderSummary.projections.order.contactChanged: "ContactChanged" is projected by readModels.orderSummary.projections.order.emailChanged too, named after another of its names; keep one of them',
+        ].join("\n"),
+      ),
+    );
+    expect(() =>
+      validateRegistry(
+        registry({
+          order: {
+            orderPlaced: { project: noop },
+            totals: { on: "OrderPlaced", project: noop },
+            counts: { on: ["OrderPlaced"], project: noop },
+          },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        registry({
+          order: { orderNoteAdded: { project: noop }, orderRemarked: { project: noop } },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.orderNoteAdded: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects',
+          '  readModels.orderSummary.projections.order.orderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing projects',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("refuses a projection of a retired event type, by its file or its on", () => {
     const registry: Registry = {
       aggregates: { order: { ...order, retired: { orderNoteAdded: { retired: true } } } },

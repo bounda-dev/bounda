@@ -860,6 +860,23 @@ describe("the forget ledger a project that declares personal data names", () => 
         }>
       >
     >().toEqualTypeOf<true>();
+    type Projecting<Key extends string, On extends string | readonly string[]> = With<{
+      readonly bounda: { readonly [K in Key]: { readonly on: On; readonly project: () => void } };
+    }>;
+    expectTypeOf<
+      RegistryDeclaresPersonalData<
+        Projecting<
+          "personalDataRedacted",
+          readonly ["PersonalDataForgotten", "PersonalDataRedacted"]
+        >
+      >
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<Projecting<"personalDataRedacted", string[]>>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<Projecting<"personalDataForgotten", "PersonalDataRedacted">>
+    >().toEqualTypeOf<false>();
   });
 
   it("tells a module that marks a field personal() or person() from one that marks none", () => {

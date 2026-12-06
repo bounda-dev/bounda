@@ -4,8 +4,11 @@ import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
+import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { choosePorts, defaultPorts } from "../test-support.ts";
 import {
   buildReadModels,
   checkReadModelPersons,
@@ -143,7 +146,10 @@ describe("personalDataOf", () => {
     queries: {},
   };
   const of = (fields: FieldsRecord, entry: ReadModelEntry = forgetting) =>
-    personalDataOf({ name: "customers", entry, fields });
+    personalDataOf({ name: "customers", entry, aggregates: {}, fields });
+  const unforgotten = new ConfigurationError(
+    'Read model "customers" keeps fields marked .personal({ clear: true }) (email), so it needs a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts',
+  );
 
   it("names the person field, the personal ones and the primary key", () => {
     expect(
@@ -175,9 +181,6 @@ describe("personalDataOf", () => {
         'Read model "customers" has fields marked .personal() and none marked .person(), the id of the person they belong to',
       ),
     );
-    const unforgotten = new ConfigurationError(
-      'Read model "customers" keeps fields marked .personal({ clear: true }) (email), so it needs projections/bounda/personal-data-forgotten.ts',
-    );
     const clear = {
       id: f.string().primaryKey().person(),
       email: f.string().personal({ clear: true }),
@@ -187,6 +190,37 @@ describe("personalDataOf", () => {
     expect(() => of(clear, { view, projections: { bounda: {} }, queries: {} })).toThrow(
       unforgotten,
     );
+  });
+
+  it("tells a projection of PersonalDataForgotten by what it is handed, not by its file's name", () => {
+    const clear = {
+      id: f.string().primaryKey().person(),
+      email: f.string().personal({ clear: true }),
+    };
+    const projecting = (bounda: ReadModelEntry["projections"][string]): ReadModelEntry => ({
+      view,
+      projections: { bounda },
+      queries: {},
+    });
+    expect(
+      of(
+        clear,
+        projecting({
+          personalDataRedacted: {
+            on: ["PersonalDataForgotten", "PersonalDataRedacted"],
+            project: () => undefined,
+          },
+        }),
+      ),
+    ).toEqual({ person: "id", personal: ["email"], primaryKey: "id" });
+    expect(() =>
+      of(
+        clear,
+        projecting({
+          personalDataForgotten: { on: ["PersonalDataRedacted"], project: () => undefined },
+        }),
+      ),
+    ).toThrow(unforgotten);
   });
 
   it("needs no projection of PersonalDataForgotten for personal fields that are all sealed", () => {
@@ -255,6 +289,67 @@ describe("checkReadModelPersons", () => {
     ).not.toThrow();
   });
 
+  it("finds the personal events a read model without a person projects by what each projection is handed", () => {
+    const registryWith = (projections: ReadModelEntry["projections"][string]): Registry =>
+      ({
+        aggregates: {
+          order: {
+            state: { initialState: {} },
+            events: {
+              orderPlaced: {
+                payload: ({ z, person, personal }: EventPayloadArgs) =>
+                  z.object({ customerId: person(z.string()), note: personal(z.string()) }),
+                begin: () => ({}),
+              },
+              orderPaid: { evolve: () => ({}) },
+            },
+            upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels: {
+          totals: {
+            view: {
+              fields: ({ f: field }: FieldsArgs) => ({
+                orderId: field.string().primaryKey().notPersonal(),
+              }),
+            },
+            projections: { order: projections },
+            queries: {},
+          },
+        },
+      }) as unknown as Registry;
+    const check = (projections: ReadModelEntry["projections"][string]) => {
+      const registry = registryWith(projections);
+      checkReadModelPersons({
+        registry,
+        aggregates: buildAggregates({
+          registry,
+          ports: choosePorts(
+            registry,
+            resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+          ),
+        }),
+      });
+    };
+    const refused = new ConfigurationError(
+      'Read model "totals" projects events with personal fields (order.orderPlaced), so it needs a field marked .person(), the id of the person each row is about, or export const holdsPersonalData = false from its view.ts when it keeps nothing derived from that data',
+    );
+    const project = () => undefined;
+    expect(() => check({ orderCreated: { project } })).toThrow(refused);
+    expect(() => check({ summary: { on: ["OrderPaid", "OrderPlaced"], project } })).toThrow(
+      refused,
+    );
+    expect(() =>
+      check({ orderPlaced: { project }, summary: { on: "OrderPlaced", project } }),
+    ).toThrow(refused);
+    expect(() =>
+      check({ orderPaid: { project }, summary: { on: "OrderPaid", project } }),
+    ).not.toThrow();
+  });
+
   it.each([
     [
       "personal",
@@ -304,10 +399,11 @@ describe("readModelsMarkPersonalData", () => {
 describe("readModelsProjectForgetting", () => {
   const registryOf = (...projections: readonly object[]) =>
     ({
+      aggregates: {},
       readModels: Object.fromEntries(
         projections.map((projected, index) => [`model${index}`, { projections: projected }]),
       ),
-    }) as unknown as Pick<Registry, "readModels">;
+    }) as unknown as Pick<Registry, "aggregates" | "readModels">;
 
   it("tells a read model that projects bounda's PersonalDataForgotten from one that projects other events", () => {
     const forgetting = { bounda: { personalDataForgotten: { project: () => undefined } } };
@@ -321,5 +417,26 @@ describe("readModelsProjectForgetting", () => {
       ),
     ).toBe(false);
     expect(readModelsProjectForgetting(registryOf({ customer: {} }, forgetting))).toBe(true);
+  });
+
+  it("tells it by what a projection is handed, not by its file's name", () => {
+    const project = () => undefined;
+    expect(
+      readModelsProjectForgetting(
+        registryOf({
+          bounda: {
+            personalDataRedacted: {
+              on: ["PersonalDataForgotten", "PersonalDataRedacted"],
+              project,
+            },
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      readModelsProjectForgetting(
+        registryOf({ bounda: { personalDataForgotten: { on: "PersonalDataRedacted", project } } }),
+      ),
+    ).toBe(false);
   });
 });
