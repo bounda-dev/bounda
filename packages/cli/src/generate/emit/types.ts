@@ -319,20 +319,21 @@ const FORGOTTEN_EVENT_KEY = "personalDataForgotten";
 const EXPECT_TYPE_NAME = "Expect";
 
 /**
- * The event modules a read model projects: each event its projections name, or every event of
- * the aggregate for a projection that exports `on`. The runtime's own events carry no personal
- * data, and no aggregate of the model is theirs.
+ * The event modules a read model projects: each event its projections are handed, or every event
+ * of the aggregate for one handed none, which boot refuses. The runtime's own events carry no
+ * personal data, and no aggregate of the model is theirs.
  */
 const projectedModules = (model: ProjectModel, readModel: ReadModelModel, path: string) => {
   const sources = new Set<string>();
   for (const projection of readModel.projections) {
     const aggregate = model.aggregates.find((candidate) => candidate.name === projection.aggregate);
     if (aggregate === undefined) continue;
-    const event = aggregate.events.find((candidate) => candidate.key === projection.eventKey);
-    const events = eventsTypeName(aggregate.name);
-    sources.add(
-      event === undefined ? `${events}[keyof ${events}]` : typeofImport(path, event.path),
+    const events = aggregate.events.filter((candidate) =>
+      projection.triggerKeys.includes(candidate.key),
     );
+    const all = eventsTypeName(aggregate.name);
+    if (events.length === 0) sources.add(`${all}[keyof ${all}]`);
+    for (const event of events) sources.add(typeofImport(path, event.path));
   }
   return [...sources];
 };
@@ -346,7 +347,8 @@ const emitForgetting = (model: ProjectModel, readModel: ReadModelModel, path: st
   const modules = projectedModules(model, readModel, path);
   const handles = readModel.projections.some(
     (projection) =>
-      projection.aggregate === BOUNDA_AGGREGATE && projection.eventKey === FORGOTTEN_EVENT_KEY,
+      projection.aggregate === BOUNDA_AGGREGATE &&
+      projection.triggerKeys.includes(FORGOTTEN_EVENT_KEY),
   );
   return [
     `export type ${forgettingTypeName(readModel.name)} = ${EXPECT_TYPE_NAME}<`,

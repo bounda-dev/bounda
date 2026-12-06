@@ -97,7 +97,7 @@ export interface FormerlyProblemsFunction {
  * What is wrong with the former names an aggregate's events declare: each must be the name of an
  * event type, listed once, and no current or retired event of the aggregate, its own included,
  * nor a type of the runtime, nor a name another event of the aggregate claims, since each stored
- * type must read as one event.
+ * type must read as one event. Boot and `bounda generate` both report these, in the same words.
  */
 export const formerlyProblems: FormerlyProblemsFunction = ({
   aggregate,

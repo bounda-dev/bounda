@@ -127,6 +127,7 @@ export type OrderSummaryPorts = {
 export type OrderSummaryForgetting = Expect<
   core.ForgetsPersonalData<
     "orderSummary",
+    | typeof import("../app/domain/order/order-cancelled.ts")
     | typeof import("../app/domain/order/order-paid.ts")
     | typeof import("../app/domain/order/order-placed.ts"),
     true,

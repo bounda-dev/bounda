@@ -49,7 +49,12 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
         add(joinKeys(event.key, "upcasts"), aggregate.name, event.upcasts.path);
       }
     }
-    for (const event of aggregate.retired) add(event.key, aggregate.name, event.path);
+    for (const event of aggregate.retired) {
+      add(event.key, aggregate.name, event.path);
+      if (event.upcasts !== null) {
+        add(joinKeys(event.key, "upcasts"), aggregate.name, event.upcasts.path);
+      }
+    }
     addPorts(aggregate);
     for (const command of aggregate.commands) add(command.key, aggregate.name, command.path);
     for (const policy of aggregate.policies) add(policy.key, aggregate.name, policy.path);
@@ -209,8 +214,12 @@ const emitProcesses = (aggregate: AggregateModel, aliases: Aliases, indent: stri
   return `{\n${lines.join("\n")}\n${indent}}`;
 };
 
+// A retired event's upcast module holds only its former names; it is listed after the current
+// events', in the order the generator checks `formerly` in.
 const emitUpcasts = (aggregate: AggregateModel, aliases: Aliases, indent: string): string[] => {
-  const upcast = aggregate.events.filter((event) => event.upcasts !== null);
+  const upcast = [...aggregate.events, ...aggregate.retired].filter(
+    (event) => event.upcasts !== null,
+  );
   if (upcast.length === 0) return [];
   return [
     `${indent}upcasts: ${record(

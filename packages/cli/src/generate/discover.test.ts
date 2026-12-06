@@ -10,11 +10,14 @@ const fixtureRoot = resolve(import.meta.dirname, "../../../core/test-types/fixtu
 
 const temporaryRoots: string[] = [];
 
-// A module at an aggregate's root is an event only when it exports an event's function, so that
-// is what one gets unless the test gives the content.
+// A module at an aggregate's root is an event only when it exports an event's function, and an
+// upcast module holds a chain, so that is what one gets unless the test gives the content.
 const contentOf = (file: string): string => {
   const module = /^[^/]+\/domain\/[^/]+\/([^/]+)\.ts$/.exec(file)?.[1];
-  return module === undefined || module === "state" || module.endsWith(".upcast")
+  if (module?.endsWith(".upcast") === true) {
+    return "export const upcasts = [(payload) => payload];\n";
+  }
+  return module === undefined || module === "state"
     ? "export {};\n"
     : "export const evolve = () => ({});\n";
 };
@@ -66,6 +69,11 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
       event.relativePath,
       event.upcasts?.relativePath ?? null,
     ]),
+    upcasts: [...aggregate.events, ...aggregate.retired].flatMap((event) =>
+      event.upcasts === null
+        ? []
+        : [[event.key, event.upcasts.chain, event.upcasts.formerly, event.upcasts.relativePath]],
+    ),
     retired: aggregate.retired.map((event) => [event.key, event.relativePath]),
     ports: aggregate.ports.map((port) => ({
       key: port.key,
@@ -83,14 +91,18 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
     ]),
     policies: aggregate.policies.map((policy) => [
       policy.key,
-      policy.triggerKey,
+      policy.triggerKeys,
       policy.relativePath,
     ]),
     processes: aggregate.processes.map((process) => ({
       key: process.key,
       typeName: process.typeName,
       path: process.relativePath,
-      handlers: process.handlers.map((handler) => [handler.eventKey, handler.relativePath]),
+      handlers: process.handlers.map((handler) => [
+        handler.eventKey,
+        handler.triggerKey,
+        handler.relativePath,
+      ]),
       deadlines: process.deadlines.map((deadline) => [deadline.field, deadline.relativePath]),
     })),
   })),
@@ -104,6 +116,7 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
     ]),
     projections: readModel.projections.map((projection) => [
       projection.eventKey,
+      projection.triggerKeys,
       projection.relativePath,
     ]),
     queries: readModel.queries.map((query) => [query.key, query.typeName, query.relativePath]),
@@ -136,6 +149,7 @@ describe("discoverProject on the order-app fixture", () => {
               null,
             ],
           ],
+          upcasts: [],
           retired: [],
           ports: [],
           commands: [
@@ -159,6 +173,15 @@ describe("discoverProject on the order-app fixture", () => {
               "OrderPlaced",
               "app/domain/order/order-placed.ts",
               "app/domain/order/order-placed.upcast.ts",
+            ],
+          ],
+          upcasts: [
+            ["orderPlaced", true, ["OrderCreated"], "app/domain/order/order-placed.upcast.ts"],
+            [
+              "orderNoteAdded",
+              false,
+              ["OrderCommented"],
+              "app/domain/order/order-note-added.upcast.ts",
             ],
           ],
           retired: [["orderNoteAdded", "app/domain/order/order-note-added.ts"]],
@@ -205,28 +228,38 @@ describe("discoverProject on the order-app fixture", () => {
           ],
           policies: [
             [
+              "archiveOnOrderCreated",
+              ["orderPlaced"],
+              "app/domain/order/policies/archive-on-order-created.ts",
+            ],
+            [
+              "auditSettlement",
+              ["orderPaid", "orderCancelled"],
+              "app/domain/order/policies/audit-settlement.ts",
+            ],
+            [
               "boundaAuditOnPersonalDataForgotten",
-              "personalDataForgotten",
+              ["personalDataForgotten"],
               "app/domain/order/policies/bounda/audit-on-personal-data-forgotten.ts",
             ],
             [
               "boundaAuditOnProcessingRestrictionLifted",
-              "processingRestrictionLifted",
+              ["processingRestrictionLifted"],
               "app/domain/order/policies/bounda/audit-on-processing-restriction-lifted.ts",
             ],
             [
               "customerGreetOnCustomerRegistered",
-              "customerRegistered",
+              ["customerRegistered"],
               "app/domain/order/policies/customer/greet-on-customer-registered.ts",
             ],
             [
               "notifyOnOrderPlaced",
-              "orderPlaced",
+              ["orderPlaced"],
               "app/domain/order/policies/notify-on-order-placed.ts",
             ],
             [
               "sendReceiptOnOrderPaid",
-              "orderPaid",
+              ["orderPaid"],
               "app/domain/order/policies/send-receipt-on-order-paid.ts",
             ],
           ],
@@ -236,8 +269,18 @@ describe("discoverProject on the order-app fixture", () => {
               typeName: "OrderPayment",
               path: "app/domain/order/processes/order-payment/index.ts",
               handlers: [
-                ["orderPaid", "app/domain/order/processes/order-payment/on-order-paid.ts"],
                 [
+                  "orderCreated",
+                  "orderPlaced",
+                  "app/domain/order/processes/order-payment/on-order-created.ts",
+                ],
+                [
+                  "orderPaid",
+                  "orderPaid",
+                  "app/domain/order/processes/order-payment/on-order-paid.ts",
+                ],
+                [
+                  "customerRegistered",
                   "customerRegistered",
                   "app/domain/order/processes/order-payment/customer/on-customer-registered.ts",
                 ],
@@ -258,10 +301,12 @@ describe("discoverProject on the order-app fixture", () => {
           projections: [
             [
               "personalDataForgotten",
+              ["personalDataForgotten"],
               "app/read/customer-directory/projections/bounda/personal-data-forgotten.ts",
             ],
             [
               "customerRegistered",
+              ["customerRegistered"],
               "app/read/customer-directory/projections/customer/customer-registered.ts",
             ],
           ],
@@ -282,14 +327,25 @@ describe("discoverProject on the order-app fixture", () => {
           projections: [
             [
               "personalDataForgotten",
+              ["personalDataForgotten"],
               "app/read/order-summary/projections/bounda/personal-data-forgotten.ts",
             ],
             [
               "processingRestricted",
+              ["processingRestricted"],
               "app/read/order-summary/projections/bounda/processing-restricted.ts",
             ],
-            ["orderPaid", "app/read/order-summary/projections/order/order-paid.ts"],
-            ["orderPlaced", "app/read/order-summary/projections/order/order-placed.ts"],
+            [
+              "orderClosed",
+              ["orderPaid", "orderCancelled"],
+              "app/read/order-summary/projections/order/order-closed.ts",
+            ],
+            ["orderPaid", ["orderPaid"], "app/read/order-summary/projections/order/order-paid.ts"],
+            [
+              "orderPlaced",
+              ["orderPlaced"],
+              "app/read/order-summary/projections/order/order-placed.ts",
+            ],
           ],
           queries: [
             [
@@ -333,15 +389,19 @@ describe("discoverProject on the order-app fixture", () => {
       {
         key: "boundaAuditOnPersonalDataForgotten",
         source: "bounda",
-        triggerKey: "personalDataForgotten",
+        triggerKeys: ["personalDataForgotten"],
       },
-      { key: "boundaAuditOnPersonalDataLost", source: "bounda", triggerKey: null },
+      { key: "boundaAuditOnPersonalDataLost", source: "bounda", triggerKeys: [] },
     ]);
     expect(model.warnings.map((warning) => warning.message)).toEqual([
       'app/domain/order/policies/bounda/audit-on-personal-data-lost.ts: its name ends with no event of "bounda" after "-on-" and it exports no "on", so boot refuses it; is the event misspelled?',
     ]);
     expect(model.readModels[0]?.projections).toMatchObject([
-      { aggregate: "bounda", eventKey: "personalDataForgotten" },
+      {
+        aggregate: "bounda",
+        eventKey: "personalDataForgotten",
+        triggerKeys: ["personalDataForgotten"],
+      },
     ]);
   });
 
@@ -513,7 +573,7 @@ describe("discoverProject and retired event types", () => {
       "app/domain/order/Order_Gone.ts: Event names must be kebab-case (lower-case letters, digits and dashes)",
       'app/domain/order/order-lost.ts: exports "retired" and "evolve" besides: a retired event exports only retired',
       'app/domain/order/status.ts: exports "retired" and "active" besides: a retired event exports only retired',
-      "app/domain/order/order-note-added.upcast.ts: order-note-added.ts is retired, and a retired event is read as stored; delete its upcasts",
+      'app/domain/order/order-note-added.upcast.ts: order-note-added.ts is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
     ]);
   });
 
@@ -552,6 +612,270 @@ describe("discoverProject and retired event types", () => {
       'app/domain/order/policies/payment/chase-on-payment-captured.ts: its name ends with "paymentCaptured", a retired event of "payment", which nothing reacts to; delete the policy or export "on"',
       'app/domain/order/policies/remind-on-order-note-added.ts: its name ends with "orderNoteAdded", a retired event of "order", which nothing reacts to; delete the policy or export "on"',
       'app/read/orders/projections/order/order-note-added.ts: "orderNoteAdded" is a retired event of "order", which nothing projects; delete the projection or export "on"',
+    ]);
+  });
+});
+
+describe("discoverProject and renamed event types", () => {
+  const RETIRED = "export const retired = true;\n";
+  const HANDLER = "export const handler = () => {};\n";
+  const PROJECT = "export const project = () => {};\n";
+  const formerly = (value: string): string => `export const formerly = ${value};\n`;
+  const on = (value: string, body = HANDLER): string => `export const on = ${value};\n${body}`;
+
+  it("reads formerly as a literal, next to upcasts or alone, and the former names of a retired event", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      [
+        "app/domain/order/order-placed.upcast.ts",
+        [
+          "export const upcasts = [(payload) => payload];",
+          "export const formerly = [",
+          '  "OrderCreated", // the first name, which fingerprints keep',
+          "  'OrderSubmitted',",
+          "] as const;",
+          "",
+        ].join("\n"),
+      ],
+      "app/domain/order/order-paid.ts",
+      [
+        "app/domain/order/order-paid.upcast.ts",
+        'export const formerly = ["PaymentTaken"] satisfies readonly string[];\n',
+      ],
+      "app/domain/order/order-cancelled.ts",
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      [
+        "app/domain/order/order-note-added.upcast.ts",
+        'const formerly = ["OrderCommented"];\nexport { formerly };\n',
+      ],
+    ]);
+    const model = await discoverProject({ root });
+    const [order] = model.aggregates;
+    expect(
+      [...(order?.events ?? []), ...(order?.retired ?? [])].map((event) => [
+        event.key,
+        event.upcasts?.chain ?? null,
+        event.upcasts?.formerly ?? null,
+        event.upcasts?.relativePath ?? null,
+      ]),
+    ).toEqual([
+      ["orderCancelled", null, null, null],
+      ["orderPaid", false, ["PaymentTaken"], "app/domain/order/order-paid.upcast.ts"],
+      [
+        "orderPlaced",
+        true,
+        ["OrderCreated", "OrderSubmitted"],
+        "app/domain/order/order-placed.upcast.ts",
+      ],
+      ["orderNoteAdded", false, ["OrderCommented"], "app/domain/order/order-note-added.upcast.ts"],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("holds formerly to the rules boot holds it to, in the same words, and refuses one it cannot read", async () => {
+    const root = await project([
+      "app/domain/alpha/alpha-placed.ts",
+      ["app/domain/alpha/alpha-placed.upcast.ts", formerly('"AlphaCreated"')],
+      "app/domain/beta/beta-placed.ts",
+      ["app/domain/beta/beta-placed.upcast.ts", formerly("[]")],
+      "app/domain/gamma/gamma-placed.ts",
+      [
+        "app/domain/gamma/gamma-placed.upcast.ts",
+        formerly('["gamma-created", "GammaMade", "GammaMade"]'),
+      ],
+      "app/domain/delta/delta-placed.ts",
+      "app/domain/delta/delta-paid.ts",
+      ["app/domain/delta/delta-lost.ts", RETIRED],
+      [
+        "app/domain/delta/delta-placed.upcast.ts",
+        formerly(
+          '["DeltaPaid", "DeltaPlaced", "DeltaLost", "ScheduledCommandFailed", "DeltaMade"]',
+        ),
+      ],
+      ["app/domain/delta/delta-paid.upcast.ts", formerly('["DeltaMade"]')],
+      "app/domain/epsilon/epsilon-placed.ts",
+      [
+        "app/domain/epsilon/epsilon-placed.upcast.ts",
+        'const names = ["EpsilonCreated"];\nexport const formerly = names;\n',
+      ],
+      "app/domain/epsilon/epsilon-paid.ts",
+      ["app/domain/epsilon/epsilon-paid.upcast.ts", "export const helper = 1;\n"],
+      ["app/domain/epsilon/epsilon-lost.ts", RETIRED],
+      ["app/domain/epsilon/epsilon-lost.upcast.ts", "export {};\n"],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/alpha/alpha-placed.upcast.ts: export "formerly" must be a non-empty array of the event types it was stored under, oldest first',
+      'app/domain/beta/beta-placed.upcast.ts: export "formerly" must be a non-empty array of the event types it was stored under, oldest first',
+      'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaPaid", which is an event of the aggregate "delta" now; a name is current or former',
+      'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaPlaced", which is an event of the aggregate "delta" now; a name is current or former',
+      'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaLost", which is a retired event of the aggregate "delta"; a name is retired or former',
+      'app/domain/delta/delta-placed.upcast.ts: formerly names "ScheduledCommandFailed", the runtime\'s own event',
+      'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaMade", which DeltaPaid names too; a stored type reads as one event',
+      'app/domain/epsilon/epsilon-lost.upcast.ts: exports no "formerly": the upcast module of a retired event names the types it was stored under before',
+      'app/domain/epsilon/epsilon-paid.upcast.ts: exports neither "upcasts" nor "formerly": an upcast module holds the event\'s schema history, its former names, or both',
+      'app/domain/epsilon/epsilon-placed.upcast.ts: export "formerly" as an array of string literals, oldest first, so bounda generate can read it: export const formerly = ["OrderCreated"]',
+      'app/domain/gamma/gamma-placed.upcast.ts: formerly names "gamma-created", which is no event type such as "OrderCreated"',
+      'app/domain/gamma/gamma-placed.upcast.ts: formerly names "GammaMade" twice',
+    ]);
+  });
+
+  it("takes a policy, a projection and process handlers named after a former name for the event it became, keeping their names", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-placed.upcast.ts", formerly('["OrderCreated", "OrderSubmitted"]')],
+      "app/domain/order/timeout-reached.ts",
+      ["app/domain/order/timeout-reached.upcast.ts", formerly('["Timeout"]')],
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/payment/payment-failed.upcast.ts", formerly('["PaymentDeclined"]')],
+      "app/domain/order/policies/notify-on-order-created.ts",
+      "app/domain/order/policies/payment/refund-on-payment-declined.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/on-order-submitted.ts",
+      "app/domain/order/processes/checkout/on-timeout.ts",
+      "app/domain/order/processes/checkout/payment/on-payment-declined.ts",
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-created.ts", PROJECT],
+      ["app/read/orders/projections/payment/payment-declined.ts", PROJECT],
+    ]);
+    const model = await discoverProject({ root });
+    const order = model.aggregates.find((aggregate) => aggregate.name === "order");
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["notifyOnOrderCreated", ["orderPlaced"]],
+      ["paymentRefundOnPaymentDeclined", ["paymentFailed"]],
+    ]);
+    expect(
+      order?.processes[0]?.handlers.map((handler) => [
+        handler.aggregate,
+        handler.eventKey,
+        handler.triggerKey,
+      ]),
+    ).toEqual([
+      ["order", "orderSubmitted", "orderPlaced"],
+      ["order", "timeout", "timeoutReached"],
+      ["payment", "paymentDeclined", "paymentFailed"],
+    ]);
+    expect(
+      model.readModels[0]?.projections.map((projection) => [
+        projection.aggregate,
+        projection.eventKey,
+        projection.triggerKeys,
+      ]),
+    ).toEqual([
+      ["order", "orderCreated", ["orderPlaced"]],
+      ["payment", "paymentDeclined", ["paymentFailed"]],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("refuses a reaction named after a former name of a retired event, and two handlers of one process for one event", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-placed.upcast.ts", formerly('["OrderCreated", "OrderSubmitted"]')],
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      ["app/domain/order/order-note-added.upcast.ts", formerly('["OrderCommented"]')],
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/payment/payment-lost.ts", RETIRED],
+      ["app/domain/payment/payment-lost.upcast.ts", formerly('["PaymentMissed"]')],
+      "app/domain/order/policies/remind-on-order-commented.ts",
+      "app/domain/order/policies/payment/chase-on-payment-missed.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/on-order-commented.ts",
+      "app/domain/order/processes/checkout/on-order-created.ts",
+      "app/domain/order/processes/checkout/on-order-placed.ts",
+      "app/domain/order/processes/checkout/on-order-submitted.ts",
+      "app/domain/order/processes/checkout/payment/on-payment-missed.ts",
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-commented.ts", PROJECT],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/processes/checkout/on-order-commented.ts: "orderCommented" is now "orderNoteAdded", a retired event of this aggregate, which nothing reacts to; delete the handler',
+      'app/domain/order/processes/checkout/on-order-placed.ts: "orderPlaced" is handled by app/domain/order/processes/checkout/on-order-created.ts too, named after another of its names; keep one of them',
+      'app/domain/order/processes/checkout/on-order-submitted.ts: "orderPlaced" is handled by app/domain/order/processes/checkout/on-order-created.ts too, named after another of its names; keep one of them',
+      'app/domain/order/processes/checkout/payment/on-payment-missed.ts: "paymentMissed" is now "paymentLost", a retired event of the aggregate "payment", which nothing reacts to; delete the handler',
+      'app/domain/order/policies/payment/chase-on-payment-missed.ts: its name ends with "paymentMissed", now "paymentLost", a retired event of "payment", which nothing reacts to; delete the policy or export "on"',
+      'app/domain/order/policies/remind-on-order-commented.ts: its name ends with "orderCommented", now "orderNoteAdded", a retired event of "order", which nothing reacts to; delete the policy or export "on"',
+      'app/read/orders/projections/order/order-commented.ts: "orderCommented" is now "orderNoteAdded", a retired event of "order", which nothing projects; delete the projection or export "on"',
+    ]);
+  });
+
+  it("reads on as a literal and types the reaction with what it names, the runtime's events included", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/order-paid.ts",
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/order/policies/settle.ts", on('["OrderPaid", "OrderPlaced"] as const')],
+      ["app/domain/order/policies/hold-on-order-paid.ts", on('"OrderPlaced"')],
+      ["app/domain/order/policies/payment/refund.ts", on("['PaymentFailed']")],
+      [
+        "app/domain/order/policies/bounda/audit.ts",
+        on('["PersonalDataForgotten", "ProcessingRestricted"]'),
+      ],
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/settled.ts", on('["OrderPaid"]', PROJECT)],
+      [
+        "app/read/orders/projections/bounda/personal-data-forgotten.ts",
+        on('["PersonalDataForgotten", "PersonalDataRedacted"]', PROJECT),
+      ],
+    ]);
+    const model = await discoverProject({ root });
+    const order = model.aggregates.find((aggregate) => aggregate.name === "order");
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["boundaAudit", ["personalDataForgotten", "processingRestricted"]],
+      ["holdOnOrderPaid", ["orderPlaced"]],
+      ["paymentRefund", ["paymentFailed"]],
+      ["settle", ["orderPaid", "orderPlaced"]],
+    ]);
+    expect(
+      model.readModels[0]?.projections.map((projection) => [
+        projection.eventKey,
+        projection.triggerKeys,
+      ]),
+    ).toEqual([
+      ["personalDataForgotten", ["personalDataForgotten", "personalDataRedacted"]],
+      ["settled", ["orderPaid"]],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("refuses an on it cannot read, one that names nothing or an event twice, and a former, retired or unknown event", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-placed.upcast.ts", formerly('["OrderCreated"]')],
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      ["app/domain/order/order-note-added.upcast.ts", formerly('["OrderCommented"]')],
+      "app/domain/payment/payment-failed.ts",
+      [
+        "app/domain/order/policies/computed.ts",
+        'const events = ["OrderPlaced"];\nexport const on = events;\nexport const handler = () => {};\n',
+      ],
+      ["app/domain/order/policies/empty.ts", on("[]")],
+      ["app/domain/order/policies/twice.ts", on('["OrderPlaced", "OrderPlaced", "OrderPlaced"]')],
+      [
+        "app/domain/order/policies/stale.ts",
+        on('["OrderCreated", "OrderNoteAdded", "OrderCommented", "OrderShipped"]'),
+      ],
+      ["app/domain/order/policies/payment/refund.ts", on('"OrderPlaced"')],
+      ["app/domain/order/policies/bounda/audit.ts", on('"PersonalDataLost"')],
+      "app/read/orders/view.ts",
+      [
+        "app/read/orders/projections/order/stale.ts",
+        on('["OrderCreated", "OrderNoteAdded"]', PROJECT),
+      ],
+      ["app/read/orders/projections/order/joined.ts", on(`\`Order\${"Placed"}\``, PROJECT)],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/policies/bounda/audit.ts: "PersonalDataLost" is not an event the runtime emits; it emits PersonalDataForgotten, PersonalDataRedacted, ProcessingRestricted, ProcessingRestrictionLiftAnnounced, ProcessingRestrictionLifted',
+      'app/domain/order/policies/computed.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
+      'app/domain/order/policies/empty.ts: "on" names no event, so nothing ever triggers it; name at least one',
+      'app/domain/order/policies/payment/refund.ts: "OrderPlaced" is not an event of the aggregate "payment"',
+      'app/domain/order/policies/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+      'app/domain/order/policies/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing reacts to; take it out of "on"',
+      'app/domain/order/policies/stale.ts: "OrderCommented" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to; take it out of "on"',
+      'app/domain/order/policies/stale.ts: "OrderShipped" is not an event of the aggregate "order"',
+      'app/domain/order/policies/twice.ts: "on" names "OrderPlaced" more than once',
+      'app/read/orders/projections/order/joined.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
+      'app/read/orders/projections/order/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+      'app/read/orders/projections/order/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects; take it out of "on"',
     ]);
   });
 });
@@ -1208,13 +1532,13 @@ describe("discoverProject convention problems", () => {
     ]);
     const model = await discoverProject({ root });
     const order = model.aggregates.find((aggregate) => aggregate.name === "order");
-    expect(order?.policies.map((policy) => [policy.key, policy.source, policy.triggerKey])).toEqual(
-      [
-        ["notifyOnOrderPlaced", null, "orderPlaced"],
-        ["paymentChargeOnPaymentRequested", "payment", "paymentRequested"],
-        ["paymentRefundOnPaymentFailed", "payment", "paymentFailed"],
-      ],
-    );
+    expect(
+      order?.policies.map((policy) => [policy.key, policy.source, policy.triggerKeys]),
+    ).toEqual([
+      ["notifyOnOrderPlaced", null, ["orderPlaced"]],
+      ["paymentChargeOnPaymentRequested", "payment", ["paymentRequested"]],
+      ["paymentRefundOnPaymentFailed", "payment", ["paymentFailed"]],
+    ]);
     expect(model.readModels[0]?.projections.map((projection) => projection.aggregate)).toEqual([
       "payment",
     ]);
@@ -1238,13 +1562,13 @@ describe("discoverProject convention problems", () => {
     ]);
     const model = await discoverProject({ root });
     const order = model.aggregates.find((aggregate) => aggregate.name === "order");
-    expect(order?.policies.map((policy) => [policy.key, policy.triggerKey])).toEqual([
-      ["addOnNotifyOnAddOnRemoved", "addOnRemoved"],
-      ["addOnOnRemoved", "removed"],
-      ["archiveOnPaymnetFailed", null],
-      ["hold", null],
-      ["notifyOnOrderPlaced", null],
-      ["putOnHoldOnPaymentFailed", "paymentFailed"],
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["addOnNotifyOnAddOnRemoved", ["addOnRemoved"]],
+      ["addOnOnRemoved", ["removed"]],
+      ["archiveOnPaymnetFailed", []],
+      ["hold", ["paymentFailed"]],
+      ["notifyOnOrderPlaced", ["orderPlaced", "paymentFailed"]],
+      ["putOnHoldOnPaymentFailed", ["paymentFailed"]],
     ]);
     expect(model.warnings).toEqual([
       {
