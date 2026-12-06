@@ -552,6 +552,86 @@ describe("readExports", () => {
     }
   });
 
+  it("reads a literal whose name a parameter or an inner declaration binds again, whatever its code does with that", () => {
+    const placeholder = ["$", "{"].join("");
+    for (const body of [
+      "export const handler = ({ on }: Args) => on;",
+      "export const handler = (on) => on",
+      'export const handler = (on) => {\n  on.push("OrderPlaced");\n};',
+      'export function handler(on) {\n  on.push("OrderPlaced");\n}',
+      "export const handler = ({ event: { on }, item }) => on.push(item);",
+      'export const handler = ({ triggers: on }) => on.push("OrderPlaced");',
+      'export const handler = ({ [key]: on }) => on.push("OrderPlaced");',
+      'export const handler = ({ on = [] }) => on.push("OrderPlaced");',
+      "export const handler = ({ ...on }) => on;",
+      "export const handler = ([first, , ...on]) => on.push(first);",
+      'export const handler = (on = []) => on.push("OrderPlaced");',
+      'export const handler = (...on) => on.push("OrderPlaced");',
+      'export const handler = (counts: Map<string, number>, on: string[]) => on.push("OrderPlaced");',
+      'export const handler = (paid = total > 0, on = []) => on.push("OrderPlaced");',
+      "export const handler = (on, first = on[0]) => first;",
+      'export const handler = async (on): Promise<number> => on.push("OrderPlaced");',
+      "export const handler = <T,>(on: T[], item: T) => on.push(item);",
+      "export function handler<T>(on: T[], item: T): number {\n  return on.push(item);\n}",
+      "export const handler = (items) => items.map(on => on.length);",
+      'export const handler = on => on.push("OrderPlaced");',
+      'export class Handler {\n  handle(on: string[]): void {\n    on.push("OrderPlaced");\n  }\n}',
+      'export const handler = {\n  handle(on) {\n    on.push("OrderPlaced");\n  },\n};',
+      'export class Handler { first() {} handle(on) { on.push("OrderPlaced"); } }',
+      'try {\n  run();\n} catch (on) {\n  on.push("OrderPlaced");\n}',
+      'export const handler = (args) => {\n  const { on } = args;\n  on.push("OrderPlaced");\n};',
+      'export const handler = (args) => {\n  const [on] = args;\n  on.push("OrderPlaced");\n};',
+      "export const handler = () => {\n  const first = 1\n  function on() {}\n  return on\n};",
+      "export const handler = () => {\n  async function on() {}\n  return on;\n};",
+      "export const handler = () => {\n  function* on() {}\n  return on;\n};",
+      `export const handler = (on) => \`${placeholder}on.push("OrderPlaced")}\`;`,
+      `export const note = \`${placeholder}(on): number => on.push("OrderPlaced")}\`;`,
+      'const ok = paid ? 1 : 2; export const handler = (on): number => on.push("OrderPlaced");',
+      'const ok = paid ? 1 : 2\nexport const handler = (on): number => on.push("OrderPlaced")',
+      'export const handlers = [paid ? 1 : 2, (on): number => on.push("OrderPlaced")];',
+      "declare function take(on: string[]): void",
+    ]) {
+      const source = `export const on = ["OrderPaid"];\n${body}`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+    }
+  });
+
+  it("refuses a literal its module changes outside the scopes that bind its name again", () => {
+    for (const body of [
+      'export const handler = (on) => on\non.push("OrderPaid")',
+      'export const handler = (on) => on; on.push("OrderPaid");',
+      'export const handlers = [(on) => on, on.push("OrderPaid")];',
+      'export const pick = ((on) => on)(on.push("OrderPaid"));',
+      'export const pick = (paid) => (paid ? (on) => on : on.push("OrderPaid"));',
+      'export const count: (on: string[]) => number = on.push("OrderPaid");',
+      "export const handler = (event): ((on: string[]) => void) => on.push(event);",
+      "export const handler = (event): (on: string[]) => void => on.push(event);",
+      "export const handler = (event) => run<(on: string[]) => void>(on);",
+      'export function handler(): (on: string[]) => void {\n  on.push("OrderPaid");\n}',
+      "export const handler = (event) => [event].forEach((item) => on.push(item));",
+      "export function handler(triggers) {\n  on.push(triggers);\n}",
+      "export const handler = ({ on: triggers }) => on.push(triggers);",
+      'export const handler = ({ items = on }) => items.push("OrderPaid");',
+      'export const handler = (make = create<Event, on>()) => on.push("OrderPaid");',
+      "export const pick = (paid) => (paid ? (on) : (rest) => on.push(rest));",
+      "switch (kind) {\n  case take(on): {\n    break;\n  }\n}",
+      "export class Handler extends mixin(on) {}",
+      'export const handler = () => {\n  take(on)\n  {\n    on.push("OrderPaid");\n  }\n};',
+      'if (on) {\n  on.push("OrderPaid");\n}',
+      "for await (on of batches) {\n}",
+      "export const handler = (event): typeof on => on.push(event);",
+      'declare function take(on: string[]): void;\n{\n  on.push("OrderPaid");\n}',
+      'export const handler = () => {\n  const kinds = ["OrderPaid"] as const\n  on.push("OrderPlaced")\n};',
+      'export const handler = () => {\n  const expected = schema.const\n  on.push("OrderPlaced")\n};',
+      'export const handler = () => {\n  const identity = <const on,>(value) => value;\n  on.push("OrderPlaced");\n};',
+      'export const handler = () => {\n  const greet = function on() {};\n  on.push("OrderPlaced");\n};',
+      'export const handler = () => {\n  const Kind = class on {};\n  on.push("OrderPlaced");\n};',
+    ]) {
+      const source = `export const on = ["OrderPlaced"];\n${body}`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
   it("binds a declarator's binding alone, past a type annotation whatever it holds", () => {
     for (const source of [
       "export const handler: A extends B ? C : D = (on) => on;\n",

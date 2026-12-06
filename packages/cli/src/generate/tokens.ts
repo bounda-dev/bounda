@@ -13,9 +13,9 @@ export interface Token {
   readonly value: string | null;
   // Whether a line break comes before it, where a statement may end without a `;`.
   readonly newline: boolean;
-  // The tokens of a template literal's placeholders, a template among them holding its own; no other
-  // token has any.
-  readonly placeholders: readonly Token[];
+  // The tokens of each of a template literal's placeholders, apart, a template among them holding
+  // its own; no other token has any.
+  readonly placeholders: readonly (readonly Token[])[];
 }
 
 export interface TokenizeFunction {
@@ -96,10 +96,10 @@ interface Scanned {
 interface Template {
   readonly end: number;
   readonly value: string | null;
-  readonly placeholders: readonly Token[];
+  readonly placeholders: readonly (readonly Token[])[];
 }
 
-const NONE: readonly Token[] = [];
+const NONE: readonly (readonly Token[])[] = [];
 
 const stringValue = (text: string): string | null => {
   const closed = text.length > 1 && text.endsWith(text.charAt(0));
@@ -200,7 +200,7 @@ const templateAt = (source: string, from: number): Template => {
     } else if (char === "$" && source.charAt(at + 1) === "{") {
       plain = false;
       const placeholder = scan(source, at + 2, true);
-      placeholders = [...placeholders, ...placeholder.tokens];
+      placeholders = [...placeholders, placeholder.tokens];
       at = placeholder.end;
     } else {
       at += 1;

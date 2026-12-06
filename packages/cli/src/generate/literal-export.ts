@@ -15,9 +15,10 @@ export interface ModuleExports {
   // What it exports as `name`: a literal only for a lone `const` declarator, not `declare`d,
   // exported or listed, whose initializer is a string literal or an array of them, in parentheses
   // or after a type assertion too, followed by nothing but `as` and `satisfies` clauses, and that the
-  // module names nowhere else where its code may change it. Anything else that may export the name
-  // is `computed`, and so is every name of a module the reader cannot read whole: one whose
-  // brackets it cannot pair up, or that spells a name with an escape.
+  // module names nowhere else where its code may change it, but inside a scope that binds the name
+  // again. Anything else that may export the name is `computed`, and so is every name of a module
+  // the reader cannot read whole: one whose brackets it cannot pair up, or that spells a name with
+  // an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -59,6 +60,8 @@ interface Declarator {
 interface Brackets {
   // Where each opening bracket closes: `tokens.length` for one never closed.
   readonly closers: readonly number[];
+  // Where each closing bracket opens; any other token, and one that closes none, at its own index.
+  readonly openers: readonly number[];
   // Whether every bracket pairs up, so that the top level is where the reader takes it to be.
   readonly balanced: boolean;
 }
@@ -80,14 +83,37 @@ const CLOSERS: ReadonlySet<string> = new Set(CLOSER_OF.values());
 // Words that start a declaration wherever they stand at the top level, so that a statement there
 // never goes on past one.
 const DECLARATION_WORDS: ReadonlySet<string> = new Set(["export", "import", "const", "let", "var"]);
-// Words that declare the name after them, in the block they stand in.
-const DECLARING_WORDS: ReadonlySet<string | undefined> = new Set([
-  "const",
-  "let",
-  "var",
-  "function",
-  "class",
+// Words that declare the names of the binding after them, a pattern's too, in the block they stand
+// in.
+const VARIABLE_WORDS: ReadonlySet<string> = new Set(["const", "let", "var"]);
+// After these `const` declares nothing: `x.const`, `<const T>`, `<A, const B>`, `as const`.
+const NOT_DECLARING_AFTER: ReadonlySet<string | undefined> = new Set([".", "?.", "<", ",", "as"]);
+// What a statement, and so a `function` or a `class` declaration, starts after on its line.
+const STATEMENT_AFTER: ReadonlySet<string | undefined> = new Set([undefined, "{", "}", ";"]);
+// Words before a `(` that opens a statement's head, which a block follows as a body follows a
+// function's parameters: `for await (`, `if (`.
+const HEAD_WORDS: ReadonlySet<string> = new Set(["if", "for", "while", "switch", "with", "await"]);
+// Where a name before `=>` is an arrow's lone parameter, never the end of a return type, as after
+// `:`, `|`, `typeof` or `=>`.
+const PARAMETER_AFTER: ReadonlySet<string | undefined> = new Set([
+  undefined,
+  "(",
+  "[",
+  ",",
+  "=",
+  "?",
+  "async",
+  "return",
 ]);
+// What no return type holds at its top level.
+const RETURN_TYPE_ENDS: ReadonlySet<string> = new Set([",", ";", "=", ":", "?"]);
+// What ends an arrow's body that is no block, besides a closing bracket and a line break that ends
+// its statement, and what may follow the return type of a function type, which reads like one:
+// `f<(on: T) => R>(on)`, `(): (on: T) => R => on`, `function f(): (on: T) => R {`.
+const ARROW_BODY_ENDS: ReadonlySet<string> = new Set([",", ";", ":", "=", "=>", ">", "{"]);
+// Before a function's parameters in their expression, these may make `(…):` a conditional's branch
+// or a case rather than parameters and a return type, and `(…) {` a class's heritage.
+const AMBIGUOUS_WORDS: ReadonlySet<string> = new Set(["?", "case", "extends"]);
 // What makes the name after it a property's or a type's.
 const NAMING_BEFORE: ReadonlySet<string | undefined> = new Set([".", "?.", "typeof"]);
 // What makes the name before it a method or a call, a condition or an optional key.
@@ -180,33 +206,6 @@ const isOpener = (token: Token): boolean => CLOSER_OF.has(token.text);
 
 const NEVER = (): boolean => false;
 
-// Whether `list` names `local`, past the tokens `skip` takes, where its code may change the value:
-// not as a property or a type (after `.`, `?.` or `typeof`), a method or a call, which would throw
-// (before `(`), a condition or an optional key (before `?`), or a key or a parameter (before a `:`
-// that ends no conditional's branch), nor in a block that declares a `local` of its own.
-const namesValue = (
-  list: readonly Token[],
-  local: string,
-  skip: (index: number) => boolean,
-): boolean => {
-  // For each bracket still open, whether it declares a `local` of its own.
-  const shadows: boolean[] = [];
-  for (const [index, token] of list.entries()) {
-    if (namesValue(token.placeholders, local, NEVER)) return true;
-    if (isOpener(token)) shadows.push(false);
-    if (CLOSERS.has(token.text)) shadows.pop();
-    if (token.text !== local || shadows.includes(true) || skip(index)) continue;
-    const previous = list[index - 1]?.text;
-    const following = list[index + 1]?.text;
-    if (DECLARING_WORDS.has(previous) && shadows.length > 0) {
-      shadows[shadows.length - 1] = true;
-    } else if (!NAMING_BEFORE.has(previous) && !READING_AFTER.has(following)) {
-      if (following !== ":" || previous === "?") return true;
-    }
-  }
-  return false;
-};
-
 const canEnd = (token: Token): boolean => {
   if (token.kind === "name") return !OPERAND_WORDS.has(token.text);
   if (token.kind === "punctuator") return OPERAND_ENDS.has(token.text);
@@ -225,6 +224,7 @@ const endsType = (token: Token): boolean =>
 
 const bracketsOf = (tokens: readonly Token[]): Brackets => {
   const closers = tokens.map(() => tokens.length);
+  const openers = tokens.map((_, index) => index);
   const open: { readonly index: number; readonly closer: string }[] = [];
   let balanced = true;
   tokens.forEach((token, index) => {
@@ -235,13 +235,158 @@ const bracketsOf = (tokens: readonly Token[]): Brackets => {
       const last = open.at(-1);
       if (last?.closer === token.text) {
         closers[last.index] = index;
+        openers[index] = last.index;
         open.pop();
       } else {
         balanced = false;
       }
     }
   });
-  return { closers, balanced: balanced && open.length === 0 };
+  return { closers, openers, balanced: balanced && open.length === 0 };
+};
+
+// The spans of `list` that a scope with a `local` of its own takes, where no `local` is the
+// module's: a function's whose parameters bind one, and a block's that declares one. What the
+// reader cannot tell for sure is no such scope, so that a doubt refuses the literal.
+const innerScopes = (list: readonly Token[], local: string): readonly Span[] => {
+  const { closers, openers } = bracketsOf(list);
+  const next = (index: number): number =>
+    isOpener(list[index] as Token) ? (closers[index] as number) + 1 : index + 1;
+
+  // Whether a statement may end before `index`, as automatic semicolon insertion has it.
+  const breaks = (index: number): boolean => {
+    const token = list[index] as Token;
+    const previous = list[index - 1];
+    return token.newline && previous !== undefined && canEnd(previous) && !continues(token);
+  };
+
+  // Where an element of a parameter list or a pattern names its binding: past `...`, and past an
+  // object pattern's key and its `:`.
+  const target = (start: number, object: boolean): number => {
+    const element = is(list[start], "...") ? start + 1 : start;
+    if (!object) return element;
+    const key = next(element);
+    return is(list[key], ":") ? key + 1 : element;
+  };
+
+  // Whether the parameters or the pattern that `open` opens bind `local`. A `,` between type
+  // arguments, `Map<K, V>`, `make<A, B>()`, parts no element.
+  const binds = (open: number): boolean => {
+    const close = closers[open] as number;
+    const starts = [open + 1];
+    let angles = 0;
+    for (let index = open + 1; index < close; index = next(index)) {
+      const text = (list[index] as Token).text;
+      if (text === "<") angles += 1;
+      else if (text === ">" && angles > 0) angles -= 1;
+      else if (text === "," && angles === 0) starts.push(index + 1);
+    }
+    return starts.some((start) => bindsAt(target(start, is(list[open], "{"))));
+  };
+
+  const bindsAt = (index: number): boolean =>
+    is(list[index], local) || ((is(list[index], "{") || is(list[index], "[")) && binds(index));
+
+  // Past the body of the arrow whose `=>` is at `arrow`.
+  const arrowEnd = (arrow: number): number => {
+    if (is(list[arrow + 1], "{")) return next(arrow + 1);
+    for (let index = arrow + 1; index < list.length; index = next(index)) {
+      const text = (list[index] as Token).text;
+      const ends = index > arrow + 1 && (ARROW_BODY_ENDS.has(text) || breaks(index));
+      if (ends || CLOSERS.has(text)) return index;
+    }
+    return list.length;
+  };
+
+  // Past a return type, if any, after parameters that close at `close`: the arrow's `=>`, or the
+  // body's `{` on its line when `body`; `null` when anything else comes first.
+  const functionStart = (close: number, body: boolean): number | null => {
+    for (let index = close + 1; index < list.length; index = next(index)) {
+      const text = (list[index] as Token).text;
+      if (breaks(index)) return null;
+      if (text === "=>" || (body && text === "{")) return index;
+      const typed =
+        index === close + 1 ? text === ":" : !CLOSERS.has(text) && !RETURN_TYPE_ENDS.has(text);
+      if (!typed) return null;
+    }
+    return null;
+  };
+
+  // Whether a word of `AMBIGUOUS_WORDS` may stand before `index` in its expression.
+  const ambiguous = (index: number): boolean => {
+    for (let at = index - 1; at >= 0; at -= 1) {
+      const token = list[at] as Token;
+      if (CLOSERS.has(token.text)) at = openers[at] as number;
+      else if (AMBIGUOUS_WORDS.has(token.text)) return true;
+      else if (isOpener(token) || is(token, ",") || is(token, ";")) return false;
+      if (breaks(at)) return false;
+    }
+    return false;
+  };
+
+  // The span of the function whose parameters `open` opens, from them past its body, when they bind
+  // `local`. A body follows the parameters of a function or a method after its name or its type
+  // parameters, never a statement's head.
+  const functionScope = (open: number): Span | null => {
+    if (!is(list[open], "(") || !binds(open)) return null;
+    const close = closers[open] as number;
+    const before = list[open - 1];
+    const named = before?.kind === "name" ? !HEAD_WORDS.has(before.text) : is(before, ">");
+    const start = functionStart(close, named);
+    if (start === null || (!is(list[close + 1], "=>") && ambiguous(open))) return null;
+    return { start: open, end: is(list[start], "{") ? next(start) : arrowEnd(start) };
+  };
+
+  // Whether the word at `index` declares `local` in the block it stands in. A function or a class
+  // that an expression names binds its name inside itself alone.
+  const declares = (index: number): boolean => {
+    const token = list[index] as Token;
+    const previous = list[index - 1];
+    if (VARIABLE_WORDS.has(token.text)) {
+      return !NOT_DECLARING_AFTER.has(previous?.text) && bindsAt(index + 1);
+    }
+    if (!is(token, "function") && !is(token, "class")) return false;
+    const name = is(list[index + 1], "*") ? index + 2 : index + 1;
+    const start = is(previous, "async") ? index - 1 : index;
+    return is(list[name], local) && (STATEMENT_AFTER.has(list[start - 1]?.text) || breaks(start));
+  };
+
+  const spans: Span[] = [];
+  const blocks: number[] = [];
+  for (const [index, token] of list.entries()) {
+    if (CLOSERS.has(token.text)) blocks.pop();
+    const block = blocks.at(-1);
+    if (block !== undefined && declares(index)) spans.push({ start: block, end: next(block) });
+    const scope = functionScope(index);
+    if (scope !== null) spans.push(scope);
+    const parameter = PARAMETER_AFTER.has(list[index - 1]?.text) && is(list[index + 1], "=>");
+    if (token.text === local && parameter) spans.push({ start: index, end: arrowEnd(index + 1) });
+    if (isOpener(token)) blocks.push(index);
+  }
+  return spans;
+};
+
+// Whether `list` names `local`, past the tokens `skip` takes, where its code may change the value:
+// not as a property or a type (after `.`, `?.` or `typeof`), a method or a call, which would throw
+// (before `(`), a condition or an optional key (before `?`), or a key or a parameter (before a `:`
+// that ends no conditional's branch), nor inside a scope with a `local` of its own.
+const namesValue = (
+  list: readonly Token[],
+  local: string,
+  skip: (index: number) => boolean,
+): boolean => {
+  const inner = list.map(() => false);
+  for (const { start, end } of innerScopes(list, local)) inner.fill(true, start, end);
+  for (const [index, token] of list.entries()) {
+    if (inner[index]) continue;
+    if (token.placeholders.some((tokens) => namesValue(tokens, local, NEVER))) return true;
+    if (token.text !== local || skip(index)) continue;
+    const previous = list[index - 1]?.text;
+    const following = list[index + 1]?.text;
+    if (NAMING_BEFORE.has(previous) || READING_AFTER.has(following)) continue;
+    if (following !== ":" || previous === "?") return true;
+  }
+  return false;
 };
 
 // Reads the module's top-level statements, a bracket's content skipped whole, so that only what
