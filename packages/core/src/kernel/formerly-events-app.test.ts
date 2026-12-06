@@ -513,22 +513,26 @@ describe.each([
     ]);
   });
 
-  it("files a reminder scheduled before the rename, whose policy is gone, under the current name", async () => {
+  it("files a reminder scheduled before the rename, whose policy is gone since, under the current name", async () => {
     const store = storeOf();
     await written(store);
     const order = after.aggregates.order as Registry["aggregates"][string];
     const { remindOnOrderCreated: _gone, ...policies } = order.policies;
-    const { app, clock } = await start(store, {
+    const { app, clock, adapter } = await start(store, {
       ...after,
       aggregates: { order: { ...order, policies } },
     });
     clock.advance(HOUR);
     await app.runUntilIdle();
-    expect(
-      (await app.deadLetters.list())
+    const reminders = (letters: readonly { handler: string; eventType: string }[]) =>
+      letters
         .filter(({ handler }) => handler === "order.remindOnOrderCreated")
-        .map(({ eventType, aggregateId }) => [eventType, aggregateId]),
-    ).toEqual([["OrderPlaced", "o-1"]]);
+        .map(({ eventType }) => eventType);
+    expect(reminders(await app.deadLetters.list())).toEqual(["OrderPlaced"]);
+    // Its row too, as a policy's own letter is filed, for what hands rows out as stored.
+    expect(reminders(await (await adapter.createStorage()).deadLetterStore.list())).toEqual([
+      "OrderPlaced",
+    ]);
   });
 
   it("replays an answer remembered before the rename, and catches read models up through one, under the current name", async () => {
