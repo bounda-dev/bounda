@@ -322,6 +322,7 @@ describe("checkStoredTypes of renamed types", () => {
         types: [
           kind("order", "OrderCopied", 3),
           kind("order", "OrderCreated", 3),
+          kind("order", "OrderCreated", 4),
           kind("order", "OrderPlaced", 3),
         ],
       }),
@@ -329,7 +330,7 @@ describe("checkStoredTypes of renamed types", () => {
       [
         "The store holds events this code does not account for:",
         "- order.OrderCopied was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCopied had into order-placed.upcast.ts",
-        "- order.OrderCreated was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
+        "- order.OrderCreated was written in schema version 3, 4, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
         "- order.OrderPlaced was written in schema version 3, past the 2 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
       ].join("\n"),
     );

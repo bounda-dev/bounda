@@ -16,9 +16,9 @@ import { redactionSeals } from "./redaction.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
 
-// `customer.ContactSet`, in the version after `upcast`, which `contactSet` is stored in: its
+// `customer.ContactSet`, in the version after its upcasts, which `contactSet` is stored in: its
 // address is personal there, its floor is not.
-const registryOf = (upcast: Upcast): Registry =>
+const registryOf = (...upcasts: readonly Upcast[]): Registry =>
   ({
     aggregates: {
       customer: {
@@ -34,7 +34,7 @@ const registryOf = (upcast: Upcast): Registry =>
           },
         },
         retired: { customerLeft: { retired: true } },
-        upcasts: { contactSet: { formerly: ["AddressSet"], upcasts: [upcast] } },
+        upcasts: { contactSet: { formerly: ["AddressSet"], upcasts } },
         commands: {},
         policies: {},
         processes: {},
@@ -120,24 +120,10 @@ describe("shapeHolding", () => {
 
 describe("olderShapeOf of an event stored past the first version", () => {
   it("upcasts it from the version it was stored in", () => {
-    const registry = registryOf(({ value }) => ({ address: value }));
-    const twice = {
-      ...registry,
-      aggregates: {
-        customer: {
-          ...registry.aggregates.customer,
-          upcasts: {
-            contactSet: {
-              formerly: ["AddressSet"],
-              upcasts: [
-                ({ value }: Record<string, unknown>) => ({ address: value }),
-                ({ address }: Record<string, unknown>) => ({ address, floor: 2 }),
-              ],
-            },
-          },
-        },
-      },
-    } as unknown as Registry;
+    const twice = registryOf(
+      ({ value }) => ({ address: value }),
+      ({ address }) => ({ address, floor: 2 }),
+    );
     const payload = { address: "Bilbao" };
     const shape = olderShapeOf({
       event: stored(payload, { schemaVersion: 2 }),
@@ -229,10 +215,27 @@ describe("sourcesOf", () => {
         "value",
       ]),
     ).toEqual({ fields: [], selectors: [], unread: false, held: false });
-    expect(found(({ value }) => ({ address: value }), { value: null }, "address").held).toBe(false);
+    // Read as `null`, as a sealed one whose key is gone reads, it gives no value.
+    expect(
+      found(({ value }) => ({ address: value }), { value: null }, "address", ["value"]),
+    ).toEqual({
+      fields: [],
+      selectors: [],
+      unread: false,
+      held: false,
+    });
     expect(
       found(({ value }) => ({ address: value ?? undefined }), { value: "Bilbao" }, "address"),
     ).toEqual({ fields: ["value"], selectors: [], unread: false, held: false });
+    // Nor one that holds the value as it is, whose null the upcasts cannot read.
+    const trimmed: Upcast = ({ value }) => ({ address: (value as string).trim() });
+    expect(found(trimmed, { value: "Bilbao" }, "address", ["value"])).toEqual({
+      fields: [],
+      selectors: [],
+      unread: true,
+      held: true,
+    });
+    expect(found(trimmed, { value: "Bilbao" }, "address").unread).toBe(false);
     // A stored field that holds the value the upcasts ignore is not where it comes from.
     expect(found(() => ({ floor: 2 }), { value: 2 }, "floor")).toEqual({
       fields: [],
@@ -310,6 +313,16 @@ describe("sourcesOf", () => {
     });
     expect(found(lowered, payload, "email", [], ["contact"]).fields).toEqual(["contact"]);
     expect(sources(lowered, payload, "email")).toEqual(["channel", "contact"]);
+  });
+
+  it("takes the stored field whose null leaves the upcasts no shape to hold the field", () => {
+    const shapeless: Upcast = ({ value }) => (value === null ? null : { address: value });
+    expect(found(shapeless, { value: "Bilbao" }, "address")).toEqual({
+      fields: ["value"],
+      selectors: [],
+      unread: false,
+      held: false,
+    });
   });
 
   it("takes a sealed stored field alone where it empties the field, though another holds the same value", () => {
@@ -399,7 +412,7 @@ describe("sourcesOf", () => {
 });
 
 describe("changedBy", () => {
-  it("names every field of the shape that nulling the stored fields changes, none where the upcasts cannot read it", () => {
+  it("names every field of the shape that nulling the stored fields changes, none where the upcasts cannot read it either way", () => {
     const split: Upcast = ({ contact }) => {
       const held = contact as { address?: string; phone?: string } | null;
       return { address: held?.address ?? null, phone: held?.phone ?? null, floor: 2 };
@@ -447,6 +460,17 @@ describe("changedBy", () => {
         nulled: new Set(["value", "kind"]),
       }),
     ).toEqual(["address", "phone"]);
+    const noted = olderShapeOf({
+      event: stored({ value: "Bilbao" }),
+      aggregates: aggregatesOf(
+        registryOf(({ value }) => (value === null ? {} : { address: value, note: null })),
+      ),
+    });
+    if (noted === null) throw new Error("not older");
+    // The note goes, though it was `null`.
+    expect(
+      changedBy({ shape: noted, payload: { value: "Bilbao" }, at: 1, nulled: new Set(["value"]) }),
+    ).toEqual(["address", "note"]);
     const throwing = olderShapeOf({
       event: stored({ value: "Bilbao" }),
       aggregates: aggregatesOf(registryOf(({ value }) => ({ address: (value as string).trim() }))),
@@ -460,29 +484,31 @@ describe("changedBy", () => {
         nulled: new Set(["value"]),
       }),
     ).toEqual([]);
+    expect(
+      changedBy({ shape: throwing, payload: { value: 3 }, at: 1, nulled: new Set(["value"]) }),
+    ).toEqual([]);
   });
 });
 
 describe("redactionSeals of an event stored in an older shape", () => {
   const found = testPersonalKey("k-1").fingerprint;
   const seals = async (
-    upcast: Upcast,
-    payload: Record<string, unknown>,
+    upcasts: Upcast | readonly Upcast[],
+    payload: Record<string, unknown> | null,
     fields: string[],
-    // The fields a set the store recorded under the former name marks.
-    recorded: readonly string[] = [],
+    // The fields each set the store recorded under the former name marks, `null` for one that
+    // marks nothing.
+    sets: readonly (readonly string[] | null)[] = [],
   ) => {
     const storage = await memory().createStorage();
-    if (recorded.length > 0) {
+    if (sets.length > 0) {
       await storage.eventStore.recordMarks({
-        marks: [
-          {
-            aggregateType: "customer",
-            type: "AddressSet",
-            fingerprint: "then",
-            marks: { person: null, fields: recorded, categories: {} },
-          },
-        ],
+        marks: sets.map((recorded, index) => ({
+          aggregateType: "customer",
+          type: "AddressSet",
+          fingerprint: `then-${index}`,
+          marks: recorded === null ? null : { person: null, fields: recorded, categories: {} },
+        })),
         at: "2026-01-01T00:00:00.000Z",
       });
     }
@@ -505,7 +531,9 @@ describe("redactionSeals of an event stored in an older shape", () => {
     return redactionSeals({
       eventStore: storage.eventStore,
       keys: { find: async (_person, fingerprint) => (fingerprint === found ? {} : null) as never },
-      aggregates: aggregatesOf(registryOf(upcast)),
+      aggregates: aggregatesOf(
+        registryOf(...(typeof upcasts === "function" ? [upcasts] : upcasts)),
+      ),
       processes: { byName: {} },
       personId: "c-1",
       targets: [
@@ -545,8 +573,37 @@ describe("redactionSeals of an event stored in an older shape", () => {
     const valued: Upcast = ({ value, kind }) =>
       kind === "home" ? { address: trimmed(value), floor: 1 } : { floor: 0 };
     const payload = { value: " Bilbao ", kind: "home" };
-    expect(await seals(valued, payload, ["address"], ["value"])).toBe(true);
+    expect(await seals(valued, payload, ["address"], [["value"]])).toBe(true);
     expect(await seals(valued, payload, ["address"])).toBe(true);
+  });
+
+  it("seals a value held in the clear alone where the marks of now or a set the store recorded mark it, and else leaves it with the kind whose null empties another field too", async () => {
+    const trimmed = (value: unknown) => (value === null ? null : (value as string).trim());
+    // The kind's null empties the floor as well: taken with the value, it would change that too.
+    const placed = (stored: string): Upcast => {
+      return (payload) => ({
+        address: payload.kind === "home" ? trimmed(payload[stored]) : null,
+        floor: payload.kind === null ? null : 1,
+      });
+    };
+    expect(await seals(placed("address"), { address: " Bilbao ", kind: "home" }, ["address"])).toBe(
+      true,
+    );
+    const payload = { value: " Bilbao ", kind: "home" };
+    expect(await seals(placed("value"), payload, ["address"], [["value"]])).toBe(true);
+    expect(await seals(placed("value"), payload, ["address"], [null, ["value"]])).toBe(true);
+    expect(await seals(placed("value"), payload, ["address"], [["note"]])).toBe(false);
+    expect(await seals(placed("value"), payload, ["address"])).toBe(false);
+  });
+
+  it("never seals a value held in the clear under the marks of now for a field only an earlier shape holds", async () => {
+    const dropped: Upcast[] = [({ value }) => ({ address: value }), () => ({ floor: 2 })];
+    expect(await seals(dropped, { value: "Bilbao" }, ["address"])).toBe(false);
+    expect(await seals(dropped, { value: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
+  });
+
+  it("seals nothing of an event that holds no fields", async () => {
+    expect(await seals(moved, null, ["address"])).toBe(false);
   });
 
   it("never seals a kind held in the clear under the category of the field asked, though nothing else empties it", async () => {

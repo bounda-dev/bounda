@@ -190,6 +190,12 @@ describe("personalDataOf", () => {
     expect(() => of(clear, { view, projections: { bounda: {} }, queries: {} })).toThrow(
       unforgotten,
     );
+    expect(() =>
+      of(
+        { ...clear, phone: f.string().personal({ clear: true }) },
+        { view, projections: {}, queries: {} },
+      ),
+    ).toThrow("(email, phone), so it needs a projection of PersonalDataForgotten");
   });
 
   it("tells a projection of PersonalDataForgotten by what it is handed, not by its file's name", () => {

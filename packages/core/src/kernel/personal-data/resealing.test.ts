@@ -205,6 +205,18 @@ describe("walkFingerprint of a merge", () => {
     );
     expect(merging("CustomerImported")).not.toEqual(renamedTwice);
   });
+
+  it("names a type merged in beside the event it was merged into, never beside another", () => {
+    const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+    const mergedInto = (type: string) =>
+      walkFingerprint(
+        runtimes({
+          events: { CustomerJoined: marks, CustomerLeft: marks },
+          merged: { [type]: ["CustomerImported"] },
+        }),
+      );
+    expect(mergedInto("CustomerJoined")).not.toEqual(mergedInto("CustomerLeft"));
+  });
 });
 
 describe("marksFingerprint", () => {
