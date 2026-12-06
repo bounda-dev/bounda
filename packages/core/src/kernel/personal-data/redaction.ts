@@ -375,7 +375,7 @@ const reachOlder = async ({
     const derived = at === last ? markedCategory(marks, asked) : null;
     const sources =
       at === 0
-        ? { fields: [asked], unread: false }
+        ? { fields: [asked], unread: false, held: true }
         : sourcesOf({ shape: older, payload: read, candidates: values, sealed, at, field: asked });
     if (sources.unread) {
       if (strict) {
@@ -383,8 +383,12 @@ const reachOlder = async ({
       }
       if (open === null) return anyValue;
     }
-    if (sources.fields.length === 0 && derived === null && strict) {
-      throw refusal(target, `it holds "${asked}" in the clear`);
+    if (sources.fields.length === 0 && strict) {
+      if (derived === null) throw refusal(target, `it holds "${asked}" in the clear`);
+      // Marked now, but made of nothing a redaction can seal: resolving would leave it readable.
+      if (sources.held) {
+        throw refusal(target, `its upcasts make "${asked}" of nothing it holds for the person`);
+      }
     }
     for (const field of sources.fields) {
       if (reached.has(field)) continue;

@@ -90,15 +90,24 @@ export interface Sources {
   // value: it is never taken, since sealing it for good would leave the event unreadable. Any
   // other candidate they cannot read so, as an id they read as text, gives nothing.
   readonly unread: boolean;
+  // Whether the field still holds a value once `fields` read as `null`: one the upcasts make
+  // from nothing a redaction can seal, as a constant.
+  readonly held: boolean;
 }
 
 const NO_SHAPE = Symbol("no shape");
 
 const textOf = (value: unknown): string => JSON.stringify([value]);
 
-// The stored fields whose value `field` of the shape at `at` takes: each candidate whose `null`
-// changes it, taken one at a time until it holds nothing they give it, as a redaction of them
-// leaves it for the upcasts.
+const holds = (value: unknown): boolean =>
+  value !== null && value !== undefined && value !== NO_SHAPE;
+
+// The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
+// it for the upcasts. Those that hold the value as it reads are taken first, together, since
+// either may stand in for the other, `contact ?? email`, and taking one that only selects it
+// instead, `channel === "email" ? contact : undefined`, would leave the value where it is. Then
+// every candidate whose `null` changes it, round after round, until it holds nothing they give
+// it: what only selects is taken with what it selects, never in its place.
 export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, sealed, at, field }) => {
   const valueWith = (nulled: ReadonlySet<string>): unknown => {
     const shapes = shape.shapesOf(payload, nulled);
@@ -108,19 +117,29 @@ export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, seale
   };
   const fields = new Set<string>();
   let base = valueWith(fields);
-  let unread = false;
-  while (base !== null && base !== undefined && base !== NO_SHAPE) {
-    unread = false;
-    const taken = candidates.find((candidate) => {
+  const same = candidates.filter((candidate) => textOf(payload[candidate]) === textOf(base));
+  const together = valueWith(new Set(same));
+  if (
+    holds(base) &&
+    same.length > 0 &&
+    together !== NO_SHAPE &&
+    textOf(together) !== textOf(base)
+  ) {
+    for (const candidate of same) fields.add(candidate);
+    base = together;
+  }
+  while (holds(base)) {
+    let unread = false;
+    const changing = candidates.filter((candidate) => {
       if (fields.has(candidate)) return false;
       const value = valueWith(new Set([...fields, candidate]));
       if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
       unread ||= sealed.has(candidate);
       return false;
     });
-    if (taken === undefined) return { fields: [...fields], unread };
-    fields.add(taken);
+    if (changing.length === 0) return { fields: [...fields], unread, held: true };
+    for (const candidate of changing) fields.add(candidate);
     base = valueWith(fields);
   }
-  return { fields: [...fields], unread: false };
+  return { fields: [...fields], unread: false, held: false };
 };

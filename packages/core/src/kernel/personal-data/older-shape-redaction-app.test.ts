@@ -118,6 +118,20 @@ const shouting = (careless: boolean) =>
     },
   });
 
+// An address the upcast makes of nothing the event holds, the same for every one.
+const placeholder = registryOf({
+  ...contactAfter,
+  upcasts: {
+    contactSet: {
+      formerly: ["AddressSet", "PhoneSet"],
+      upcasts: [
+        ({ value }: { value: string | null }, context: UpcastContext) =>
+          context.type === "AddressSet" ? { address: "unknown" } : { phone: value },
+      ],
+    },
+  },
+});
+
 // The data an app runs on, opened by each start as a restart opens it.
 interface Store {
   readonly open: () => Adapter;
@@ -348,6 +362,20 @@ describe.each([
     await expect(asked(["phone"])).rejects.toThrow(
       `redact cannot reach the event ${stored?.id}: it holds no "phone"`,
     );
+    expect(await ledgerOf(store)).toEqual([]);
+  });
+
+  it("refuses, beside code before it, a marked field its upcast makes of nothing the event holds, which no seal would make unreadable", async () => {
+    const store = storeOf();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const { app, adapter } = await start(store, placeholder, { beside: older });
+    const [stored] = await contactOf(adapter);
+
+    await expect(app.redact("c-1", { events: [address(stored)] } as never)).rejects.toThrow(
+      `redact cannot reach the event ${stored?.id}: its upcasts make "address" of nothing it holds for the person`,
+    );
+    expect(redactedIn((await contactOf(adapter))[0], "value")).toBe(false);
     expect(await ledgerOf(store)).toEqual([]);
   });
 });

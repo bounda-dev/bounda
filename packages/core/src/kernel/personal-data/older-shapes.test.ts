@@ -177,8 +177,47 @@ describe("sourcesOf", () => {
       key: (id as string).trim(),
     });
     const payload = { id: "c-1", value: "Bilbao" };
-    expect(found(upper, payload, "address")).toEqual({ fields: [], unread: false });
-    expect(found(upper, payload, "address", ["value"])).toEqual({ fields: [], unread: true });
+    expect(found(upper, payload, "address")).toEqual({ fields: [], unread: false, held: true });
+    expect(found(upper, payload, "address", ["value"])).toEqual({
+      fields: [],
+      unread: true,
+      held: true,
+    });
+    expect(found(() => ({ floor: 2 }), { value: "Bilbao" }, "floor").held).toBe(true);
+    expect(found(({ value }) => ({ address: value }), { value: null }, "address").held).toBe(false);
+  });
+
+  it("takes the stored fields that hold the value together, as either stands in for the other", () => {
+    expect(
+      sources(
+        ({ contact, email }) => ({ email: contact ?? email }),
+        { id: "c-1", email: "ann@example.com", contact: "ann@example.com" },
+        "email",
+      ),
+    ).toEqual(["email", "contact"]);
+    expect(
+      found(
+        ({ contact, email }) => ({ email: contact ?? email }),
+        { id: "c-1", email: "ann@example.com", contact: "ann@example.com" },
+        "email",
+      ).held,
+    ).toBe(false);
+  });
+
+  it("takes the stored field that holds the value before one that only selects it, and one that selects with what it selects", () => {
+    const selected: Upcast = ({ channel, contact }) => ({
+      email: channel === "email" ? contact : undefined,
+    });
+    expect(sources(selected, { channel: "email", contact: "ann@example.com" }, "email")).toEqual([
+      "contact",
+    ]);
+    const lowered: Upcast = ({ channel, contact }) => ({
+      email: channel === "email" && typeof contact === "string" ? contact.toLowerCase() : null,
+    });
+    expect(sources(lowered, { channel: "email", contact: "Ann@Example.com" }, "email")).toEqual([
+      "channel",
+      "contact",
+    ]);
   });
 });
 
