@@ -640,6 +640,21 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
     ).toContain(`    never,
     false,
     typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([
+        projection("bounda", "personalDataRedacted", [
+          "personalDataForgotten",
+          "personalDataRedacted",
+        ]),
+      ]),
+    ).toContain(`    never,
+    true,
+    typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([projection("bounda", "personalDataForgotten", ["personalDataRedacted"])]),
+    ).toContain(`    never,
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
     // Only the runtime's forgetting counts, whatever an aggregate names its events.
     expect(
       typesOf([projection("shipment", "personalDataForgotten", ["personalDataForgotten"])]),

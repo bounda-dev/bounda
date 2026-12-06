@@ -112,7 +112,8 @@ export type CustomerDirectoryPorts = core.EmptyPayload;
 export type CustomerDirectoryForgetting = Expect<
   core.ForgetsPersonalData<
     "customerDirectory",
-    typeof import("../app/domain/customer/customer-registered.ts"),
+    | typeof import("../app/domain/customer/customer-registered.ts")
+    | typeof import("../app/domain/order/order-placed.ts"),
     true,
     typeof import("../app/read/customer-directory/view.ts")
   >

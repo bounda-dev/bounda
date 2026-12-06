@@ -309,6 +309,11 @@ describe("discoverProject on the order-app fixture", () => {
               ["customerRegistered"],
               "app/read/customer-directory/projections/customer/customer-registered.ts",
             ],
+            [
+              "orderCreated",
+              ["orderPlaced"],
+              "app/read/customer-directory/projections/order/order-created.ts",
+            ],
           ],
           queries: [
             ["getCustomer", "GetCustomer", "app/read/customer-directory/queries/get-customer.ts"],
@@ -885,6 +890,154 @@ describe("discoverProject and renamed event types", () => {
       'app/read/orders/projections/order/joined.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
       'app/read/orders/projections/order/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
       'app/read/orders/projections/order/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects; take it out of "on"',
+    ]);
+  });
+
+  it("reads on wherever a top-level statement exports it, and refuses one an expression continues", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/order-paid.ts",
+      ["app/domain/order/policies/settle.ts", `${HANDLER.trim()} export const on = "OrderPaid";\n`],
+      ["app/domain/order/policies/settle-either.ts", on('"OrderPlaced" as string && "OrderPaid"')],
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-placed.ts", `﻿${on('["OrderPaid"]', PROJECT)}`],
+      ["app/read/orders/projections/order/indented.ts", `  ${on('"OrderPaid"', PROJECT)}`],
+      [
+        "app/read/orders/projections/order/listed.ts",
+        `const helper = () => {\n  const on = "OrderPlaced";\n  return on;\n};\nconst on = ["OrderPaid"];\nexport { on, helper };\n${PROJECT}`,
+      ],
+      [
+        "app/read/orders/projections/order/named.ts",
+        `const triggers = ["OrderPaid"];\nexport { triggers as "on" };\n${PROJECT}`,
+      ],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/policies/settle-either.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
+    ]);
+    await rm(join(root, "app/domain/order/policies/settle-either.ts"));
+    const model = await discoverProject({ root });
+    const order = model.aggregates.find((aggregate) => aggregate.name === "order");
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["settle", ["orderPaid"]],
+    ]);
+    expect(
+      model.readModels[0]?.projections.map((projection) => [
+        projection.eventKey,
+        projection.triggerKeys,
+      ]),
+    ).toEqual([
+      ["indented", ["orderPaid"]],
+      ["listed", ["orderPaid"]],
+      ["named", ["orderPaid"]],
+      ["orderPlaced", ["orderPaid"]],
+    ]);
+  });
+
+  it("accepts a module that exports no on or formerly, whatever its types and parameters name", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      [
+        "app/domain/order/order-placed.upcast.ts",
+        "export const upcasts: ((payload: { readonly formerly: string }) => unknown)[] = [\n  (payload) => payload,\n];\n",
+      ],
+      [
+        "app/domain/order/policies/notify-on-order-placed.ts",
+        "export const handler: (args: { readonly on: string }) => void = () => {};\n",
+      ],
+      [
+        "app/domain/order/policies/remind-on-order-placed.ts",
+        "export const handler = <T,>(on: T) => on;\nexport const helpers: Record<string, (on: Date) => string> = {};\n",
+      ],
+      "app/read/orders/view.ts",
+      [
+        "app/read/orders/projections/order/order-placed.ts",
+        `export * as helpers from "../../../../shared/helpers";\n${PROJECT}`,
+      ],
+    ]);
+    const model = await discoverProject({ root });
+    const order = model.aggregates.find((aggregate) => aggregate.name === "order");
+    expect(order?.events[0]?.upcasts).toMatchObject({ chain: true, formerly: [] });
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["notifyOnOrderPlaced", ["orderPlaced"]],
+      ["remindOnOrderPlaced", ["orderPlaced"]],
+    ]);
+    expect(model.readModels[0]?.projections.map((projection) => projection.triggerKeys)).toEqual([
+      ["orderPlaced"],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("refuses two projections of a read model, or two policies doing one thing, named after two names of one event", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-placed.upcast.ts", formerly('["OrderCreated", "OrderSubmitted"]')],
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/payment/payment-failed.upcast.ts", formerly('["PaymentDeclined"]')],
+      "app/domain/order/policies/notify-on-order-created.ts",
+      "app/domain/order/policies/notify-on-order-placed.ts",
+      "app/domain/order/policies/payment/refund-on-payment-declined.ts",
+      "app/domain/order/policies/payment/refund-on-payment-failed.ts",
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-created.ts", PROJECT],
+      ["app/read/orders/projections/order/order-placed.ts", PROJECT],
+      ["app/read/orders/projections/order/order-submitted.ts", PROJECT],
+      ["app/read/orders/projections/payment/payment-declined.ts", PROJECT],
+      ["app/read/orders/projections/payment/payment-failed.ts", PROJECT],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/policies/notify-on-order-placed.ts: "orderPlaced" is reacted to by app/domain/order/policies/notify-on-order-created.ts too, named after another of its names; keep one of them',
+      'app/domain/order/policies/payment/refund-on-payment-failed.ts: "paymentFailed" is reacted to by app/domain/order/policies/payment/refund-on-payment-declined.ts too, named after another of its names; keep one of them',
+      'app/read/orders/projections/order/order-placed.ts: "orderPlaced" is projected by app/read/orders/projections/order/order-created.ts too, named after another of its names; keep one of them',
+      'app/read/orders/projections/order/order-submitted.ts: "orderPlaced" is projected by app/read/orders/projections/order/order-created.ts too, named after another of its names; keep one of them',
+      'app/read/orders/projections/payment/payment-failed.ts: "paymentFailed" is projected by app/read/orders/projections/payment/payment-declined.ts too, named after another of its names; keep one of them',
+    ]);
+  });
+
+  it("keeps two reactions to one event through on, under other actions, of other aggregates or in other read models", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/order/order-placed.upcast.ts", formerly('["OrderCreated"]')],
+      "app/domain/payment/payment-failed.ts",
+      ["app/domain/payment/payment-failed.upcast.ts", formerly('["PaymentDeclined"]')],
+      "app/domain/order/policies/notify-on-order-created.ts",
+      "app/domain/order/policies/remind-on-order-placed.ts",
+      ["app/domain/order/policies/audit-on-order-created.ts", on('"OrderPlaced"')],
+      "app/domain/order/policies/audit-on-order-placed.ts",
+      ["app/domain/order/policies/settle.ts", on('"OrderPlaced"')],
+      ["app/domain/order/policies/settle-again.ts", on('"OrderPlaced"')],
+      "app/domain/order/policies/payment/refund-on-payment-declined.ts",
+      "app/domain/payment/policies/refund-on-payment-failed.ts",
+      "app/read/orders/view.ts",
+      ["app/read/orders/projections/order/order-created.ts", on('["OrderPlaced"]', PROJECT)],
+      ["app/read/orders/projections/order/order-placed.ts", PROJECT],
+      "app/read/archive/view.ts",
+      ["app/read/archive/projections/order/order-created.ts", PROJECT],
+    ]);
+    const model = await discoverProject({ root });
+    const order = model.aggregates.find((aggregate) => aggregate.name === "order");
+    expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["auditOnOrderCreated", ["orderPlaced"]],
+      ["auditOnOrderPlaced", ["orderPlaced"]],
+      ["notifyOnOrderCreated", ["orderPlaced"]],
+      ["paymentRefundOnPaymentDeclined", ["paymentFailed"]],
+      ["remindOnOrderPlaced", ["orderPlaced"]],
+      ["settle", ["orderPlaced"]],
+      ["settleAgain", ["orderPlaced"]],
+    ]);
+    expect(
+      model.readModels.map((readModel) => [
+        readModel.name,
+        readModel.projections.map((projection) => [projection.eventKey, projection.triggerKeys]),
+      ]),
+    ).toEqual([
+      ["archive", [["orderCreated", ["orderPlaced"]]]],
+      [
+        "orders",
+        [
+          ["orderCreated", ["orderPlaced"]],
+          ["orderPlaced", ["orderPlaced"]],
+        ],
+      ],
     ]);
   });
 });

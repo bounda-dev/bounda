@@ -20,7 +20,7 @@ import {
   stateTypeName,
 } from "./emit/types.ts";
 import { BOUNDA_LINEAGE, type Lineage, type LineageEntry, lineageOf } from "./lineage.ts";
-import { exportedLiteralOf } from "./literal-export.ts";
+import { readExports } from "./literal-export.ts";
 import type {
   AggregateModel,
   CommandModel,
@@ -713,24 +713,21 @@ interface DiscoveredUpcast {
   readonly formerly: string | readonly string[] | undefined;
 }
 
-/**
- * An event's `<event>.upcast.ts`: its schema history, its former names, or both, which
- * `formerly` must give as literals for the generator to read; a retired event's holds only its
- * former names.
- */
+// An event's `<event>.upcast.ts`: its schema history, its former names as literals, or both; a
+// retired event's holds only its former names.
 const discoverUpcast = (
   context: Context,
   path: string,
   text: string,
   of: { readonly event: string; readonly retired: boolean },
 ): DiscoveredUpcast | null => {
-  const exported = runtimeExportsOf(text);
-  if (exported.includes("*")) {
+  const exports = readExports(text);
+  if (exports.reExportsAll) {
     context.problems.add(path, reExportProblem(`${UPCASTS_EXPORT}" and "${FORMERLY_EXPORT}`));
     return null;
   }
-  const chain = exported.includes(UPCASTS_EXPORT);
-  const formerly = exportedLiteralOf(text, FORMERLY_EXPORT);
+  const chain = exports.names.has(UPCASTS_EXPORT);
+  const formerly = exports.literalOf(FORMERLY_EXPORT);
   if (of.retired && chain) {
     context.problems.add(
       path,
@@ -764,10 +761,8 @@ const discoverUpcast = (
   };
 };
 
-/**
- * Holds the former names of an aggregate's events to boot's rules, read in the order the registry
- * lists them: current events, then retired ones, each by key.
- */
+// Holds the former names of an aggregate's events to boot's rules, in the order the registry lists
+// them: current events, then retired ones, each by key.
 const checkFormerly = (
   context: Context,
   aggregate: string,
@@ -1082,11 +1077,13 @@ const discoverGroup = async <T>(
   return found;
 };
 
-/**
- * Resolves the handlers a process keeps for other aggregates' events against those aggregates'
- * names, a former one standing for the event it became, and refuses two files of one process for
- * one event.
- */
+// Two reactions named after two names of one event would both run on it, so each is refused but the
+// first in the order of their files.
+const reactsTwice = (eventKey: string, reacted: string, other: string): string =>
+  `"${eventKey}" is ${reacted} by ${other} too, named after another of its names; keep one of them`;
+
+// Resolves a process's handlers against their aggregates' names, a former one standing for the
+// event it became, and refuses two files of one process for one event.
 const resolveHandlers = (
   context: Context,
   aggregates: readonly AggregateModel[],
@@ -1112,10 +1109,7 @@ const resolveHandlers = (
         const event = `${resolved.aggregate}.${resolved.triggerKey}`;
         const other = files.get(event);
         if (other !== undefined) {
-          context.problems.add(
-            resolved.path,
-            `"${resolved.triggerKey}" is handled by ${other} too, named after another of its names; keep one of them`,
-          );
+          context.problems.add(resolved.path, reactsTwice(resolved.triggerKey, "handled", other));
           continue;
         }
         files.set(event, resolved.relativePath);
@@ -1259,11 +1253,8 @@ interface Triggers {
   readonly problems: readonly string[];
 }
 
-/**
- * The events a module's `on` names, which must be events of its source as they are named now:
- * boot refuses a former name, a retired one and one that is none, and a reaction to nothing never
- * runs.
- */
+// `on` names events as they are named now: boot refuses a former name, a retired one and one that is
+// none, and a reaction to nothing never runs.
 const triggersOfOn = (
   source: TriggerSource,
   on: string | readonly string[],
@@ -1309,11 +1300,12 @@ const declaredOn = (
   path: string,
   text: string,
 ): string | readonly string[] | null | undefined => {
-  if (runtimeExportsOf(text).includes("*")) {
+  const exports = readExports(text);
+  if (exports.reExportsAll) {
     context.problems.add(path, reExportProblem(ON_EXPORT));
     return undefined;
   }
-  const on = exportedLiteralOf(text, ON_EXPORT);
+  const on = exports.literalOf(ON_EXPORT);
   if (on.kind === "absent") return null;
   if (on.kind === "literal") return on.value;
   context.problems.add(
@@ -1335,98 +1327,108 @@ const addAll = (context: Context, path: string, problems: readonly string[]): vo
   for (const problem of problems) context.problems.add(path, problem);
 };
 
-/**
- * The events each policy reacts to: those its `on` names, or the one core's rule gives from its
- * name, a former name standing for the event it became. Warns about one whose name gives no event
- * and that exports no `on`, which boot refuses.
- */
+// What each policy reacts to: what its `on` names, or the event core's rule gives from its name, a
+// former name standing for the event it became. Two that do the same before `On` on one event,
+// each named after another of its names, are one reaction too many; an `on` is how to have both.
 const resolvePolicyTriggers = async (
   context: Context,
   aggregates: readonly AggregateModel[],
   sourceOf: (name: string) => TriggerSource,
 ): Promise<readonly AggregateModel[]> => {
   const texts = await readAll(aggregates.flatMap((aggregate) => aggregate.policies));
-  return aggregates.map((aggregate) => ({
-    ...aggregate,
-    policies: aggregate.policies.map((policy): PolicyModel => {
-      const source = sourceOf(policy.source ?? aggregate.name);
-      const on = declaredOn(context, policy.path, texts.get(policy.path) as string);
-      if (on === undefined) return { ...policy, triggerKeys: [] };
-      if (on !== null) {
-        const triggers = triggersOfOn(source, on, "reacts to");
-        addAll(context, policy.path, triggers.problems);
-        return { ...policy, triggerKeys: triggers.keys };
-      }
-      // A name the rule gives is one of the lineage's.
-      const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] }) ?? "";
-      const event = source.lineage.get(type);
-      if (event === undefined) {
-        warnAbout(
-          context,
-          aggregate.name,
-          policy.path,
-          `its name ends with no event of "${source.name}" after "-on-" and it exports no "on", so boot refuses it; is the event misspelled?`,
-        );
-        return { ...policy, triggerKeys: [] };
-      }
-      if (event.retired) {
-        context.problems.add(
-          policy.path,
-          event.typeName === type
-            ? `its name ends with "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`
-            : `its name ends with "${uncapitalize(type)}", now "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`,
-        );
-        return { ...policy, triggerKeys: [] };
-      }
-      return { ...policy, triggerKeys: [event.key] };
-    }),
-  }));
+  return aggregates.map((aggregate) => {
+    const reactions = new Map<string, string>();
+    return {
+      ...aggregate,
+      policies: aggregate.policies.map((policy): PolicyModel => {
+        const source = sourceOf(policy.source ?? aggregate.name);
+        const on = declaredOn(context, policy.path, texts.get(policy.path) as string);
+        if (on === undefined) return { ...policy, triggerKeys: [] };
+        if (on !== null) {
+          const triggers = triggersOfOn(source, on, "reacts to");
+          addAll(context, policy.path, triggers.problems);
+          return { ...policy, triggerKeys: triggers.keys };
+        }
+        // A name the rule gives is one of the lineage's.
+        const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] }) ?? "";
+        const event = source.lineage.get(type);
+        if (event === undefined) {
+          warnAbout(
+            context,
+            aggregate.name,
+            policy.path,
+            `its name ends with no event of "${source.name}" after "-on-" and it exports no "on", so boot refuses it; is the event misspelled?`,
+          );
+          return { ...policy, triggerKeys: [] };
+        }
+        if (event.retired) {
+          context.problems.add(
+            policy.path,
+            event.typeName === type
+              ? `its name ends with "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`
+              : `its name ends with "${uncapitalize(type)}", now "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`,
+          );
+          return { ...policy, triggerKeys: [] };
+        }
+        const reaction = `${source.name}.${policy.key.slice(0, -`On${type}`.length)}.${event.key}`;
+        const other = reactions.get(reaction);
+        if (other === undefined) reactions.set(reaction, policy.relativePath);
+        else context.problems.add(policy.path, reactsTwice(event.key, "reacted to", other));
+        return { ...policy, triggerKeys: [event.key] };
+      }),
+    };
+  });
 };
 
-/**
- * The events each projection is handed: those its `on` names, or the one its file names, a former
- * name standing for the event it became. Warns about one named after no event that exports no
- * `on`, which would compile against every event and never run.
- */
+// What each projection is handed: what its `on` names, or the event its file names, a former name
+// standing for the event it became. Two of one read model named after two names of one event would
+// both apply it; an `on` is how to have both.
 const resolveProjectionTriggers = async (
   context: Context,
   readModels: readonly ReadModelModel[],
   sourceOf: (name: string) => TriggerSource,
 ): Promise<readonly ReadModelModel[]> => {
   const texts = await readAll(readModels.flatMap((readModel) => readModel.projections));
-  return readModels.map((readModel) => ({
-    ...readModel,
-    projections: readModel.projections.map((projection): ProjectionModel => {
-      const source = sourceOf(projection.aggregate);
-      const on = declaredOn(context, projection.path, texts.get(projection.path) as string);
-      if (on === undefined) return { ...projection, triggerKeys: [] };
-      if (on !== null) {
-        const triggers = triggersOfOn(source, on, "projects");
-        addAll(context, projection.path, triggers.problems);
-        return { ...projection, triggerKeys: triggers.keys };
-      }
-      const event = source.lineage.get(typeNameOf(projection.eventKey));
-      if (event === undefined) {
-        warnAbout(
-          context,
-          readModel.name,
-          projection.path,
-          `"${projection.eventKey}" is not an event of "${projection.aggregate}" and the module exports no "on"; is the event misspelled?`,
-        );
-        return { ...projection, triggerKeys: [] };
-      }
-      if (event.retired) {
-        context.problems.add(
-          projection.path,
-          event.key === projection.eventKey
-            ? `"${projection.eventKey}" is a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`
-            : `"${projection.eventKey}" is now "${event.key}", a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`,
-        );
-        return { ...projection, triggerKeys: [] };
-      }
-      return { ...projection, triggerKeys: [event.key] };
-    }),
-  }));
+  return readModels.map((readModel) => {
+    const projected = new Map<string, string>();
+    return {
+      ...readModel,
+      projections: readModel.projections.map((projection): ProjectionModel => {
+        const source = sourceOf(projection.aggregate);
+        const on = declaredOn(context, projection.path, texts.get(projection.path) as string);
+        if (on === undefined) return { ...projection, triggerKeys: [] };
+        if (on !== null) {
+          const triggers = triggersOfOn(source, on, "projects");
+          addAll(context, projection.path, triggers.problems);
+          return { ...projection, triggerKeys: triggers.keys };
+        }
+        const event = source.lineage.get(typeNameOf(projection.eventKey));
+        if (event === undefined) {
+          warnAbout(
+            context,
+            readModel.name,
+            projection.path,
+            `"${projection.eventKey}" is not an event of "${projection.aggregate}" and the module exports no "on"; is the event misspelled?`,
+          );
+          return { ...projection, triggerKeys: [] };
+        }
+        if (event.retired) {
+          context.problems.add(
+            projection.path,
+            event.key === projection.eventKey
+              ? `"${projection.eventKey}" is a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`
+              : `"${projection.eventKey}" is now "${event.key}", a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`,
+          );
+          return { ...projection, triggerKeys: [] };
+        }
+        const projects = `${projection.aggregate}.${event.key}`;
+        const other = projected.get(projects);
+        if (other === undefined) projected.set(projects, projection.relativePath);
+        else context.problems.add(projection.path, reactsTwice(event.key, "projected", other));
+        return { ...projection, triggerKeys: [event.key] };
+      }),
+    };
+  });
 };
 
 export const AUDIT_FILE = "bounda.audit.ts";

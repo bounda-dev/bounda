@@ -1,0 +1,156 @@
+// A TypeScript module as tokens, as far as the generator reads one: no comment and no white space,
+// and every string, template and regular expression literal a single token, a template's `${}`
+// included.
+
+export type TokenKind = "name" | "string" | "template" | "number" | "regex" | "punctuator";
+
+export interface Token {
+  readonly kind: TokenKind;
+  readonly text: string;
+  // The string a string or template literal evaluates to, when that is its text between the
+  // quotes: `null` for one with an escape or a `${}`, for any other token, and for a template
+  // holding a carriage return, which it reads as a line feed.
+  readonly value: string | null;
+  // Whether a line break comes before it, where a statement may end without a `;`.
+  readonly newline: boolean;
+}
+
+export interface TokenizeFunction {
+  (source: string): readonly Token[];
+}
+
+// `\s` takes a byte order mark too, so one at the start is white space.
+const BLANK = /\s+|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?(?:\*\/|$)/y;
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+const HASHBANG = /#![^\n\r\u2028\u2029]*/y;
+const NAME = /#?[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/uy;
+const NUMBER =
+  /(?:0[xXoObB][\da-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?/y;
+const STRING = /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'?/y;
+const REGEX =
+  /\/(?:[^\\/[\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029]|\[(?:[^\\\]\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029])*\])+\/[A-Za-z]*/y;
+// `<` and `>` stand alone, so that `Array<Array<string>>` closes twice and `Map<string>=` assigns.
+const PUNCTUATOR =
+  /\.\.\.|\?\.(?!\d)|[=!]==?|=>|\*\*|&&|\|\||\?\?|\+\+|--|[-+*%&|^]=|[{}()[\];,<>~?:.@=!/+\-*%&|^]/y;
+
+// After these a `/` divides; after any other punctuator it starts a regular expression.
+const OPERAND_ENDS: ReadonlySet<string> = new Set([")", "]", "}", "++", "--"]);
+// After these words a `/` starts a regular expression; after any other name it divides.
+const REGEX_AFTER_WORDS: ReadonlySet<string> = new Set([
+  "return",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "case",
+  "do",
+  "else",
+  "yield",
+  "await",
+  "default",
+  "extends",
+]);
+
+const regexMayStart = (previous: Token | undefined): boolean =>
+  previous === undefined ||
+  (previous.kind === "punctuator" && !OPERAND_ENDS.has(previous.text)) ||
+  (previous.kind === "name" && REGEX_AFTER_WORDS.has(previous.text));
+
+const matchEnd = (pattern: RegExp, source: string, at: number): number | null => {
+  pattern.lastIndex = at;
+  return pattern.exec(source) === null ? null : pattern.lastIndex;
+};
+
+interface Scanned {
+  readonly tokens: readonly Token[];
+  readonly end: number;
+}
+
+interface Literal {
+  readonly end: number;
+  readonly value: string | null;
+}
+
+const stringAt = (source: string, at: number): Literal => {
+  const end = matchEnd(STRING, source, at) ?? at + 1;
+  const text = source.slice(at, end);
+  const closed = text.length > 1 && text.endsWith(text.charAt(0));
+  return { end, value: closed && !text.includes("\\") ? text.slice(1, -1) : null };
+};
+
+// Scans code from `from` and, when `closing`, stops past the `}` that closes a template's `${`.
+const scan = (source: string, from: number, closing: boolean): Scanned => {
+  const tokens: Token[] = [];
+  let at = from === 0 ? (matchEnd(HASHBANG, source, 0) ?? 0) : from;
+  let newline = false;
+  let braces = 0;
+  const push = (kind: TokenKind, end: number, value: string | null = null): void => {
+    tokens.push({ kind, text: source.slice(at, end), value, newline });
+    newline = false;
+    at = end;
+  };
+  while (at < source.length) {
+    const blank = matchEnd(BLANK, source, at);
+    if (blank !== null) {
+      newline ||= LINE_BREAK.test(source.slice(at, blank));
+      at = blank;
+      continue;
+    }
+    const char = source.charAt(at);
+    if (char === "`") {
+      const template = templateAt(source, at);
+      push("template", template.end, template.value);
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      const string = stringAt(source, at);
+      push("string", string.end, string.value);
+      continue;
+    }
+    const name = matchEnd(NAME, source, at);
+    if (name !== null) {
+      push("name", name);
+      continue;
+    }
+    const number = matchEnd(NUMBER, source, at);
+    if (number !== null) {
+      push("number", number);
+      continue;
+    }
+    const regex = char === "/" && regexMayStart(tokens.at(-1)) ? matchEnd(REGEX, source, at) : null;
+    if (regex !== null) {
+      push("regex", regex);
+      continue;
+    }
+    const end = matchEnd(PUNCTUATOR, source, at) ?? at + 1;
+    if (closing && char === "}" && braces === 0) return { tokens, end: at + 1 };
+    if (closing && char === "{") braces += 1;
+    if (closing && char === "}") braces -= 1;
+    push("punctuator", end);
+  }
+  return { tokens, end: at };
+};
+
+const templateAt = (source: string, from: number): Literal => {
+  let plain = true;
+  for (let at = from + 1; at < source.length; ) {
+    const char = source.charAt(at);
+    if (char === "`") return { end: at + 1, value: plain ? source.slice(from + 1, at) : null };
+    if (char === "\\" || char === "\r") {
+      plain = false;
+      at += char === "\\" ? 2 : 1;
+    } else if (char === "$" && source.charAt(at + 1) === "{") {
+      plain = false;
+      at = scan(source, at + 2, true).end;
+    } else {
+      at += 1;
+    }
+  }
+  return { end: source.length, value: null };
+};
+
+export const tokenize: TokenizeFunction = (source) => scan(source, 0, false).tokens;

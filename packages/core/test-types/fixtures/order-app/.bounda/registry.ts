@@ -39,6 +39,7 @@ import type * as orderReminders from "../app/domain/order/reminders.ts";
 import * as orderState from "../app/domain/order/state.ts";
 import * as customerDirectoryOnBoundaPersonalDataForgotten from "../app/read/customer-directory/projections/bounda/personal-data-forgotten.ts";
 import * as customerDirectoryOnCustomerCustomerRegistered from "../app/read/customer-directory/projections/customer/customer-registered.ts";
+import * as customerDirectoryOnOrderOrderCreated from "../app/read/customer-directory/projections/order/order-created.ts";
 import * as getCustomer from "../app/read/customer-directory/queries/get-customer.ts";
 import * as customerDirectoryView from "../app/read/customer-directory/view.ts";
 import * as orderSummaryRatesFixed from "../app/read/order-summary/infrastructure/rates/fixed.ts";
@@ -106,7 +107,7 @@ export const registry = {
   readModels: {
     customerDirectory: {
       view: customerDirectoryView,
-      projections: { bounda: { personalDataForgotten: customerDirectoryOnBoundaPersonalDataForgotten }, customer: { customerRegistered: customerDirectoryOnCustomerCustomerRegistered } },
+      projections: { bounda: { personalDataForgotten: customerDirectoryOnBoundaPersonalDataForgotten }, customer: { customerRegistered: customerDirectoryOnCustomerCustomerRegistered }, order: { orderCreated: customerDirectoryOnOrderOrderCreated } },
       queries: { getCustomer },
     },
     orderSummary: {
