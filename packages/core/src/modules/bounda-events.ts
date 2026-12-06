@@ -239,6 +239,11 @@ export interface RedactedEvent {
   readonly id: string;
   readonly aggregateType: string;
   readonly aggregateId: string;
+  /**
+   * The event's type under its current name wherever the runtime hands it out. The store and the
+   * forget ledger keep the name the event is stored under, which `app.events` and a ledger's own
+   * read show, so code from before a rename reads them too.
+   */
   readonly type: string;
   readonly fields: readonly string[];
 }
