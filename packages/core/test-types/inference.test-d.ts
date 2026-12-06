@@ -262,6 +262,8 @@ import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order
 import type { Command as CancelOrder } from "./fixtures/order-app/app/domain/order/commands/+types/cancel-order.ts";
 import type { Command as PayOrder } from "./fixtures/order-app/app/domain/order/commands/+types/pay-order.ts";
 import type { Command as PlaceOrder } from "./fixtures/order-app/app/domain/order/commands/+types/place-order.ts";
+import type { Policy as ArchiveOnOrderCreated } from "./fixtures/order-app/app/domain/order/policies/+types/archive-on-order-created.ts";
+import type { Policy as AuditSettlement } from "./fixtures/order-app/app/domain/order/policies/+types/audit-settlement.ts";
 import type { Policy as NotifyOnOrderPlaced } from "./fixtures/order-app/app/domain/order/policies/+types/notify-on-order-placed.ts";
 import type { Policy as SendReceipt } from "./fixtures/order-app/app/domain/order/policies/+types/send-receipt-on-order-paid.ts";
 import type { Policy as AuditOnPersonalDataForgotten } from "./fixtures/order-app/app/domain/order/policies/bounda/+types/audit-on-personal-data-forgotten.ts";
@@ -270,12 +272,14 @@ import type { Policy as GreetOnCustomerRegistered } from "./fixtures/order-app/a
 import type { Process as AtNextReminder } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/at-next-reminder.ts";
 import type { Process as AtTimeout } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/at-timeout.ts";
 import type { Process as OrderPayment } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/index.ts";
+import type { Process as OnOrderCreated } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/on-order-created.ts";
 import type { Process as OnOrderPaid } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/on-order-paid.ts";
 import type { Process as OnCustomerRegistered } from "./fixtures/order-app/app/domain/order/processes/order-payment/customer/+types/on-customer-registered.ts";
 import type { Projection as ProjectCustomerRegistered } from "./fixtures/order-app/app/read/customer-directory/projections/customer/+types/customer-registered.ts";
 import type { Query as GetCustomer } from "./fixtures/order-app/app/read/customer-directory/queries/+types/get-customer.ts";
 import type { Projection as ProjectForgotten } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/personal-data-forgotten.ts";
 import type { Projection as ProjectRestricted } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/processing-restricted.ts";
+import type { Projection as ProjectOrderClosed } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-closed.ts";
 import type { Projection as ProjectOrderPaid } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-paid.ts";
 import type { Query as CustomerOverview } from "./fixtures/order-app/app/read/order-summary/queries/+types/customer-overview.ts";
 import type { Query as GetOrder } from "./fixtures/order-app/app/read/order-summary/queries/+types/get-order.ts";
@@ -2543,5 +2547,51 @@ describe("fields that hold no personal data", () => {
       readonly note?: string;
     }>();
     expectTypeOf<ForgetsPersonalData<"totals", never, false, typeof view>>().toEqualTypeOf<true>();
+  });
+});
+
+describe("reactions typed by what triggers them", () => {
+  it("hands a policy and a projection that export on each event it names, told apart by type", () => {
+    expectTypeOf<AuditSettlement.HandlerArgs["event"]["type"]>().toEqualTypeOf<
+      "OrderPaid" | "OrderCancelled"
+    >();
+    expectTypeOf<ProjectOrderClosed.Args["event"]["type"]>().toEqualTypeOf<
+      "OrderPaid" | "OrderCancelled"
+    >();
+    type Paid = Extract<AuditSettlement.HandlerArgs["event"], { readonly type: "OrderPaid" }>;
+    expectTypeOf<Paid["payload"]["method"]>().toEqualTypeOf<"card" | "transfer">();
+    type Cancelled = Extract<ProjectOrderClosed.Args["event"], { readonly type: "OrderCancelled" }>;
+    expectTypeOf<Cancelled["aggregateId"]>().toEqualTypeOf<string>();
+  });
+
+  it("hands a policy and a process handler named after a former name the event it became", () => {
+    expectTypeOf<
+      ArchiveOnOrderCreated.HandlerArgs["event"]["type"]
+    >().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<ArchiveOnOrderCreated.HandlerArgs["event"]["payload"]>().toEqualTypeOf<
+      NotifyOnOrderPlaced.HandlerArgs["event"]["payload"]
+    >();
+    expectTypeOf<OnOrderCreated.HandlerArgs["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<
+      OnOrderCreated.HandlerArgs["event"]["payload"]["customerId"]
+    >().toEqualTypeOf<string>();
+  });
+
+  it("registers them under the names of their files", () => {
+    expectTypeOf<keyof Registry["aggregates"]["order"]["policies"]>().toEqualTypeOf<
+      | "archiveOnOrderCreated"
+      | "auditSettlement"
+      | "boundaAuditOnPersonalDataForgotten"
+      | "boundaAuditOnProcessingRestrictionLifted"
+      | "customerGreetOnCustomerRegistered"
+      | "notifyOnOrderPlaced"
+      | "sendReceiptOnOrderPaid"
+    >();
+    expectTypeOf<
+      keyof Registry["aggregates"]["order"]["processes"]["orderPayment"]["handlers"]["order"]
+    >().toEqualTypeOf<"orderCreated" | "orderPaid">();
+    expectTypeOf<
+      keyof Registry["readModels"]["orderSummary"]["projections"]["order"]
+    >().toEqualTypeOf<"orderClosed" | "orderPaid" | "orderPlaced">();
   });
 });
