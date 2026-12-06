@@ -38,6 +38,7 @@ import { createTestApp } from "../../testing/index.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "../personal-data/forgotten-tenant.ts";
+import { reconciliationRulesOf } from "../personal-data/ledger-prune.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { FORGET_LEDGER_GRACE_MS } from "../personal-data/reconciliation.ts";
 import type { TenantExportPart } from "../personal-data/tenant-export.ts";
@@ -865,6 +866,60 @@ describe("recipients of personal data", () => {
     expect(
       (await removed.app.recipientsOf("c-2")).find(({ port }) => port === "customer.newsletter"),
     ).toBeUndefined();
+  });
+
+  it("holds a disclosure its port made before a rename, under the key it goes by now, when applied by hand, kept apart or joined", async () => {
+    const adapter = memory();
+    const told: Notice[] = [];
+    const first = await start({ told, adapter });
+    await first.register("c-1");
+    await first.app.stop();
+    const disclosuresOf = async () => (await adapter.createStorage()).recipients.disclosures("c-1");
+    const [made] = (await disclosuresOf()).filter(({ port }) => port === "customer.mailer");
+    if (made === undefined) throw new Error("nothing disclosed");
+    const { person: _, firstAt, lastAt: __, ...disclosure } = made;
+    const entry: ForgetLedgerEntry = {
+      personId: "c-1",
+      categories: null,
+      eventId: "disclosed-by-hand",
+      forgottenAt: firstAt,
+      reason: "requested",
+      disclosure,
+    };
+    const renamed = await start({
+      told,
+      adapter,
+      mailerPort: "newsletter",
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: { ...MAILCHIMP, formerly: ["customer.mailer"] },
+      }),
+    });
+    expect((await disclosuresOf()).map(({ port }) => port)).toContain("customer.newsletter");
+    const held = [
+      { personId: "c-1", eventId: "disclosed-by-hand", kind: "disclosure", outcome: "held" },
+    ];
+
+    expect(await renamed.app.applyAgain([entry])).toEqual(held);
+    await renamed.app.runUntilIdle();
+    expect(await renamed.app.applyAgain([entry])).toEqual(held);
+    // As `bounda forget-ledger stranded` and `prune` decide it, with no app running.
+    const rules = reconciliationRulesOf({
+      registry: registryWith({
+        told,
+        mailerPort: "newsletter",
+        mailer: { ...MAILCHIMP, formerly: ["customer.mailer"] },
+      }),
+      config: {
+        runtime: { personalData: { retention: null }, dispatcher: { batchSize: 10 } },
+      } as never,
+      recorded: [],
+    });
+    expect(rules.portOf("customer.mailer")).toBe("customer.newsletter");
+    expect((await disclosuresOf()).filter(({ port }) => port.endsWith("newsletter"))).toHaveLength(
+      (await disclosuresOf()).length,
+    );
   });
 
   it("presumes a recipient declared after a person's data existed holds it, until told to forget it", async () => {

@@ -2,6 +2,7 @@ import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-
 import { ValidationError } from "../../contracts/errors.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
+  categoryOf,
   heldFingerprint,
   isSealed,
   type PersonalKey,
@@ -9,6 +10,7 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
+import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -123,6 +125,8 @@ export interface OpenedPayload {
    * Each person whose sealed fields opened, with the key that opened them.
    */
   readonly opened: readonly KeyedPerson[];
+  // Every field the payload held sealed, whatever the command marks now.
+  readonly envelopes: Envelopes;
 }
 
 export interface OpenCommandPayloadFunction {
@@ -139,13 +143,15 @@ export const openCommandPayload: OpenCommandPayloadFunction = async ({
   keys,
   keyOf = sealedKeys(keys),
 }) => {
-  if (!isRecord(payload)) return { payload, forgotten: false, opened: [] };
+  if (!isRecord(payload)) return { payload, forgotten: false, opened: [], envelopes: {} };
   const unsealed: Record<string, unknown> = { ...payload };
   const opened = new Map<string, KeyedPerson>();
+  const envelopes: Record<string, EnvelopedField> = {};
   let forgotten = false;
   for (const [field, value] of Object.entries(payload)) {
     if (!isSealed(value)) continue;
     const { person } = value.$personal;
+    envelopes[field] = { person, category: categoryOf(value) };
     const key = await keyOf(person, value.$personal.key);
     if (key === null) forgotten = true;
     else {
@@ -156,5 +162,34 @@ export const openCommandPayload: OpenCommandPayloadFunction = async ({
     }
     unsealed[field] = await unseal({ key, sealed: value });
   }
-  return { payload: unsealed, forgotten, opened: [...opened.values()] };
+  return { payload: unsealed, forgotten, opened: [...opened.values()], envelopes };
+};
+
+export interface HeldCommandFieldsArgs {
+  readonly marks: PersonalMarks | null;
+  // As `openCommandPayload` opened it.
+  readonly payload: unknown;
+  readonly envelopes: Envelopes;
+  readonly person: string;
+}
+
+export interface HeldCommandFieldsFunction {
+  (args: HeldCommandFieldsArgs): readonly string[];
+}
+
+// Those the command marks, and every other the store held sealed for the person: a field no longer
+// marked, or of a command no longer known, still holds their data.
+export const heldCommandFields: HeldCommandFieldsFunction = ({
+  marks,
+  payload,
+  envelopes,
+  person,
+}) => {
+  if (!isRecord(payload)) return [];
+  const sealed = Object.entries(envelopes)
+    .filter(([, enveloped]) => enveloped.person === person)
+    .map(([field]) => field);
+  return [...new Set([...(marks?.fields ?? []), ...sealed])].filter(
+    (field) => payload[field] !== undefined,
+  );
 };

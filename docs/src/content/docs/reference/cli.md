@@ -1114,8 +1114,8 @@ only its host opens, as a Durable Object's, and, for `--all-tenants`, a ledger o
 whose configuration or stores cannot be read is named on standard error, as a tenant that could
 not be pruned is, and so is one whose entries sit in a store whose ledger cannot open it for them,
 a ledger of your own without `forTenant`; the others are pruned all the same. Exit codes: `0` done, `1` bad
-arguments, `2` refused, a tenant could not be listed or pruned, or a store its configuration no
-longer names keeps an entry no app applies.
+arguments, `2` refused, the configuration or a tenant's database as said above, a tenant could not
+be listed or pruned, or a store its configuration no longer names keeps an entry no app applies.
 
 ## `bounda forget-ledger stranded` and `bounda forget-ledger apply`
 
@@ -1167,7 +1167,9 @@ An entry the database holds is held already, so the same list applies again safe
 the configuration names holds where its reconciliation reads is left to the reconciliation, which
 counts the restore its loss tells; one nothing applies any more, a forgetting of a person who holds
 no key it names, a change of restrictions a later one followed, a redaction whose fields open for
-no one, a disclosure whose category was forgotten since, is refused. A copy of the database taken
+no one, a disclosure whose category was forgotten since, a redaction its transaction refused, whose
+withdrawal the file, the ledger the configuration names or a store it names before it holds, and
+that withdrawal, is refused. A copy of the database taken
 between an entry's time and when it was applied again lacks it, and its cursor read past the
 entry's time, but not past the record's: restored, its reconciliation reads the record and applies
 the entry again, as it applies any entry a restore lost, with nothing to run by hand. The prune keeps
@@ -1187,7 +1189,8 @@ ledger, which only an app that declares no personal data runs, `apply` applies e
 nothing to record it in, as `bounda forget --from` does. With one, a ledger that does not take a
 record fails `apply` once the entries before it are applied: run it again when
 the ledger is back, as what is applied is held already. Exit codes: `0` done, `1` bad arguments,
-`2` the project could not be loaded, the listing or the apply failed, a tenant's stores could not
+`2` the project could not be loaded, the listing refused the tenant's database or failed, the apply
+failed, a tenant's stores could not
 be listed, or a store could not be opened for the tenant, so a store only it names may hold more,
 or the file could not be read, has a line that is not a forget ledger's entry or names another
 tenant, in which case nothing is applied.

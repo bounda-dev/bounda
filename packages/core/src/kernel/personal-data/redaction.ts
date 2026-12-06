@@ -35,7 +35,12 @@ import {
 } from "../shared/value-search.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import type { StoredCategoryName } from "./categories.ts";
-import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
+import {
+  heldCommandFields,
+  type KeyOfFunction,
+  openCommandPayload,
+  sealedKeys,
+} from "./commands.ts";
 import {
   categoryOf,
   createDisposableKey,
@@ -49,6 +54,7 @@ import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { redactionReach, unsealedFor } from "./redaction-targets.ts";
+import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -101,6 +107,9 @@ export interface RedactWithinArgs {
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
   readonly strict: boolean;
+  // Whether a strict refusal commits its row in place of the redaction, as it does once a forget
+  // ledger holds the intention; without, nothing could apply the intention, and it rolls back.
+  readonly refusals: boolean;
 }
 
 export interface Redacted {
@@ -117,8 +126,14 @@ export interface HeldRedaction {
   readonly held: StoredEvent;
 }
 
-// `null` when nothing asked for held a value a key of the person still opened.
-export type RedactOutcome = Redacted | HeldRedaction | null;
+// A strict redaction its transaction refused, which committed its refusal row and nothing else.
+export interface RefusedRedaction {
+  readonly refused: ValidationError;
+}
+
+// `null` when nothing asked for held a value a key of the person still opened, or the intention
+// was refused before.
+export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | null;
 
 export interface RedactWithinFunction {
   (args: RedactWithinArgs): Promise<RedactOutcome>;
@@ -230,7 +245,8 @@ export interface CheckReachableFunction {
 // Each field is reached sealed for the person, or held in the clear where the type marks it now
 // or, for a retired type, where a set the store recorded marks it. A store whose marks no longer
 // settle a retired type refuses it as the start does. `redactWithin`, strict, checks it all again
-// by what its transaction reads, so marks that changed in between refuse it there.
+// by what its transaction reads, so marks that changed in between refuse it there, once its
+// intention is in the ledger: `redactIntended` withdraws it there before the refusal is told.
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
   aggregates: started,
@@ -431,19 +447,34 @@ export interface ScrubStoresFunction {
   (args: ScrubStoresArgs): Promise<ScrubbedStores>;
 }
 
-// The scheduled commands whose marked fields hold a redacted value are cancelled: a command acting
-// on a value its person said is wrong is what the redaction stops.
+// The fields of a stored payload that hold the person's data, opened.
+const heldOpened = async (
+  { keys, aggregates, personId }: ScrubStoresArgs,
+  keyOf: KeyOfFunction,
+  type: string,
+  stored: unknown,
+): Promise<{ readonly payload: unknown; readonly fields: readonly string[] }> => {
+  const { payload, envelopes } = await openCommandPayload({ payload: stored, keys, keyOf });
+  const marks = aggregates.commandsByType[type]?.command.personal ?? null;
+  return { payload, fields: heldCommandFields({ marks, payload, envelopes, person: personId }) };
+};
+
+// The scheduled commands whose fields of the person hold a redacted value are cancelled: a command
+// acting on a value its person said is wrong is what the redaction stops.
 const cancelHolding = async (
   args: ScrubStoresArgs,
   keyOf: KeyOfFunction,
 ): Promise<readonly CancelledCommand[]> => {
-  const { transaction, keys, aggregates, personId, matcher } = args;
+  const { transaction, personId, matcher } = args;
   const cancelled: CancelledCommand[] = [];
   for (const entry of await transaction.scheduler.listByPerson({ person: personId })) {
-    const marks = aggregates.commandsByType[entry.command.type]?.command.personal ?? null;
-    if (marks === null) continue;
-    const { payload } = await openCommandPayload({ payload: entry.command.payload, keys, keyOf });
-    if (!holdsRedacted(payload, marks.fields, matcher)) continue;
+    const { payload, fields } = await heldOpened(
+      args,
+      keyOf,
+      entry.command.type,
+      entry.command.payload,
+    );
+    if (!holdsRedacted(payload, fields, matcher)) continue;
     await transaction.scheduler.cancel(entry.dedupeKey);
     cancelled.push({
       commandId: scheduledCommandId(entry.dedupeKey) ?? entry.dedupeKey,
@@ -460,17 +491,13 @@ const sealLetters = async (
   args: ScrubStoresArgs,
   keyOf: KeyOfFunction,
 ): Promise<readonly RemovedDeadLetter[]> => {
-  const { transaction, keys, aggregates, personId, matcher, disposable } = args;
+  const { transaction, personId, matcher, disposable } = args;
   const open = openTextWith(keyOf);
   const removed: RemovedDeadLetter[] = [];
   for (const letter of await transaction.deadLetterStore.listByPerson({ person: personId })) {
-    const marks =
-      letter.kind === "scheduled"
-        ? (aggregates.commandsByType[letter.handler]?.command.personal ?? null)
-        : null;
-    if (marks !== null) {
-      const { payload } = await openCommandPayload({ payload: letter.payload, keys, keyOf });
-      if (holdsRedacted(payload, marks.fields, matcher)) {
+    if (letter.kind === "scheduled") {
+      const { payload, fields } = await heldOpened(args, keyOf, letter.handler, letter.payload);
+      if (holdsRedacted(payload, fields, matcher)) {
         await transaction.deadLetterStore.remove(letter.id);
         removed.push({ id: letter.id, commandType: letter.handler });
         continue;
@@ -578,6 +605,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     eventId: identity.id,
   });
   if (applied !== null) return { held: applied };
+  if ((await transaction.checkpointStore.get(refusalRowOf(identity.id))) > 0) return null;
   // A retired type's values are redacted as the marks the store holds say, read in the transaction
   // that writes, which runs one at a time with the one a walk records its sets sealed in.
   const fresh = {
@@ -591,11 +619,21 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const values: RedactedValue[] = [];
   const resealed: Resealed[] = [];
   const events: RedactedEvent[] = [];
-  for (const target of targets) {
-    const done = await resealEvent(fresh, target, disposable, values);
-    if (done === null) continue;
-    resealed.push(done);
-    events.push({ ...target, fields: done.fields });
+  // Every target is reached before anything is written, so a refusal commits its row alone.
+  try {
+    for (const target of targets) {
+      const done = await resealEvent(fresh, target, disposable, values);
+      if (done === null) continue;
+      resealed.push(done);
+      events.push({ ...target, fields: done.fields });
+    }
+  } catch (error) {
+    if (!(args.strict && args.refusals && error instanceof ValidationError)) throw error;
+    await transaction.checkpointStore.set(
+      refusalRowOf(identity.id),
+      Date.parse(identity.timestamp),
+    );
+    return { refused: error };
   }
   if (resealed.length === 0) return null;
   await transaction.eventStore.reseal(

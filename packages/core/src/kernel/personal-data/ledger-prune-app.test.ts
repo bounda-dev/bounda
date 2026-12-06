@@ -24,6 +24,7 @@ import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts"
 import { forgetLedgerPruneLogOf, pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listForgetLedgerTenants } from "./ledger-tenants.ts";
 import { masterKey } from "./master-key.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -1449,6 +1450,98 @@ describe("the entries of a tenant no app applies", () => {
     expect(
       (await listStrandedForgetLedgerEntries({ config, registry, now: LATER })).entries,
     ).toEqual([]);
+  });
+
+  it("finds nothing to apply by hand, with no ledger at all, in a redaction's intention, looking for its withdrawal in no ledger", async () => {
+    const app = await createApp({
+      registry: { aggregates: {}, readModels: {} } as never,
+      config: { storage: memory() },
+      clock: createFixedClock(START),
+    });
+    stops.push(() => app.stop());
+    const intention: ForgetLedgerEntry = {
+      ...entry("ana", "by-hand", new Date(START.getTime() - DAY / 2)),
+      redaction: {
+        events: [
+          {
+            id: "e-1",
+            aggregateType: "customer",
+            aggregateId: "ana",
+            type: "CustomerRegistered",
+            fields: ["name"],
+          },
+        ],
+      },
+      committed: false,
+    };
+
+    expect(await app.applyAgain([intention])).toEqual([
+      { personId: "ana", eventId: "by-hand", kind: "redaction", outcome: "inapplicable" },
+    ]);
+  });
+
+  it("applies nothing by hand of a redaction's intention listed alone whose withdrawal a store the ledger moved away from keeps", async () => {
+    const storage = memory();
+    const before = memory();
+    const app = await start({
+      storage,
+      runtime: { personalData: { formerForgetLedgers: [before] } },
+    });
+    await register(app, "ana");
+    const [registered] = await app.events.read({ limit: 10 });
+    if (registered === undefined) throw new Error("not registered");
+    const intention: ForgetLedgerEntry = {
+      ...entry("ana", "moved-away", new Date(START.getTime() - DAY / 2)),
+      redaction: {
+        events: [
+          {
+            id: registered.id,
+            aggregateType: registered.aggregateType,
+            aggregateId: registered.aggregateId,
+            type: registered.type,
+            fields: ["name"],
+          },
+        ],
+      },
+      committed: false,
+    };
+    await (await before.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      intention,
+      { ...withdrawalOf(intention), committed: false },
+    ]);
+
+    expect(await app.applyAgain([intention])).toEqual([
+      { personId: "ana", eventId: "moved-away", kind: "redaction", outcome: "inapplicable" },
+    ]);
+  });
+
+  it("applies by hand, with the storage's ledger in force, a redaction's intention its list holds no withdrawal of", async () => {
+    const app = await start({
+      storage: memory(),
+      runtime: { personalData: { formerForgetLedgers: [memory()] } },
+    });
+    await register(app, "ana");
+    const [registered] = await app.events.read({ limit: 10 });
+    if (registered === undefined) throw new Error("not registered");
+    const intention: ForgetLedgerEntry = {
+      ...entry("ana", "by-hand", new Date(START.getTime() - DAY / 2)),
+      redaction: {
+        events: [
+          {
+            id: registered.id,
+            aggregateType: registered.aggregateType,
+            aggregateId: registered.aggregateId,
+            type: registered.type,
+            fields: ["name"],
+          },
+        ],
+      },
+      committed: false,
+    };
+
+    expect(await app.applyAgain([intention])).toEqual([
+      { personId: "ana", eventId: "by-hand", kind: "redaction", outcome: "applied" },
+    ]);
   });
 
   it("lists nothing the reconciliation reads in the ledger in force, past its cursor, nor calls the ledger in force a former one though the configuration names its store again among them", async () => {

@@ -1,5 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { currentPort } from "../recipients/build.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
 import { heldEntry } from "./ledger-prune.ts";
@@ -12,6 +13,7 @@ import {
   type ForgetAgainEntry,
   forgetAgain,
 } from "./reconciliation.ts";
+import { isWithdrawal, withdrawn, withdrawnAmong } from "./redaction-withdrawal.ts";
 import { checkPersonId } from "./transact.ts";
 
 /**
@@ -36,8 +38,8 @@ export interface AppliedAgain {
    * of it applies to the database as it stands, as the reconciliation decides it: the person holds
    * no key the forgetting covers and names, or the retention would not forget them now; a later
    * change of the person's restrictions is held, or the restrictions held are already what it left;
-   * no field the redaction names holds a value the person's keys open; the disclosure's category
-   * was forgotten since.
+   * no field the redaction names holds a value the person's keys open, or the redaction was
+   * refused when it was asked; the disclosure's category was forgotten since.
    */
   readonly outcome: "applied" | "held" | "reconciled" | "inapplicable";
 }
@@ -54,7 +56,9 @@ export interface ApplyEntriesAgainArgs
   extends Omit<ApplyEntryAgainArgs, "entry" | "record" | "actor" | "storage"> {
   readonly storage: ApplyEntryAgainArgs["storage"] & Pick<Storage, "checkpointStore">;
   // The ledger the configuration names, `null` without one.
-  readonly ledger: (ReadLedger & Pick<ForgetLedger, "append">) | null;
+  readonly ledger: (ReadLedger & Pick<ForgetLedger, "append" | "read">) | null;
+  // The stores the configuration names before it, opened, where a withdrawal may be kept too.
+  readonly formers: () => Promise<readonly Pick<ForgetLedger, "read">[]>;
   readonly entries: readonly ForgetLedgerEntry[];
   readonly actor: string | undefined;
   // Told each person forgotten again.
@@ -79,6 +83,7 @@ const kindOf = (entry: ForgetLedgerEntry): AppliedEntryKind => {
 // reconciliation: what it applies of an entry the database lost tells it a restore.
 export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   ledger,
+  formers,
   entries,
   actor,
   forgotten,
@@ -98,11 +103,26 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     ledger === null
       ? null
       : await reconciledReadsOf({ ledger, checkpoints: storage.checkpointStore });
+  // A list may hold a refused redaction's intention with its withdrawal, from a store the ledger
+  // moved away from.
+  const listedWithdrawn = withdrawnAmong(entries);
+  let formersOpened: Promise<readonly Pick<ForgetLedger, "read">[]> | undefined;
+  const withdrawnInStores = async (entry: ForgetLedgerEntry): Promise<boolean> => {
+    if (ledger !== null && (await withdrawn(ledger, entry))) return true;
+    formersOpened ??= formers();
+    for (const former of await formersOpened) if (await withdrawn(former, entry)) return true;
+    return false;
+  };
   for (const listed of entries) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
-    if (await heldEntry(storage, entry)) {
+    if (await heldEntry(storage, entry, currentPort(applying.recipients))) {
       told(entry, { ...of, outcome: "held" });
+      continue;
+    }
+    // Refused when it was asked: nothing applies it, the reconciliation no more than this.
+    if (isWithdrawal(entry) || listedWithdrawn(entry) || (await withdrawnInStores(entry))) {
+      told(entry, { ...of, outcome: "inapplicable" });
       continue;
     }
     if (reads !== null && (await reads.reads(entry))) {
@@ -114,6 +134,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       intentions: records.intentions,
       redactions:
         redactions === undefined ? undefined : { ...redactions, intentions: records.intentions },
+      ledger,
       entry,
       record: true,
       actor,

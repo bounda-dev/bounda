@@ -1,6 +1,7 @@
 import {
   CategoryAheadError,
   DomainError,
+  ForgetLedgerUnavailableError,
   NotFoundError,
   type Rejection,
   SchemaAheadError,
@@ -62,6 +63,25 @@ describe("settle", () => {
         rejected: "AlreadyPlaced",
       },
     });
+    const withdrawing = new ForgetLedgerUnavailableError(new Error("down"), "refusal", "gone");
+    expect(await settle(() => Promise.reject(withdrawing))).toStrictEqual({
+      ok: false,
+      refusal: {
+        name: "ForgetLedgerUnavailableError",
+        code: "FORGET_LEDGER_UNAVAILABLE",
+        message: withdrawing.message,
+        refusal: "gone",
+      },
+    });
+    const unavailable = new ForgetLedgerUnavailableError(new Error("down"));
+    expect(await settle(() => Promise.reject(unavailable))).toStrictEqual({
+      ok: false,
+      refusal: {
+        name: "ForgetLedgerUnavailableError",
+        code: "FORGET_LEDGER_UNAVAILABLE",
+        message: unavailable.message,
+      },
+    });
   });
 
   it("throws any other error as it is", async () => {
@@ -103,6 +123,18 @@ describe("unwrap", () => {
       message: "Order already placed",
       issues,
       rejected: "AlreadyPlaced",
+    });
+    const withdrawing = await thrown({
+      name: "ForgetLedgerUnavailableError",
+      code: "FORGET_LEDGER_UNAVAILABLE",
+      message: "The redaction was refused",
+      refusal: "gone",
+    });
+    expect({ ...withdrawing, message: withdrawing.message }).toStrictEqual({
+      name: "ForgetLedgerUnavailableError",
+      code: "FORGET_LEDGER_UNAVAILABLE",
+      message: "The redaction was refused",
+      refusal: "gone",
     });
   });
 });
