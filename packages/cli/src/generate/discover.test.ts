@@ -1934,12 +1934,25 @@ describe("discoverProject convention problems", () => {
         'export const on = "OrderPlaced";\nexport const project = () => {};\n',
       ],
     ]);
-    expect((await discoverProject({ root })).warnings).toEqual([
+    const model = await discoverProject({ root });
+    expect(model.warnings).toEqual([
       {
         module: "orders",
         message:
           'app/read/orders/projections/order/order-plcaed.ts: "orderPlcaed" is not an event of "order" and the module exports no "on"; is the event misspelled?',
       },
+    ]);
+    expect(
+      model.readModels[0]?.projections.map(({ aggregate, eventKey, triggerKeys }) => [
+        aggregate,
+        eventKey,
+        triggerKeys,
+      ]),
+    ).toEqual([
+      ["customer", "customerRegistered", ["customerRegistered"]],
+      ["order", "anyOrder", ["orderPlaced"]],
+      ["order", "orderPlaced", ["orderPlaced"]],
+      ["order", "orderPlcaed", []],
     ]);
   });
 
