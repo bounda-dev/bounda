@@ -1938,6 +1938,38 @@ describe.each([
       );
     });
 
+    it("refuses to freeze the tenant while a redaction waits for code before it to stop, the database left open, and freezes it with the redaction applied once that code has stopped", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        nestedBefore,
+        nestedAfter,
+        (then) => send(then, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" }),
+      );
+      await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+        intended([asked(stored, "ContactSaved", ["address"])]),
+      ]);
+
+      await expect(app.freezeTenant(DEFAULT_TENANT)).rejects.toMatchObject({
+        name: "ValidationError",
+        message:
+          "The forget ledger holds a redaction, by-hand, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished",
+      });
+      // Cut short: the ledger takes no entry, the database every write.
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      expect(await ledger.fence.read()).toMatchObject({ state: "frozen" });
+      expect((await app.status()).frozenTenant).toBeNull();
+      expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(false);
+
+      await older.stop();
+      const later = await start(store, nestedAfter);
+      const { frozenAt } = await later.app.freezeTenant(DEFAULT_TENANT);
+      expect((await later.app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
+      expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+        { address: null, phone: "600" },
+      ]);
+    });
+
     it("applies nothing of a redaction the reconciliation cannot apply whole, and all of it once code before it stops", async () => {
       const store = storeOf();
       const first = await start(store, nestedBefore);

@@ -1329,7 +1329,8 @@ A redaction applied again, by a reconciliation or `applyAgain`, never applies so
 and not the others, which would count it applied and leave the rest readable. One that would
 change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
 applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
-again on every pass, so the prune keeps it and `bounda forget-ledger stranded` does not list it.
+again on every pass, so the prune keeps it, `bounda forget-ledger stranded` does not list it, and
+[freezing the tenant](#freezing-a-tenant) is refused while it waits.
 Once that instance has stopped, the reconciliation writes the event in its current shape first and
 seals each field there, when every field the entry names is one of that shape. A field it names as
 only an older shape holds it, as an entry the previous code recorded names it, can be sealed
@@ -3221,7 +3222,14 @@ status.
    is committed now, as a [reconciliation](#what-the-runtime-does-with-it) does, young entries
    included: a `forget`, `restrict` or `redact` whose intention landed before the freeze and whose
    own commit the freeze refuses resolves as committed. A committed entry among them says the
-   database went back, a [restore](#restores) counted then.
+   database went back, a [restore](#restores) counted then. An entry that cannot be committed yet
+   is not left behind: a redaction that [waits](#correcting-a-persons-data) to apply whole to an
+   event stored in an older shape, or an entry naming a category this code neither declares nor
+   retires, which newer code wrote. `freezeTenant` commits the rest,
+   then rejects, with `ValidationError` for the redaction, `The forget ledger holds a redaction,
+   <id>, that waits to apply to an event stored in an older shape, ...`, and `CategoryAheadError`
+   for the category, the freeze cut short: the ledger takes no entry, the database every write.
+   Call it again once the deploy has finished.
 3. The database's, and the tenant key store's record.
 4. Each read model's. A projection that had not caught up stays where it was, and the export says
    how far each one got.

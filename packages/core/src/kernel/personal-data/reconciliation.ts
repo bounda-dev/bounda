@@ -8,7 +8,7 @@ import type {
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { CategoryAheadError } from "../../contracts/errors.ts";
+import { type BoundaError, CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
@@ -393,6 +393,13 @@ export interface ApplyEntryAgainArgs {
   readonly actor?: string | undefined;
 }
 
+// What `drain` rejects with for a redaction that waits, as `WaitingRedaction` tells.
+const waitingRedaction = ({ eventId }: ForgetLedgerEntry): ValidationError =>
+  new ValidationError(
+    `The forget ledger holds a redaction, ${eventId}, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished`,
+    [{ path: [], message: "Expected no redaction waiting to apply" }],
+  );
+
 export interface ApplyEntryAgainFunction {
   (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | "waiting" | null>;
 }
@@ -587,7 +594,8 @@ export interface ForgetLedgerReconciliation {
   // Commits again at once whatever the ledger holds that the database does not, young entries
   // included, and resolves to how many persons it forgot: what freezing the tenant runs once its
   // ledger takes no entry more, so the database holds every intention it recorded. Rejects when
-  // the ledger cannot be read through.
+  // the ledger cannot be read through, and, once it has committed the rest, when an entry waits:
+  // a redaction that cannot apply whole yet, or one that names a category this code does not have.
   drain(now: Date): Promise<number>;
   // How many committed entries written after the latest restore counted the reconciliations
   // applied again, the database having lost them, and reads of such entries lost or written where
@@ -803,13 +811,18 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return held !== null;
   };
 
+  interface PassResult {
+    readonly forgotten: number;
+    readonly intended: number;
+    readonly young: number | null;
+    // Why the first entry left for another reason than its age waits, `null` when none does.
+    readonly waits: BoundaError | null;
+  }
+
   // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
   // takes that entry again: by landing, the cursor stays where the first one left landed, and by
   // time, the grace is shorter than the stretch read again.
-  const run = async (
-    at: number,
-    graced = !restoredSince,
-  ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
+  const run = async (at: number, graced = !restoredSince): Promise<PassResult> => {
     const tally = appliedTally();
     let result: Awaited<ReturnType<typeof pass>>;
     try {
@@ -850,11 +863,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     readonly inForce: boolean;
   }
 
-  const pass = async (
-    at: number,
-    graced: boolean,
-    tally: AppliedTally,
-  ): Promise<{ forgotten: number; intended: number; young: number | null }> => {
+  const pass = async (at: number, graced: boolean, tally: AppliedTally): Promise<PassResult> => {
     const row = named === null ? null : await named.landing.row();
     const covered = await checkpointStore.get(RESTORE_COVERED);
     startStand ??= await standOf(storage);
@@ -866,6 +875,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Of those, the intentions whose commit the ledger never saw, which may never have happened.
     let intended = 0;
     let youngest: number | null = null;
+    let waits: BoundaError | null = null;
     // Whether an entry of a page read through was written where the database had gone further than
     // it now stands, and the highest generation of those.
     let wentBack = false;
@@ -930,17 +940,19 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
           // Applying it would record a category this code cannot tell from one it dropped: it is
           // left where the row stays, for the start to refuse, or for code that declares it.
-          if (
-            categoriesOfEntry(entry).some((name) => categories.of(name) === undefined) &&
-            !(await heldNow(entry))
-          ) {
+          const unknown = categoriesOfEntry(entry).find(
+            (name) => categories.of(name) === undefined,
+          );
+          if (unknown !== undefined && !(await heldNow(entry))) {
             leftAt ??= entry.landed;
+            waits ??= new CategoryAheadError(unknown);
             continue;
           }
           const kind = await appliedAgain(entry, store);
           // Left where the row stays, as a young one is, so a later read applies it.
           if (kind === "waiting") {
             leftAt ??= entry.landed;
+            waits ??= waitingRedaction(entry);
             continue;
           }
           if (kind !== null) tally.add(entry, kind);
@@ -998,6 +1010,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       forgotten,
       intended,
       young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
+      waits,
     };
   };
 
@@ -1212,7 +1225,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         held: held.attempts === 0 && Date.parse(held.until) === 0 ? null : held,
       };
     },
-    drain: async (now) => (await run(now.getTime(), false)).forgotten,
+    drain: async (now) => {
+      const { forgotten, waits } = await run(now.getTime(), false);
+      if (waits !== null) throw waits;
+      return forgotten;
+    },
     undone: () => undone,
     past: () => past,
     declared: (count) => {
