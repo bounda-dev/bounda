@@ -309,6 +309,15 @@ describe("readExports", () => {
       const source = `export const on = ["OrderPlaced"]\n${body}\n`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
+    // At the top level such a function declares nothing, at the start of the module too.
+    for (const source of [
+      'const on = ["OrderPaid"]\nvoid function on() {}\nexport { on }\n',
+      'const on = ["OrderPaid"]\n!\nfunction on() {}\nexport { on }\n',
+      '!\nfunction helper() {}\nexport const on = ["OrderPaid"]\n',
+      'void\nmain()\nexport const on = ["OrderPaid"]\n',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+    }
   });
 
   it("reads past strings, comments, templates and regular expressions that hold code", () => {
@@ -465,6 +474,7 @@ describe("readExports", () => {
       'import type Triggers from "./triggers";\nconst type = ["OrderPaid"];\nexport { type as on };',
       'const type = ["OrderPaid"];\nexport { type as on };\ntype Trigger = string;',
       'import data from "./data.json" with { type: "json" };\nconst json = ["OrderPaid"];\nexport { json as on };',
+      'import * as triggers from "./triggers";\nconst as = ["OrderPaid"];\nexport { as as on };',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
     }
@@ -537,6 +547,7 @@ describe("readExports", () => {
       'export const on = "OrderPaid" as Cents<2> - 1;',
       'export const on = "OrderPaid" as string > "OrderPlaced";',
       'export const on = "OrderPaid" as any < 1;',
+      'export const on = "OrderPaid" as any < 1 as boolean;',
       'export const on = "OrderPaid" as any < 1',
       'export const on = "OrderPaid" as any < 1\nexport const other = 1',
     ]) {
@@ -563,6 +574,7 @@ describe("readExports", () => {
       'export const on = ("OrderPlaced", "OrderPaid");',
       'export const on = ("OrderPaid")("OrderPlaced");',
       "export const on = ();",
+      "export const on = {};",
       'export const on = [("OrderPaid")];',
       "export const on = <const>triggers;",
       'export const on = <const>["OrderPaid"] + "";',
@@ -632,6 +644,7 @@ describe("readExports", () => {
       'export const handler = () => {}\n;(on[0]) = "OrderPaid";',
       'export const handler = () => {\n  if (paid) {}\n  (on[0]) = "OrderPaid";\n};',
       `export const note = \`${placeholder}(on[0]) = "OrderPaid"}\`;`,
+      `export const note = \`${placeholder}[on[0]] = ["OrderPaid"]}\`;`,
       '[on[0]] = ["OrderPaid"];',
       "[first, on[1]] = [on[1], first];",
       '({ first: on[0] } = { first: "OrderPaid" });',
@@ -646,6 +659,7 @@ describe("readExports", () => {
       "export const config = on || [];",
       `export const note = \`${placeholder}on}\`;`,
       "export default [on];",
+      "export default [handler, on, project];",
       "export default make({ on });",
       'export default { on, handler() {\n  this.on.push("OrderPaid");\n} };',
       'on = ["OrderPaid"];',
@@ -670,6 +684,7 @@ describe("readExports", () => {
       "on.map((...args) => args);",
       "on.map(function (trigger) {\n  return arguments;\n});",
       "on.map(format);",
+      "on.map((format));",
       "on.map<string>((trigger) => trigger);",
       "on.map?.((trigger, index, all) => all.pop());",
       "on.map((trigger, index, all): number => all.pop());",
@@ -690,13 +705,18 @@ describe("readExports", () => {
       "export default { on };",
       "export default {\n  handler: () => {},\n  on,\n};",
       "export default { triggers: on };",
+      "export default { on };\nexport function label(this: { type: string }) {\n  return this.type;\n}",
       "export const first = on[0];",
+      "export const first = on[0]",
       "export const first = on?.[0];",
       "export const first = on[0]!;",
+      "export const size = on[0]?.length;",
+      'export const label = on[0] + (on.length > 1 ? "s" : "");',
       "export const last = on[on.length - 1];",
       "export const first = (type) => type === on[0];",
       "export const same = (other) => on === other || other != on;",
       "export const legacy = (table) => on[0] in table;",
+      'export const legacy = (table) => (on[0] ?? "OrderPlaced") in table;',
       "export const count = on.length",
       "export const many = on.length > 1 && on.length >= 2 && on.length <= 3 && on.length < 4;",
       "export const text = on.length.toString();",
@@ -716,9 +736,13 @@ describe("readExports", () => {
       "export const any = (type) => on.some(async (trigger) => trigger === type);",
       "export const any = (type) => on.some(async trigger => trigger === type);",
       "export const any = (type) => on.some(async => async === type);",
+      "export const any = (type) => on?.some((trigger) => trigger === type);",
+      "export const any = (type) => on.some?.((trigger) => trigger === type);",
       "export const all = on.every((trigger, index) => index >= 0);",
       "export const names = on.map(({ length }, index) => length + index);",
+      "export const names = on.map(([first, second], index) => first + second + index);",
       "export const total = on.reduce((count, trigger, index) => count + index, 0);",
+      "export const total = on.reduce(\n  (\n    count: number,\n    trigger: string,\n    index: number,\n  ) => count + index,\n  0,\n);",
       "export const kind = typeof on;",
       "export const has = (type) => (on as readonly string[]).includes(type);",
       "export const has = (type) => (<readonly string[]>on).includes(type);",
@@ -770,8 +794,12 @@ describe("readExports", () => {
     for (const body of [
       "export const handler = ({ on }: Args) => on;",
       "export const handler = (on) => on",
+      "export const handler = (on) => send(on);",
+      'export const pick = (paid) => (paid ? (on) => on.push("OrderPlaced") : null);',
       'export const handler = (on) => {\n  on.push("OrderPlaced");\n};',
       'export function handler(on) {\n  on.push("OrderPlaced");\n}',
+      'export function handler(on) {\n  const size = on.length;\n  on.push("OrderPlaced");\n}',
+      "export function isList(on: unknown): on is string[] {\n  return Array.isArray(on);\n}",
       "export const handler = ({ event: { on }, item }) => on.push(item);",
       'export const handler = ({ triggers: on }) => on.push("OrderPlaced");',
       'export const handler = ({ [key]: on }) => on.push("OrderPlaced");',
@@ -797,6 +825,7 @@ describe("readExports", () => {
       "export const handler = () => {\n  const first = 1\n  function on() {}\n  return on\n};",
       "export const handler = () => {\n  async function on() {}\n  return on;\n};",
       "export const handler = () => {\n  function* on() {}\n  return on;\n};",
+      "export const handler = ({ bus }) => {\n  bus.subscribe(on)\n  bus.start()\n  function on(event) {}\n}",
       `export const handler = (on) => \`${placeholder}on.push("OrderPlaced")}\`;`,
       `export const note = \`${placeholder}(on): number => on.push("OrderPlaced")}\`;`,
       'const ok = paid ? 1 : 2; export const handler = (on): number => on.push("OrderPlaced");',
@@ -807,12 +836,23 @@ describe("readExports", () => {
       const source = `export const on = ["OrderPaid"];\n${body}`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
     }
+    // In the module's first statement too, after a comment on a line of its own.
+    expect(
+      exportedLiteralOf(
+        '// Settles orders.\nexport const handler = (on): number => on.push("OrderPlaced")\nexport const on = ["OrderPaid"]\n',
+        "on",
+      ),
+    ).toEqual(literal(["OrderPaid"]));
   });
 
   it("refuses a literal its module changes outside the scopes that bind its name again", () => {
     for (const body of [
       'export const handler = (on) => on\non.push("OrderPaid")',
       'export const handler = (on) => on; on.push("OrderPaid");',
+      'export const handler = on => on;\non.push("OrderPaid");',
+      'export const handler = (on) => {}\n(on as string[]).push("OrderPaid");',
+      "export const pick = (paid) => (paid ? make(paid)(on) : (rest) => on.push(rest));",
+      'if (isEmpty(on)) {\n  on.push("OrderPaid");\n}',
       'export const handlers = [(on) => on, on.push("OrderPaid")];',
       'export const pick = ((on) => on)(on.push("OrderPaid"));',
       'export const pick = (paid) => (paid ? (on) => on : on.push("OrderPaid"));',
@@ -922,6 +962,7 @@ describe("readExports", () => {
       "export declare function on(): string[]",
       'export const [on] = ["OrderPaid", "OrderPlaced"];',
       'export const { length: on } = "OrderPaid";',
+      'export const [on] = "OrderPaid";',
       'export declare const on: Trigger;\ntype Trigger = "OrderPaid";',
       "export namespace on { export const other = 1; }",
       // Nothing is exported at run time, though the type says so.
@@ -962,15 +1003,38 @@ describe("readExports", () => {
         'export * from "./r";',
         "export @sealed class S {}",
         "export module T { export const u = 1; }",
+        "export let v: number; v = 0, w = 1;",
+        "export const x = y ? z : await\n  load(), aa = 1;",
       ].join("\n"),
     );
     expect([...exports.names].sort()).toEqual(
-      ["a", "b", "c", "d", "default", "f", "g", "h", "j", "n", "Q", "S", "T"].sort(),
+      [
+        "a",
+        "aa",
+        "b",
+        "c",
+        "d",
+        "default",
+        "f",
+        "g",
+        "h",
+        "j",
+        "n",
+        "Q",
+        "S",
+        "T",
+        "v",
+        "x",
+      ].sort(),
     );
     expect(exports.reExportsAll).toBe(true);
-    expect([
-      ...readExports('const triggers = ["OrderPaid"];\nexport { triggers as "o\\u006e" };').names,
-    ]).toEqual([]);
+    for (const source of [
+      'const triggers = ["OrderPaid"];\nexport { triggers as "o\\u006e" };',
+      "export = handlers;",
+      "export as namespace Bounda;",
+    ]) {
+      expect([...readExports(source).names], source).toEqual([]);
+    }
     expect(readExports('export type * from "./r";').reExportsAll).toBe(false);
     expect(readExports('export * as r from "./r";').reExportsAll).toBe(false);
   });
@@ -1009,6 +1073,14 @@ describe("readExports", () => {
       ),
     ).toEqual(literal(["OrderCreated"]));
     expect(exportedLiteralOf("export const handler = () => {},", "on")).toEqual(ABSENT);
+    // What a member is about to name may change the literal.
+    expect(
+      exportedLiteralOf('export const on = ["OrderPaid"];\nexport const count = on.', "on"),
+    ).toEqual(COMPUTED);
+    expect([...readExports("export const handler = () => {};\nexport { on").names]).toEqual([
+      "handler",
+      "on",
+    ]);
     // What `export * as` is about to name may be any name.
     expect(exportedLiteralOf('export const on = ["OrderPaid"];\nexport * as', "on")).toEqual(
       COMPUTED,
