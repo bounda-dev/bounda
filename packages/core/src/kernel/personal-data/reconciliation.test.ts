@@ -2070,6 +2070,18 @@ describe("forgetAgain", () => {
 });
 
 describe("the reconciliation's status and restores", () => {
+  it("counts the entries its last reconciliation left to apply later, never one left for being young", async () => {
+    const { reconciliation } = await setUp({
+      entries: [
+        { ...entry("c-1", "e-1", at(-5)), categories: ["profile"] },
+        intended("c-2", "e-2", new Date(NOW.getTime() - 1_000).toISOString()),
+        entry("c-3", "e-3", at(-4)),
+      ],
+    });
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1, blocked: 0 });
+  });
+
   it("says where it stands from the database's rows, and that it read the ledger through", async () => {
     const { storage, reconciliation } = await setUp({ entries: [entry("c-1", "e-1", at(-5))] });
     expect(await reconciliation.status()).toEqual({
@@ -2077,6 +2089,8 @@ describe("the reconciliation's status and restores", () => {
       appliedThrough: null,
       lastRunAt: null,
       held: null,
+      waiting: 0,
+      blocked: 0,
     });
     await reconciliation.reconcile(NOW);
     expect(await reconciliation.status()).toEqual({
@@ -2084,6 +2098,8 @@ describe("the reconciliation's status and restores", () => {
       appliedThrough: at(-5),
       lastRunAt: NOW.toISOString(),
       held: null,
+      waiting: 0,
+      blocked: 0,
     });
     await storage.checkpointStore.set(FORGET_LEDGER_HELD_UNTIL, NOW.getTime() + 60_000);
     expect((await reconciliation.status()).held).toEqual({

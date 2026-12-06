@@ -402,13 +402,14 @@ const waitingRedaction = ({ eventId }: ForgetLedgerEntry): ValidationError =>
   );
 
 export interface ApplyEntryAgainFunction {
-  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | "waiting" | null>;
+  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | "waiting" | "blocked" | null>;
 }
 
 // Applies the entry again when the database lacks it and it is due, as each kind decides it in the
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
 // applied nothing, and `waiting` for a redaction that applies nothing until it can apply whole, as
-// `WaitingRedaction` tells. What the reconciliation applies and what is applied again by hand.
+// `WaitingRedaction` tells, `blocked`, logged, for one this code can never apply whole. What the
+// reconciliation applies and what is applied again by hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,
@@ -454,7 +455,14 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       record,
     });
     if (redacted === null || "held" in redacted) return null;
-    if ("waiting" in redacted) return "waiting";
+    if ("waiting" in redacted) {
+      if (redacted.blocked === null) return "waiting";
+      logger.warn(
+        "a redaction the forget ledger holds applies nothing: this code can never apply it whole to an event stored in an older shape the backfill never writes in its current shape, as its type marks nothing now; it is read again on every reconciliation, and the prune keeps it, for code that can",
+        { personId, eventId, error: redacted.blocked },
+      );
+      return "blocked";
+    }
     logger.info("redaction committed again from the forget ledger", { personId, eventId });
     return "redaction";
   }
@@ -558,6 +566,21 @@ export interface ForgetLedgerReconciliationStatus {
    * The hold after reconciliations that failed in a row, `null` without one.
    */
   readonly held: { readonly until: string; readonly attempts: number } | null;
+  /**
+   * How many entries the last reconciliation this instance ran left to apply later, though not
+   * for being young, and read again on every one after, the prune keeping them: a redaction that
+   * waits for an instance of the previous code to stop or for the backfill to write an event in
+   * its current shape, and an entry naming a category this code neither declares nor retires,
+   * which newer code wrote. `0` before its first.
+   */
+  readonly waiting: number;
+  /**
+   * Of the same, how many redactions this code can never apply whole: a field one names, of an
+   * event stored in an older shape whose type marks nothing now, so the backfill never writes it
+   * in its current shape, comes from stored fields its upcasters cannot read as `null`, or that
+   * give another field too. Each is logged as a warning, and applies once code that can runs.
+   */
+  readonly blocked: number;
 }
 
 export interface ForgetLedgerReconciliation {
@@ -745,6 +768,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // later: the prune keeps it and every later one, as the stopped app's prune keeps what the
   // database has yet to apply.
   let keptFrom: string | null = null;
+  let left = { waiting: 0, blocked: 0 };
 
   const advance = async (row: string, to: number): Promise<void> => {
     for (;;) {
@@ -758,7 +782,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
-  ): Promise<AppliedEntryKind | "waiting" | null> => {
+  ): Promise<AppliedEntryKind | "waiting" | "blocked" | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -823,6 +847,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Why the first entry left for another reason than its age waits, `null` when none does.
     readonly waits: BoundaError | null;
     readonly kept: string | null;
+    // How many it left, as the status counts them.
+    readonly waiting: number;
+    readonly blocked: number;
   }
 
   // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
@@ -838,6 +865,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       throw error;
     }
     keptFrom = result.kept;
+    left = { waiting: result.waiting, blocked: result.blocked };
     await recordPass(tally, "ok", undefined);
     return result;
   };
@@ -884,6 +912,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     let youngest: number | null = null;
     let waits: BoundaError | null = null;
     let kept: string | null = null;
+    let waiting = 0;
+    let blocked = 0;
     // Whether an entry of a page read through was written where the database had gone further than
     // it now stands, and the highest generation of those.
     let wentBack = false;
@@ -957,14 +987,22 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           );
           if (unknown !== undefined && !(await heldNow(entry))) {
             leave(entry);
+            waiting += 1;
             waits ??= new CategoryAheadError(unknown);
             continue;
           }
           const kind = await appliedAgain(entry, store);
-          // Left where the row stays, as a young one is, so a later read applies it.
+          // Left where the row stays, as a young one is, so a later read applies it. One this code
+          // can never apply holds no freeze, which nothing it waits for would end.
           if (kind === "waiting") {
             leave(entry);
+            waiting += 1;
             waits ??= waitingRedaction(entry);
+            continue;
+          }
+          if (kind === "blocked") {
+            leave(entry);
+            blocked += 1;
             continue;
           }
           if (kind !== null) tally.add(entry, kind);
@@ -1024,6 +1062,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
       waits,
       kept,
+      waiting,
+      blocked,
     };
   };
 
@@ -1237,6 +1277,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         appliedThrough: timeOf(cursor),
         lastRunAt: timeOf(lastRun),
         held: held.attempts === 0 && Date.parse(held.until) === 0 ? null : held,
+        ...left,
       };
     },
     drain: async (now) => {

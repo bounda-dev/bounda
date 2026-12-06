@@ -28,6 +28,7 @@ import { addressed } from "../recipients/addressing.ts";
 import { causedBy } from "../shared/causation.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 import {
   leavesIn,
   matches,
@@ -67,6 +68,7 @@ import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
 import {
   createResealKeys,
+  needsUpcastRewrite,
   type OpenSealedFunction,
   planUpcastRewrite,
   type ResealKeys,
@@ -207,6 +209,10 @@ export interface RefusedRedaction {
 // shape, which holds nothing under that name.
 export interface WaitingRedaction {
   readonly waiting: true;
+  // Why, where nothing will write the event in its current shape, as the walk never writes one of
+  // a type that marks nothing now: this code can never apply the redaction whole. `null` while
+  // something will.
+  readonly blocked: ValidationError | null;
 }
 
 // `null` when nothing asked for held a value a key of the person still opened, or the intention
@@ -315,6 +321,11 @@ interface ReachTargetArgs {
 // What `reachOlder` resolves to for a target that waits, as `WaitingRedaction` tells.
 const WAITS = Symbol("waits");
 
+// A target that waits with nothing to end its wait, and why.
+interface Blocked {
+  readonly blocked: ValidationError;
+}
+
 const openedIn = async (
   holder: Readonly<Record<string, unknown>>,
   open: OpenSealedFunction,
@@ -344,7 +355,7 @@ const reachOlder = async ({
   marks,
   holder,
   older,
-}: OlderReach): Promise<ReachedTarget | typeof WAITS | null> => {
+}: OlderReach): Promise<ReachedTarget | typeof WAITS | Blocked | null> => {
   const read = open === null ? holder : await openedIn(holder, open);
   const shapes = older.shapesOf(read);
   const values = Object.keys(holder).filter((field) => holdsValue(holder[field]));
@@ -362,6 +373,12 @@ const reachOlder = async ({
     return open === null ? anyValue : null;
   }
   const current = shapes.at(-1);
+  // A wait ends once the event is written in its current shape: by the walk, which writes every
+  // event of a type that marks a field, or by this redaction once no code before it runs.
+  const waits = (why: string): typeof WAITS | Blocked =>
+    needsUpcastRewrite({ event, aggregates })
+      ? WAITS
+      : { blocked: runtimeText(refusal(target, why)) };
   // With every field asked in the current shape, the event is written in it, as the walk writes it,
   // now or once no code before it runs: a field the stored shape cannot give up alone waits for
   // that.
@@ -430,11 +447,10 @@ const reachOlder = async ({
             field: asked,
           });
     if (sources.unread) {
-      if (strict) {
-        throw refusal(target, `its upcasts cannot read "${asked}" once what it comes from is gone`);
-      }
+      const why = `its upcasts cannot read "${asked}" once what it comes from is gone`;
+      if (strict) throw refusal(target, why);
       if (open === null) return anyValue;
-      return WAITS;
+      return waits(why);
     }
     if (sources.fields.length === 0 && strict) {
       if (derived === null) throw refusal(target, `it holds "${asked}" in the clear`);
@@ -458,8 +474,9 @@ const reachOlder = async ({
       nulled: new Set(sources.fields),
     }).find((field) => !target.fields.includes(field));
     if (other !== undefined) {
-      if (strict) throw refusal(target, `redacting "${asked}" would also change "${other}"`);
-      return WAITS;
+      const why = `redacting "${asked}" would also change "${other}"`;
+      if (strict) throw refusal(target, why);
+      return waits(why);
     }
     for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
   }
@@ -479,7 +496,9 @@ const reachOlder = async ({
 // The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
 // one the store does not hold, of another type or person, or that holds nothing. `strict` refuses
 // those, and a field `checkFields` refuses.
-const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | typeof WAITS | null> => {
+const reachTarget = async (
+  args: ReachTargetArgs,
+): Promise<ReachedTarget | typeof WAITS | Blocked | null> => {
   const { eventStore, aggregates, processes, personId, target, strict } = args;
   const event = await eventStore.readOne({
     aggregateType: target.aggregateType,
@@ -654,6 +673,8 @@ export const redactionSeals: RedactionSealsFunction = async ({
     });
     if (reached === WAITS) return true;
     if (reached === null) continue;
+    // Code that can apply it whole may come.
+    if ("blocked" in reached) return true;
     const fields = await sealableFields(reached, personId, (fingerprint) =>
       keys.find(personId, fingerprint),
     );
@@ -704,7 +725,7 @@ const resealEvent = async (
   reading: Pick<ReachTargetArgs, "open" | "rewriting">,
   disposable: PersonalKey,
   values: RedactedValue[],
-): Promise<Resealed | typeof WAITS | null> => {
+): Promise<Resealed | typeof WAITS | Blocked | null> => {
   const reached = await reachTarget({
     eventStore: args.transaction.eventStore,
     aggregates: args.aggregates,
@@ -714,7 +735,7 @@ const resealEvent = async (
     strict: args.strict,
     ...reading,
   });
-  if (reached === null || reached === WAITS) return reached;
+  if (reached === null || reached === WAITS || "blocked" in reached) return reached;
   const done = await redactFields(args, reached, disposable, values);
   if (done.fields.length === 0) return null;
   const { event, rewritten } = reached;
@@ -979,12 +1000,18 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const values: RedactedValue[] = [];
   const resealed: Resealed[] = [];
   const events: RedactedEvent[] = [];
-  // Every target is reached before anything is written, so a refusal commits its row alone.
+  // Every target is reached before anything is written, so a refusal commits its row alone, and
+  // one that can never apply is told over one that waits.
+  let waiting: WaitingRedaction | null = null;
   try {
     for (const target of targets) {
       const done = await resealEvent(fresh, target, reading, disposable, values);
-      if (done === WAITS) return { waiting: true };
       if (done === null) continue;
+      if (done === WAITS) {
+        waiting ??= { waiting: true, blocked: null };
+        continue;
+      }
+      if ("blocked" in done) return { waiting: true, blocked: done.blocked };
       resealed.push(done);
       // Under the name the store holds the event under, which code from before a rename knows too.
       events.push({ ...target, type: storedTypeOf(done.event), fields: done.fields });
@@ -997,6 +1024,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     );
     return { refused: error };
   }
+  if (waiting !== null) return waiting;
   if (resealed.length === 0) return null;
   await transaction.eventStore.reseal(
     resealed.map(({ event, payload, schemaVersion }) => ({

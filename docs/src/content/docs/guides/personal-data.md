@@ -1330,10 +1330,10 @@ and not the others, which would count it applied and leave the rest readable. On
 change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
 applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
 again on every pass, so `bounda forget-ledger stranded` does not list it,
-[freezing the tenant](#freezing-a-tenant) is refused while it waits, and the prune, the app's and
-`bounda forget-ledger prune`, keeps it past `keepFor`, with every entry after it; a
-[keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its entries on its own still
-let it go then.
+[freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
+counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with
+every entry after it; a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its
+entries on its own still let it go then.
 Once that instance has stopped, the reconciliation writes the event in its current shape first and
 seals each field there, when every field the entry names is one of that shape. A field it names as
 only an older shape holds it, as an entry the previous code recorded names it, can be sealed
@@ -1341,6 +1341,19 @@ neither in that shape nor in the current one, which has no such name, so the ent
 after that instance has stopped, until the backfill writes the event in its current shape; from
 then on it applies nothing of that field, whose value that shape holds under another name if at
 all, and only what else it names.
+
+The backfill writes in its current shape only an event of a type that marks a field now. Of a type
+that marks none, an event stored in an older shape stays there for good, so a redaction applied
+again that would change another field of it, or meets an upcaster that cannot read as `null` what
+a field comes from, can never apply whole with this code. It applies nothing either, and the
+reconciliation reads it again on every pass, so the prune keeps it as it keeps one that waits,
+until code that can settle it runs: code whose upcasters read that value as `null` and make no
+other field of it applies it, and code that marks a field of the type waits, as above, for its
+backfill to write the event in its current shape. Since nothing it waits for ends by itself, every
+reconciliation logs it as a warning, `a redaction the forget ledger holds applies nothing: this
+code can never apply it whole ...`, with the person, the entry's id and why, `redact cannot reach
+the event <id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and
+it does not hold a [freeze](#freezing-a-tenant).
 
 A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
 the store does not hold, of another type or that does not name the person; a stream and type the app
@@ -3233,7 +3246,8 @@ status.
    <id>, that waits to apply to an event stored in an older shape, ...`, and `CategoryAheadError`
    for the category, freezing nothing: it lowers the ledger's fence again, so the ledger takes every
    forgetting, restriction and redaction again, as the database does. Call it again once the deploy
-   has finished.
+   has finished. A redaction this code can [never apply whole](#correcting-a-persons-data), which no
+   deploy that finishes would let apply, is left in the ledger, warned of, and the freeze goes on.
 3. The database's, and the tenant key store's record.
 4. Each read model's. A projection that had not caught up stays where it was, and the export says
    how far each one got.

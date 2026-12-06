@@ -38,7 +38,8 @@ export interface AppliedAgain {
    * cannot apply whole while an instance of the previous code, which reads an event it names in an
    * older shape, runs beside this one: the record made now waits there until that instance stops,
    * or, for a field it names as only that shape holds it, until the event is written in its current
-   * shape.
+   * shape; or, where nothing will write it so, until code that can apply it whole runs, as the
+   * reconciliation logs and `status().forgetLedger.blocked` counts.
    * `inapplicable` when nothing of it applies to the database as it stands, as the reconciliation
    * decides it: the person holds no key the forgetting covers and names, or the retention would not
    * forget them now; a later change of the person's restrictions is held, or the restrictions held
@@ -143,10 +144,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       record: true,
       actor,
     });
-    await records.settle(applied !== null && applied !== "waiting");
+    const left = applied === "waiting" || applied === "blocked";
+    await records.settle(applied !== null && !left);
     if (applied === "forgetting") forgotten(entry.personId);
     // Recorded first in the ledger in force, which every app that redacts keeps.
-    if (applied === "waiting") {
+    if (left) {
       told(entry, { ...of, outcome: "reconciled" });
       continue;
     }

@@ -11,7 +11,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
-import { silentLogger } from "../../contracts/logger.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -19,6 +19,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
@@ -198,6 +199,7 @@ interface StartOptions {
   // starts it.
   readonly beside?: { readonly startedAt: Date };
   readonly personalData?: NonNullable<RuntimeConfig["personalData"]>;
+  readonly logger?: Logger;
 }
 
 let starts = 0;
@@ -219,7 +221,7 @@ const start = async (store: Store, registry: Registry, options: StartOptions = {
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock: createFixedClock(startedAt),
-    logger: silentLogger,
+    logger: options.logger ?? silentLogger,
   });
   let stopped = false;
   const stop = async () => {
@@ -1959,6 +1961,7 @@ describe.each([
       const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
       expect(await ledger.fence.read()).toEqual({ state: "open" });
       expect((await app.status()).frozenTenant).toBeNull();
+      expect((await app.status()).forgetLedger).toMatchObject({ waiting: 1, blocked: 0 });
       await app.forget("c-2");
       expect((await ledgerOf(store)).map(({ personId }) => personId)).toContain("c-2");
       expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(false);
@@ -2086,6 +2089,141 @@ describe.each([
       expect((await contactData(app)).map(({ data }) => data)).toEqual([
         { address: null, phone: null },
       ]);
+    });
+  },
+);
+
+// An email of then, marked; what is made of it since is marked nowhere, so the backfill never
+// writes the event in its current shape. A phone stays marked.
+const emailedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    emailGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) => z.object({ email: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveEmail: command("emailGiven", ["customerId", "email"], ({ email }) => ({ email })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const unmarkedAfter = (upcast: (payload: { email: string }) => object) =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      emailGiven: {
+        payload: ({ z, notPersonal }: EventPayloadArgs) =>
+          z.object({
+            domain: notPersonal(z.string()).nullable(),
+            contact: notPersonal(z.string()).nullable().optional(),
+          }),
+        evolve: same,
+      },
+      phoneSet: valued,
+    },
+    upcasts: { emailGiven: { upcasts: [upcast] } },
+    commands: {},
+    policies: {},
+    processes: {},
+  });
+
+const BLOCKED =
+  "a redaction the forget ledger holds applies nothing: this code can never apply it whole to an event stored in an older shape the backfill never writes in its current shape, as its type marks nothing now; it is read again on every reconciliation, and the prune keeps it, for code that can";
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])(
+  "a redaction this code can never apply whole to an event stored in an older shape, on %s",
+  (_name, storeOf) => {
+    const cases = [
+      // As the code of then recorded it, naming the field as it names it.
+      {
+        upcast: ({ email }: { email: string }) => ({ domain: email.split("@")[1] ?? null }),
+        fields: ["email"],
+        why: 'its upcasts cannot read "email" once what it comes from is gone',
+      },
+      // As code that marked the contact recorded it.
+      {
+        upcast: ({ email }: { email: string | null }) => ({
+          contact: email,
+          domain: email?.split("@")[1] ?? null,
+        }),
+        fields: ["contact"],
+        why: 'redacting "contact" would also change "domain"',
+      },
+    ];
+
+    it("applies nothing of it, warns of it on every reconciliation, counts it blocked in the status, keeps it in the prune, and holds no freeze", async () => {
+      for (const { upcast, fields, why } of cases) {
+        const store = storeOf();
+        const first = await start(store, emailedBefore);
+        await send(first.app, "giveEmail", { customerId: "c-1", email: "ann@example.com" });
+        await first.app.runUntilIdle();
+        await first.stop();
+        const [stored] = await contactOf(first.adapter);
+        const target = {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "EmailGiven",
+          id: stored?.id,
+          fields,
+        };
+        await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+          intended([target]),
+        ]);
+        const recording = createRecordingLogger("omit");
+        const registry = unmarkedAfter(upcast);
+        const { app, adapter } = await start(store, registry, { logger: recording.logger });
+        await app.runUntilIdle();
+
+        const [kept] = await contactOf(adapter);
+        expect(kept).toMatchObject({ metadata: { schemaVersion: 1 } });
+        expect(isSealed((kept?.payload as Record<string, unknown> | undefined)?.email)).toBe(true);
+        expect(redactedIn(kept, "email")).toBe(false);
+        expect(await redactedOf(adapter)).toEqual([]);
+        const warned = {
+          level: "warn",
+          message: BLOCKED,
+          fields: expect.objectContaining({
+            personId: "c-1",
+            eventId: "by-hand",
+            errorName: "ValidationError",
+            errorMessage: `redact cannot reach the event ${stored?.id}: ${why}`,
+          }),
+        };
+        expect(recording.entries).toContainEqual(warned);
+        expect((await app.status()).forgetLedger).toMatchObject({
+          reconciled: true,
+          waiting: 0,
+          blocked: 1,
+        });
+        const config: Config = {
+          storage: store.open(),
+          runtime: {
+            personalData: {
+              ...store.personalData,
+              forgetLedger: { store: store.ledger, keepFor: "30d" },
+            },
+          },
+        };
+        const now = new Date(START.getTime() + 40 * 24 * 60 * 60_000);
+        expect(
+          await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now }),
+        ).toMatchObject({ unapplied: true });
+        expect((await ledgerOf(store)).map(({ redaction }) => redaction?.events)).toContainEqual([
+          target,
+        ]);
+
+        const { frozenAt } = await app.freezeTenant(DEFAULT_TENANT);
+        expect((await app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
+        expect(
+          recording.entries.filter((entry) => entry.level === "warn" && entry.message === BLOCKED),
+        ).toHaveLength(2);
+      }
     });
   },
 );

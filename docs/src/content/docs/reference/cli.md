@@ -343,7 +343,9 @@ recipients
   and where it stands: `still in the clear` or `still under an earlier key` while another connection
   kept it from being encrypted, which [`bounda rekey`](#bounda-rekey) does once it can.
 - the [backfill](/guides/personal-data/#marking-a-field-later) of personal data, the forget
-  ledger's [reconciliation](/guides/personal-data/#what-the-runtime-does-with-it), the
+  ledger's [reconciliation](/guides/personal-data/#what-the-runtime-does-with-it), with how many
+  entries its last round left waiting for other code and how many redactions this code can
+  [never apply whole](/guides/personal-data/#correcting-a-persons-data), the
   [rotation](/guides/personal-data/#rotating-the-tenants-key) of the tenant's key, followed, once
   the tenant's data was [resealed](/guides/personal-data/#recovering-from-a-full-compromise), by a
   `reseal` line with the step under way, since when and how many old keys it still keeps, or
