@@ -243,6 +243,59 @@ describe("readExports", () => {
     }
   });
 
+  it("ends a statement at a line break after a type, however it ends, and after as const or a non-null assertion", () => {
+    for (const type of [
+      "void",
+      "Promise<void>",
+      "Array<string>",
+      "never",
+      "unknown",
+      "undefined",
+      "null",
+      "this",
+      "any",
+      "string",
+      "string | void",
+    ]) {
+      for (const body of [
+        `type Notify = (event: string) => ${type}\non.push("OrderPaid")`,
+        `type Make = new () => ${type}\non.push("OrderPaid")`,
+        `let notify: (on: string[]) => ${type}\non.push("OrderPaid")`,
+        `declare function take(on: string[]): ${type}\nexport function run() {\n  on.push("OrderPaid")\n}`,
+        `export function take(on: string[]): ${type}\nexport function run() {\n  on.push("OrderPaid")\n}`,
+        `export class Handler {\n  take(on: string[]): ${type}\n  run() {\n    on.push("OrderPaid")\n  }\n}`,
+      ]) {
+        const source = `export const on = ["OrderPlaced"]\n${body}\n`;
+        expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+      }
+    }
+    for (const body of [
+      "export const pick = (on) => on as const",
+      "export const pick = (on) => on as void",
+      "export const pick = (on) => on satisfies void",
+      "export const pick = (on) => on!",
+      "export const pick = (on) => on!!",
+    ]) {
+      const source = `export const on = ["OrderPlaced"]\n${body}\non.push("OrderPaid")\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    // After a return type a body may start on the next line.
+    for (const type of ["void", "Promise<void>", "string"]) {
+      const source = `export const on = ["OrderPlaced"]\nexport function take(on: string[]): ${type}\n{\n  on.push("OrderPaid")\n}\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPlaced"]));
+    }
+    // A `void` or a `!` that starts an expression goes on with the next line, where a function is
+    // an expression that binds its name inside itself alone.
+    for (const body of [
+      'export const handler = () => {\n  void\n  function on() {}\n  on.push("OrderPaid")\n}',
+      'export const handler = () => {\n  const ignored = void\n  function on() {}\n  on.push("OrderPaid")\n}',
+      'export const handler = () => {\n  const negated = !\n  function on() {}\n  on.push("OrderPaid")\n}',
+    ]) {
+      const source = `export const on = ["OrderPlaced"]\n${body}\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
   it("reads past strings, comments, templates and regular expressions that hold code", () => {
     const placeholder = ["$", "{"].join("");
     for (const source of [

@@ -118,6 +118,12 @@ const AMBIGUOUS_WORDS: ReadonlySet<string> = new Set(["?", "case", "extends"]);
 const NAMING_BEFORE: ReadonlySet<string | undefined> = new Set([".", "?.", "typeof"]);
 // What makes the name before it a method or a call, a condition or an optional key.
 const READING_AFTER: ReadonlySet<string | undefined> = new Set(["(", "?"]);
+// Words that end a type, and so may end a statement, only after these: `() => void`, `): void`,
+// `as const`. Anywhere else what comes after them goes on with them.
+const ENDING_AFTER: ReadonlyMap<string, ReadonlySet<string | undefined>> = new Map([
+  ["void", new Set(["=>", ":", "|", "&", "as", "satisfies"])],
+  ["const", new Set(["as"])],
+]);
 // Words after which an expression or a type goes on, past a line break too.
 const OPERAND_WORDS: ReadonlySet<string> = new Set([
   "typeof",
@@ -125,7 +131,6 @@ const OPERAND_WORDS: ReadonlySet<string> = new Set([
   "in",
   "new",
   "delete",
-  "void",
   "await",
   "yield",
   "throw",
@@ -206,10 +211,21 @@ const isOpener = (token: Token): boolean => CLOSER_OF.has(token.text);
 
 const NEVER = (): boolean => false;
 
-const canEnd = (token: Token): boolean => {
-  if (token.kind === "name") return !OPERAND_WORDS.has(token.text);
-  if (token.kind === "punctuator") return OPERAND_ENDS.has(token.text);
-  return true;
+// Whether an expression, or a type, may end with the token at `index` of `list`.
+interface CanEndFunction {
+  (list: readonly Token[], index: number): boolean;
+}
+
+const canEnd: CanEndFunction = (list, index) => {
+  const token = list[index] as Token;
+  if (token.kind === "name") {
+    const after = ENDING_AFTER.get(token.text);
+    return after === undefined ? !OPERAND_WORDS.has(token.text) : after.has(list[index - 1]?.text);
+  }
+  if (token.kind !== "punctuator") return true;
+  // On its operand's line a `!` asserts it is not null, as the tokenizer reads it.
+  if (token.text === "!") return !token.newline && index > 0 && canEnd(list, index - 1);
+  return OPERAND_ENDS.has(token.text);
 };
 
 const continues = (token: Token): boolean => {
@@ -218,9 +234,12 @@ const continues = (token: Token): boolean => {
   return token.kind === "template";
 };
 
-// Whether a type may end with `token`, after which a `-` subtracts rather than signs a number.
-const endsType = (token: Token): boolean =>
-  token.kind === "punctuator" ? TYPE_ENDS.has(token.text) : !TYPE_OPERANDS.has(token.text);
+// Whether a type may end with the token at `index`, after which a `-` subtracts rather than signs a
+// number, and a line break ends it.
+const endsType: CanEndFunction = (list, index) => {
+  const token = list[index] as Token;
+  return token.kind === "punctuator" ? TYPE_ENDS.has(token.text) : !TYPE_OPERANDS.has(token.text);
+};
 
 const bracketsOf = (tokens: readonly Token[]): Brackets => {
   const closers = tokens.map(() => tokens.length);
@@ -253,11 +272,11 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
   const next = (index: number): number =>
     isOpener(list[index] as Token) ? (closers[index] as number) + 1 : index + 1;
 
-  // Whether a statement may end before `index`, as automatic semicolon insertion has it.
-  const breaks = (index: number): boolean => {
+  // Whether a statement may end before `index`, as automatic semicolon insertion has it, after an
+  // expression or, by `ends`, a type.
+  const breaks = (index: number, ends: CanEndFunction = canEnd): boolean => {
     const token = list[index] as Token;
-    const previous = list[index - 1];
-    return token.newline && previous !== undefined && canEnd(previous) && !continues(token);
+    return token.newline && index > 0 && ends(list, index - 1) && !continues(token);
   };
 
   // Where an element of a parameter list or a pattern names its binding: past `...`, and past an
@@ -299,14 +318,16 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
   };
 
   // Past a return type, if any, after parameters that close at `close`: the arrow's `=>`, or the
-  // body's `{` on its line when `body`; `null` when anything else comes first.
+  // body's `{` when `body`, on its line or, after a return type, on the next; `null` when anything
+  // else comes first.
   const functionStart = (close: number, body: boolean): number | null => {
     for (let index = close + 1; index < list.length; index = next(index)) {
-      const text = (list[index] as Token).text;
-      if (breaks(index)) return null;
-      if (text === "=>" || (body && text === "{")) return index;
-      const typed =
-        index === close + 1 ? text === ":" : !CLOSERS.has(text) && !RETURN_TYPE_ENDS.has(text);
+      const token = list[index] as Token;
+      const text = token.text;
+      const returnType = index > close + 1;
+      if (text === "=>" || (body && text === "{" && (returnType || !token.newline))) return index;
+      if (breaks(index, endsType)) return null;
+      const typed = returnType ? !CLOSERS.has(text) && !RETURN_TYPE_ENDS.has(text) : text === ":";
       if (!typed) return null;
     }
     return null;
@@ -425,18 +446,18 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   // Whether the statement that began at `start` ends before the token at `index`: at a word that
-  // starts a declaration, or at a line break where the token before may end an expression and the
-  // one after cannot go on with it, as automatic semicolon insertion has it.
-  const endsBefore = (index: number, start: number): boolean => {
+  // starts a declaration, or at a line break where the token before may end an expression, or by
+  // `ends` a type, and the one after cannot go on with it, as automatic semicolon insertion has it.
+  const endsBefore = (index: number, start: number, ends: CanEndFunction = canEnd): boolean => {
     const token = tokens[index] as Token;
     if (index <= start) return false;
     if (startsDeclaration(index)) return true;
-    return token.newline && canEnd(tokens[index - 1] as Token) && !continues(token);
+    return token.newline && ends(tokens, index - 1) && !continues(token);
   };
 
-  const statementEnd = (start: number): number => {
+  const statementEnd = (start: number, ends: CanEndFunction = canEnd): number => {
     for (let index = start; index < tokens.length; index = next(index)) {
-      if (endsBefore(index, start)) return index;
+      if (endsBefore(index, start, ends)) return index;
       if (is(tokens[index], ";")) return index + 1;
     }
     return tokens.length;
@@ -478,7 +499,7 @@ export const readExports: ReadExportsFunction = (source) => {
       } else if (token.kind === "punctuator" && !isOpener(token)) {
         const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
         // A type holds a `-` only as a number's sign: after an operand it subtracts.
-        const sign = is(token, "-") && (index === start || !endsType(previous));
+        const sign = is(token, "-") && (index === start || !endsType(tokens, index - 1));
         if (!allowed.has(token.text) && !sign) return stop(index);
       }
     }
@@ -490,7 +511,7 @@ export const readExports: ReadExportsFunction = (source) => {
   // ends does.
   const typeArgumentsEnd = (start: number): number | null => {
     // After an operand they are a call's arguments, which hold no default as parameters may.
-    const allowed = canEnd(tokens[start - 1] as Token)
+    const allowed = canEnd(tokens, start - 1)
       ? TYPE_ARGUMENT_LIST_PUNCTUATORS
       : TYPE_PARAMETER_LIST_PUNCTUATORS;
     let angles = 0;
@@ -516,9 +537,7 @@ export const readExports: ReadExportsFunction = (source) => {
       if (endsBefore(index, statement) || is(token, ",") || is(token, ";")) return index;
       const typed = is(token, "as") || is(token, "satisfies") || is(token, ":");
       // A `:` after `)` is an arrow's return type, or a conditional's, read as a type alike.
-      const after = is(token, ":")
-        ? is(tokens[index - 1], ")")
-        : canEnd(tokens[index - 1] as Token);
+      const after = is(token, ":") ? is(tokens[index - 1], ")") : canEnd(tokens, index - 1);
       if (typed && after) {
         let type = index + 1;
         index = typeEnd(type);
@@ -595,7 +614,7 @@ export const readExports: ReadExportsFunction = (source) => {
     const token = tokens[index];
     const following = tokens[index + 1];
     if (following?.kind !== "name" || following.newline) return null;
-    if (is(token, "type")) return statementEnd(start);
+    if (is(token, "type")) return statementEnd(start, endsType);
     if (is(token, "interface")) return bodyEnd(start);
     if (!is(token, "namespace") && !is(token, "module")) return null;
     let body = index + 2;
