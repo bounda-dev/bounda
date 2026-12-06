@@ -1302,14 +1302,22 @@ which may not read the current shape, the backfill leaves such an event as it is
 `redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
 from, which the upcasters tell by what each reads as `null`, as after a forgetting. It takes the
 fewest: those sealed or marked first, one alone and then together, and only when the field still
-holds a value, a field held in the clear that nothing marks. It seals the value rather than a field
-that guards it, every part of a value made of several, and never a field held in the clear that only
-selects the value or holds an equal one, which keeps its category; a redaction that needs such a
-field is refused as `it holds "address" in the clear`. Then it reads the
-whole current shape with those fields gone: when another field of it changes too, as when one
-stored field gives two, `redact` refuses, `redacting "address" would also change "phone"`, and a
-reconciliation leaves that field; ask for both, or redact once the deploy has finished and the
-event is written in its current shape. A field the current shape marks is reached even where the
+holds a value, a field held in the clear that nothing marks, as a whole value the field falls back
+to, `value ?? previous`, never as a part of one, as the title of `` `${title} ${name}` ``, nor one
+the current shape keeps as a field of its own. It seals the value, as it is stored or as the
+upcasters make it over, trimmed or lowercased, rather than a field that guards it, as `consent` in
+`consent ? email : null`, every part of a value made of several, and never a field held in the
+clear that only selects the value or holds an equal one, which keeps its category; a redaction that
+needs such a field is refused, naming it: `it holds "kind", which "address" comes from, in the
+clear`. Then it reads the whole current shape with those fields gone: when another field of it
+changes too, as when one stored field gives two, `redact` refuses, `redacting "address" would also
+change "phone"`; ask for both, or redact once the deploy has finished and the event is written in
+its current shape. A redaction applied again, by a reconciliation or `applyAgain`, that would
+change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
+as below, applies none of its fields until that instance has stopped, rather than some of them,
+which would count it applied and leave the rest readable: the reconciliation reads its entry again
+until then, and then writes the event in its current shape first. A field the current shape marks
+is reached even where the
 value it comes from is still in the clear, and refused where the upcasters make it of nothing the
 event holds, `its upcasts make "address" of nothing it holds for the person`, since no seal would
 make it unreadable. A
@@ -3919,7 +3927,10 @@ restrictions is applied only while no later change is held, and a store left beh
 interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore; one
-nothing applies any more is refused. `--actor` names who does it in each event appended and its
+nothing applies any more is refused. A redaction that applies none of its fields while an instance of
+the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
+shape may, is left to the reconciliation too: the record of its application waits in the ledger
+until that instance stops. `--actor` names who does it in each event appended and its
 log line. A backup taken between an entry's time and when it was applied again lacks it, and its
 cursor read past the entry's time: restored, its reconciliation reads the record of the application,
 made after, and applies the entry again, counting the restore its loss tells as it counts any

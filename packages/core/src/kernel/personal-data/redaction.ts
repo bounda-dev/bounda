@@ -198,9 +198,18 @@ export interface RefusedRedaction {
   readonly refused: ValidationError;
 }
 
+// A redaction that is not strict and committed nothing: a field it asks of an event stored in an
+// older shape comes from stored fields it cannot seal alone while code before it runs beside it, as
+// one that gives another field too. Applied in part, it would count as applied and leave that field
+// readable; once that code stops, the event is written in its current shape, each field sealed
+// where it is.
+export interface WaitingRedaction {
+  readonly waiting: true;
+}
+
 // `null` when nothing asked for held a value a key of the person still opened, or the intention
 // was refused before.
-export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | null;
+export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | WaitingRedaction | null;
 
 export interface RedactWithinFunction {
   (args: RedactWithinArgs): Promise<RedactOutcome>;
@@ -301,6 +310,9 @@ interface ReachTargetArgs {
   readonly rewriting: Rewriting | null;
 }
 
+// What `reachOlder` resolves to for a target that waits, as `WaitingRedaction` tells.
+const WAITS = Symbol("waits");
+
 const openedIn = async (
   holder: Readonly<Record<string, unknown>>,
   open: OpenSealedFunction,
@@ -330,7 +342,7 @@ const reachOlder = async ({
   marks,
   holder,
   older,
-}: OlderReach): Promise<ReachedTarget | null> => {
+}: OlderReach): Promise<ReachedTarget | typeof WAITS | null> => {
   const read = open === null ? holder : await openedIn(holder, open);
   const shapes = older.shapesOf(read);
   const values = Object.keys(holder).filter((field) => holdsValue(holder[field]));
@@ -348,19 +360,19 @@ const reachOlder = async ({
     return open === null ? anyValue : null;
   }
   const current = shapes.at(-1);
-  if (
-    rewriting !== null &&
-    isRecord(current) &&
-    target.fields.every((field) => current[field] !== undefined)
-  ) {
-    const plan = planUpcastRewrite({ event, aggregates, person: personId });
-    if (plan !== null && (await rewriting.allowed())) {
-      const payload = await rewriting.payload(plan, event);
-      if (isRecord(payload)) {
-        const fields = asNamed(marks, target.fields);
-        if (strict) checkFields(payload, fields, target, personId);
-        return { event, holder: payload, fields, rewritten: plan.schemaVersion };
-      }
+  // With every field asked in the current shape, the event is written in it, as the walk writes it,
+  // now or once no code before it runs: a field the stored shape cannot give up alone waits for
+  // that.
+  const plan =
+    isRecord(current) && target.fields.every((field) => current[field] !== undefined)
+      ? planUpcastRewrite({ event, aggregates, person: personId })
+      : null;
+  if (rewriting !== null && plan !== null && (await rewriting.allowed())) {
+    const payload = await rewriting.payload(plan, event);
+    if (isRecord(payload)) {
+      const fields = asNamed(marks, target.fields);
+      if (strict) checkFields(payload, fields, target, personId);
+      return { event, holder: payload, fields, rewritten: plan.schemaVersion };
     }
   }
   const last = shapes.length - 1;
@@ -380,6 +392,14 @@ const reachOlder = async ({
     ((isRecord(current) && current[field] !== undefined) || selectors.includes(field)
       ? null
       : derived);
+  // Nor is such a field, held in the clear, taken for what it feeds: written in the current shape,
+  // it stays readable there.
+  const candidates = values.filter(
+    (field) =>
+      sealed.has(field) ||
+      marked.has(field) ||
+      !(isRecord(current) && current[field] !== undefined),
+  );
   const reached = new Map<string, ReachedField>();
   for (const asked of target.fields) {
     const at = shapeHolding(shapes, asked);
@@ -401,7 +421,7 @@ const reachOlder = async ({
         : sourcesOf({
             shape: older,
             payload: read,
-            candidates: values,
+            candidates,
             sealed,
             marked,
             at,
@@ -412,6 +432,8 @@ const reachOlder = async ({
         throw refusal(target, `its upcasts cannot read "${asked}" once what it comes from is gone`);
       }
       if (open === null) return anyValue;
+      if (plan !== null) return WAITS;
+      continue;
     }
     if (sources.fields.length === 0 && strict) {
       if (derived === null) throw refusal(target, `it holds "${asked}" in the clear`);
@@ -436,9 +458,20 @@ const reachOlder = async ({
     }).find((field) => !target.fields.includes(field));
     if (other !== undefined) {
       if (strict) throw refusal(target, `redacting "${asked}" would also change "${other}"`);
+      if (plan !== null) return WAITS;
       continue;
     }
     for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
+  }
+  // Read without its keys, the upcasts read an envelope as it is, not as what it holds, as
+  // `contact?.address` reads one as a contact without an address: any may be what a field comes
+  // from.
+  if (open === null) {
+    for (const field of sealed) {
+      if (!reached.has(field)) {
+        reached.set(field, { field, asked: field, category: DEFAULT_PERSONAL_CATEGORY });
+      }
+    }
   }
   return { event, holder, fields: [...reached.values()], rewritten: null };
 };
@@ -446,7 +479,7 @@ const reachOlder = async ({
 // The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
 // one the store does not hold, of another type or person, or that holds nothing. `strict` refuses
 // those, and a field `checkFields` refuses.
-const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | null> => {
+const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | typeof WAITS | null> => {
   const { eventStore, aggregates, processes, personId, target, strict } = args;
   const event = await eventStore.readOne({
     aggregateType: target.aggregateType,
@@ -597,10 +630,11 @@ export interface RedactionSealsFunction {
   (args: RedactionSealsArgs): Promise<boolean>;
 }
 
-// Whether `redactWithin` applying the redaction again would make a field unreadable, without
-// opening a key: what decides whether a redaction's intention still applies. Of an event stored in
-// an older shape, the upcasts read its envelopes as they are; where they cannot, any value it holds
-// that a key the person holds opens, or held in the clear, counts.
+// Whether `redactWithin` applying the redaction again would make a field unreadable, now or once it
+// no longer waits, without opening a key: what decides whether a redaction's intention still
+// applies. Of an event stored in an older shape, the upcasts read its envelopes as they are, and
+// any envelope a key the person holds opens counts; where they cannot read them, any value held in
+// the clear too.
 export const redactionSeals: RedactionSealsFunction = async ({
   keys,
   personId,
@@ -618,6 +652,7 @@ export const redactionSeals: RedactionSealsFunction = async ({
       open: null,
       rewriting: null,
     });
+    if (reached === WAITS) return true;
     if (reached === null) continue;
     const fields = await sealableFields(reached, personId, (fingerprint) =>
       keys.find(personId, fingerprint),
@@ -669,7 +704,7 @@ const resealEvent = async (
   reading: Pick<ReachTargetArgs, "open" | "rewriting">,
   disposable: PersonalKey,
   values: RedactedValue[],
-): Promise<Resealed | null> => {
+): Promise<Resealed | typeof WAITS | null> => {
   const reached = await reachTarget({
     eventStore: args.transaction.eventStore,
     aggregates: args.aggregates,
@@ -679,7 +714,7 @@ const resealEvent = async (
     strict: args.strict,
     ...reading,
   });
-  if (reached === null) return null;
+  if (reached === null || reached === WAITS) return reached;
   const done = await redactFields(args, reached, disposable, values);
   if (done.fields.length === 0) return null;
   const { event, rewritten } = reached;
@@ -915,7 +950,8 @@ const rewritingIn = (
 // streams go and the person's remembered answers are erased, the scheduled commands and dead
 // letters whose payload holds an old value go, the letters whose text quotes one are sealed for
 // good, and the old values wait, as the events held them, for the read models to write over their
-// copies.
+// copies. One that is not strict and cannot apply a target whole applies none, as
+// `WaitingRedaction` tells.
 export const redactWithin: RedactWithinFunction = async (args) => {
   const { transaction, ids, clock, personId, identity, context, targets, portOf } = args;
   const applied = await transaction.eventStore.readOne({
@@ -947,6 +983,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   try {
     for (const target of targets) {
       const done = await resealEvent(fresh, target, reading, disposable, values);
+      if (done === WAITS) return { waiting: true };
       if (done === null) continue;
       resealed.push(done);
       // Under the name the store holds the event under, which code from before a rename knows too.

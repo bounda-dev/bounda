@@ -394,12 +394,14 @@ export interface ApplyEntryAgainArgs {
 }
 
 export interface ApplyEntryAgainFunction {
-  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | null>;
+  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | "waiting" | null>;
 }
 
 // Applies the entry again when the database lacks it and it is due, as each kind decides it in the
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
-// applied nothing. What the reconciliation applies and what is applied again by hand.
+// applied nothing, and `waiting` for a redaction that applies nothing until no code before it runs
+// beside it, as `WaitingRedaction` tells. What the reconciliation applies and what is applied again
+// by hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,
@@ -445,6 +447,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       record,
     });
     if (redacted === null || "held" in redacted) return null;
+    if ("waiting" in redacted) return "waiting";
     logger.info("redaction committed again from the forget ledger", { personId, eventId });
     return "redaction";
   }
@@ -743,7 +746,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
-  ): Promise<AppliedEntryKind | null> => {
+  ): Promise<AppliedEntryKind | "waiting" | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -936,6 +939,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             continue;
           }
           const kind = await appliedAgain(entry, store);
+          // Left where the row stays, as a young one is, so a later read applies it.
+          if (kind === "waiting") {
+            leftAt ??= entry.landed;
+            continue;
+          }
           if (kind !== null) tally.add(entry, kind);
           if (kind !== null && kind !== "disclosure") applied(entry);
           else if (toldLate(entry)) continue;

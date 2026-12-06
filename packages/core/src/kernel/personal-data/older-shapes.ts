@@ -107,6 +107,50 @@ const textOf = (value: unknown): string => JSON.stringify([value]);
 const holds = (value: unknown): boolean =>
   value !== null && value !== undefined && value !== NO_SHAPE;
 
+const LETTERS_AND_DIGITS = [
+  ["0", "9"],
+  ["a", "z"],
+  ["A", "Z"],
+] as const;
+
+const nextOf = (char: string): string => {
+  for (const [first, last] of LETTERS_AND_DIGITS) {
+    if (char >= first && char <= last) {
+      return char === last ? first : String.fromCharCode(char.charCodeAt(0) + 1);
+    }
+  }
+  return char;
+};
+
+const isLetterOrDigit = (char: string): boolean => nextOf(char) !== char;
+
+type TextChange = (chars: readonly string[]) => readonly string[];
+
+// Ways to change a text in kind: every letter and digit moved on by one, which no part the upcasts
+// take escapes, and the last alone, which keeps the form of one they parse, a date or a number.
+const TEXT_CHANGES: readonly TextChange[] = [
+  (chars) => chars.map(nextOf),
+  (chars) => {
+    const last = chars.findLastIndex(isLetterOrDigit);
+    return chars.map((char, at) => (at === last ? nextOf(char) : char));
+  },
+];
+
+const changed = (value: unknown, change: TextChange): unknown => {
+  // A text with no letter or digit grows.
+  if (typeof value === "string") {
+    const text = change([...value]).join("");
+    return text === value ? `${value}x` : text;
+  }
+  if (typeof value === "number") return value + 1;
+  if (typeof value === "boolean") return !value;
+  if (Array.isArray(value)) return value.map((item) => changed(item, change));
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([field, held]) => [field, changed(held, change)]),
+  );
+};
+
 // A field one reading holds as `null` and the other lacks differs too, though `textOf` reads both
 // alike.
 const differing = (
@@ -121,9 +165,11 @@ const differing = (
 
 // The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
 // it for the upcasts: the fewest, those that hold personal data before any other. One that holds
-// the value as it reads goes before one that only guards it, `consent ? email : null`, and one of
-// `selectors` only where nothing else empties the field: sealed for good in their place, the value
-// would stay readable where it is stored.
+// the value, as it is or as the upcasts make it over, goes before one that only guards it,
+// `consent ? email : null`, and one of `selectors` only where nothing else empties the field:
+// sealed for good in their place, the value would stay readable where it is stored. Past those
+// that hold personal data, one held in the clear is taken only as a whole value the field falls
+// back to, `value ?? previous`, never as a part of one, `${title} ${name}`.
 export const sourcesOf: SourcesOfFunction = ({
   shape,
   payload,
@@ -133,12 +179,12 @@ export const sourcesOf: SourcesOfFunction = ({
   at,
   field,
 }) => {
-  const shapeWith = (nulled: ReadonlySet<string>): unknown => {
-    const shapes = shape.shapesOf(payload, nulled);
+  const shapeWith = (nulled: ReadonlySet<string>, read = payload): unknown => {
+    const shapes = shape.shapesOf(read, nulled);
     return shapes === null ? NO_SHAPE : shapes[at];
   };
-  const valueWith = (nulled: ReadonlySet<string>): unknown => {
-    const held = shapeWith(nulled);
+  const valueWith = (nulled: ReadonlySet<string>, read = payload): unknown => {
+    const held = shapeWith(nulled, read);
     if (held === NO_SHAPE) return NO_SHAPE;
     return isRecord(held) ? held[field] : undefined;
   };
@@ -153,9 +199,22 @@ export const sourcesOf: SourcesOfFunction = ({
       differing(before, after).some((other) => other !== field && holds(after[other]))
     );
   };
+  // Whether the field, beside those taken, holds another value once the candidate holds another of
+  // its kind: what holds the value does, what only guards it leaves the field as it was or empty.
+  const carries = (taken: ReadonlySet<string>, candidate: string, base: unknown): boolean =>
+    TEXT_CHANGES.some((change) => {
+      const value = valueWith(taken, {
+        ...payload,
+        [candidate]: changed(payload[candidate], change),
+      });
+      return holds(value) && textOf(value) !== textOf(base);
+    });
   const reach = (pool: readonly string[], from?: Sources): Sources => {
     const fields = new Set(from?.fields);
     const selectors = new Set(from?.selectors);
+    // Past what those that hold personal data give: a value in the clear is taken whole or not at
+    // all.
+    const whole = fields.size > 0;
     const reached = (unread: boolean, held: boolean): Sources => ({
       fields: [...fields],
       selectors: [...selectors],
@@ -171,12 +230,13 @@ export const sourcesOf: SourcesOfFunction = ({
         (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
       );
       // Alone, so an equal value beside it, `billing` and `shipping`, stays.
-      const alone = same.find((candidate) => {
+      const alone = same.filter((candidate) => {
         const value = valueWith(new Set([...fields, candidate]));
         return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
       });
-      if (alone !== undefined) {
-        fields.add(alone);
+      const taken = alone.find((candidate) => carries(fields, candidate, base)) ?? alone[0];
+      if (taken !== undefined) {
+        fields.add(taken);
         return reached(false, false);
       }
       const nulled = valueWith(new Set([...fields, ...same]));
@@ -197,8 +257,13 @@ export const sourcesOf: SourcesOfFunction = ({
       });
       if (changing.length === 0) return reached(unread, true);
       const sourcing = changing.filter((candidate) => !selects(fields, candidate));
-      if (sourcing.length === 0) for (const candidate of changing) selectors.add(candidate);
-      for (const candidate of sourcing.length > 0 ? sourcing : changing) fields.add(candidate);
+      const carrying = sourcing.filter((candidate) => carries(fields, candidate, base));
+      const taken = carrying.length > 0 ? carrying : sourcing.length > 0 ? sourcing : changing;
+      if (whole && holds(valueWith(new Set([...fields, ...taken])))) return reached(unread, true);
+      for (const candidate of taken) {
+        fields.add(candidate);
+        if (sourcing.length === 0) selectors.add(candidate);
+      }
       base = valueWith(fields);
     }
     // Each read as `null` alone, but not all of them together: sealing them would leave the event

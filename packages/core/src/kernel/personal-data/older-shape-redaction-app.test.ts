@@ -922,7 +922,9 @@ describe("a redaction of an event stored in an older shape that holds in the cle
 
     await expect(
       app.redact("c-1", { events: [asked(stored, ["label"])] } as never),
-    ).rejects.toThrow(`redact cannot reach the event ${stored?.id}: it holds "label" in the clear`);
+    ).rejects.toThrow(
+      `redact cannot reach the event ${stored?.id}: it holds "kind", which "label" comes from, in the clear`,
+    );
     expect(await ledgerOf(store)).toEqual([]);
   });
 });
@@ -1194,6 +1196,222 @@ const notedMarked = registryOf({
   processes: {},
 });
 
+// `consentedAfter`, normalising the email it reads.
+const normalisedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    emailGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ email: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    emailGiven: {
+      upcasts: [
+        ({ consent, email }: { consent: boolean | null; email: string | null }) => ({
+          email: consent && email !== null ? email.trim().toLowerCase() : null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// A name of then beside its title, held in the clear; joined since into one, which `keeps` the
+// title beside it.
+const titledBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    customerNamed: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ title: notPersonal(z.string()), name: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    nameCustomer: command("customerNamed", ["customerId", "title", "name"], ({ title, name }) => ({
+      title,
+      name,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const titledAfter = (keeps: boolean) =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      customerNamed: {
+        payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+          z.object({
+            ...(keeps ? { title: notPersonal(z.string()) } : {}),
+            fullName: personal(z.string()),
+          }),
+        evolve: same,
+      },
+    },
+    upcasts: {
+      customerNamed: {
+        upcasts: [
+          ({ title, name }: { title: string; name: string | null }) => ({
+            ...(keeps ? { title } : {}),
+            fullName: `${title} ${name}`,
+          }),
+        ],
+      },
+    },
+    commands: {},
+    policies: {},
+    processes: {},
+  });
+
+// An address of then beside the one before it, in the clear; the code of now reads the one before
+// where the address is gone, and keeps it as a field of its own.
+const movedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    customerMoved: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ value: personal(z.string()), previous: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    moveCustomer: command(
+      "customerMoved",
+      ["customerId", "value", "previous"],
+      ({ value, previous }) => ({ value, previous }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const movedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    customerMoved: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ address: personal(z.string()), previous: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    customerMoved: {
+      upcasts: [
+        ({ value, previous }: { value: string | null; previous: string }) => ({
+          address: value ?? previous,
+          previous,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// An address of then in two parts, joined since; the upcast reads either part as `null`, but,
+// counting them, not both.
+const partedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressParted: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ first: personal(z.string()), second: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    partAddress: command(
+      "addressParted",
+      ["customerId", "first", "second"],
+      ({ first, second }) => ({ first, second }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const partedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressParted: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ address: personal(z.string()), parts: notPersonal(z.number()) }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    addressParted: {
+      upcasts: [
+        ({ first, second }: { first: string | null; second: string | null }) => ({
+          address: first === null ? (second ?? "") : `${first}${second ?? ""}`,
+          parts: first === null && second === null ? (null as unknown as string).length : 2,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// An address, the same in each code, and a contact of then held as one value, split since.
+const settledBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressSet: valued,
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ contact: personal(z.object({ address: z.string(), phone: z.string() })) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    setAddress: command("addressSet", ["customerId", "value"], ({ value }) => ({ value })),
+    saveContact: command(
+      "contactSaved",
+      ["customerId", "address", "phone"],
+      ({ address, phone }) => ({ contact: { address, phone } }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const settledAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressSet: valued,
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).nullable(),
+          phone: personal(z.string()).nullable(),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactSaved: {
+      upcasts: [
+        ({ contact }: { contact: { address: string; phone: string } | null }) => ({
+          address: contact?.address ?? null,
+          phone: contact?.phone ?? null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
 describe.each([
   ["memory", inMemory],
   ["SQLite file", onFile],
@@ -1351,6 +1569,185 @@ describe.each([
       } as never);
 
       expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(true);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([
+        { address: null, phone: null },
+      ]);
+    });
+
+    it("seals the email a consent guards, never the consent, where the upcast normalises the email", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        consentedBefore,
+        normalisedAfter,
+        (then) =>
+          send(then, "giveEmail", {
+            customerId: "c-1",
+            consent: "yes",
+            email: " Ann@Example.com ",
+          }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "EmailGiven", ["email"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "email")).toBe(true);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([[{ type: "EmailGiven", fields: ["email"] }]]);
+      expect(await contactData(older.app)).toEqual([
+        { type: "EmailGiven", data: { consent: true, email: null }, redacted: ["email"] },
+      ]);
+    });
+
+    it("seals the name a full name is joined from, never the title beside it in the clear, kept since or not", async () => {
+      for (const keeps of [true, false]) {
+        const store = storeOf();
+        const { older, app, adapter, stored } = await writtenThen(
+          store,
+          titledBefore,
+          titledAfter(keeps),
+          (then) => send(then, "nameCustomer", { customerId: "c-1", title: "Dr", name: "Ann" }),
+        );
+
+        await app.redact("c-1", {
+          events: [asked(stored, "CustomerNamed", ["fullName"])],
+        } as never);
+
+        const [kept] = await contactOf(adapter);
+        expect(redactedIn(kept, "name")).toBe(true);
+        expect(kept?.payload).toMatchObject({ title: "Dr" });
+        expect(await redactedOf(adapter)).toEqual([[{ type: "CustomerNamed", fields: ["name"] }]]);
+        expect(await contactData(older.app)).toEqual([
+          { type: "CustomerNamed", data: { name: null }, redacted: ["name"] },
+        ]);
+      }
+    });
+
+    it("seals the value alone where the field falls back to one in the clear the current shape keeps as a field of its own", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(store, movedBefore, movedAfter, (then) =>
+        send(then, "moveCustomer", { customerId: "c-1", value: "Bilbao", previous: "Getxo" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "CustomerMoved", ["address"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "value")).toBe(true);
+      expect(kept?.payload).toMatchObject({ previous: "Getxo" });
+      expect(await redactedOf(adapter)).toEqual([[{ type: "CustomerMoved", fields: ["value"] }]]);
+    });
+
+    it("applies nothing of a redaction the reconciliation cannot apply whole, and all of it once code before it stops", async () => {
+      const store = storeOf();
+      const first = await start(store, nestedBefore);
+      await send(first.app, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" });
+      await send(first.app, "saveContact", { customerId: "c-1", address: "Getxo", phone: "700" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, nestedBefore);
+      const { adapter } = await start(store, nestedAfter, { beside: older });
+      const [whole, part] = await contactOf(adapter);
+      // The second, by another person, lands after it.
+      await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+        intended([
+          asked(whole, "ContactSaved", ["address", "phone"]),
+          asked(part, "ContactSaved", ["address"]),
+        ]),
+        {
+          ...intended([{ ...asked(part, "ContactSaved", ["address"]), aggregateId: "c-2" }]),
+          personId: "c-2",
+          eventId: "by-hand-later",
+        },
+      ]);
+
+      const beside = await start(store, nestedAfter, { beside: older });
+
+      expect(await redactedOf(beside.adapter)).toEqual([]);
+      expect(
+        (await contactOf(beside.adapter)).map((event) => redactedIn(event, "contact")),
+      ).toEqual([false, false]);
+      await older.stop();
+      const later = await start(store, nestedAfter);
+      expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+        { address: null, phone: null },
+        { address: null, phone: "700" },
+      ]);
+    });
+
+    it("leaves to the reconciliation a redaction applied again by hand that it cannot apply whole, which applies it once code before it stops", async () => {
+      const cases = [
+        // The address comes from a stored field that gives the phone too.
+        {
+          earlier: nestedBefore,
+          later: nestedAfter,
+          type: "ContactSaved",
+          write: (then: BoundaApp<Registry>) =>
+            send(then, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" }),
+        },
+        // From two the upcast cannot read as `null` together.
+        {
+          earlier: partedBefore,
+          later: partedAfter,
+          type: "AddressParted",
+          write: (then: BoundaApp<Registry>) =>
+            send(then, "partAddress", { customerId: "c-1", first: "Bil", second: "bao" }),
+        },
+      ];
+      for (const { earlier, later, type, write } of cases) {
+        const store = storeOf();
+        const { older, app, adapter, stored } = await writtenThen(store, earlier, later, write);
+
+        expect(await app.applyAgain([intended([asked(stored, type, ["address"])])])).toEqual([
+          expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
+        ]);
+
+        expect(await redactedOf(adapter)).toEqual([]);
+        expect((await contactOf(adapter))[0]?.payload).toEqual(stored?.payload);
+        await older.stop();
+        const alone = await start(store, later);
+        expect(redactedIn((await contactOf(alone.adapter))[0], "address")).toBe(true);
+      }
+    });
+
+    it("settles what code before it wrote after a redaction, through a stored field that gives more, once that code stops", async () => {
+      const store = storeOf();
+      const older = await start(store, settledBefore);
+      const now = await start(store, settledAfter, { beside: older });
+      await send(older.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      const [address] = await contactOf(now.adapter);
+      await now.app.redact("c-1", { events: [asked(address, "AddressSet", ["value"])] } as never);
+      await send(older.app, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" });
+      await send(older.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+
+      await now.app.runUntilIdle();
+
+      const [, contact, again] = await contactOf(now.adapter);
+      expect(redactedIn(contact, "contact")).toBe(false);
+      expect(redactedIn(again, "value")).toBe(false);
+      await older.stop();
+      await now.stop();
+      const later = await start(store, settledAfter);
+      await later.app.runUntilIdle();
+      expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+        { value: null },
+        { address: null, phone: "600" },
+        { value: null },
+      ]);
+    });
+
+    it("applies again by hand a redaction of the fields a personal object sealed for the person gives", async () => {
+      const store = storeOf();
+      const first = await start(store, nestedBefore);
+      await send(first.app, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const { app, adapter } = await start(store, nestedAfter);
+      const [stored] = await contactOf(adapter);
+
+      expect(
+        await app.applyAgain([intended([asked(stored, "ContactSaved", ["address", "phone"])])]),
+      ).toEqual([expect.objectContaining({ kind: "redaction", outcome: "applied" })]);
+
       expect((await contactData(app)).map(({ data }) => data)).toEqual([
         { address: null, phone: null },
       ]);

@@ -294,7 +294,7 @@ describe("sourcesOf", () => {
     ).toBe(false);
   });
 
-  it("takes the stored field that holds the value before one that only selects it, a sealed one alone, and of those nothing marks, one that selects with what it selects", () => {
+  it("takes the stored field that holds the value, sealed, marked or neither, never one that only selects or guards it", () => {
     const selected: Upcast = ({ channel, contact }) => ({
       email: channel === "email" ? contact : undefined,
     });
@@ -312,7 +312,7 @@ describe("sourcesOf", () => {
       held: false,
     });
     expect(found(lowered, payload, "email", [], ["contact"]).fields).toEqual(["contact"]);
-    expect(sources(lowered, payload, "email")).toEqual(["channel", "contact"]);
+    expect(sources(lowered, payload, "email")).toEqual(["contact"]);
   });
 
   it("takes the stored field whose null leaves the upcasts no shape to hold the field", () => {
@@ -367,6 +367,79 @@ describe("sourcesOf", () => {
       found(named, { firstName: "Ann", lastName: "Smith" }, "fullName", ["firstName", "lastName"])
         .fields,
     ).toEqual(["firstName", "lastName"]);
+  });
+
+  it("takes the sealed stored field the upcasts make the value of, never one that only guards it, whatever the value's kind", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload)).fields;
+    const normalised: Upcast = ({ consent, email }) => ({
+      email: consent ? (email === null ? null : (email as string).trim().toLowerCase()) : null,
+    });
+    expect(sealed(normalised, { consent: true, email: " Ann@Example.com " }, "email")).toEqual([
+      "email",
+    ]);
+    // A date its upcast parses, and the part of an email before the `@`.
+    const born: Upcast = ({ consent, date }) => ({
+      born: consent && date !== null ? new Date(date as string).toISOString() : null,
+    });
+    expect(sealed(born, { consent: true, date: "2026-06-01" }, "born")).toEqual(["date"]);
+    const user: Upcast = ({ consent, email }) => ({
+      user: consent && email !== null ? (email as string).split("@")[0] : null,
+    });
+    for (const email of ["ann@example.com", "zz@example.com", "ZZ@example.com", "99@example.com"]) {
+      expect(sealed(user, { consent: true, email }, "user")).toEqual(["email"]);
+    }
+    const signed: Upcast = ({ consent, sign }) => ({
+      sign: consent && sign !== null ? (sign as string).trim() : null,
+    });
+    expect(sealed(signed, { consent: true, sign: " - " }, "sign")).toEqual(["sign"]);
+    const level: Upcast = ({ consent, floor }) => ({
+      level: consent && floor !== null ? (floor as number) * 10 : null,
+    });
+    expect(sealed(level, { consent: true, floor: 3 }, "level")).toEqual(["floor"]);
+    const risk: Upcast = ({ consent, smoker }) => ({
+      risk: consent && smoker !== null ? (smoker ? "high" : "low") : null,
+    });
+    expect(sealed(risk, { consent: true, smoker: true }, "risk")).toEqual(["smoker"]);
+    const placed: Upcast = ({ consent, contact, lines }) => ({
+      address: consent
+        ? ((contact as { address?: string } | null)?.address?.toUpperCase() ?? null)
+        : null,
+      street: consent ? ((lines as string[] | null)?.join(", ").toUpperCase() ?? null) : null,
+    });
+    const contact = { consent: true, contact: { address: "Bilbao" }, lines: ["Gran Vía 1"] };
+    expect(sealed(placed, contact, "address")).toEqual(["contact"]);
+    expect(sealed(placed, contact, "street")).toEqual(["lines"]);
+    // Of two that hold an equal value, the one the field takes, not the one that guards it.
+    const active: Upcast = ({ consent, active }) => ({ address: consent ? active : null });
+    expect(sealed(active, { consent: true, active: true }, "address")).toEqual(["active"]);
+  });
+
+  it("takes, past the sealed stored fields a value is made of, none in the clear that is only a part of it", () => {
+    const titled: Upcast = ({ title, name }) => ({ fullName: `${title} ${name}` });
+    expect(found(titled, { title: "Dr", name: "Ann" }, "fullName", ["name"])).toEqual({
+      fields: ["name"],
+      selectors: [],
+      unread: false,
+      held: true,
+    });
+    const nested: Upcast = ({ street, country }) => ({ address: { street, country } });
+    expect(
+      found(nested, { street: "Gran Vía", country: "ES" }, "address", ["street"]).fields,
+    ).toEqual(["street"]);
+    // Whole, as the value the field falls back to, it is taken.
+    const either: Upcast = ({ value, previous }) => ({ address: value ?? previous });
+    expect(
+      found(either, { value: "Bilbao", previous: "Getxo" }, "address", ["value"]).fields,
+    ).toEqual(["value", "previous"]);
+    const listed: Upcast = ({ street, city, kind }) => ({
+      address:
+        kind === null ? null : [street, city].filter((part) => part !== null).join(", ") || null,
+    });
+    expect(
+      found(listed, { street: "Gran Vía", city: "Bilbao", kind: "home" }, "address", ["street"])
+        .fields,
+    ).toEqual(["street", "city"]);
   });
 
   it("takes, of those nothing marks, the value alone where it empties the field, and the kind whose null moves it elsewhere only where nothing else does", () => {
@@ -577,7 +650,7 @@ describe("redactionSeals of an event stored in an older shape", () => {
     expect(await seals(valued, payload, ["address"])).toBe(true);
   });
 
-  it("seals a value held in the clear alone where the marks of now or a set the store recorded mark it, and else leaves it with the kind whose null empties another field too", async () => {
+  it("seals a value held in the clear alone, marked or not, never the kind that guards it, whose null empties another field too", async () => {
     const trimmed = (value: unknown) => (value === null ? null : (value as string).trim());
     // The kind's null empties the floor as well: taken with the value, it would change that too.
     const placed = (stored: string): Upcast => {
@@ -592,8 +665,8 @@ describe("redactionSeals of an event stored in an older shape", () => {
     const payload = { value: " Bilbao ", kind: "home" };
     expect(await seals(placed("value"), payload, ["address"], [["value"]])).toBe(true);
     expect(await seals(placed("value"), payload, ["address"], [null, ["value"]])).toBe(true);
-    expect(await seals(placed("value"), payload, ["address"], [["note"]])).toBe(false);
-    expect(await seals(placed("value"), payload, ["address"])).toBe(false);
+    expect(await seals(placed("value"), payload, ["address"], [["note"]])).toBe(true);
+    expect(await seals(placed("value"), payload, ["address"])).toBe(true);
   });
 
   it("never seals a value held in the clear under the marks of now for a field only an earlier shape holds", async () => {
@@ -614,14 +687,28 @@ describe("redactionSeals of an event stored in an older shape", () => {
     );
   });
 
-  it("leaves a stored field that feeds a field of the current shape besides those asked, and seals it asked with both", async () => {
+  it("seals a stored field that feeds a field of the current shape besides those asked once the event is written in that shape, and leaves it where nothing writes it so", async () => {
     const split: Upcast = ({ contact }) => {
       const held = contact as { address?: string; phone?: string } | null;
       return { address: held?.address ?? null, phone: held?.phone ?? null };
     };
     const payload = { contact: { address: "Bilbao", phone: "600" } };
-    expect(await seals(split, payload, ["address"])).toBe(false);
+    expect(await seals(split, payload, ["address"])).toBe(true);
     expect(await seals(split, payload, ["address", "phone"])).toBe(true);
+    // The phone only a shape between holds.
+    const dropped: Upcast[] = [split, ({ address }) => ({ address })];
+    expect(await seals(dropped, payload, ["phone"])).toBe(false);
+  });
+
+  it("seals a personal object sealed for the person, which the upcasts read as one that holds nothing", async () => {
+    const split: Upcast = ({ contact }) => {
+      const held = contact as { address?: string; phone?: string } | null;
+      return { address: held?.address ?? null, phone: held?.phone ?? null };
+    };
+    for (const fields of [["address"], ["address", "phone"]]) {
+      expect(await seals(split, { contact: testSealedValue("c-1", "k-1") }, fields)).toBe(true);
+      expect(await seals(split, { contact: testSealedValue("c-1", "k-2") }, fields)).toBe(false);
+    }
   });
 
   it("never seals a value held in the clear under the category of the field asked where the current shape leaves its own field unmarked", async () => {

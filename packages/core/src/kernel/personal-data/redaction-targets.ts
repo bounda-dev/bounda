@@ -81,10 +81,11 @@ export interface UnsealedForFunction {
 export const unsealedFor: UnsealedForFunction = (holder, field, personId, asked = field) => {
   const stored = holder[field];
   if (stored === undefined) return `it holds no "${asked}"`;
-  if (!isSealed(stored)) return `it holds "${asked}" in the clear`;
+  const named = field === asked ? `"${field}"` : `"${field}", which "${asked}" comes from,`;
+  if (!isSealed(stored)) return `it holds ${named} in the clear`;
   return stored.$personal.person === personId
     ? null
-    : `it holds "${asked}" sealed for another person`;
+    : `it holds ${named} sealed for another person`;
 };
 
 export interface TargetUnderCurrentNameFunction {

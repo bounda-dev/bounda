@@ -328,7 +328,8 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     strict: true,
     record: true,
   });
-  if (outcome === null) {
+  // Strict, it never waits.
+  if (outcome === null || "waiting" in outcome) {
     const { version } = await redactions.storage.eventStore.load({
       aggregateType: BOUNDA_AGGREGATE,
       aggregateId: personId,
@@ -453,6 +454,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
   if (values.length > 0) {
     const matcher = redactedMatcher(personId, values);
     const since = await writtenSince(redactions, outside, payload, matcher.equal, batchSize);
+    // One that waits stays in the forget ledger, whose reconciliation applies it then.
     if (since.length > 0) {
       await redactIntended({
         redactions,
