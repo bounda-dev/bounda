@@ -169,7 +169,7 @@ describe("walkFingerprint", () => {
 });
 
 describe("marksFingerprint", () => {
-  it("names a renamed event as its first name, so a rename alone keeps both fingerprints, and a merge or a new upcast does not", () => {
+  it("names a renamed event as its first name, so a first rename keeps both fingerprints, a later one or a merge walks apart, and a new upcast does", () => {
     const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
     const other: PersonalMarks = { person: null, fields: ["phone"], categories: {} };
     const before = runtimes({ events: { CustomerSignedUp: marks } });
@@ -183,8 +183,10 @@ describe("marksFingerprint", () => {
     });
     for (const fingerprint of [marksFingerprint, walkFingerprint]) {
       expect(fingerprint(renamed)).toEqual(fingerprint(before));
-      expect(fingerprint(twice)).toEqual(fingerprint(before));
     }
+    expect(marksFingerprint(twice)).toEqual(marksFingerprint(renamed));
+    // Code before the second rename read its events under that name in versions of its own.
+    expect(walkFingerprint(twice)).not.toEqual(walkFingerprint(renamed));
     const two = runtimes({ events: { CustomerSignedUp: marks, CustomerImported: other } });
     const merged = runtimes({
       events: { CustomerJoined: marks },
@@ -193,6 +195,19 @@ describe("marksFingerprint", () => {
     });
     expect(marksFingerprint(merged)).not.toEqual(marksFingerprint(two));
     expect(walkFingerprint(merged)).not.toEqual(walkFingerprint(two));
+    // A type that marked nothing, merged into one that does: code before the merge reads its
+    // events in that type's versions, so it walks apart even though the marks name the same.
+    const withUnmarked = runtimes({
+      events: { CustomerSignedUp: marks, CustomerImported: null },
+      versions: { CustomerSignedUp: 2 },
+    });
+    const mergedUnmarked = runtimes({
+      events: { CustomerJoined: marks },
+      formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      versions: { CustomerJoined: 2 },
+    });
+    expect(marksFingerprint(mergedUnmarked)).toEqual(marksFingerprint(withUnmarked));
+    expect(walkFingerprint(mergedUnmarked)).not.toEqual(walkFingerprint(withUnmarked));
     const reshaped = runtimes({
       events: { CustomerRegistered: marks },
       formerly: { CustomerRegistered: ["CustomerSignedUp"] },

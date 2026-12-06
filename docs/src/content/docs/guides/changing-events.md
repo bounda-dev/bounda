@@ -216,10 +216,12 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
 - **Oldest first.** A type renamed twice lists both names, oldest first:
   `["OrderCreated", "OrderSubmitted"]`. The first one names the event's
   [marks of personal data](/guides/personal-data/#renamed-event-types) for as long as the event
-  lives, so a rename neither erases the answers remembered for
-  [idempotent commands](/guides/idempotent-commands/) nor sends the
-  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Reordering the
-  list names them otherwise, once, as a change of marks does.
+  lives, so a rename never erases the answers remembered for
+  [idempotent commands](/guides/idempotent-commands/), and the first one does not send the
+  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Each name after
+  the first makes it walk once more, as a merge does: code that had that name may read its events
+  in other versions. Reordering the list names the marks otherwise, once, as a change of marks
+  does.
 - **The schema version counts on.** The version belongs to the event, not to its name: an
   `OrderCreated` stored in version 2 goes through the upcasters from version 2 on, as an
   `OrderPlaced` of version 2 does. Move the old type's upcasters into the new upcast module as they
@@ -277,9 +279,11 @@ each was stored under. The payload of today holds what either said, `{ address?,
 event's `payload` admits each part alone, and its `evolve` reads either. Two types whose versions
 differ enter the chain at different links; the upcasters must carry each from where it was stored.
 
-When the merged types mark personal data, the merge changes their marks, as reordering
-`formerly` does: the backfill walks once more, and answers remembered before it are erased, as
-after any change of marks.
+When the event they become marks personal data, the backfill walks once more, and while code from
+before the merge runs, neither the walk nor a redaction writes an event in its current shape,
+since that code reads each merged type in its own versions. When more than one of them marked
+personal data, the merge changes their marks, as reordering `formerly` does: answers remembered
+before it are erased, as after any change of marks.
 
 ## Retiring an event type
 

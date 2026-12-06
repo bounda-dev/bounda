@@ -667,12 +667,15 @@ every set of its names, and a renamed type keeps its upcast module, with `former
 is retired, or the sets recorded under its former names would belong to no type.
 
 The marks name an event by the first name of its `formerly`, so a rename alone changes none of what
-is sealed under them: the backfill does not walk the store again, and an answer
-[remembered](#remembered-answers) before the rename replays after it, even from an instance of the
-code before it, which takes the same walk. Reordering the `formerly` of a type that marks personal
-data, or [merging](/guides/changing-events/#merging-event-types) such types, names the marks
-otherwise, once: the walk runs again and the answers remembered before are erased, as after
-any change of marks. A new upcaster walks again, as it always does.
+is sealed under them: an answer [remembered](#remembered-answers) before the rename replays after
+it, even from an instance of the code before it, and the first rename does not walk the store
+again, since that instance takes the same walk. Each name after the first in `formerly`, a later
+rename or a [merge](/guides/changing-events/#merging-event-types), walks the store once more, and
+while code from before it runs, neither the walk nor a redaction writes an event in its current
+shape: that code may read the events stored under that name as a type of its own, in its own
+versions. Reordering the `formerly` of a type that marks personal data, or merging types that
+each mark personal data, names the marks otherwise, once: the answers remembered before are
+erased, as after any change of marks. A new upcaster walks again, as it always does.
 
 A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
 a name its type had: an export taken before the rename names it so, and `redact` reaches the event
