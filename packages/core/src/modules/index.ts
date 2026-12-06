@@ -120,11 +120,14 @@ export type {
   LineageProblem,
   LineageProblemsArgs,
   LineageProblemsFunction,
+  MergedNameProblemArgs,
+  MergedNameProblemFunction,
   MergedReactionProblemArgs,
   MergedReactionProblemFunction,
   NamedReaction,
+  NamingReaction,
 } from "./lineage.ts";
-export { lineageProblems, mergedReactionProblem } from "./lineage.ts";
+export { lineageProblems, mergedNameProblem, mergedReactionProblem } from "./lineage.ts";
 export type {
   CapitalizeFunction,
   PolicyTriggerArgs,

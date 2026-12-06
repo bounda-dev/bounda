@@ -3,7 +3,7 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import { lineageOf, mergedReactionProblem } from "../../modules/lineage.ts";
+import { lineageOf, mergedNameProblem, mergedReactionProblem } from "../../modules/lineage.ts";
 import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
@@ -146,6 +146,9 @@ const compileDeadlines = (
 
 interface FormerName {
   readonly now: string;
+  readonly aggregate: string;
+  // The current name, or that of the retired event it became, unqualified.
+  readonly type: string;
   readonly retired: boolean;
   readonly merged: boolean;
 }
@@ -172,9 +175,19 @@ const refusalOf = (path: string, name: string, known: KnownEvents): Configuratio
       `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
     );
   }
+  if (former.retired) {
+    return new ConfigurationError(
+      `${path}: "${name}" is now "${former.now}", a retired event, which nothing reacts to`,
+    );
+  }
   return new ConfigurationError(
-    former.retired
-      ? `${path}: "${name}" is now "${former.now}", a retired event, which nothing reacts to`
+    former.merged
+      ? `${path}: ${mergedNameProblem({
+          name: name.slice(former.aggregate.length + 1),
+          type: former.type,
+          aggregate: former.aggregate,
+          reaction: "process",
+        })}`
       : `${path}: "${name}" is now "${former.now}"; name events.${former.now}`,
   );
 };
@@ -191,6 +204,24 @@ const knownEvents = (
   return new Set(names);
 };
 
+// The event key of the handler a process has for each current event of a source, named after it
+// or a former name of it.
+const handledBy = (
+  source: string,
+  byEvent: ProcessEntry["handlers"][string],
+  known: KnownEvents,
+): ReadonlyMap<string, string> => {
+  const keys = new Map<string, string>();
+  for (const eventKey of Object.keys(byEvent)) {
+    const named = qualifiedEventType(source, capitalize(eventKey));
+    const former = known.former.get(named);
+    if (former?.retired === true || former?.merged === true) continue;
+    const qualified = former?.now ?? named;
+    if (known.current.has(qualified) && !keys.has(qualified)) keys.set(qualified, eventKey);
+  }
+  return keys;
+};
+
 // A handler's file names the event it takes; one named after a former name takes the current
 // event, so renaming an event leaves its handlers as they are, but one named after a merged name
 // would take every event of the type it was merged into.
@@ -202,6 +233,7 @@ const compileHandlers = (
   const handlers: Record<string, ProcessRuntime["handlers"][string]> = {};
   const files: Record<string, string> = {};
   for (const [source, byEvent] of Object.entries(entry.handlers)) {
+    const kept = handledBy(source, byEvent, known);
     for (const [eventKey, handler] of Object.entries(byEvent)) {
       const at = `${path}.handlers.${source}.${eventKey}`;
       const named = qualifiedEventType(source, capitalize(eventKey));
@@ -216,9 +248,10 @@ const compileHandlers = (
         throw new ConfigurationError(
           `${at}: ${mergedReactionProblem({
             name: capitalize(eventKey),
-            type: former.now.slice(source.length + 1),
+            type: former.type,
             aggregate: source,
             reaction: "handler",
+            handledBy: kept.get(former.now),
           })}`,
         );
       }
@@ -437,6 +470,8 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
       formerly[aggregate] = { ...formerly[aggregate], [name]: qualifiedName };
       former.set(qualifiedName, {
         now: qualifiedEventType(aggregate, of.type),
+        aggregate,
+        type: of.type,
         retired: of.retired,
         merged: of.merged,
       });

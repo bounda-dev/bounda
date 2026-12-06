@@ -8,6 +8,7 @@ import {
   type LineageExport,
   lineageOf,
   lineageProblems,
+  mergedNameProblem,
   mergedReactionProblem,
 } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
@@ -269,7 +270,14 @@ const validateReadModel = (
           // A file named after a former name projects the current event; "on" names it.
           problems.push({
             path,
-            message: `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
+            message: of.merged
+              ? mergedNameProblem({
+                  name: trigger,
+                  type: of.type,
+                  aggregate,
+                  reaction: "projection",
+                })
+              : `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
           });
         } else if (of.merged) {
           problems.push({

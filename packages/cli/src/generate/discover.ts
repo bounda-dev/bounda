@@ -5,6 +5,7 @@ import {
   BOUNDA_AGGREGATE,
   type LineageExport,
   lineageProblems,
+  mergedNameProblem,
   mergedReactionProblem,
   policyTrigger,
   RECIPIENT_HANDLERS,
@@ -285,12 +286,14 @@ const discoverPolicies = async (
 };
 
 // The event a process handler's file names, by the name it has now, or what is wrong with it:
-// `of` says whose events, "this aggregate" or "the aggregate "<name>"".
+// `of` says whose events, "this aggregate" or "the aggregate "<name>"", and `siblings` the event
+// keys of the process's other handlers of that aggregate.
 const handledEvent = (
   lineage: Lineage,
   eventKey: string,
   aggregate: string,
   of: string,
+  siblings: readonly string[],
 ): { readonly event: LineageEntry } | { readonly problem: string } => {
   const event = lineage.get(typeNameOf(eventKey));
   if (event === undefined) return { problem: `"${eventKey}" is not an event of ${of}` };
@@ -309,6 +312,10 @@ const handledEvent = (
       type: event.typeName,
       aggregate,
       reaction: "handler",
+      handledBy: siblings.find((sibling) => {
+        const other = lineage.get(typeNameOf(sibling));
+        return other?.key === event.key && !other.retired && !other.merged;
+      }),
     }),
   };
 };
@@ -364,6 +371,9 @@ const discoverProcess = async (
     }
   }
   const deadlines: ProcessDeadlineModel[] = [];
+  const ownHandlers = listing.modules
+    .map((module) => processHandlerEventOf(module))
+    .filter((eventKey) => eventKey !== null);
   for (const module of listing.modules) {
     if (module === INDEX) continue;
     const path = join(directory, `${module}.ts`);
@@ -382,7 +392,7 @@ const discoverProcess = async (
       context.problems.add(path, "process handlers are named on-<event>.ts or at-<deadline>.ts");
       continue;
     }
-    const handled = handledEvent(lineage, eventKey, aggregate, "this aggregate");
+    const handled = handledEvent(lineage, eventKey, aggregate, "this aggregate", ownHandlers);
     if ("problem" in handled) {
       context.problems.add(path, handled.problem);
       continue;
@@ -1134,6 +1144,9 @@ const resolveHandlers = (
           handler.eventKey,
           handler.aggregate,
           `the aggregate "${handler.aggregate}"`,
+          process.handlers
+            .filter((other) => other.aggregate === handler.aggregate)
+            .map((other) => other.eventKey),
         );
         if ("problem" in handled) {
           context.problems.add(handler.path, handled.problem);
@@ -1287,13 +1300,14 @@ interface Triggers {
   readonly problems: readonly string[];
 }
 
-// `on` names events as they are named now: boot refuses a former name, a retired one and one that is
-// none, and a reaction to nothing never runs.
+// `on` names events as they are named now: boot refuses a former name, a merged one, a retired one
+// and one that is none, and a reaction to nothing never runs.
 const triggersOfOn = (
   source: TriggerSource,
   on: string | readonly string[],
-  nothing: string,
+  reaction: "policy" | "projection",
 ): Triggers => {
+  const nothing = reaction === "policy" ? "reacts to" : "projects";
   const names = typeof on === "string" ? [on] : on;
   const keys: string[] = [];
   const repeated = new Set(names.filter((name, index) => names.indexOf(name) !== index));
@@ -1315,6 +1329,10 @@ const triggersOfOn = (
         event.typeName === name
           ? `"${name}" is a retired event of ${of}, which nothing ${nothing}; take it out of "${ON_EXPORT}"`
           : `"${name}" is now "${event.typeName}", a retired event of ${of}, which nothing ${nothing}; take it out of "${ON_EXPORT}"`,
+      );
+    } else if (event.merged) {
+      problems.push(
+        mergedNameProblem({ name, type: event.typeName, aggregate: source.name, reaction }),
       );
     } else if (event.typeName !== name) {
       problems.push(`"${name}" is now "${event.typeName}" in ${of}; name that in "${ON_EXPORT}"`);
@@ -1376,7 +1394,7 @@ const resolvePolicyTriggers = async (
         const on = declaredOn(context, policy.path, texts.get(policy.path) as string);
         if (on === undefined) return policy;
         if (on !== null) {
-          const triggers = triggersOfOn(source, on, "reacts to");
+          const triggers = triggersOfOn(source, on, "policy");
           addAll(context, policy.path, triggers.problems);
           return { ...policy, triggerKeys: triggers.keys };
         }
@@ -1441,7 +1459,7 @@ const resolveProjectionTriggers = async (
         const on = declaredOn(context, projection.path, texts.get(projection.path) as string);
         if (on === undefined) return projection;
         if (on !== null) {
-          const triggers = triggersOfOn(source, on, "projects");
+          const triggers = triggersOfOn(source, on, "projection");
           addAll(context, projection.path, triggers.problems);
           return { ...projection, triggerKeys: triggers.keys };
         }

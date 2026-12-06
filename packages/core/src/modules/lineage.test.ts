@@ -3,6 +3,7 @@ import {
   formerlyOf,
   lineageOf,
   lineageProblems,
+  mergedNameProblem,
   mergedOf,
   mergedReactionProblem,
 } from "./lineage.ts";
@@ -253,16 +254,39 @@ describe("lineageProblems", () => {
 });
 
 describe("mergedReactionProblem", () => {
-  it("says what a reaction named after a merged name would take, and how to keep it", () => {
-    const args = { name: "EmailChanged", type: "ContactChanged", aggregate: "customer" };
+  const args = { name: "EmailChanged", type: "ContactChanged", aggregate: "customer" };
+
+  it("says what a reaction named after a merged name would take, and to fold it into the reaction to the type or tell the events apart", () => {
     expect(mergedReactionProblem({ ...args, reaction: "policy" })).toBe(
-      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; fold it into the policy that does the same on ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"',
     );
     expect(mergedReactionProblem({ ...args, reaction: "projection" })).toBe(
-      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model\'s projection of ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"',
     );
+  });
+
+  it("tells a process handler to take the type's name, or to fold into the handler the process has for it", () => {
     expect(mergedReactionProblem({ ...args, reaction: "handler" })).toBe(
-      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; rename it on-contact-changed.ts',
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; make it tell them apart by the payload and rename it on-contact-changed.ts',
+    );
+    expect(mergedReactionProblem({ ...args, reaction: "handler", handledBy: "contactSet" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; fold it into on-contact-set.ts, the process\'s handler of ContactChanged, and make that tell them apart by the payload',
+    );
+  });
+});
+
+describe("mergedNameProblem", () => {
+  const args = { name: "EmailChanged", type: "ContactChanged", aggregate: "customer" };
+
+  it("says what naming the type a merged name went into would take, never just to name it", () => {
+    expect(mergedNameProblem({ ...args, reaction: "policy" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would react to every ContactChanged, not only those stored as EmailChanged; fold it into the policy that does the same on ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"',
+    );
+    expect(mergedNameProblem({ ...args, reaction: "projection" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model\'s projection of ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"',
+    );
+    expect(mergedNameProblem({ ...args, reaction: "process" })).toBe(
+      '"customer.EmailChanged" was merged into "customer.ContactChanged", so naming events.customer.ContactChanged instead would take every ContactChanged, not only those stored as EmailChanged; make the process tell them apart by the payload and name events.customer.ContactChanged',
     );
   });
 });

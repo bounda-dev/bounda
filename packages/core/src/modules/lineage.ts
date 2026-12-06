@@ -201,33 +201,88 @@ export interface MergedReactionProblemArgs {
   readonly type: string;
   readonly aggregate: string;
   readonly reaction: NamedReaction;
+  /**
+   * For a process handler, the event key the process's handler of `type` is named after, by the
+   * type's current or a former name, when the process has one.
+   */
+  readonly handledBy?: string | undefined;
 }
 
 export interface MergedReactionProblemFunction {
   (args: MergedReactionProblemArgs): string;
 }
 
-const REACTS: Readonly<Record<NamedReaction, string>> = {
+const REACTS: Readonly<Record<NamedReaction | "process", string>> = {
   policy: "react to",
   projection: "project",
   handler: "handle",
+  process: "take",
 };
+
+// Retargeted to the type a name was merged into, a reaction takes the events of its every name:
+// naming the type alone, beside a reaction to it, would react twice.
+const retargeted = (reaction: "policy" | "projection", type: string, naming: string): string =>
+  `fold it into ${reaction === "policy" ? "the policy that does the same on" : "the read model's projection of"} ${type}, if there is one, or make it tell them apart by the payload and ${naming}`;
+
+const handlerFile = (key: string): string => `on-${toKebabCase(key)}.ts`;
 
 /**
  * Why a policy, a projection or a process handler named after a type merged into another is
  * refused unless a policy or a projection exports `on`: it would take every event of the type it
  * was merged into, those stored under any other name too. A process handler takes no `on`, so it
- * is told to take the current name, which leaves the process as it was. Boot and
- * `bounda generate` both report it, in the same words.
+ * is told to take the type's name or, when the process handles the type already, to fold into that
+ * handler. Boot and `bounda generate` both report it, in the same words.
  */
 export const mergedReactionProblem: MergedReactionProblemFunction = ({
   name,
   type,
   aggregate,
   reaction,
+  handledBy,
 }) =>
   `"${name}" was merged into "${type}" in the aggregate "${aggregate}", so a ${reaction} named after it would ${REACTS[reaction]} every ${type}, not only those stored as ${name}; ${
-    reaction === "handler"
-      ? `rename it on-${toKebabCase(type.charAt(0).toLowerCase() + type.slice(1))}.ts`
-      : `to keep it under its name, export "on" naming "${type}"`
+    reaction !== "handler"
+      ? retargeted(reaction, type, `export "on" naming "${type}"`)
+      : handledBy === undefined
+        ? `make it tell them apart by the payload and rename it ${handlerFile(type.charAt(0).toLowerCase() + type.slice(1))}`
+        : `fold it into ${handlerFile(handledBy)}, the process's handler of ${type}, and make that tell them apart by the payload`
   }`;
+
+/**
+ * What names an event type: the `on` of a policy or of a projection, or a process's `config` or
+ * `correlate`.
+ */
+export type NamingReaction = "policy" | "projection" | "process";
+
+export interface MergedNameProblemArgs {
+  /**
+   * The name in `merged` it names.
+   */
+  readonly name: string;
+  /**
+   * The type it was merged into.
+   */
+  readonly type: string;
+  readonly aggregate: string;
+  readonly reaction: NamingReaction;
+}
+
+export interface MergedNameProblemFunction {
+  (args: MergedNameProblemArgs): string;
+}
+
+/**
+ * Why an `on`, a process `config` or a `correlate` that names a type merged into another is
+ * refused: naming the type it was merged into instead, as for a former name, would take every
+ * event of that type, those stored under any other name too. Boot and `bounda generate` both
+ * report it for an `on`, in the same words.
+ */
+export const mergedNameProblem: MergedNameProblemFunction = ({
+  name,
+  type,
+  aggregate,
+  reaction,
+}) =>
+  reaction === "process"
+    ? `"${aggregate}.${name}" was merged into "${aggregate}.${type}", so naming events.${aggregate}.${type} instead would ${REACTS[reaction]} every ${type}, not only those stored as ${name}; make the process tell them apart by the payload and name events.${aggregate}.${type}`
+    : `"${name}" was merged into "${type}" in the aggregate "${aggregate}", so naming "${type}" in "on" instead would ${REACTS[reaction]} every ${type}, not only those stored as ${name}; ${retargeted(reaction, type, `name "${type}"`)}`;

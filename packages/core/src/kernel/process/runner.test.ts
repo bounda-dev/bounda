@@ -267,29 +267,64 @@ describe("buildProcesses", () => {
     ).toThrow(`aggregates.order.processes.p.correlate: ${retired}`);
   });
 
-  it("refuses a handler whose file is named after a merged name, which would take every event of the type it was merged into", () => {
-    const merging = (handlers: Registry["aggregates"][string]["processes"][string]["handlers"]) =>
+  describe("of an event that took another type in", () => {
+    const merging = (
+      module: Registry["aggregates"][string]["processes"][string]["module"],
+      handlers: Registry["aggregates"][string]["processes"][string]["handlers"] = {},
+    ) =>
       processesOf(
         {
           aggregates: {
             order: {
               ...orderAggregateEntry(),
-              upcasts: { orderPlaced: { merged: ["OrderImported"] } },
-              processes: {
-                p: { module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) }, handlers },
-              },
+              upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderImported"] } },
+              processes: { p: { module, handlers } },
             },
           },
           readModels: {},
         },
         config,
       ).byName["order.p"];
-    expect(() => merging({ order: { orderImported: { handler: () => ({}) } } })).toThrow(
-      'aggregates.order.processes.p.handlers.order.orderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a handler named after it would handle every OrderPlaced, not only those stored as OrderImported; rename it on-order-placed.ts',
-    );
-    expect(
-      Object.keys(merging({ order: { orderPlaced: { handler: () => ({}) } } })?.handlers ?? {}),
-    ).toEqual(["order.OrderPlaced"]);
+    const startedByPlaced = { config: () => ({ startedBy: ["order.OrderPlaced"] }) };
+    const handler = { handler: () => ({}) };
+
+    it("refuses a handler whose file is named after a merged name, which would take every event of the type it was merged into", () => {
+      expect(() => merging(startedByPlaced, { order: { orderImported: handler } })).toThrow(
+        'aggregates.order.processes.p.handlers.order.orderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a handler named after it would handle every OrderPlaced, not only those stored as OrderImported; make it tell them apart by the payload and rename it on-order-placed.ts',
+      );
+      expect(
+        Object.keys(merging(startedByPlaced, { order: { orderPlaced: handler } })?.handlers ?? {}),
+      ).toEqual(["order.OrderPlaced"]);
+    });
+
+    it("tells such a handler to fold into the one the process has for the type, named after it or a former name, in either order", () => {
+      for (const [kept, handlers] of [
+        ["on-order-created.ts", { orderImported: handler, orderCreated: handler }],
+        ["on-order-placed.ts", { orderPlaced: handler, orderImported: handler }],
+      ] as const) {
+        expect(() => merging(startedByPlaced, { order: handlers })).toThrow(
+          `aggregates.order.processes.p.handlers.order.orderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a handler named after it would handle every OrderPlaced, not only those stored as OrderImported; fold it into ${kept}, the process's handler of OrderPlaced, and make that tell them apart by the payload`,
+        );
+      }
+    });
+
+    it("refuses a config or a correlate that names a merged name, saying that naming the event would take its every one", () => {
+      const refusal =
+        '"order.OrderImported" was merged into "order.OrderPlaced", so naming events.order.OrderPlaced instead would take every OrderPlaced, not only those stored as OrderImported; make the process tell them apart by the payload and name events.order.OrderPlaced';
+      expect(() => merging({ config: () => ({ startedBy: ["order.OrderImported"] }) })).toThrow(
+        `aggregates.order.processes.p: ${refusal}`,
+      );
+      expect(() =>
+        merging({
+          ...startedByPlaced,
+          correlate: ({
+            from,
+          }: {
+            from: Record<string, Record<string, (c: unknown) => unknown>>;
+          }) => [from.order?.OrderImported?.(() => null)],
+        } as never),
+      ).toThrow(`aggregates.order.processes.p.correlate: ${refusal}`);
+    });
   });
 
   it("takes a handler whose file is named after a former name for the current event, and tells a config that names one what it is now", () => {

@@ -244,8 +244,8 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  readModels.orderSummary.projections.order.emailChanged: "EmailChanged" was merged into "ContactChanged" in the aggregate "order", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
-          '  readModels.orderSummary.projections.order.phoneChanged: "PhoneChanged" is now "ContactChanged" in the aggregate "order"; name that in "on"',
+          `  readModels.orderSummary.projections.order.emailChanged: "EmailChanged" was merged into "ContactChanged" in the aggregate "order", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"`,
+          `  readModels.orderSummary.projections.order.phoneChanged: "PhoneChanged" was merged into "ContactChanged" in the aggregate "order", so naming "ContactChanged" in "on" instead would project every ContactChanged, not only those stored as PhoneChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"`,
         ].join("\n"),
       ),
     );

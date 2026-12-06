@@ -932,11 +932,11 @@ describe("discoverProject and renamed event types", () => {
       ["app/read/contacts/projections/customer/contact-set.ts", PROJECT],
     ] as const;
     expect(await problemsOf(await project(files))).toEqual([
-      'app/domain/customer/processes/onboarding/on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; rename it on-contact-changed.ts',
-      'app/domain/order/processes/checkout/customer/on-phone-changed.ts: "PhoneChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as PhoneChanged; rename it on-contact-changed.ts',
+      'app/domain/customer/processes/onboarding/on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; make it tell them apart by the payload and rename it on-contact-changed.ts',
+      'app/domain/order/processes/checkout/customer/on-phone-changed.ts: "PhoneChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as PhoneChanged; make it tell them apart by the payload and rename it on-contact-changed.ts',
       'app/domain/customer/policies/file-on-address-set.ts: its name ends with "addressSet", now "addressNoted", a retired event of "customer", which nothing reacts to; delete the policy or export "on"',
-      'app/domain/customer/policies/verify-on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
-      'app/read/contacts/projections/customer/email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+      'app/domain/customer/policies/verify-on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; fold it into the policy that does the same on ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"',
+      `app/read/contacts/projections/customer/email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"`,
     ]);
     const kept = await project(
       files.filter(
@@ -965,6 +965,44 @@ describe("discoverProject and renamed event types", () => {
       ["contactSet", ["contactChanged"]],
       ["emailChanged", ["contactChanged"]],
       ["phoneChanged", ["contactChanged"]],
+    ]);
+  });
+
+  it("refuses an on that names a merged name, saying that naming the type would take its every event, in boot's words", async () => {
+    const root = await project([
+      "app/domain/customer/contact-changed.ts",
+      [
+        "app/domain/customer/contact-changed.upcast.ts",
+        `${formerly('["ContactSet"]')}${merged('["EmailChanged"]')}`,
+      ],
+      ["app/domain/customer/policies/verify.ts", on('["EmailChanged"]')],
+      "app/read/contacts/view.ts",
+      ["app/read/contacts/projections/customer/emails.ts", on('"EmailChanged"', PROJECT)],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/customer/policies/verify.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would react to every ContactChanged, not only those stored as EmailChanged; fold it into the policy that does the same on ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"',
+      `app/read/contacts/projections/customer/emails.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"`,
+    ]);
+  });
+
+  it("tells a process handler named after a merged name to fold into the process's handler of the type, of its own aggregate or another", async () => {
+    const root = await project([
+      "app/domain/customer/contact-changed.ts",
+      [
+        "app/domain/customer/contact-changed.upcast.ts",
+        `${formerly('["ContactSet"]')}${merged('["EmailChanged", "PhoneChanged"]')}`,
+      ],
+      "app/domain/customer/processes/onboarding/index.ts",
+      "app/domain/customer/processes/onboarding/on-email-changed.ts",
+      "app/domain/customer/processes/onboarding/on-contact-set.ts",
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/customer/on-contact-changed.ts",
+      "app/domain/order/processes/checkout/customer/on-phone-changed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/customer/processes/onboarding/on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; fold it into on-contact-set.ts, the process\'s handler of ContactChanged, and make that tell them apart by the payload',
+      'app/domain/order/processes/checkout/customer/on-phone-changed.ts: "PhoneChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as PhoneChanged; fold it into on-contact-changed.ts, the process\'s handler of ContactChanged, and make that tell them apart by the payload',
     ]);
   });
 

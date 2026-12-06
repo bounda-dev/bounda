@@ -801,10 +801,10 @@ describe.each([
   it("refuses to start with a policy or a projection named after the merged type that names nothing in on", async () => {
     const store = storeOf();
     await expect(start(store, afterMerge(reaction("ledger").module))).rejects.toThrow(
-      'aggregates.order.policies.ledgerOnOrderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a policy named after it would react to every OrderPaid, not only those stored as OrderSettled; to keep it under its name, export "on" naming "OrderPaid"',
+      'aggregates.order.policies.ledgerOnOrderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a policy named after it would react to every OrderPaid, not only those stored as OrderSettled; fold it into the policy that does the same on OrderPaid, if there is one, or make it tell them apart by the payload and export "on" naming "OrderPaid"',
     );
     await expect(start(store, afterMerge(undefined, { project: settled }))).rejects.toThrow(
-      'readModels.settlements.projections.order.orderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a projection named after it would project every OrderPaid, not only those stored as OrderSettled; to keep it under its name, export "on" naming "OrderPaid"',
+      `readModels.settlements.projections.order.orderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a projection named after it would project every OrderPaid, not only those stored as OrderSettled; fold it into the read model's projection of OrderPaid, if there is one, or make it tell them apart by the payload and export "on" naming "OrderPaid"`,
     );
   });
 });

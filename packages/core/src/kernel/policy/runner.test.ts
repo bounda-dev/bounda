@@ -1098,7 +1098,7 @@ describe("a policy whose event took another type in", () => {
     expect(() =>
       policiesOf(withPolicies({ archiveOnOrderImported: { module: { handler } } })),
     ).toThrow(
-      'aggregates.order.policies.archiveOnOrderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a policy named after it would react to every OrderPlaced, not only those stored as OrderImported; to keep it under its name, export "on" naming "OrderPlaced"',
+      'aggregates.order.policies.archiveOnOrderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a policy named after it would react to every OrderPlaced, not only those stored as OrderImported; fold it into the policy that does the same on OrderPlaced, if there is one, or make it tell them apart by the payload and export "on" naming "OrderPlaced"',
     );
     const kept = policiesOf(
       withPolicies({
@@ -1112,10 +1112,15 @@ describe("a policy whose event took another type in", () => {
       "order.notifyOnOrderPlaced",
       "order.remindOnOrderCreated",
     ]);
+  });
+
+  it("refuses an on that names the merged type, saying that naming the event would react to its every one", () => {
     expect(() =>
-      policiesOf(withPolicies({ archive: { module: { on: "OrderImported", handler } } })),
+      policiesOf(
+        withPolicies({ archive: { module: { on: ["OrderPaid", "OrderImported"], handler() {} } } }),
+      ),
     ).toThrow(
-      'aggregates.order.policies.archive: "OrderImported" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+      'aggregates.order.policies.archive: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so naming "OrderPlaced" in "on" instead would react to every OrderPlaced, not only those stored as OrderImported; fold it into the policy that does the same on OrderPlaced, if there is one, or make it tell them apart by the payload and name "OrderPlaced"',
     );
   });
 });
