@@ -2158,8 +2158,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       concurrencyRetries,
       portOf: currentPort(recipients),
       ledgered: forgetLedger !== null,
-      rewrites: async (checkpoints) =>
-        walked !== null && !othersRunningOf(await checkpoints.list()),
+      rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
       onRedacted: watching?.onRedacted,
     };
     const retentionDue = appRetentionDue({
