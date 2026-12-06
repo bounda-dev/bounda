@@ -411,6 +411,13 @@ describe("a redaction of an event stored in an older shape whose upcast makes a 
     await expect(beside.app.redact("c-1", { events: [address(stored)] } as never)).rejects.toThrow(
       `redact cannot reach the event ${stored?.id}: its upcasts cannot read "address" once what it comes from is gone`,
     );
+    // Named as the stored shape holds it, sealing it would leave the event unreadable all the same.
+    await expect(
+      beside.app.redact("c-1", { events: [{ ...address(stored), fields: ["value"] }] } as never),
+    ).rejects.toThrow(
+      `redact cannot reach the event ${stored?.id}: its upcasts cannot read "value" once what it comes from is gone`,
+    );
+    await beside.app.runUntilIdle();
     await beside.stop();
     await older.stop();
 

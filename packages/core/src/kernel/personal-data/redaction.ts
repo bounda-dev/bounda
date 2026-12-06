@@ -390,7 +390,13 @@ const reachOlder = async ({
     const derived = at === last ? markedCategory(marks, asked) : null;
     const sources =
       at === 0
-        ? { fields: [asked], selectors: [], unread: false, held: true }
+        ? {
+            fields: [asked],
+            selectors: [],
+            // Sealed for good, the field reads as `null`, which the upcasts must still read.
+            unread: older.shapesOf(read, new Set([asked])) === null,
+            held: true,
+          }
         : sourcesOf({
             shape: older,
             payload: read,
