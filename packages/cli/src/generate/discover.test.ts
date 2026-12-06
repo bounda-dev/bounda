@@ -702,6 +702,8 @@ describe("discoverProject and renamed event types", () => {
       ["app/domain/epsilon/epsilon-paid.upcast.ts", "export const helper = 1;\n"],
       ["app/domain/epsilon/epsilon-lost.ts", RETIRED],
       ["app/domain/epsilon/epsilon-lost.upcast.ts", "export {};\n"],
+      "app/domain/epsilon/epsilon-shipped.ts",
+      ["app/domain/epsilon/epsilon-shipped.upcast.ts", 'export * from "./history";\n'],
     ]);
     expect(await problemsOf(root)).toEqual([
       'app/domain/alpha/alpha-placed.upcast.ts: export "formerly" must be a non-empty array of the event types it was stored under, oldest first',
@@ -714,6 +716,7 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/epsilon/epsilon-lost.upcast.ts: exports no "formerly": the upcast module of a retired event names the types it was stored under before',
       'app/domain/epsilon/epsilon-paid.upcast.ts: exports neither "upcasts" nor "formerly": an upcast module holds the event\'s schema history, its former names, or both',
       'app/domain/epsilon/epsilon-placed.upcast.ts: export "formerly" as an array of string literals, oldest first, so bounda generate can read it: export const formerly = ["OrderCreated"]',
+      'app/domain/epsilon/epsilon-shipped.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" and "formerly" by name',
       'app/domain/gamma/gamma-placed.upcast.ts: formerly names "gamma-created", which is no event type such as "OrderCreated"',
       'app/domain/gamma/gamma-placed.upcast.ts: formerly names "GammaMade" twice',
     ]);
@@ -849,6 +852,7 @@ describe("discoverProject and renamed event types", () => {
         'const events = ["OrderPlaced"];\nexport const on = events;\nexport const handler = () => {};\n',
       ],
       ["app/domain/order/policies/empty.ts", on("[]")],
+      ["app/domain/order/policies/forwarded.ts", 'export * from "./shared";\n'],
       ["app/domain/order/policies/twice.ts", on('["OrderPlaced", "OrderPlaced", "OrderPlaced"]')],
       [
         "app/domain/order/policies/stale.ts",
@@ -867,6 +871,7 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/order/policies/bounda/audit.ts: "PersonalDataLost" is not an event the runtime emits; it emits PersonalDataForgotten, PersonalDataRedacted, ProcessingRestricted, ProcessingRestrictionLiftAnnounced, ProcessingRestrictionLifted',
       'app/domain/order/policies/computed.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
       'app/domain/order/policies/empty.ts: "on" names no event, so nothing ever triggers it; name at least one',
+      'app/domain/order/policies/forwarded.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "on" by name',
       'app/domain/order/policies/payment/refund.ts: "OrderPlaced" is not an event of the aggregate "payment"',
       'app/domain/order/policies/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
       'app/domain/order/policies/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing reacts to; take it out of "on"',

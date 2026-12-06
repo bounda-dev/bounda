@@ -65,7 +65,8 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
   `<event>.upcast.ts` with no event next to it, that exports neither `upcasts` nor `formerly`, or
-  that exports `upcasts` next to a retired event;
+  that exports `upcasts` next to a retired event; an upcast module, a policy or a projection that
+  re-exports with `export *`, which hides the `formerly` or the `on` the generator reads;
 - a `formerly` that is not written as an array of string literals, is empty, or names something
   that is not an event type's name, a name twice, an event or a retired event of its aggregate, a
   name another event of it lists, or `ScheduledCommandFailed`, which boot refuses in the same words;

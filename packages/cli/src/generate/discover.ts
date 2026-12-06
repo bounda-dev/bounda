@@ -700,6 +700,10 @@ const discoverPorts = async (
   return ports.sort(byKey);
 };
 
+// A module whose `on` or `formerly` the generator reads names what it exports: `export *` hides it.
+const reExportProblem = (names: string): string =>
+  `re-exports a module with "export *", whose exports bounda generate cannot read: export "${names}" by name`;
+
 const UPCASTS_EXPORT = "upcasts";
 const FORMERLY_EXPORT = "formerly";
 
@@ -720,7 +724,12 @@ const discoverUpcast = (
   text: string,
   of: { readonly event: string; readonly retired: boolean },
 ): DiscoveredUpcast | null => {
-  const chain = runtimeExportsOf(text).includes(UPCASTS_EXPORT);
+  const exported = runtimeExportsOf(text);
+  if (exported.includes("*")) {
+    context.problems.add(path, reExportProblem(`${UPCASTS_EXPORT}" and "${FORMERLY_EXPORT}`));
+    return null;
+  }
+  const chain = exported.includes(UPCASTS_EXPORT);
   const formerly = exportedLiteralOf(text, FORMERLY_EXPORT);
   if (of.retired && chain) {
     context.problems.add(
@@ -1302,6 +1311,10 @@ const declaredOn = (
   path: string,
   text: string,
 ): string | readonly string[] | null | undefined => {
+  if (runtimeExportsOf(text).includes("*")) {
+    context.problems.add(path, reExportProblem(ON_EXPORT));
+    return undefined;
+  }
   const on = exportedLiteralOf(text, ON_EXPORT);
   if (on.kind === "absent") return null;
   if (on.kind === "literal") return on.value;
