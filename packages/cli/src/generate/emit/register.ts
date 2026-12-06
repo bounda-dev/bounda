@@ -1,5 +1,6 @@
 import type { GeneratedFile } from "./paths.ts";
 import {
+  FORGETTING_READ_MODEL_TYPE_NAME,
   PERSONAL_CATEGORY_TYPE_NAME,
   PORTS_CONFIG_TYPE_NAME,
   RETIRED_PERSONAL_CATEGORY_TYPE_NAME,
@@ -16,16 +17,17 @@ export interface EmitRegisterFunction {
 
 /**
  * Registers the registry type, the types of the `ports` configuration and of `createTestApp`'s
- * `ports`, and the names of the categories of personal data, in use and retired, with
- * `@bounda-dev/core/register`, so `BoundaApp`, `boot()` and the integrations are typed for the
- * project without a type argument, `defineConfig` and `createTestApp` check the implementation
- * names, and `personal({ category })` and `forget` check the categories.
+ * `ports`, the names of the categories of personal data, in use and retired, and those of the read
+ * models that project the forgetting, with `@bounda-dev/core/register`, so `BoundaApp`, `boot()`
+ * and the integrations are typed for the project without a type argument, `defineConfig` and
+ * `createTestApp` check the implementation names, `personal({ category })` and `forget` check the
+ * categories, and `defineConfig` asks for a forget ledger as the start does.
  */
 export const emitRegister: EmitRegisterFunction = ({ path }) => ({
   path,
   content: [
     'import type { registry } from "./registry.ts";',
-    `import type { ${PERSONAL_CATEGORY_TYPE_NAME}, ${PORTS_CONFIG_TYPE_NAME}, ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME}, ${TEST_PORTS_TYPE_NAME} } from "./types.ts";`,
+    `import type { ${FORGETTING_READ_MODEL_TYPE_NAME}, ${PERSONAL_CATEGORY_TYPE_NAME}, ${PORTS_CONFIG_TYPE_NAME}, ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME}, ${TEST_PORTS_TYPE_NAME} } from "./types.ts";`,
     "",
     'declare module "@bounda-dev/core/register" {',
     "  interface Register {",
@@ -34,6 +36,7 @@ export const emitRegister: EmitRegisterFunction = ({ path }) => ({
     `    readonly testPorts: ${TEST_PORTS_TYPE_NAME};`,
     `    readonly personalCategories: ${PERSONAL_CATEGORY_TYPE_NAME};`,
     `    readonly retiredPersonalCategories: ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME};`,
+    `    readonly forgettingReadModels: ${FORGETTING_READ_MODEL_TYPE_NAME};`,
     "  }",
     "}",
     "",

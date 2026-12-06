@@ -49,4 +49,6 @@ type Expect<Check extends true> = Check;
 export type PersonalCategory = never;
 export type RetiredPersonalCategory = never;
 
+export type ForgettingReadModel = never;
+
 export type Queries = core.QueriesFacadeOf<Record<never, never>>;

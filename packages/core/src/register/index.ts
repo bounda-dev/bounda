@@ -21,8 +21,10 @@ import type { Registry } from "../modules/registry.ts";
  * argument, and `defineConfig` and `createTestApp` check their `ports` against the
  * project's ports. It also registers `personalCategories`, the names of the categories
  * `bounda.personal-data.ts` declares, `never` without it, which `personal({ category })` and
- * `forget(person, { categories })` take, and `retiredPersonalCategories`, those it retired, which
- * `forget` takes too.
+ * `forget(person, { categories })` take, `retiredPersonalCategories`, those it retired, which
+ * `forget` takes too, and `forgettingReadModels`, the read models one of whose projections is
+ * handed `PersonalDataForgotten`, as the generator read the values of their `on`, which
+ * `AppDeclaresPersonalData` goes by.
  * A host adapter may register `env`, the type of the environment implementations receive in
  * `create`: `@bounda-dev/cloudflare` registers `Cloudflare.Env`.
  */
@@ -97,28 +99,44 @@ type ProjectsForgetting<ReadModel> = ReadModel extends {
 
 /**
  * Whether a registry declares personal data: it marks a field `personal()` or `person()`, of an
- * event's or a command's payload, of a process's state, or of a read model, or a read model
- * projects bounda's `PersonalDataForgotten`, by its file's name or by an `on` that names it.
+ * event's or a command's payload, of a process's state, or of a read model, or `Forgets`: a read
+ * model projects bounda's `PersonalDataForgotten`. By default the registry's types say that, by a
+ * projection's file name or by an `on` that names it, where an `on` typed as any string counts,
+ * since its values are out of their reach; `AppDeclaresPersonalData` passes what `bounda generate`
+ * read of them, as the start decides.
  */
-export type RegistryDeclaresPersonalData<R extends Registry> = true extends
+export type RegistryDeclaresPersonalData<
+  R extends Registry,
+  Forgets extends boolean = ProjectsForgetting<ValuesOf<R["readModels"]>>,
+> = true extends
   | MarksPersonalData<EventModulesOf<AggregateOf<R>>>
   | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "commands">>
   | MarksPersonalData<EntryModulesOf<AggregateOf<R>, "processes">>
   | ViewMarksPersonalData<ViewOf<ValuesOf<R["readModels"]>>>
-  | ProjectsForgetting<ValuesOf<R["readModels"]>>
+  | Forgets
   ? true
   : false;
 
+// Whether a read model of the current project projects `PersonalDataForgotten`, as the
+// generator registered it; as the registry's types say when nothing registered it.
+type AppForgets<R extends Registry> = Register extends {
+  readonly forgettingReadModels: infer Names extends string;
+}
+  ? [Names] extends [never]
+    ? false
+    : true
+  : ProjectsForgetting<ValuesOf<R["readModels"]>>;
+
 /**
  * Whether the current project, as registered through {@link Register}, declares personal data, as
- * `RegistryDeclaresPersonalData` says, or a category in `bounda.personal-data.ts`. `false` when no
- * project is registered.
+ * `RegistryDeclaresPersonalData` says of the read models registered as `forgettingReadModels`, or
+ * a category in `bounda.personal-data.ts`. `false` when no project is registered.
  */
 export type AppDeclaresPersonalData = Register extends {
   readonly registry: infer R extends Registry;
 }
   ? true extends
-      | RegistryDeclaresPersonalData<R>
+      | RegistryDeclaresPersonalData<R, AppForgets<R>>
       | ([AppPersonalCategory | AppRetiredPersonalCategory] extends [never] ? false : true)
     ? true
     : false

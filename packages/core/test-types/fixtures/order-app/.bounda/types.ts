@@ -106,6 +106,8 @@ export declare namespace Audit {
   type OnHostRejection = core.OnHostRejection;
 }
 
+export type ForgettingReadModel = "customerDirectory" | "orderSummary";
+
 export type CustomerDirectoryRow = core.RowOf<typeof import("../app/read/customer-directory/view.ts")>;
 export type CustomerDirectoryFieldTypes = core.FieldTypesOf<typeof import("../app/read/customer-directory/view.ts")>;
 export type CustomerDirectoryPorts = core.EmptyPayload;

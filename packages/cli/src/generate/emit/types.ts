@@ -116,6 +116,8 @@ export const PERSONAL_CATEGORY_TYPE_NAME = "PersonalCategory";
 
 export const RETIRED_PERSONAL_CATEGORY_TYPE_NAME = "RetiredPersonalCategory";
 
+export const FORGETTING_READ_MODEL_TYPE_NAME = "ForgettingReadModel";
+
 const PERSONAL_DATA_CHECK_TYPE_NAME = "PersonalDataDeclaration";
 
 // The files at the project root have no `+types` folder: they import these from `.bounda/types.ts`.
@@ -135,6 +137,7 @@ export const APP_TYPE_NAMES: readonly string[] = [
   TEST_PORTS_TYPE_NAME,
   PERSONAL_CATEGORY_TYPE_NAME,
   RETIRED_PERSONAL_CATEGORY_TYPE_NAME,
+  FORGETTING_READ_MODEL_TYPE_NAME,
   PERSONAL_DATA_CHECK_TYPE_NAME,
   PERSONAL_DATA_CONTRACT_NAME,
   AUDIT_CONTRACT_NAME,
@@ -338,6 +341,15 @@ const projectedModules = (model: ProjectModel, readModel: ReadModelModel, path: 
   return [...sources];
 };
 
+// Whether a projection of the read model is handed `PersonalDataForgotten`, by what its `on` names
+// as the generator read it, or else by its file's name.
+const handlesForgetting = (readModel: ReadModelModel): boolean =>
+  readModel.projections.some(
+    (projection) =>
+      projection.aggregate === BOUNDA_AGGREGATE &&
+      projection.triggerKeys.includes(FORGOTTEN_EVENT_KEY),
+  );
+
 /**
  * A type that fails to compile while the read model marks more than one field with `.person()`,
  * marks fields with `.personal()` and none with `.person()`, or projects an event with personal
@@ -345,11 +357,7 @@ const projectedModules = (model: ProjectModel, readModel: ReadModelModel, path: 
  */
 const emitForgetting = (model: ProjectModel, readModel: ReadModelModel, path: string): string => {
   const modules = projectedModules(model, readModel, path);
-  const handles = readModel.projections.some(
-    (projection) =>
-      projection.aggregate === BOUNDA_AGGREGATE &&
-      projection.triggerKeys.includes(FORGOTTEN_EVENT_KEY),
-  );
+  const handles = handlesForgetting(readModel);
   return [
     `export type ${forgettingTypeName(readModel.name)} = ${EXPECT_TYPE_NAME}<`,
     "  core.ForgetsPersonalData<",
@@ -390,6 +398,16 @@ const emitPersonalData = (model: ProjectModel, path: string): string =>
         `export type ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME} = core.RetiredPersonalCategoriesOf<${typeofImport(path, model.personalData.path)}>;`,
         `export type ${PERSONAL_DATA_CHECK_TYPE_NAME} = ${EXPECT_TYPE_NAME}<core.DeclaresPersonalData<${typeofImport(path, model.personalData.path)}>>;`,
       ].join("\n");
+
+/**
+ * The read models handed `PersonalDataForgotten`, `never` without one, which the registry's types
+ * cannot tell from an `on` typed as any string: registered, they decide whether the app declares
+ * personal data.
+ */
+const emitForgettingReadModels = (model: ProjectModel): string => {
+  const names = model.readModels.filter(handlesForgetting).map(({ name }) => `"${name}"`);
+  return `export type ${FORGETTING_READ_MODEL_TYPE_NAME} = ${names.length === 0 ? "never" : names.join(" | ")};`;
+};
 
 // The contracts the files at the project root import, for those the project has.
 const emitRootContracts = (model: ProjectModel): readonly string[] => [
@@ -472,6 +490,7 @@ export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} 
   }
   sections.push(emitPersonalData(model, path));
   sections.push(...emitRootContracts(model));
+  sections.push(emitForgettingReadModels(model));
   for (const readModel of model.readModels) {
     sections.push(
       [

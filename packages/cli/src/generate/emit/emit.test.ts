@@ -7,6 +7,7 @@ import { fingerprintStates, readStateSources } from "../fingerprint.ts";
 import type { ProjectModel } from "../model.ts";
 import { emitProject } from "./index.ts";
 import { importPath } from "./paths.ts";
+import { emitRegister } from "./register.ts";
 import { emitRegistry } from "./registry.ts";
 import { emitTypes } from "./types.ts";
 
@@ -554,6 +555,8 @@ type Expect<Check extends true> = Check;
 export type PersonalCategory = never;
 export type RetiredPersonalCategory = never;
 
+export type ForgettingReadModel = never;
+
 export type ShipmentsRow = core.RowOf<typeof import("../app/read/shipments/view.ts")>;
 export type ShipmentsFieldTypes = core.FieldTypesOf<typeof import("../app/read/shipments/view.ts")>;
 export type ShipmentsPorts = core.EmptyPayload;
@@ -677,6 +680,51 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
         path: "/project/.bounda/types.ts",
       }).content,
     ).not.toContain("Expect");
+  });
+});
+
+describe("emitTypes and emitRegister for the read models that project the forgetting", () => {
+  const shipments = model.readModels[0] as ProjectModel["readModels"][number];
+  const readModel = (name: string, eventKey: string, triggerKeys: readonly string[]) => ({
+    ...shipments,
+    name,
+    projections: [
+      {
+        aggregate: "bounda",
+        eventKey,
+        triggerKeys,
+        path: `/project/app/read/${name}/projections/bounda/${eventKey}.ts`,
+        relativePath: `app/read/${name}/projections/bounda/${eventKey}.ts`,
+      },
+    ],
+  });
+  const forgetting = (readModels: ProjectModel["readModels"]): string | undefined =>
+    emitTypes({ model: { ...model, readModels }, path: "/project/.bounda/types.ts" })
+      .content.split("\n")
+      .find((line) => line.startsWith("export type ForgettingReadModel "));
+
+  it("names those handed PersonalDataForgotten, by the values of on the generator read, for the types to decide by", () => {
+    expect(
+      forgetting([
+        readModel("shipments", "personalDataForgotten", ["personalDataForgotten"]),
+        readModel("returns", "personalDataRedacted", ["personalDataRedacted"]),
+        readModel("invoices", "personalDataRedacted", [
+          "personalDataRedacted",
+          "personalDataForgotten",
+        ]),
+        readModel("labels", "personalDataForgotten", ["processingRestricted"]),
+      ]),
+    ).toBe('export type ForgettingReadModel = "shipments" | "invoices";');
+    expect(
+      forgetting([readModel("returns", "personalDataRedacted", ["personalDataRedacted"])]),
+    ).toBe("export type ForgettingReadModel = never;");
+    expect(forgetting([])).toBe("export type ForgettingReadModel = never;");
+  });
+
+  it("registers them, beside the categories", () => {
+    expect(emitRegister({ path: "/project/.bounda/register.d.ts" }).content).toContain(
+      "    readonly forgettingReadModels: ForgettingReadModel;\n",
+    );
   });
 });
 

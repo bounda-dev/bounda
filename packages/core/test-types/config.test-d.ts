@@ -112,6 +112,7 @@ import {
   type WithForgetLedger,
 } from "@bounda-dev/core/config";
 import { type MemoryAdapter, type MemoryOptions, memory } from "@bounda-dev/core/memory";
+import type { Register } from "@bounda-dev/core/register";
 import { describe, expectTypeOf, it } from "vitest";
 import type { z } from "zod";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
@@ -871,12 +872,42 @@ describe("the forget ledger a project that declares personal data names", () => 
         >
       >
     >().toEqualTypeOf<true>();
+    // An on typed as any string may name it, as far as the registry's types can tell.
     expectTypeOf<
       RegistryDeclaresPersonalData<Projecting<"personalDataRedacted", string[]>>
     >().toEqualTypeOf<true>();
     expectTypeOf<
       RegistryDeclaresPersonalData<Projecting<"personalDataForgotten", "PersonalDataRedacted">>
     >().toEqualTypeOf<false>();
+  });
+
+  it("goes by the values of on the generator read, when it is given them, as the start does", () => {
+    type ReadModel = Registry["readModels"][string];
+    type Projecting<Key extends string> = {
+      readonly aggregates: Record<never, Registry["aggregates"][string]>;
+      readonly readModels: {
+        readonly directory: Omit<ReadModel, "projections"> & {
+          readonly projections: {
+            readonly bounda: {
+              readonly [K in Key]: { readonly on: string[]; readonly project: () => void };
+            };
+          };
+        };
+      };
+    };
+    expectTypeOf<
+      RegistryDeclaresPersonalData<Projecting<"personalDataRedacted">, false>
+    >().toEqualTypeOf<false>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<Projecting<"personalDataForgotten">, false>
+    >().toEqualTypeOf<false>();
+    expectTypeOf<
+      RegistryDeclaresPersonalData<Projecting<"processingRestricted">, true>
+    >().toEqualTypeOf<true>();
+    // The fixture's generator registers both of its read models, each handed it by its file's name.
+    expectTypeOf<Register["forgettingReadModels"]>().toEqualTypeOf<
+      "customerDirectory" | "orderSummary"
+    >();
   });
 
   it("tells a module that marks a field personal() or person() from one that marks none", () => {
