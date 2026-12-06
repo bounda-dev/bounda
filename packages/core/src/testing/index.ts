@@ -3,7 +3,7 @@ import { placementOf } from "../adapter/adapter-definition.ts";
 import type { Config } from "../config/types.ts";
 import { createFixedClock, type FixedClock } from "../contracts/clock.ts";
 import type { ConfigurationError, SnapshotError } from "../contracts/errors.ts";
-import { createSequentialIdGenerator, type IdGenerator } from "../contracts/ids.ts";
+import type { IdGenerator } from "../contracts/ids.ts";
 import { type Logger, silentLogger } from "../contracts/logger.ts";
 import { assembleApp, type BoundaApp } from "../kernel/app.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
@@ -14,6 +14,7 @@ import { memory } from "../memory/index.ts";
 import type { OnHostRejection, OnPersonalDataAccess } from "../modules/audit.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppPortsConfig, AppTestPorts, EnvSection } from "../register/index.ts";
+import { testIdsOf } from "./ids.ts";
 import { type SeededEvent, seedEvents } from "./seed.ts";
 import { testWitnessOf } from "./witness.ts";
 
@@ -95,7 +96,9 @@ export interface TestApp<R extends Registry> {
    */
   readonly clock: FixedClock;
   /**
-   * The ids the app hands out, in sequence: `id-1`, `id-2` and so on.
+   * The ids the app hands out, in sequence: `id-1`, `id-2` and so on, from past the last one its
+   * store holds. Every test app over one adapter shares the sequence, so apps over one store,
+   * restarted or side by side, never hand out one id twice.
    */
   readonly ids: IdGenerator;
 }
@@ -141,7 +144,8 @@ const testLedgerOf = (adapter: Adapter): ForgetLedgerDefinition => {
 
 /**
  * Creates an app for tests: in-memory storage, a clock that only moves when told to and
- * sequential ids (`id-1`, `id-2`, ...), so assertions are deterministic. Ports get only what
+ * sequential ids (`id-1`, `id-2`, ...), so assertions are deterministic; over a store that holds
+ * some, they continue past them. Ports get only what
  * `ports` passes. `app.runUntilIdle()` also moves the clock to each retry waiting for its
  * back-off, running what falls due on the way, so the failures it can see have gone through or
  * given up when it resolves. Call `app.stop()` when done.
@@ -160,7 +164,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
   onHostRejection,
 }: CreateTestAppArgs<R>): Promise<TestApp<R>> => {
   const clock = createFixedClock(now);
-  const ids = createSequentialIdGenerator();
+  const ids = testIdsOf(adapter);
   // What the witness saw on the way in, which the tables no longer show once a person is
   // forgotten: the expectations search it beside every table the app opened.
   const { witness } = testWitnessOf(adapter);
@@ -203,7 +207,10 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     onHostRejection,
     testForgetLedger: testLedgerOf(adapter),
     test: {
-      seed: ({ storage, aggregates }) => seedEvents({ storage, aggregates, events, clock }),
+      seed: async ({ storage, aggregates }) => {
+        await ids.continueAfter(storage);
+        return seedEvents({ storage, aggregates, events, clock });
+      },
       ports,
       onMissing: (error) => {
         missing ??= error;
