@@ -624,6 +624,22 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
     expect(typesOf([projection("bounda", "processingRestricted")])).toContain(`    never,
     false,
     typeof import("../app/read/shipments/view.ts")`);
+    // What a projection is handed decides, its file name aside.
+    expect(
+      typesOf([
+        projection("bounda", "processingRestricted", [
+          "processingRestricted",
+          "personalDataForgotten",
+        ]),
+      ]),
+    ).toContain(`    never,
+    true,
+    typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([projection("bounda", "personalDataForgotten", ["processingRestricted"])]),
+    ).toContain(`    never,
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
     expect(typesOf([])).toContain(`    never,
     false,
     typeof import("../app/read/shipments/view.ts")`);
