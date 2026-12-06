@@ -180,6 +180,12 @@ const ENDING_AFTER: ReadonlyMap<string, ReadonlySet<string | undefined>> = new M
   ["void", new Set(["=>", ":", "|", "&", "as", "satisfies"])],
   ["const", new Set(["as"])],
 ]);
+// Where they end a type for sure: after `=>`, `:`, `|` and `&` a `void` may be the operator too,
+// which goes on with the next line: `paid ? 1 : void`.
+const SURELY_ENDING_AFTER: ReadonlyMap<string, ReadonlySet<string | undefined>> = new Map([
+  ["void", new Set(["as", "satisfies"])],
+  ["const", new Set(["as"])],
+]);
 // Words after which an expression or a type goes on, past a line break too.
 const OPERAND_WORDS: ReadonlySet<string> = new Set([
   "typeof",
@@ -272,17 +278,28 @@ interface CanEndFunction {
   (list: readonly Token[], index: number): boolean;
 }
 
-const canEnd: CanEndFunction = (list, index) => {
-  const token = list[index] as Token;
-  if (token.kind === "name") {
-    const after = ENDING_AFTER.get(token.text);
-    return after === undefined ? !OPERAND_WORDS.has(token.text) : after.has(list[index - 1]?.text);
-  }
-  if (token.kind !== "punctuator") return true;
-  // On its operand's line a `!` asserts it is not null, as the tokenizer reads it.
-  if (token.text === "!") return !token.newline && index > 0 && canEnd(list, index - 1);
-  return OPERAND_ENDS.has(token.text);
+const endingAfter = (
+  ending: ReadonlyMap<string, ReadonlySet<string | undefined>>,
+): CanEndFunction => {
+  const ends: CanEndFunction = (list, index) => {
+    const token = list[index] as Token;
+    if (token.kind === "name") {
+      const after = ending.get(token.text);
+      return after === undefined
+        ? !OPERAND_WORDS.has(token.text)
+        : after.has(list[index - 1]?.text);
+    }
+    if (token.kind !== "punctuator") return true;
+    // On its operand's line a `!` asserts it is not null, as the tokenizer reads it.
+    if (token.text === "!") return !token.newline && index > 0 && ends(list, index - 1);
+    return OPERAND_ENDS.has(token.text);
+  };
+  return ends;
 };
+
+const canEnd = endingAfter(ENDING_AFTER);
+// Whether an expression, or a type, ends for sure with the token at `index` of `list`.
+const surelyEnds = endingAfter(SURELY_ENDING_AFTER);
 
 const continues = (token: Token): boolean => {
   if (token.kind === "punctuator") return !STATEMENT_PUNCTUATORS.has(token.text);
@@ -334,7 +351,7 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
     isOpener(list[index] as Token) ? (closers[index] as number) + 1 : index + 1;
 
   // Whether a statement may end before `index`, as automatic semicolon insertion has it, after an
-  // expression or, by `ends`, a type.
+  // expression or, by `ends`, a type. Where an end would bind `local`, `ends` is `surelyEnds`.
   const breaks = (index: number, ends: CanEndFunction = canEnd): boolean => {
     const token = list[index] as Token;
     return token.newline && index > 0 && ends(list, index - 1) && !continues(token);
@@ -400,7 +417,7 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
       if (CLOSERS.has(token.text)) at = openers[at] as number;
       else if (AMBIGUOUS_WORDS.has(token.text)) return true;
       else if (isOpener(token) || is(token, ",") || is(token, ";")) return false;
-      if (breaks(at)) return false;
+      if (breaks(at, surelyEnds)) return false;
     }
     return false;
   };
@@ -418,9 +435,9 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
     return { start: open, end: is(list[start], "{") ? next(start) : arrowEnd(start) };
   };
 
-  // Whether the word at `index` declares `local` in the block it stands in. A function or a class
-  // that an expression names binds its name inside itself alone.
-  const declares = (index: number): boolean => {
+  // Whether the word at `index` declares `local` in the block that `block` opens. A function or a
+  // class that an expression names, a `for` head's too, binds its name inside itself alone.
+  const declares = (index: number, block: number): boolean => {
     const token = list[index] as Token;
     const previous = list[index - 1] as Token;
     if (VARIABLE_WORDS.has(token.text)) {
@@ -430,8 +447,9 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
     const name = is(list[index + 1], "*") ? index + 2 : index + 1;
     const start = is(previous, "async") ? index - 1 : index;
     return (
+      is(list[block], "{") &&
       is(list[name], local) &&
-      (STATEMENT_AFTER.has((list[start - 1] as Token).text) || breaks(start))
+      (STATEMENT_AFTER.has((list[start - 1] as Token).text) || breaks(start, surelyEnds))
     );
   };
 
@@ -440,7 +458,9 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
   for (const [index, token] of list.entries()) {
     if (CLOSERS.has(token.text)) blocks.pop();
     const block = blocks.at(-1);
-    if (block !== undefined && declares(index)) spans.push({ start: block, end: next(block) });
+    if (block !== undefined && declares(index, block)) {
+      spans.push({ start: block, end: next(block) });
+    }
     const scope = functionScope(index);
     if (scope !== null) spans.push(scope);
     const parameter = PARAMETER_AFTER.has(list[index - 1]?.text) && is(list[index + 1], "=>");
@@ -466,9 +486,11 @@ const changes = (
     isOpener(list[index] as Token) ? (closers[index] as number) + 1 : index + 1;
   const openerOf = (index: number): number => parents[index] as number;
 
-  // Whether the `(` at `open` groups what it holds rather than calls what comes before it.
+  // Whether the `(` at `open` groups what it holds rather than calls what comes before it or opens
+  // a `for await` head.
   const groups = (open: number): boolean =>
     is(list[open], "(") &&
+    !(is(list[open - 1], "await") && is(list[open - 2], "for")) &&
     (open === 0 || !canEnd(list, open - 1) || NEVER_CALLED.has((list[open - 1] as Token).text));
 
   // Whether the token at `index` stands in a pattern that is assigned to: `[on[0]] = …`.
@@ -548,7 +570,10 @@ const changes = (
     if (previous === "typeof" || COMPARISONS.has(previous) || COMPARISONS.has(following)) {
       return true;
     }
-    if (previous === "of") return following === ")";
+    // A loop goes over the value, past a type clause or a `??` too: `of on ?? []`.
+    if (previous === "of") {
+      return following === ")" || following === "??" || TYPE_CLAUSES.has(following);
+    }
     const open = openerOf(start);
     const exported =
       is(list[open], "{") && is(list[open - 1], "default") && is(list[open - 2], "export");
@@ -639,9 +664,10 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   // Whether the statement that began at `start` ends before the token at `index`: at a word that
-  // starts a declaration, or at a line break where the token before may end an expression, or by
-  // `ends` a type, and the one after cannot go on with it, as automatic semicolon insertion has it.
-  const endsBefore = (index: number, start: number, ends: CanEndFunction = canEnd): boolean => {
+  // starts a declaration, or at a line break where the token before ends an expression for sure,
+  // or by `ends` a type, and the one after cannot go on with it, as automatic semicolon insertion
+  // has it. A doubt goes on, so that no declarator hides past a `void` operator: `paid ? 1 : void`.
+  const endsBefore = (index: number, start: number, ends: CanEndFunction = surelyEnds): boolean => {
     const token = tokens[index] as Token;
     if (index <= start) return false;
     if (startsDeclaration(index)) return true;
@@ -791,8 +817,9 @@ export const readExports: ReadExportsFunction = (source) => {
       if (!is(tokens[at], ",")) break;
       at += 1;
     }
-    // A `declare`d one is left out at run time, whatever its initializer says.
-    const ambient = index > start && is(tokens[index - 1], "declare");
+    // A `declare`d one is left out at run time, whatever its initializer says, even where the
+    // statement before, going on in a doubt, took its `declare`.
+    const ambient = is(tokens[index - 1], "declare") && !NAMING_BEFORE.has(tokens[index - 2]?.text);
     const lone = declarators.length === 1 && is(tokens[index], "const") && !ambient;
     for (const { names, value } of declarators) {
       for (const name of names) bind(name, lone ? value : null, exports);

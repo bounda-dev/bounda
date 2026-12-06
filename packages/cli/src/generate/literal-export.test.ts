@@ -320,6 +320,47 @@ describe("readExports", () => {
     }
   });
 
+  it("reads a void that may be the operator, after a conditional's :, a case, |, & or =>, as going on with the next line", () => {
+    for (const [after, close] of [
+      ["const picked = paid ? 1 : void", ""],
+      ["const picked = paid ? 1 : void!", ""],
+      ["const mask = flags | void", ""],
+      ["const mask = flags & void", ""],
+      ["const make = () => void", ""],
+      ["switch (kind) {\n    case 1: void", "\n  }"],
+    ]) {
+      for (const declaration of ["function on() {}", "async function on() {}", "class on {}"]) {
+        const source = `export const on = ["OrderPlaced"]\nexport const handler = (kind) => {\n  ${after}\n  ${declaration}\n  on.push("OrderPaid")${close}\n}\n`;
+        expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+      }
+    }
+    for (const after of ["b ? 1 : void", "() => void", "flags | void"]) {
+      const source = `export const on = ["OrderPlaced"]\nexport const pick = (a, b, flags, take) => a ? ${after}\ntake(on): number => on.push("OrderPaid")\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    for (const after of ["paid ? 1 : void", "flags | void", "() => void"]) {
+      const source = `export const picked = ${after}\nrun, on = ["OrderPaid"]\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    // A `void` after `as` or `satisfies` is a type, which ends there.
+    for (const clause of ["as", "satisfies"]) {
+      const source = `export const on = ["OrderPaid"]\nexport const handler = (event) => {\n  const ignored = event ${clause} void\n  function on() {}\n  return on\n}\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+    }
+  });
+
+  it("reads a declare of a const that the statement before may take for its own", () => {
+    for (const before of [
+      "declare function take(): void",
+      "let take: () => void",
+      "let take: string | void",
+      "let take: Promise<void>",
+    ]) {
+      const source = `${before}\ndeclare const on = "OrderPaid"\nexport { on }\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
   it("reads past strings, comments, templates and regular expressions that hold code", () => {
     const placeholder = ["$", "{"].join("");
     for (const source of [
@@ -677,6 +718,11 @@ describe("readExports", () => {
       "export const triggers = on as string[];",
       '[...(on)] = ["OrderPaid"];',
       "for (on of batches) {}",
+      'for (const trigger of on ?? (on = ["OrderPaid"])) {}',
+      "for (const trigger of on ?? on.splice(0)) {}",
+      'for (const trigger of on = ["OrderPaid"]) {}',
+      "for (const trigger of on as string[]) on.push(trigger);",
+      "for await (on[0] of batches) {}",
       'export const label = typeof on.push("OrderPaid");',
       // A callback may get the array itself, past the element and its index.
       "on.forEach((trigger, index, all) => all.pop());",
@@ -752,6 +798,20 @@ describe("readExports", () => {
       "export const copy = [...(on as string[])];",
       "export type Trigger = typeof on[number];",
       "export const handler = () => {\n  for (const trigger of on) log(trigger);\n};",
+      ...[
+        "on ?? []",
+        "on ?? [null]",
+        "on as readonly string[]",
+        "on as const",
+        "on satisfies readonly string[]",
+        "on!",
+        "on! ?? []",
+        "on as string[] ?? []",
+      ].flatMap((loop) => [
+        `export const handler = () => {\n  for (const trigger of ${loop}) log(trigger);\n};`,
+        `export const handler = async () => {\n  for await (const trigger of ${loop}) log(trigger);\n};`,
+      ]),
+      "export const handler = async () => {\n  for await (const trigger of on) log(trigger);\n};",
     ]) {
       const source = `export const on = ["OrderPlaced"];\n${body}`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPlaced"]));
@@ -879,6 +939,8 @@ describe("readExports", () => {
       'export const handler = () => {\n  const identity = <const on,>(value) => value;\n  on.push("OrderPlaced");\n};',
       'export const handler = () => {\n  const greet = function on() {};\n  on.push("OrderPlaced");\n};',
       'export const handler = () => {\n  const Kind = class on {};\n  on.push("OrderPlaced");\n};',
+      'export const handler = () => {\n  for (; on.push("OrderPlaced") < 2; function on() {}) {}\n};',
+      'export const handler = () => {\n  for (; on.push("OrderPlaced") < 2; class on {}) {}\n};',
     ]) {
       const source = `export const on = ["OrderPlaced"];\n${body}`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
