@@ -171,6 +171,7 @@ import {
   type ForgetLedgerReconciliation,
 } from "./personal-data/reconciliation.ts";
 import { type Redactions, redactPersonalData, settleRedaction } from "./personal-data/redact.ts";
+import { scrubWaits } from "./personal-data/redaction.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { createPersonalDataReseal } from "./personal-data/reseal.ts";
 import { marksFingerprint, walkFingerprint } from "./personal-data/resealing.ts";
@@ -2506,6 +2507,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       redactionScrubs: {
         advance: async ({ position, types: reached }) => {
+          if (
+            await scrubWaits({
+              aggregates,
+              types: reached,
+              heldAtStart: (aggregateType, type) =>
+                storedTypes.some(
+                  (kind) => kind.aggregateType === aggregateType && kind.type === type,
+                ),
+              othersRunning: async () => othersRunningOf(await written.checkpointStore.list()),
+            })
+          ) {
+            return "waiting";
+          }
           // A scrub scheduled before a rename names its types as they were stored.
           const types = reached.map((type) => qualifiedUnderCurrentName(aggregates, type));
           for (const { name, storage: own, layout, projectionsByEvent } of Object.values(

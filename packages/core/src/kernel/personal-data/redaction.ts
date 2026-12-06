@@ -91,6 +91,54 @@ export interface RedactionScrubPayload {
   readonly types: readonly string[];
 }
 
+export interface ScrubWaitsArgs {
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  // As the scrub names them.
+  readonly types: RedactionScrubPayload["types"];
+  // Whether the store's catalogue held events of the aggregate and type when this code started.
+  readonly heldAtStart: (aggregateType: string, type: string) => boolean;
+  // Whether an instance on other marks runs, as the backfill's walk tells it.
+  readonly othersRunning: () => Promise<boolean>;
+}
+
+export interface ScrubWaitsFunction {
+  (args: ScrubWaitsArgs): Promise<boolean>;
+}
+
+// The aggregate and type of a qualified type this code does not read, `null` for one it does: of an
+// aggregate it has, under any name of its lineage, retired or not, or a process's lifecycle event,
+// which no read model projects.
+const unreadKind = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  qualified: string,
+): { readonly aggregateType: string; readonly type: string } | null => {
+  const dot = qualified.lastIndexOf(".");
+  const aggregateType = qualified.slice(0, dot);
+  const type = qualified.slice(dot + 1);
+  const reads =
+    processOfStream(aggregateType) !== null ||
+    aggregates.byName[aggregateType]?.lineage.has(type) === true;
+  return reads ? null : { aggregateType, type };
+};
+
+// Whether a redaction's scrub waits for other code to settle it: it reached a type this code has
+// no module for, which newer code wrote, and only code that reads it rebuilds what its read models
+// derive from it, as a reconciliation that meets such a type waits for that code. A type the store
+// held when this code started, of an aggregate it dropped, waits only while code of other marks
+// runs, which may be the newer code that wrote it.
+export const scrubWaits: ScrubWaitsFunction = async ({
+  aggregates,
+  types,
+  heldAtStart,
+  othersRunning,
+}) => {
+  const unread = types.flatMap((qualified) => unreadKind(aggregates, qualified) ?? []);
+  if (unread.length === 0) return false;
+  return unread.some(({ aggregateType, type }) => !heldAtStart(aggregateType, type))
+    ? true
+    : othersRunning();
+};
+
 // A value a redaction made unreadable, as it read before.
 export interface RedactedValue {
   readonly category: string;

@@ -1,0 +1,257 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import type { StoredDispatch } from "../../contracts/command.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { memory } from "../../memory/index.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { type FieldsArgs, fieldBuilder } from "../../modules/view.ts";
+import { createTestKeys } from "../../testing/index.ts";
+import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { type BoundaApp, createApp } from "../app.ts";
+import { REDACTION_SCRUB_COMMAND, scrubWaits } from "./redaction.ts";
+
+const START = new Date("2026-06-01T00:00:00.000Z");
+
+interface HandlerArgs {
+  readonly state: object;
+  readonly command: { readonly payload: Record<string, string> };
+  readonly events: Record<string, (payload?: unknown) => unknown>;
+}
+
+const same = ({ state }: HandlerArgs) => state;
+
+const valued = {
+  payload: ({ z, personal }: EventPayloadArgs) => z.object({ value: personal(z.string()) }),
+  evolve: same,
+};
+
+const setting = (event: string) => ({
+  module: {
+    payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+      z.object({ customerId: notPersonal(z.string()), value: notPersonal(z.string()) }),
+    handler: ({ command: { payload }, events }: HandlerArgs) => [
+      events[event]?.({ value: payload.value }),
+    ],
+  },
+});
+
+// Every aggregate's id is the customer's, so its events name them.
+const aggregate = (events: Record<string, object>) => ({
+  state: { initialState: {}, aggregateId: "customerId" },
+  events,
+  commands: Object.fromEntries(
+    Object.keys(events).map((event) => [
+      `set${event.charAt(0).toUpperCase()}${event.slice(1, -3)}`,
+      setting(event),
+    ]),
+  ),
+  policies: {},
+  processes: {},
+});
+
+interface LengthRow {
+  readonly customerId: string;
+  readonly length?: number | null;
+}
+
+// How long a customer's nickname is, in the clear: derived from it without quoting it, so only a
+// rebuild takes it away.
+const nicknameLengths = {
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      customerId: f.string().primaryKey().person(),
+      length: f.number().notPersonal().optional(),
+    }),
+  },
+  projections: {
+    customer: {
+      nicknameSet: {
+        project: async ({
+          event,
+          table,
+        }: {
+          event: StoredEvent;
+          table: { upsert: (row: LengthRow) => Promise<void> };
+        }) => {
+          const { value } = event.payload as { value: string | null };
+          await table.upsert({
+            customerId: event.aggregateId,
+            length: value === null ? null : value.length,
+          });
+        },
+      },
+    },
+  },
+  queries: {},
+};
+
+const registryOf = (aggregates: object, readModels: object = {}) =>
+  ({ aggregates, readModels }) as unknown as Registry;
+
+// The code running before a deploy: a customer has an address, and their points are kept apart.
+const before = registryOf({
+  customer: aggregate({ addressSet: valued }),
+  loyalty: aggregate({ pointsSet: valued }),
+});
+
+// The code the deploy brings: a customer has a nickname too, a new type a read model derives from.
+const nicknamed = registryOf(
+  {
+    customer: aggregate({ addressSet: valued, nicknameSet: valued }),
+    loyalty: aggregate({ pointsSet: valued }),
+  },
+  { nicknameLengths },
+);
+
+// The code after one that dropped the points altogether, which the store keeps.
+const pointless = registryOf({ customer: aggregate({ addressSet: valued }) });
+
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+let starts = 0;
+
+// The data a deployment runs on: its store, its forget ledger and its keys.
+const deployment = () => ({ adapter: memory(), ledger: memory(), keys: createTestKeys() });
+
+// An instance of the app, with ids of its own. Each start later than the one before, past the
+// lease of the backfill's walk it left, unless it starts `beside` one still running, at the same
+// time, as a rolling deploy starts it.
+const start = async (
+  { adapter, ledger, keys }: ReturnType<typeof deployment>,
+  registry: Registry,
+  beside?: { readonly startedAt: Date },
+) => {
+  starts += 1;
+  const startedAt = beside?.startedAt ?? new Date(START.getTime() + starts * 10 * 60_000);
+  const clock = createFixedClock(startedAt);
+  const app = await createApp<Registry>({
+    registry,
+    config: {
+      storage: adapter,
+      runtime: {
+        policies: { retry: { strategy: "none" } },
+        personalData: { ...keys, forgetLedger: { store: ledger } },
+      },
+    },
+    ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+    clock,
+    logger: silentLogger,
+  });
+  stops.push(() => app.stop());
+  return { app, startedAt, clock };
+};
+
+const send = (app: BoundaApp<Registry>, type: string, payload: object): Promise<StoredDispatch> =>
+  (app.commands as Record<string, (payload: object) => Promise<StoredDispatch>>)[type]?.(
+    payload,
+  ) as Promise<StoredDispatch>;
+
+const scrubsOf = async (adapter: Adapter) =>
+  (await (await adapter.createStorage()).scheduler.list()).filter(
+    ({ command }) => command.type === REDACTION_SCRUB_COMMAND,
+  );
+
+const lengthsOf = async (adapter: Adapter): Promise<readonly LengthRow[]> =>
+  (
+    await adapter.createReadModel<LengthRow>({
+      name: "nicknameLengths",
+      fields: nicknameLengths.view.fields({ f: fieldBuilder }),
+      logger: silentLogger,
+    })
+  ).table.findMany({ orderBy: { field: "customerId", direction: "asc" } });
+
+const redactLast = async (
+  app: BoundaApp<Registry>,
+  adapter: Adapter,
+  aggregateType: string,
+  type: string,
+) => {
+  const events = await (await adapter.createStorage()).eventStore.readAll({
+    afterPosition: 0,
+    limit: 100,
+  });
+  const event = events.filter((held) => held.type === type).at(-1);
+  await app.redact("c-1", {
+    events: [{ aggregateType, aggregateId: "c-1", type, id: event?.id, fields: ["value"] }],
+  } as never);
+};
+
+describe("the scrub of a redaction that reached a type newer code wrote", () => {
+  it("waits, on an instance of the code before it, for code that reads the type, which rebuilds what derives from it", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const older = await start(data, before);
+    const newer = await start(data, nicknamed, older);
+    await send(newer.app, "setNickname", { customerId: "c-1", value: "Ani" });
+    await newer.app.catchUpReadModels();
+    expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1", length: 3 }]);
+    await redactLast(newer.app, adapter, "customer", "NicknameSet");
+
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+
+    // Past the poll the scrub was handed back for.
+    newer.clock.advance(1_000);
+    await newer.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+    expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("is settled, by code that dropped the aggregate of the type it reached, once no code of other marks runs", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const first = await start(data, before);
+    await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
+    await redactLast(first.app, adapter, "loyalty", "PointsSet");
+    await first.app.stop();
+
+    const older = await start(data, before);
+    const dropped = await start(data, pointless, older);
+    await dropped.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+    await older.app.stop();
+    await dropped.app.stop();
+
+    const alone = await start(data, pointless);
+    await alone.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+  });
+});
+
+describe("scrubWaits", () => {
+  const aggregates = buildAggregates({ registry: before, ports: {} });
+  const waits = (
+    types: readonly string[],
+    held: readonly string[] = [],
+    others = false,
+  ): Promise<boolean> =>
+    scrubWaits({
+      aggregates,
+      types,
+      heldAtStart: (aggregateType, type) => held.includes(`${aggregateType}.${type}`),
+      othersRunning: async () => others,
+    });
+
+  it("never waits on the types this code reads, nor a process's lifecycle events, whatever runs", async () => {
+    expect(await waits(["customer.AddressSet", "loyalty.PointsSet"], [], true)).toBe(false);
+    expect(await waits(["process:onboarding.ProcessStarted"], [], true)).toBe(false);
+  });
+
+  it("waits on a type this code has no module for that the store did not hold when it started", async () => {
+    expect(await waits(["customer.AddressSet", "customer.NicknameSet"])).toBe(true);
+    expect(await waits(["gift.CardSent"], ["customer.NicknameSet"])).toBe(true);
+  });
+
+  it("waits on one the store held when it started only while code of other marks runs", async () => {
+    expect(await waits(["gift.CardSent"], ["gift.CardSent"], false)).toBe(false);
+    expect(await waits(["gift.CardSent"], ["gift.CardSent"], true)).toBe(true);
+  });
+});
