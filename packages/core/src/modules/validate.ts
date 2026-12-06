@@ -191,6 +191,19 @@ const validateAggregate = (
   }
 };
 
+export interface OnProblemsFunction {
+  (triggers: readonly string[]): readonly string[];
+}
+
+// A reaction to no event never runs, and one that names a type twice would run twice for each.
+export const onProblems: OnProblemsFunction = (triggers) => {
+  if (triggers.length === 0) {
+    return ['"on" names no event, so nothing ever triggers it; name at least one'];
+  }
+  const repeated = triggers.filter((trigger, index) => triggers.indexOf(trigger) !== index);
+  return [...new Set(repeated)].map((trigger) => `"on" names "${trigger}" more than once`);
+};
+
 export interface EventTypesOfFunction {
   (aggregates: Registry["aggregates"], aggregate: string): readonly string[];
 }
@@ -225,7 +238,9 @@ const validateReadModel = (
       const path = `${base}.projections.${aggregate}.${key}`;
       requireFunction(problems, projection, path, "project");
       if (!known) continue;
-      for (const trigger of projectionTriggers(key, projection)) {
+      const triggers = projectionTriggers(key, projection);
+      for (const message of onProblems(triggers)) problems.push({ path, message });
+      for (const trigger of new Set(triggers)) {
         if (events.has(trigger)) continue;
         const of = lineage.get(trigger);
         if (of === undefined) {

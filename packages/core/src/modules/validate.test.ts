@@ -487,6 +487,37 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("refuses a projection whose on names no event, or one more than once, and reports each name once", () => {
+    const registry: Registry = {
+      aggregates: { order },
+      readModels: {
+        orderSummary: {
+          ...orderSummary,
+          projections: {
+            order: {
+              none: { on: [], project: noop },
+              twice: {
+                on: ["OrderPlaced", "OrderPlaced", "OrderShipped", "OrderShipped"],
+                project: noop,
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(() => validateRegistry(registry)).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.none: "on" names no event, so nothing ever triggers it; name at least one',
+          '  readModels.orderSummary.projections.order.twice: "on" names "OrderPlaced" more than once',
+          '  readModels.orderSummary.projections.order.twice: "on" names "OrderShipped" more than once',
+          '  readModels.orderSummary.projections.order.twice: "OrderShipped" is not an event of the aggregate "order"; name the file after one or export "on"',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("takes projections of the runtime's own events, and only of those", () => {
     const projecting = (projections: Registry["readModels"][string]["projections"]): Registry => ({
       aggregates: { order },

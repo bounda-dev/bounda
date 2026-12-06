@@ -6,7 +6,7 @@ import { policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
-import { eventTypesOf } from "../../modules/validate.ts";
+import { eventTypesOf, onProblems } from "../../modules/validate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 
@@ -59,14 +59,14 @@ const triggersOf = (
   const known = new Set<string>(eventTypesOf(registry.aggregates, source));
   const lineage = lineageOf(registry.aggregates, source);
   const declared = module.on !== undefined;
+  const on = typeof module.on === "string" ? [module.on] : module.on;
+  const [problem] = on === undefined ? [] : onProblems(on);
+  if (problem !== undefined) throw new ConfigurationError(`${path}: ${problem}`);
   // With the retired and former names, a name that ends with one resolves to it, to be refused or
   // read as its event, rather than to a shorter current type it also ends with.
-  const triggers =
-    module.on === undefined
-      ? [policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] })]
-      : typeof module.on === "string"
-        ? [module.on]
-        : module.on;
+  const triggers = on ?? [
+    policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] }),
+  ];
   return triggers.map((trigger) => {
     if (trigger === null) {
       throw new ConfigurationError(

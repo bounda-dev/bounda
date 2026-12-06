@@ -916,6 +916,26 @@ describe("policies and the aggregate whose events they react to", () => {
     );
   });
 
+  it("refuses a policy whose on names no event, or one more than once", () => {
+    const withOn = (on: readonly string[]): Registry => ({
+      ...twoAggregates,
+      aggregates: {
+        ...twoAggregates.aggregates,
+        order: {
+          ...orderAggregateEntry(),
+          policies: { pay: { module: { on, handler: () => {} } } },
+        },
+      },
+    });
+    expect(() => policiesOf(withOn([]))).toThrow(
+      'aggregates.order.policies.pay: "on" names no event, so nothing ever triggers it; name at least one',
+    );
+    expect(() => policiesOf(withOn(["OrderPlaced", "OrderPlaced"]))).toThrow(
+      'aggregates.order.policies.pay: "on" names "OrderPlaced" more than once',
+    );
+    expect(policiesOf(withOn(["OrderPlaced"])).byEvent["order.OrderPlaced"]).toHaveLength(1);
+  });
+
   it("refuses a policy triggered by a retired event type, by its name or its on, even when its name ends with a current one too", () => {
     const withPolicy = (
       key: string,
