@@ -33,9 +33,11 @@ const REGEX =
 const PUNCTUATOR =
   /\.\.\.|\?\.(?!\d)|[=!]==?|=>|\*\*|&&|\|\||\?\?|\+\+|--|[-+*%&|^]=|[{}()[\];,<>~?:.@=!/+\-*%&|^]/y;
 
-// After these a `/` divides; after any other punctuator it starts a regular expression.
-const OPERAND_ENDS: ReadonlySet<string> = new Set([")", "]", "}", "++", "--"]);
-// After these words a `/` starts a regular expression; after any other name it divides.
+// After these a `/` divides; after any other punctuator it starts a regular expression. A `>` closes
+// type arguments, as in `as Cents<2> / 100`: nothing compares with a regular expression.
+const OPERAND_ENDS: ReadonlySet<string> = new Set([")", "]", "}", ">", "++", "--"]);
+// After these words a `/` starts a regular expression, unless a `.` or `?.` makes them a property;
+// after any other name it divides.
 const REGEX_AFTER_WORDS: ReadonlySet<string> = new Set([
   "return",
   "typeof",
@@ -55,10 +57,17 @@ const REGEX_AFTER_WORDS: ReadonlySet<string> = new Set([
   "extends",
 ]);
 
-const regexMayStart = (previous: Token | undefined): boolean =>
-  previous === undefined ||
-  (previous.kind === "punctuator" && !OPERAND_ENDS.has(previous.text)) ||
-  (previous.kind === "name" && REGEX_AFTER_WORDS.has(previous.text));
+// Words whose parenthesized head a statement follows, so that a `/` after its `)` starts a regular
+// expression: `if (note) /[(]/.test(note)`. It takes the text of a token that may not be there.
+const HEAD_WORDS: ReadonlySet<string | undefined> = new Set(["if", "while", "for"]);
+
+const isMember = (token: Token | undefined): boolean => token?.text === "." || token?.text === "?.";
+
+// Whether a `(` after `tokens` opens a statement's head, `for await (` included.
+const opensHead = (tokens: readonly Token[]): boolean => {
+  const word = tokens.at(-1)?.text === "await" ? tokens.length - 2 : tokens.length - 1;
+  return HEAD_WORDS.has(tokens[word]?.text) && !isMember(tokens[word - 1]);
+};
 
 const matchEnd = (pattern: RegExp, source: string, at: number): number | null => {
   pattern.lastIndex = at;
@@ -75,23 +84,32 @@ interface Literal {
   readonly value: string | null;
 }
 
-const stringAt = (source: string, at: number): Literal => {
-  const end = matchEnd(STRING, source, at) ?? at + 1;
-  const text = source.slice(at, end);
+const stringValue = (text: string): string | null => {
   const closed = text.length > 1 && text.endsWith(text.charAt(0));
-  return { end, value: closed && !text.includes("\\") ? text.slice(1, -1) : null };
+  return closed && !text.includes("\\") ? text.slice(1, -1) : null;
 };
 
 // Scans code from `from` and, when `closing`, stops past the `}` that closes a template's `${`.
 const scan = (source: string, from: number, closing: boolean): Scanned => {
   const tokens: Token[] = [];
+  // For each `(` still open, whether it opens a statement's head.
+  const heads: boolean[] = [];
   let at = from === 0 ? (matchEnd(HASHBANG, source, 0) ?? 0) : from;
   let newline = false;
   let braces = 0;
-  const push = (kind: TokenKind, end: number, value: string | null = null): void => {
+  // Whether the last token ends an operand, after which a `/` divides.
+  let operand = false;
+  const push = (kind: TokenKind, end: number, ends: boolean, value: string | null = null): void => {
     tokens.push({ kind, text: source.slice(at, end), value, newline });
+    operand = ends;
     newline = false;
     at = end;
+  };
+  const endsOperand = (punctuator: string): boolean => {
+    if (punctuator === ")") return heads.pop() !== true;
+    // On an operand's line a `!` asserts it non-null; after a line break it starts a statement.
+    if (punctuator === "!") return operand && !newline;
+    return OPERAND_ENDS.has(punctuator);
   };
   while (at < source.length) {
     const blank = matchEnd(BLANK, source, at);
@@ -103,34 +121,36 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
     const char = source.charAt(at);
     if (char === "`") {
       const template = templateAt(source, at);
-      push("template", template.end, template.value);
+      push("template", template.end, true, template.value);
       continue;
     }
-    if (char === '"' || char === "'") {
-      const string = stringAt(source, at);
-      push("string", string.end, string.value);
+    const string = matchEnd(STRING, source, at);
+    if (string !== null) {
+      push("string", string, true, stringValue(source.slice(at, string)));
       continue;
     }
     const name = matchEnd(NAME, source, at);
     if (name !== null) {
-      push("name", name);
+      const word = source.slice(at, name);
+      push("name", name, isMember(tokens.at(-1)) || !REGEX_AFTER_WORDS.has(word));
       continue;
     }
     const number = matchEnd(NUMBER, source, at);
     if (number !== null) {
-      push("number", number);
+      push("number", number, true);
       continue;
     }
-    const regex = char === "/" && regexMayStart(tokens.at(-1)) ? matchEnd(REGEX, source, at) : null;
+    const regex = char === "/" && !operand ? matchEnd(REGEX, source, at) : null;
     if (regex !== null) {
-      push("regex", regex);
+      push("regex", regex, true);
       continue;
     }
     const end = matchEnd(PUNCTUATOR, source, at) ?? at + 1;
     if (closing && char === "}" && braces === 0) return { tokens, end: at + 1 };
     if (closing && char === "{") braces += 1;
     if (closing && char === "}") braces -= 1;
-    push("punctuator", end);
+    if (char === "(") heads.push(opensHead(tokens));
+    push("punctuator", end, endsOperand(source.slice(at, end)));
   }
   return { tokens, end: at };
 };

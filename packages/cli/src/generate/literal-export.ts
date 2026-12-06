@@ -14,7 +14,9 @@ export interface ModuleExports {
   readonly names: ReadonlySet<string>;
   // What it exports as `name`: a literal only for a lone `const` declarator, exported or listed,
   // whose initializer is a string literal or an array of them, followed by nothing but `as` and
-  // `satisfies` clauses. Anything else that may export the name is `computed`.
+  // `satisfies` clauses. Anything else that may export the name is `computed`, and so is every name
+  // of a module the reader cannot read whole: one whose brackets it cannot pair up, or that spells
+  // a name with an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -44,9 +46,16 @@ interface Exported {
 const UNREAD: Binding = { value: null };
 
 interface Declarator {
-  // Every name a pattern holds, since the reader does not tell its keys from its bindings.
+  // Every name its binding holds, since the reader does not tell a pattern's keys from its bindings.
   readonly names: readonly string[];
   readonly value: Span | null;
+}
+
+interface Brackets {
+  // Where each opening bracket closes: `tokens.length` for one never closed.
+  readonly closers: readonly number[];
+  // Whether every bracket pairs up, so that the top level is where the reader takes it to be.
+  readonly balanced: boolean;
 }
 
 // An entry of an export or import list: what it exports or imports, and as what.
@@ -56,7 +65,12 @@ interface ListEntry {
   readonly type: boolean;
 }
 
-const OPENERS: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" };
+const CLOSER_OF: ReadonlyMap<string, string> = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+]);
+const CLOSERS: ReadonlySet<string> = new Set(CLOSER_OF.values());
 
 // Words that start a declaration wherever they stand at the top level, so that a statement there
 // never goes on past one.
@@ -102,8 +116,9 @@ const STATEMENT_PUNCTUATORS: ReadonlySet<string> = new Set([
   "~",
   "@",
 ]);
-// What a type holds besides names, literals and brackets: at its top level, and between `<` and `>`.
-const TYPE_PUNCTUATORS: ReadonlySet<string> = new Set([".", "|", "&", "=>", "-"]);
+// What a type holds besides names, literals, brackets and a number's sign: at its top level, and
+// between `<` and `>`.
+const TYPE_PUNCTUATORS: ReadonlySet<string> = new Set([".", "|", "&", "=>"]);
 const TYPE_ARGUMENT_PUNCTUATORS: ReadonlySet<string> = new Set([
   ...TYPE_PUNCTUATORS,
   ",",
@@ -125,6 +140,8 @@ const TYPE_OPERANDS: ReadonlySet<string> = new Set([
   "asserts",
   "new",
 ]);
+// Punctuators a type may end with, besides a name or a literal.
+const TYPE_ENDS: ReadonlySet<string> = new Set([")", "]", "}", ">"]);
 // What type arguments in an expression hold: no `?` or `:`, which make `a < b ? c : d > (e)` a
 // conditional.
 const EXPRESSION_TYPE_ARGUMENT_PUNCTUATORS: ReadonlySet<string> = new Set([
@@ -139,11 +156,9 @@ const is = (token: Token | undefined, text: string): boolean => token?.text === 
 const nameOf = (token: Token | undefined): string | null =>
   token?.kind === "name" ? token.text : (token?.value ?? null);
 
-const isOpener = (token: Token | undefined): boolean =>
-  token?.kind === "punctuator" && Object.hasOwn(OPENERS, token.text);
+const isOpener = (token: Token): boolean => CLOSER_OF.has(token.text);
 
-const canEnd = (token: Token | undefined): boolean => {
-  if (token === undefined) return false;
+const canEnd = (token: Token): boolean => {
   if (token.kind === "name") return !OPERAND_WORDS.has(token.text);
   if (token.kind === "punctuator") return OPERAND_ENDS.has(token.text);
   return true;
@@ -155,30 +170,38 @@ const continues = (token: Token): boolean => {
   return token.kind === "template";
 };
 
-// Where each opening bracket closes: `tokens.length` for one never closed.
-const closersOf = (tokens: readonly Token[]): readonly number[] => {
+// Whether a type may end with `token`, after which a `-` subtracts rather than signs a number.
+const endsType = (token: Token): boolean =>
+  token.kind === "punctuator" ? TYPE_ENDS.has(token.text) : !TYPE_OPERANDS.has(token.text);
+
+const bracketsOf = (tokens: readonly Token[]): Brackets => {
   const closers = tokens.map(() => tokens.length);
-  const open: number[] = [];
+  const open: { readonly index: number; readonly closer: string }[] = [];
+  let balanced = true;
   tokens.forEach((token, index) => {
-    if (token.kind !== "punctuator") return;
-    if (isOpener(token)) {
-      open.push(index);
-      return;
-    }
-    const last = open.at(-1);
-    if (last !== undefined && OPENERS[tokens[last]?.text ?? ""] === token.text) {
-      closers[last] = index;
-      open.pop();
+    const closer = CLOSER_OF.get(token.text);
+    if (closer !== undefined) {
+      open.push({ index, closer });
+    } else if (CLOSERS.has(token.text)) {
+      const last = open.at(-1);
+      if (last?.closer === token.text) {
+        closers[last.index] = index;
+        open.pop();
+      } else {
+        balanced = false;
+      }
     }
   });
-  return closers;
+  return { closers, balanced: balanced && open.length === 0 };
 };
 
 // Reads the module's top-level statements, a bracket's content skipped whole, so that only what
 // stands at the top level declares or exports.
 export const readExports: ReadExportsFunction = (source) => {
   const tokens = tokenize(source);
-  const closers = closersOf(tokens);
+  const { closers, balanced } = bracketsOf(tokens);
+  // A `\` outside a literal is a name's escape, which may spell any name.
+  const readable = balanced && !tokens.some((token) => token.text === "\\");
   const exported: Exported[] = [];
   const locals = new Map<string, (Span | null)[]>();
   let reExportsAll = false;
@@ -190,7 +213,7 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   const next = (index: number): number =>
-    isOpener(tokens[index]) ? (closers[index] ?? tokens.length) + 1 : index + 1;
+    isOpener(tokens[index] as Token) ? (closers[index] as number) + 1 : index + 1;
 
   const startsDeclaration = (index: number): boolean => {
     const token = tokens[index];
@@ -206,10 +229,10 @@ export const readExports: ReadExportsFunction = (source) => {
   // starts a declaration, or at a line break where the token before may end an expression and the
   // one after cannot go on with it, as automatic semicolon insertion has it.
   const endsBefore = (index: number, start: number): boolean => {
-    const token = tokens[index];
-    if (index <= start || token === undefined) return false;
+    const token = tokens[index] as Token;
+    if (index <= start) return false;
     if (startsDeclaration(index)) return true;
-    return token.newline && canEnd(tokens[index - 1]) && !continues(token);
+    return token.newline && canEnd(tokens[index - 1] as Token) && !continues(token);
   };
 
   const statementEnd = (start: number): number => {
@@ -230,18 +253,18 @@ export const readExports: ReadExportsFunction = (source) => {
     return tokens.length;
   };
 
-  // Past the type that starts at `start`, at the first token a type cannot hold.
+  // Past the type of an `as` or `satisfies` clause, or of an arrow's return, that starts at `start`:
+  // at the first token a type cannot hold, or at `start` itself when it holds a `<` that never closes:
+  // that `<` compares, so the clause holds no type.
   const typeEnd = (start: number): number => {
     let angles = 0;
+    const stop = (index: number): number => (angles === 0 ? index : start);
     for (let index = start; index < tokens.length; index = next(index)) {
       const token = tokens[index] as Token;
-      const previous = tokens[index - 1];
+      const previous = tokens[index - 1] as Token;
       if (index > start && angles === 0) {
         if (startsDeclaration(index)) return index;
-        const goesOn =
-          is(token, "|") ||
-          is(token, "&") ||
-          (previous !== undefined && TYPE_OPERANDS.has(previous.text));
+        const goesOn = is(token, "|") || is(token, "&") || TYPE_OPERANDS.has(previous.text);
         if (token.newline && !goesOn) return index;
       }
       if (is(token, "<")) angles += 1;
@@ -252,10 +275,12 @@ export const readExports: ReadExportsFunction = (source) => {
         return index;
       } else if (token.kind === "punctuator" && !isOpener(token)) {
         const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
-        if (!allowed.has(token.text)) return index;
+        // A type holds a `-` only as a number's sign: after an operand it subtracts.
+        const sign = is(token, "-") && (index === start || !endsType(previous));
+        if (!allowed.has(token.text) && !sign) return stop(index);
       }
     }
-    return tokens.length;
+    return stop(tokens.length);
   };
 
   // Past the type arguments or parameters a `<` opens in an expression, which a call or an arrow's
@@ -287,9 +312,14 @@ export const readExports: ReadExportsFunction = (source) => {
       if (endsBefore(index, statement) || is(token, ",") || is(token, ";")) return index;
       const typed = is(token, "as") || is(token, "satisfies") || is(token, ":");
       // A `:` after `)` is an arrow's return type, or a conditional's, read as a type alike.
-      const after = is(token, ":") ? is(tokens[index - 1], ")") : canEnd(tokens[index - 1]);
+      const after = is(token, ":")
+        ? is(tokens[index - 1], ")")
+        : canEnd(tokens[index - 1] as Token);
       if (typed && after) {
         index = typeEnd(index + 1);
+        // A clause may follow a type that ends like no operand does: `as const satisfies T`.
+        while (is(tokens[index], "as") || is(tokens[index], "satisfies"))
+          index = typeEnd(index + 1);
       } else if (is(token, "<")) {
         index = typeArgumentsEnd(index) ?? index + 1;
       } else {
@@ -302,19 +332,31 @@ export const readExports: ReadExportsFunction = (source) => {
   const namesIn = (start: number, end: number): readonly string[] =>
     tokens.slice(start, end).flatMap((token) => (token.kind === "name" ? [token.text] : []));
 
-  // A `const`, `let` or `var` statement at `index`, which began at `start`. A pattern may bind any
-  // name it holds, and one the reader cannot follow any name of the statement.
+  // Past what stands between a declarator's binding and its initializer, its `!` and type annotation
+  // whatever they hold: at its `=`, at the `,` before the next declarator, or where its statement,
+  // which began at `start`, ends. A `>` that closes no `<`, as a `,` in `make<A, B>` leaves one,
+  // counts for nothing.
+  const declaratorEnd = (from: number, start: number): number => {
+    let angles = 0;
+    for (let index = from; index < tokens.length; index = next(index)) {
+      const token = tokens[index] as Token;
+      if (is(token, ";") || endsBefore(index, start)) return index;
+      if (angles === 0 && (is(token, "=") || is(token, ","))) return index;
+      if (is(token, "<")) angles += 1;
+      else if (is(token, ">") && angles > 0) angles -= 1;
+    }
+    return tokens.length;
+  };
+
+  // A `const`, `let` or `var` statement at `index`, which began at `start`. Each declarator binds
+  // the names of its binding, never one its type annotation or its initializer holds.
   const variableStatement = (index: number, start: number, exports: boolean): number => {
     const declarators: Declarator[] = [];
     let at = index + 1;
-    for (;;) {
-      const binding = tokens[at];
-      const pattern = is(binding, "{") || is(binding, "[");
-      if (binding === undefined || (binding.kind !== "name" && !pattern)) break;
-      const names = pattern ? namesIn(at + 1, next(at) - 1) : [binding.text];
-      at = next(at);
-      if (is(tokens[at], "!")) at += 1;
-      if (is(tokens[at], ":")) at = typeEnd(at + 1);
+    while (at < tokens.length && !is(tokens[at], ";") && !endsBefore(at, start)) {
+      const pattern = is(tokens[at], "{") || is(tokens[at], "[");
+      const names = namesIn(at, next(at));
+      at = declaratorEnd(next(at), start);
       let value: Span | null = null;
       if (is(tokens[at], "=")) {
         const end = expressionEnd(at + 1, start);
@@ -326,11 +368,6 @@ export const readExports: ReadExportsFunction = (source) => {
       at += 1;
     }
     const lone = declarators.length === 1 && is(tokens[index], "const");
-    if (at < tokens.length && !is(tokens[at], ";") && !endsBefore(at, start)) {
-      const end = statementEnd(start);
-      for (const name of namesIn(index + 1, end)) bind(name, null, exports);
-      return end;
-    }
     for (const { names, value } of declarators) {
       for (const name of names) bind(name, lone ? value : null, exports);
     }
@@ -343,7 +380,8 @@ export const readExports: ReadExportsFunction = (source) => {
     const token = tokens[index];
     const following = tokens[index + 1];
     const named = (at: number): number => {
-      bind(tokens[at]?.kind === "name" ? (tokens[at]?.text ?? null) : null, null, exports);
+      const name = tokens[at];
+      bind(name?.kind === "name" ? name.text : null, null, exports);
       return bodyEnd(start);
     };
     const sameLine = following !== undefined && !following.newline;
@@ -365,7 +403,7 @@ export const readExports: ReadExportsFunction = (source) => {
   };
 
   const listEntries = (open: number): readonly ListEntry[] => {
-    const close = closers[open] ?? tokens.length;
+    const close = closers[open] as number;
     const entries: ListEntry[] = [];
     let parts: Token[] = [];
     for (let index = open + 1; index <= close; index += 1) {
@@ -454,7 +492,7 @@ export const readExports: ReadExportsFunction = (source) => {
       value = first.value;
       index = span.start + 1;
     } else if (is(first, "[")) {
-      const close = closers[span.start] ?? tokens.length;
+      const close = closers[span.start] as number;
       const values: string[] = [];
       for (let at = span.start + 1; at < close; at += 2) {
         const element = tokens[at]?.value;
@@ -477,6 +515,7 @@ export const readExports: ReadExportsFunction = (source) => {
     reExportsAll,
     names: new Set(exported.flatMap(({ name }) => (name === null ? [] : [name]))),
     literalOf: (name) => {
+      if (!readable) return COMPUTED;
       const named = exported.filter((entry) => entry.name === name || entry.name === null);
       const [only] = named;
       if (only === undefined) return ABSENT;

@@ -634,7 +634,9 @@ describe("discoverProject and renamed event types", () => {
       [
         "app/domain/order/order-placed.upcast.ts",
         [
-          "export const upcasts = [(payload) => payload];",
+          "export const upcasts = [",
+          "  (payload: { cents: number | null }) => ({ amount: Math.round(payload.cents! / 100 * 100) / 100 }),",
+          "];",
           "export const formerly = [",
           '  "OrderCreated", // the first name, which fingerprints keep',
           "  'OrderSubmitted',",
@@ -875,6 +877,10 @@ describe("discoverProject and renamed event types", () => {
         on('["OrderCreated", "OrderNoteAdded"]', PROJECT),
       ],
       ["app/read/orders/projections/order/joined.ts", on(`\`Order\${"Placed"}\``, PROJECT)],
+      [
+        "app/read/orders/projections/order/order-placed.ts",
+        "export const project = ({ event }) => {\n  if (event.payload.note) {\n    log(event.payload.note);\n  }\n  /[(]/.test(event.payload.note);\n};\n",
+      ],
     ]);
     expect(await problemsOf(root)).toEqual([
       'app/domain/order/policies/bounda/audit.ts: "PersonalDataLost" is not an event the runtime emits; it emits PersonalDataForgotten, PersonalDataRedacted, ProcessingRestricted, ProcessingRestrictionLiftAnnounced, ProcessingRestrictionLifted',
@@ -888,6 +894,7 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/order/policies/stale.ts: "OrderShipped" is not an event of the aggregate "order"',
       'app/domain/order/policies/twice.ts: "on" names "OrderPlaced" more than once',
       'app/read/orders/projections/order/joined.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
+      'app/read/orders/projections/order/order-placed.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
       'app/read/orders/projections/order/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
       'app/read/orders/projections/order/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing projects; take it out of "on"',
     ]);
@@ -899,7 +906,12 @@ describe("discoverProject and renamed event types", () => {
       "app/domain/order/order-paid.ts",
       ["app/domain/order/policies/settle.ts", `${HANDLER.trim()} export const on = "OrderPaid";\n`],
       ["app/domain/order/policies/settle-either.ts", on('"OrderPlaced" as string && "OrderPaid"')],
+      ["app/domain/order/policies/settle-less.ts", on('"OrderPaid" as any - 1')],
       "app/read/orders/view.ts",
+      [
+        "app/read/orders/projections/order/divided.ts",
+        'export const project = ({ event }) => Math.round(event.payload.part! / event.payload.total * 100) / 100;\nexport const on = ["OrderPaid"];\n',
+      ],
       ["app/read/orders/projections/order/order-placed.ts", `﻿${on('["OrderPaid"]', PROJECT)}`],
       ["app/read/orders/projections/order/indented.ts", `  ${on('"OrderPaid"', PROJECT)}`],
       [
@@ -913,8 +925,10 @@ describe("discoverProject and renamed event types", () => {
     ]);
     expect(await problemsOf(root)).toEqual([
       'app/domain/order/policies/settle-either.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
+      'app/domain/order/policies/settle-less.ts: export "on" as a string literal or an array of them, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
     ]);
     await rm(join(root, "app/domain/order/policies/settle-either.ts"));
+    await rm(join(root, "app/domain/order/policies/settle-less.ts"));
     const model = await discoverProject({ root });
     const order = model.aggregates.find((aggregate) => aggregate.name === "order");
     expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
@@ -926,6 +940,7 @@ describe("discoverProject and renamed event types", () => {
         projection.triggerKeys,
       ]),
     ).toEqual([
+      ["divided", ["orderPaid"]],
       ["indented", ["orderPaid"]],
       ["listed", ["orderPaid"]],
       ["named", ["orderPaid"]],
@@ -948,6 +963,10 @@ describe("discoverProject and renamed event types", () => {
         "app/domain/order/policies/remind-on-order-placed.ts",
         "export const handler = <T,>(on: T) => on;\nexport const helpers: Record<string, (on: Date) => string> = {};\n",
       ],
+      [
+        "app/domain/order/policies/settle-on-order-placed.ts",
+        "export const handler: Args extends { readonly on: infer E }\n  ? (on: E) => void\n  : never = (on) => on;\n",
+      ],
       "app/read/orders/view.ts",
       [
         "app/read/orders/projections/order/order-placed.ts",
@@ -960,6 +979,7 @@ describe("discoverProject and renamed event types", () => {
     expect(order?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
       ["notifyOnOrderPlaced", ["orderPlaced"]],
       ["remindOnOrderPlaced", ["orderPlaced"]],
+      ["settleOnOrderPlaced", ["orderPlaced"]],
     ]);
     expect(model.readModels[0]?.projections.map((projection) => projection.triggerKeys)).toEqual([
       ["orderPlaced"],
