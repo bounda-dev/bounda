@@ -14,7 +14,7 @@ export default defineConfig({
       // Coverage must not decrease: these sit just under the whole suite's figures, the margin
       // for the few branches whose coverage depends on timing. Raise them when coverage rises.
       thresholds: {
-        lines: 99.0,
+        lines: 99.1,
         statements: 98.7,
         functions: 97.9,
         branches: 96.3,
