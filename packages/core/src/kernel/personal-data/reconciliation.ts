@@ -3,6 +3,7 @@ import type {
   ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerLanding,
+  LandedForgetLedgerEntry,
   LedgerReached,
 } from "../../adapter/storage/forget-ledger.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
@@ -740,6 +741,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // reconciliation that failed read nothing, may take the positions back that a copy lost.
   const startedAt = clock.now().getTime();
   let startStand: DatabaseStand | null = null;
+  // The time of the oldest entry of the ledger in force the last pass read through left to apply
+  // later: the prune keeps it and every later one, as the stopped app's prune keeps what the
+  // database has yet to apply.
+  let keptFrom: string | null = null;
 
   const advance = async (row: string, to: number): Promise<void> => {
     for (;;) {
@@ -817,6 +822,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     readonly young: number | null;
     // Why the first entry left for another reason than its age waits, `null` when none does.
     readonly waits: BoundaError | null;
+    readonly kept: string | null;
   }
 
   // Resolves how many it forgot, and when the youngest entry it left comes of age; the next read
@@ -831,6 +837,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       await recordPass(tally, "failed", error);
       throw error;
     }
+    keptFrom = result.kept;
     await recordPass(tally, "ok", undefined);
     return result;
   };
@@ -876,6 +883,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     let intended = 0;
     let youngest: number | null = null;
     let waits: BoundaError | null = null;
+    let kept: string | null = null;
     // Whether an entry of a page read through was written where the database had gone further than
     // it now stands, and the highest generation of those.
     let wentBack = false;
@@ -916,6 +924,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       // Where the first young entry left landed: the row stays there, so the next read takes it
       // again.
       let leftAt: number | null = null;
+      const leave = (entry: LandedForgetLedgerEntry): void => {
+        leftAt ??= entry.landed;
+        if (inForce && (kept === null || entry.forgottenAt < kept)) kept = entry.forgottenAt;
+      };
       for (;;) {
         const page = await store.readLanded({
           ...(after === undefined ? {} : { after }),
@@ -935,7 +947,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // may be of a forgetting still committing.
           if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
             youngest = Math.max(youngest ?? time, time);
-            leftAt ??= entry.landed;
+            leave(entry);
             continue;
           }
           // Applying it would record a category this code cannot tell from one it dropped: it is
@@ -944,14 +956,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             (name) => categories.of(name) === undefined,
           );
           if (unknown !== undefined && !(await heldNow(entry))) {
-            leftAt ??= entry.landed;
+            leave(entry);
             waits ??= new CategoryAheadError(unknown);
             continue;
           }
           const kind = await appliedAgain(entry, store);
           // Left where the row stays, as a young one is, so a later read applies it.
           if (kind === "waiting") {
-            leftAt ??= entry.landed;
+            leave(entry);
             waits ??= waitingRedaction(entry);
             continue;
           }
@@ -1011,6 +1023,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       intended,
       young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
       waits,
+      kept,
     };
   };
 
@@ -1121,7 +1134,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const recordPrune = ledgerPruneRecorder(recordAccess);
   const prune = async (at: number): Promise<void> => {
     if (keepForMs === null) return;
-    const before = new Date(at - keepForMs).toISOString();
+    const cutoff = new Date(at - keepForMs).toISOString();
+    const before = keptFrom !== null && keptFrom < cutoff ? keptFrom : cutoff;
     if (ledger?.prune !== undefined) {
       try {
         const entries = await ledger.prune({ before });
@@ -1145,7 +1159,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         await recordPrune({ outcome: "ok", error: undefined, ...pruned, former: true });
       } catch (error) {
         logger.error("former forget ledger could not be pruned", { error });
-        await recordPrune({ outcome: "failed", error, before, entries: 0 });
+        await recordPrune({ outcome: "failed", error, before: cutoff, entries: 0 });
       }
     }
   };

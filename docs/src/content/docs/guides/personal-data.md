@@ -1329,8 +1329,11 @@ A redaction applied again, by a reconciliation or `applyAgain`, never applies so
 and not the others, which would count it applied and leave the rest readable. One that would
 change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
 applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
-again on every pass, so the prune keeps it, `bounda forget-ledger stranded` does not list it, and
-[freezing the tenant](#freezing-a-tenant) is refused while it waits.
+again on every pass, so `bounda forget-ledger stranded` does not list it,
+[freezing the tenant](#freezing-a-tenant) is refused while it waits, and the prune, the app's and
+`bounda forget-ledger prune`, keeps it past `keepFor`, with every entry after it; a
+[keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its entries on its own still
+let it go then.
 Once that instance has stopped, the reconciliation writes the event in its current shape first and
 seals each field there, when every field the entry names is one of that shape. A field it names as
 only an older shape holds it, as an entry the previous code recorded names it, can be sealed
@@ -3825,8 +3828,10 @@ that is removed: set it a little longer than your oldest restorable backup.
 forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }), keepFor: "35d" },
 ```
 
-The instance that takes a periodic round prunes after it, through the ledger's `prune`, and a
-forgetting older than `keepFor` is not appended at all. A ledger of your own without `prune`
+The instance that takes a periodic round prunes after it, through the ledger's `prune`, keeping
+the oldest entry the round left to apply later, as a [redaction that
+waits](#correcting-a-persons-data), and every one after it, and a forgetting older than `keepFor`
+is not appended at all. A ledger of your own without `prune`
 expires each entry on its own instead, `keepFor` after its forgetting, and never one before an
 entry of an earlier time, so the withdrawal of a [refused
 redaction](#correcting-a-persons-data), a millisecond after its intention, outlives it. A backup older than

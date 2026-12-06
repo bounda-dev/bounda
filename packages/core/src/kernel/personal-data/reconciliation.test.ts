@@ -795,15 +795,17 @@ describe("the forget ledger's periodic reconciliation", () => {
     keepForMs = null,
     logger = silentLogger,
     failures = 0,
+    entries = [],
   }: {
     readonly checkpoints?: (store: CheckpointStore) => CheckpointStore;
     readonly prune?: ForgetLedger["prune"];
     readonly keepForMs?: number | null;
     readonly logger?: Logger;
     readonly failures?: number;
+    readonly entries?: readonly ForgetLedgerEntry[];
   } = {}) => {
     const storage = await memory().createStorage();
-    const { ledger, reads } = recordingLedger([]);
+    const { ledger, reads } = recordingLedger(entries);
     const accesses: RecordAccessArgs<"pruneForgetLedger">[] = [];
     const hook = { fails: false };
     let left = failures;
@@ -991,6 +993,24 @@ describe("the forget ledger's periodic reconciliation", () => {
     await keeping.reconciliation.reconcile(NOW);
     await keeping.reconciliation.sweep(later(EVERY));
     expect(pruned).toHaveLength(1);
+  });
+
+  it("keeps, pruning past keepFor, the oldest entry it left to apply later and every one after it", async () => {
+    const pruned: string[] = [];
+    const prune: ForgetLedger["prune"] = async ({ before }) => {
+      pruned.push(before);
+      return 0;
+    };
+    // Naming a category only newer code declares, it waits for that code past keepFor.
+    const waiting = { ...entry("c-1", "e-1", at(10)), categories: ["profile"] };
+    const { reconciliation } = await periodic({
+      prune,
+      keepForMs: 60_000,
+      entries: [entry("c-0", "e-0", at(0)), waiting, entry("c-2", "e-2", at(20))],
+    });
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.sweep(later(EVERY))).toBe(0);
+    expect(pruned).toEqual([waiting.forgottenAt]);
   });
 
   it("records a prune that removed entries, or that rejected, in the access log, and one that removed none nowhere", async () => {
