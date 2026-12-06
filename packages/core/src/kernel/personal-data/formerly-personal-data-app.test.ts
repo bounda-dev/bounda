@@ -141,6 +141,50 @@ const noteLengths = {
   queries: {},
 };
 
+interface EchoRow {
+  readonly orderId: string;
+  readonly customerId: string;
+  readonly echo?: string | null;
+}
+
+// The note reversed: derived from it without quoting it, so only a rebuild, or the redaction's
+// own hiding of what derives from what it reached, takes it away.
+const noteEchoes = {
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      orderId: f.string().primaryKey().notPersonal(),
+      customerId: f.string().person(),
+      echo: f.string().personal().optional(),
+    }),
+  },
+  projections: {
+    order: {
+      noteAdded: {
+        project: async ({
+          event,
+          table,
+        }: {
+          event: StoredEvent;
+          table: { upsert: (row: EchoRow) => Promise<void> };
+        }) => {
+          const { customerId, note } = event.payload as { customerId: string; note: string | null };
+          await table.upsert({
+            orderId: event.aggregateId,
+            customerId,
+            echo: note === null ? null : [...note].reverse().join(""),
+          });
+        },
+      },
+    },
+  },
+  queries: {
+    allEchoes: {
+      handler: ({ table }: { table: { findMany: () => Promise<readonly EchoRow[]> } }) =>
+        table.findMany(),
+    },
+  },
+};
+
 // A customer's address and phone, each its own event in the first version, one event since: the
 // chain tells them apart by the name each was stored under.
 const contactBefore = {
@@ -204,7 +248,11 @@ const orderOf = (marking: Marking) => ({
   processes: {},
 });
 
-const registryOf = (order: object, contact: object, readModels: object = { noteLengths }) =>
+const registryOf = (
+  order: object,
+  contact: object,
+  readModels: object = { noteLengths, noteEchoes },
+) =>
   ({
     aggregates: { order, customer: contact },
     readModels,
@@ -400,6 +448,10 @@ const rowsOf = async (adapter: Adapter): Promise<readonly NoteRow[]> =>
     })
   ).table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
 
+const echoesOf = (app: BoundaApp<Registry>): Promise<readonly EchoRow[]> =>
+  (app.queries as unknown as Record<string, () => Promise<readonly EchoRow[]>>).allEchoes?.() ??
+  Promise.resolve([]);
+
 const noteData = async (app: BoundaApp<Registry>) =>
   (await app.exportPersonalData("c-1")).events
     .filter(({ aggregateType, type }) => aggregateType === "order" && type !== "OrderOpened")
@@ -565,6 +617,25 @@ describe.each([
     const { app, adapter } = await start(store, after);
     await app.runUntilIdle();
     expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
+  });
+
+  it("hides, once it projects a redaction from before the rename, what a read model derived from the event, until the rebuild", async () => {
+    const store = storeOf();
+    const first = await start(store, before);
+    await noteOn(first.app, "o-1");
+    await first.app.runUntilIdle();
+    expect(await echoesOf(first.app)).toMatchObject([{ orderId: "o-1", echo: "eciwt gnir" }]);
+    const [note] = await notesOf(first.adapter);
+    await first.app.redact("c-1", { events: [target(note)] } as never);
+    await first.stop();
+
+    const { app } = await start(store, after);
+    const rows = async () =>
+      (await echoesOf(app)).map(({ orderId, echo }) => ({ orderId, echo: echo ?? null }));
+    await app.catchUpReadModels();
+    expect(await rows()).toEqual([{ orderId: "o-1", echo: null }]);
+    await app.runUntilIdle();
+    expect(await rows()).toEqual([{ orderId: "o-1", echo: null }]);
   });
 
   it("seals, once the renamed type is retired, a value left in the clear by the sets recorded under the name it had", async () => {
