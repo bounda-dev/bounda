@@ -262,6 +262,79 @@ const after = {
   },
 } as unknown as Registry;
 
+// What a settlement read model does: it refuses while `failing` holds "settlements".
+const settled = async ({ event }: ProjectArgs) => {
+  if (failing.has("settlements")) throw new Error(`settlements refuses ${event.aggregateId}`);
+};
+
+// The app before `OrderSettled` is merged into `OrderPaid`: an order is paid or settled, each its
+// own event with its own policy, and settlements have a read model of their own.
+const beforeMerge = {
+  ...before,
+  aggregates: {
+    order: {
+      ...before.aggregates.order,
+      events: { ...before.aggregates.order?.events, orderSettled: orderPaid },
+      commands: {
+        ...before.aggregates.order?.commands,
+        settleOrder: orderCommand(
+          () => ({}),
+          ({ events }: HandlerArgs) => [events.orderSettled?.()],
+        ),
+      },
+      policies: {
+        ...before.aggregates.order?.policies,
+        receiptOnOrderPaid: reaction("receipt"),
+        ledgerOnOrderSettled: reaction("ledger"),
+      },
+    },
+  },
+  readModels: {
+    ...before.readModels,
+    settlements: {
+      view,
+      projections: { order: { orderSettled: { project: settled } } },
+      queries: {},
+    },
+  },
+} as unknown as Registry;
+
+// `OrderSettled` merged into `OrderPaid`, which an upcast tells apart by the name each was stored
+// under. What was named after the settlement keeps its name, and names in `on` what it takes now.
+const afterMerge = (
+  ledger: object = { ...reaction("ledger").module, on: "OrderPaid" },
+  settlement: object = { on: "OrderPaid", project: settled },
+) =>
+  ({
+    ...beforeMerge,
+    aggregates: {
+      order: {
+        ...before.aggregates.order,
+        stateFingerprint: "merged",
+        upcasts: {
+          orderPaid: {
+            merged: ["OrderSettled"],
+            upcasts: [
+              (payload: object, context: UpcastContext) => {
+                upcast.push(context);
+                return payload;
+              },
+            ],
+          },
+        },
+        policies: {
+          ...before.aggregates.order?.policies,
+          receiptOnOrderPaid: reaction("receipt"),
+          ledgerOnOrderSettled: { module: ledger },
+        },
+      },
+    },
+    readModels: {
+      ...before.readModels,
+      settlements: { view, projections: { order: { orderSettled: settlement } }, queries: {} },
+    },
+  }) as unknown as Registry;
+
 // The same app with nothing marked personal, for what the marks of personal data would tell apart
 // across the rename.
 const unmarked = (registry: Registry): Registry => {
@@ -666,5 +739,72 @@ describe.each([
     await app.runUntilIdle();
     expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", status: "OrderPaid", total: 10 }]);
     expect(await storedOf(adapter)).toEqual(["OrderCreated@1:o-1", "OrderPaid@1:o-1"]);
+  });
+});
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("an app that merged an event type into another, on %s", (_name, storeOf) => {
+  it("hands the merged type's events to what reacts to the type it was merged into, and names them so in letters and failures", async () => {
+    const store = storeOf();
+    const { app: older } = await start(store, beforeMerge);
+    await create(older, "o-1", 10);
+    await command(older, "payOrder", { orderId: "o-1" });
+    await create(older, "o-2", 20);
+    failing.add("ledger");
+    failing.add("settlements");
+    await command(older, "settleOrder", { orderId: "o-2" });
+    await older.runUntilIdle({ maxPasses: 3 });
+    failing.clear();
+    await create(older, "o-3", 30);
+    await command(older, "settleOrder", { orderId: "o-3" });
+    await older.stop();
+    ran.length = 0;
+
+    const { app, adapter } = await start(store, afterMerge());
+    const [failure] = await app.subscriberFailures.list();
+    expect(failure).toMatchObject({
+      subscriber: "projection:settlements",
+      eventType: "OrderPaid",
+    });
+    await app.runUntilIdle();
+    // Each policy's checkpoint held: the one named after the settlement takes, under its name,
+    // what it had not reached, now every payment.
+    expect(
+      ran.splice(0).filter((run) => run.startsWith("receipt") || run.startsWith("ledger")),
+    ).toEqual(["receipt:OrderPaid:o-3", "ledger:OrderPaid:o-3"]);
+    expect(upcast.map(({ type, aggregateId }) => `${type}:${aggregateId}`)).toContain(
+      "OrderSettled:o-3",
+    );
+    const [letter] = await app.deadLetters.list();
+    expect(letter).toMatchObject({
+      handler: "order.ledgerOnOrderSettled",
+      eventType: "OrderPaid",
+      aggregateId: "o-2",
+    });
+    await app.deadLetters.retry(letter?.id ?? "");
+    expect(ran.splice(0)).toEqual(["ledger:OrderPaid:o-2"]);
+    expect((await rowsOf(adapter)).map(({ orderId, status }) => [orderId, status])).toEqual([
+      ["o-1", "OrderPaid"],
+      ["o-2", "OrderCreated"],
+      ["o-3", "OrderPaid"],
+    ]);
+    await app.rebuildReadModel("orders");
+    expect((await rowsOf(adapter)).map(({ orderId, status }) => [orderId, status])).toEqual([
+      ["o-1", "OrderPaid"],
+      ["o-2", "OrderPaid"],
+      ["o-3", "OrderPaid"],
+    ]);
+  });
+
+  it("refuses to start with a policy or a projection named after the merged type that names nothing in on", async () => {
+    const store = storeOf();
+    await expect(start(store, afterMerge(reaction("ledger").module))).rejects.toThrow(
+      'aggregates.order.policies.ledgerOnOrderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a policy named after it would react to every OrderPaid, not only those stored as OrderSettled; to keep it under its name, export "on" naming "OrderPaid"',
+    );
+    await expect(start(store, afterMerge(undefined, { project: settled }))).rejects.toThrow(
+      'readModels.settlements.projections.order.orderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a projection named after it would project every OrderPaid, not only those stored as OrderSettled; to keep it under its name, export "on" naming "OrderPaid"',
+    );
   });
 });

@@ -40,6 +40,7 @@ import * as orderState from "../app/domain/order/state.ts";
 import * as customerDirectoryOnBoundaPersonalDataForgotten from "../app/read/customer-directory/projections/bounda/personal-data-forgotten.ts";
 import * as customerDirectoryOnCustomerCustomerRegistered from "../app/read/customer-directory/projections/customer/customer-registered.ts";
 import * as customerDirectoryOnOrderOrderCreated from "../app/read/customer-directory/projections/order/order-created.ts";
+import * as customerDirectoryOnOrderOrderSubmitted from "../app/read/customer-directory/projections/order/order-submitted.ts";
 import * as getCustomer from "../app/read/customer-directory/queries/get-customer.ts";
 import * as customerDirectoryView from "../app/read/customer-directory/view.ts";
 import * as orderSummaryRatesFixed from "../app/read/order-summary/infrastructure/rates/fixed.ts";
@@ -68,7 +69,7 @@ export const registry = {
     },
     order: {
       state: orderState,
-      stateFingerprint: "6024aedd2d69ad38",
+      stateFingerprint: "399292c30656e1a5",
       events: { orderCancelled, orderPaid, orderPlaced },
       upcasts: { orderPlaced: orderPlacedUpcasts, orderNoteAdded: orderNoteAddedUpcasts },
       retired: { orderNoteAdded },
@@ -107,7 +108,7 @@ export const registry = {
   readModels: {
     customerDirectory: {
       view: customerDirectoryView,
-      projections: { bounda: { personalDataForgotten: customerDirectoryOnBoundaPersonalDataForgotten }, customer: { customerRegistered: customerDirectoryOnCustomerCustomerRegistered }, order: { orderCreated: customerDirectoryOnOrderOrderCreated } },
+      projections: { bounda: { personalDataForgotten: customerDirectoryOnBoundaPersonalDataForgotten }, customer: { customerRegistered: customerDirectoryOnCustomerCustomerRegistered }, order: { orderCreated: customerDirectoryOnOrderOrderCreated, orderSubmitted: customerDirectoryOnOrderOrderSubmitted } },
       queries: { getCustomer },
     },
     orderSummary: {

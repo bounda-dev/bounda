@@ -21,7 +21,7 @@ const lineageOf = (names: Readonly<Record<string, string>>): ReadonlyMap<string,
   new Map(
     Object.entries(names).map(([name, type]) => [
       name,
-      { type, retired: false, identity: Object.keys(names)[0] ?? type },
+      { type, retired: false, identity: Object.keys(names)[0] ?? type, merged: false },
     ]),
   );
 

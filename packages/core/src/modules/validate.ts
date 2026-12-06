@@ -4,7 +4,12 @@ import {
   BOUNDA_EVENTS,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
-import { formerlyProblems, lineageOf } from "./lineage.ts";
+import {
+  type LineageExport,
+  lineageOf,
+  lineageProblems,
+  mergedReactionProblem,
+} from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
 import { projectedTypes, projectionTriggers } from "./projection.ts";
@@ -106,28 +111,30 @@ const validateAggregate = (
       problems.push({ path, message: 'export "retired" must be true' });
     }
   }
-  const formerly: Record<string, unknown> = {};
+  const declared: Record<string, Partial<Record<LineageExport, unknown>>> = {};
   for (const [key, module] of Object.entries(aggregate.upcasts ?? {})) {
     const path = `${base}.upcasts.${key}`;
     const upcasts: unknown = Reflect.get(module, "upcasts");
-    const former: unknown = Reflect.get(module, "formerly");
-    if (former !== undefined) formerly[key] = former;
+    const formerly: unknown = Reflect.get(module, "formerly");
+    const merged: unknown = Reflect.get(module, "merged");
+    const hasNames = formerly !== undefined || merged !== undefined;
+    if (hasNames) declared[key] = { formerly, merged };
     if (key in (aggregate.retired ?? {})) {
       if (upcasts !== undefined) {
         problems.push({
           path,
-          message: `"${key}" is retired, and a retired event is read as stored: its upcast module exports only "formerly"`,
+          message: `"${key}" is retired, and a retired event is read as stored: its upcast module exports only "formerly" and "merged"`,
         });
-      } else if (former === undefined) {
-        problems.push({ path, message: 'missing export "formerly"' });
+      } else if (!hasNames) {
+        problems.push({ path, message: 'missing export "formerly" or "merged"' });
       }
       continue;
     }
     if (!(key in aggregate.events)) {
       problems.push({ path, message: `there is no event "${key}" to upcast` });
     }
-    if (upcasts === undefined && former === undefined) {
-      problems.push({ path, message: 'missing export "upcasts" or "formerly"' });
+    if (upcasts === undefined && !hasNames) {
+      problems.push({ path, message: 'missing export "upcasts", "formerly" or "merged"' });
     } else if (
       upcasts !== undefined &&
       (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction))
@@ -138,9 +145,9 @@ const validateAggregate = (
       });
     }
   }
-  for (const { key, message } of formerlyProblems({
+  for (const { key, message } of lineageProblems({
     aggregate: name,
-    formerly,
+    declared,
     events: Object.keys(aggregate.events),
     retired: Object.keys(aggregate.retired ?? {}),
     reserved: [SCHEDULED_COMMAND_FAILED_EVENT],
@@ -264,11 +271,22 @@ const validateReadModel = (
             path,
             message: `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
           });
+        } else if (of.merged) {
+          problems.push({
+            path,
+            message: mergedReactionProblem({
+              name: trigger,
+              type: of.type,
+              aggregate,
+              reaction: "projection",
+            }),
+          });
         }
       }
       // Files named after two names of one event both project it, which a rename left behind; an
-      // "on" stays the way to project an event twice on purpose.
-      if (projection.on !== undefined) continue;
+      // "on" stays the way to project an event twice on purpose. One named after a merged name
+      // is refused above.
+      if (projection.on !== undefined || lineage.get(capitalize(key))?.merged === true) continue;
       for (const type of projectedTypes(key, projection, lineage)) {
         if (!events.has(type)) continue;
         const other = named.get(type);

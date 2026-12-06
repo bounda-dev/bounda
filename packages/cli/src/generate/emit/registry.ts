@@ -214,8 +214,8 @@ const emitProcesses = (aggregate: AggregateModel, aliases: Aliases, indent: stri
   return `{\n${lines.join("\n")}\n${indent}}`;
 };
 
-// A retired event's upcast module holds only its former names; it is listed after the current
-// events', in the order the generator checks `formerly` in.
+// A retired event's upcast module holds only its former and merged names; it is listed after the
+// current events', in the order the generator checks `formerly` and `merged` in.
 const emitUpcasts = (aggregate: AggregateModel, aliases: Aliases, indent: string): string[] => {
   const upcast = [...aggregate.events, ...aggregate.retired].filter(
     (event) => event.upcasts !== null,

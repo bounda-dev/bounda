@@ -8,6 +8,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
+import { IdempotentAnswerErasedError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -224,7 +225,8 @@ const contactAfter = {
   },
   upcasts: {
     contactSet: {
-      formerly: ["AddressSet", "PhoneSet"],
+      formerly: ["AddressSet"],
+      merged: ["PhoneSet"],
       upcasts: [
         ({ value }: { value: string }, context: UpcastContext) => {
           contexts.push(context);
@@ -278,6 +280,56 @@ const after = registryOf(
 // The customer's address and phone merged into one event, the order as before.
 const merged = registryOf(orderOf("marked"), contactAfter);
 
+// A customer's address, personal, and the phone of their shop, which is not: one event since, a
+// value marked as the address was and the kind of contact in the clear, so the marks of the
+// address are the merged event's.
+const shopBefore = registryOf(orderOf("marked"), {
+  ...contactBefore,
+  events: {
+    addressSet: contactBefore.events.addressSet,
+    phoneSet: {
+      payload: ({ z, notPersonal }: EventPayloadArgs) =>
+        z.object({ value: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+});
+
+// `AddressSet` and `PhoneSet` merged, `formerly` naming the one whose identity the event keeps.
+const shopMergedAs = (names: {
+  readonly formerly?: readonly string[];
+  readonly merged: readonly string[];
+}) =>
+  registryOf(orderOf("marked"), {
+    state: { initialState: {} },
+    events: {
+      contactSet: {
+        payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+          z.object({ value: personal(z.string()), kind: notPersonal(z.string()) }),
+        evolve: same,
+      },
+    },
+    upcasts: {
+      contactSet: {
+        ...names,
+        upcasts: [
+          ({ value }: { value: string }, { type }: UpcastContext) => ({
+            value,
+            kind: type === "AddressSet" ? "address" : "phone",
+          }),
+        ],
+      },
+    },
+    commands: {
+      setAddress: command("contactSet", ["customerId", "value"], ({ value }) => ({
+        value,
+        kind: "address",
+      })),
+    },
+    policies: {},
+    processes: {},
+  });
+
 // The rename alone, the payload as it was.
 const renamedOnly = registryOf(
   {
@@ -304,6 +356,19 @@ const retired = registryOf(
   },
   contactBefore,
   {},
+);
+
+// Renamed once more: `NoteAdded`, `RemarkAdded`, `CommentAdded`, the payload as it was.
+const renamedTwice = registryOf(
+  {
+    state: { initialState: {} },
+    events: { orderOpened: orderOpened("marked"), commentAdded: noted("marked", 1) },
+    upcasts: { commentAdded: { formerly: ["NoteAdded", "RemarkAdded"] } },
+    commands: { openOrder, addNote: addNote("commentAdded", 1) },
+    policies: { alertOnNoteAdded: alert },
+    processes: {},
+  },
+  contactBefore,
 );
 
 // Retired as `RemarkAdded`, back as `CommentAdded`, read in the size's version.
@@ -461,6 +526,13 @@ const noteOn = async (
   );
 };
 
+// The subscribers of the backfill's walks, each named after the marks it walked for.
+const walksOf = async (adapter: Adapter): Promise<readonly string[]> =>
+  (await (await adapter.createStorage()).checkpointStore.list())
+    .map(({ subscriber }) => subscriber)
+    .filter((subscriber) => subscriber.startsWith(BACKFILL_PREFIX))
+    .sort();
+
 // What the store holds, as written.
 const storedOf = async (adapter: Adapter): Promise<readonly StoredEvent[]> =>
   (await adapter.createStorage()).eventStore.readAll({ afterPosition: 0, limit: 100 });
@@ -545,6 +617,7 @@ describe.each([
 
     const { app, adapter } = await start(store, merged);
     await app.runUntilIdle();
+    expect(new Set(contexts.map(({ type }) => type))).toEqual(new Set(["AddressSet", "PhoneSet"]));
     const contact = (await storedOf(adapter)).filter(
       ({ aggregateType }) => aggregateType === "customer",
     );
@@ -569,23 +642,23 @@ describe.each([
     ]);
   });
 
-  it("repeats an answer remembered before the rename, and walks nothing again for a rename alone", async () => {
+  it("repeats an answer remembered before the rename, and walks nothing again for a rename alone, the first or a later one", async () => {
     const store = storeOf();
     const first = await start(store, before);
     const answered = await noteOn(first.app, "o-1", "ring twice", "note-o-1");
     await first.app.runUntilIdle();
-    const rows = async (adapter: Adapter) =>
-      (await (await adapter.createStorage()).checkpointStore.list())
-        .map(({ subscriber }) => subscriber)
-        .filter((subscriber) => subscriber.startsWith(BACKFILL_PREFIX))
-        .sort();
-    const walked = await rows(first.adapter);
+    const walked = await walksOf(first.adapter);
     await first.stop();
 
     const renamed = await start(store, renamedOnly);
     await renamed.app.runUntilIdle();
-    expect(await rows(renamed.adapter)).toEqual(walked);
+    expect(await walksOf(renamed.adapter)).toEqual(walked);
     await renamed.stop();
+
+    const twice = await start(store, renamedTwice);
+    await twice.app.runUntilIdle();
+    expect(await walksOf(twice.adapter)).toEqual(walked);
+    await twice.stop();
 
     const { app } = await start(store, after);
     expect(
@@ -598,6 +671,95 @@ describe.each([
         },
       ),
     ).toEqual({ ...answered, eventTypes: ["RemarkAdded"] });
+  });
+
+  it.each([
+    [
+      "keeps them, merged into the identity of the type formerly names",
+      { formerly: ["AddressSet"], merged: ["PhoneSet"] },
+      true,
+    ],
+    ["erases them once, merged into a new identity", { merged: ["AddressSet", "PhoneSet"] }, false],
+  ] as const)(
+    "walks once for a merge, and of the answers remembered before it %s",
+    async (_case, names, kept) => {
+      const store = storeOf();
+      const first = await start(store, shopBefore);
+      const options = { idempotencyKey: "address-c-1" };
+      const answered = await send(
+        first.app,
+        "setAddress",
+        { customerId: "c-1", value: "Bilbao" },
+        options,
+      );
+      await send(first.app, "setPhone", { customerId: "c-1", value: "600" });
+      await first.app.runUntilIdle();
+      const walked = await walksOf(first.adapter);
+      await first.stop();
+
+      const { app, adapter } = await start(store, shopMergedAs(names));
+      const again = send(app, "setAddress", { customerId: "c-1", value: "Bilbao" }, options);
+      if (kept) {
+        await expect(again).resolves.toEqual({ ...answered, eventTypes: ["ContactSet"] });
+      } else {
+        await expect(again).rejects.toBeInstanceOf(IdempotentAnswerErasedError);
+      }
+      await app.runUntilIdle();
+      const walks = await walksOf(adapter);
+      expect(walks).not.toEqual(walked);
+      await app.stop();
+
+      const restarted = await start(store, shopMergedAs(names));
+      await restarted.app.runUntilIdle();
+      expect(await walksOf(restarted.adapter)).toEqual(walks);
+      expect(
+        (await restarted.app.exportPersonalData("c-1")).events
+          .filter(({ aggregateType }) => aggregateType === "customer")
+          .map(({ type, data }) => [type, data]),
+      ).toEqual([
+        ["ContactSet", { value: "Bilbao" }],
+        ["ContactSet", { value: "600" }],
+      ]);
+    },
+  );
+
+  it("redacts an event of a type merged in, asked for under the merged name or the name of now, recording the name it is stored under", async () => {
+    const store = storeOf();
+    const first = await start(store, before);
+    await send(first.app, "setPhone", { customerId: "c-1", value: "600" });
+    await send(first.app, "setPhone", { customerId: "c-1", value: "700" });
+    await first.app.runUntilIdle();
+    await first.stop();
+
+    const { app, adapter } = await start(store, merged);
+    await app.runUntilIdle();
+    const [one, two] = (await storedOf(adapter)).filter(
+      ({ aggregateType }) => aggregateType === "customer",
+    );
+    const phone = (event: StoredEvent | undefined, type: string) => ({
+      ...target(event, type),
+      fields: ["phone"],
+    });
+    await app.redact("c-1", { events: [phone(one, "PhoneSet")] } as never);
+    await app.redact("c-1", { events: [phone(two, "ContactSet")] } as never);
+    await app.runUntilIdle();
+    expect(
+      (await app.exportPersonalData("c-1")).events
+        .filter(({ aggregateType }) => aggregateType === "customer")
+        .map(({ type, data }) => [type, data.phone ?? null]),
+    ).toEqual([
+      ["ContactSet", null],
+      ["ContactSet", null],
+    ]);
+    const redacted = (await storedOf(adapter)).filter(
+      ({ type }) => type === "PersonalDataRedacted",
+    );
+    expect(
+      redacted.map(({ payload }) =>
+        (payload as PersonalDataRedactedPayload).events.map(({ type }) => type),
+      ),
+    ).toEqual([["PhoneSet"], ["PhoneSet"]]);
+    expect(await redactedTypes(store)).toEqual(["PhoneSet", "PhoneSet"]);
   });
 
   it("redacts an event stored under the former name asked for under it, as an export from before names it, or under the name of now, recording the name it is stored under, which code from before reads", async () => {

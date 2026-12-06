@@ -277,6 +277,7 @@ import type { Process as OnOrderPaid } from "./fixtures/order-app/app/domain/ord
 import type { Process as OnCustomerRegistered } from "./fixtures/order-app/app/domain/order/processes/order-payment/customer/+types/on-customer-registered.ts";
 import type { Projection as ProjectCustomerRegistered } from "./fixtures/order-app/app/read/customer-directory/projections/customer/+types/customer-registered.ts";
 import type { Projection as ProjectOrderCreated } from "./fixtures/order-app/app/read/customer-directory/projections/order/+types/order-created.ts";
+import type { Projection as ProjectOrderSubmitted } from "./fixtures/order-app/app/read/customer-directory/projections/order/+types/order-submitted.ts";
 import type { Query as GetCustomer } from "./fixtures/order-app/app/read/customer-directory/queries/+types/get-customer.ts";
 import type { Projection as ProjectForgotten } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/personal-data-forgotten.ts";
 import type { Projection as ProjectRestricted } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/processing-restricted.ts";
@@ -2577,6 +2578,16 @@ describe("reactions typed by what triggers them", () => {
     expectTypeOf<
       OnOrderCreated.HandlerArgs["event"]["payload"]["customerId"]
     >().toEqualTypeOf<string>();
+  });
+
+  it("hands a reaction named after a merged name what its on names, which is the event it was merged into", () => {
+    expectTypeOf<ProjectOrderSubmitted.Args["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<ProjectOrderSubmitted.Args["event"]["payload"]>().toEqualTypeOf<
+      ProjectOrderCreated.Args["event"]["payload"]
+    >();
+    expectTypeOf<
+      keyof Registry["readModels"]["customerDirectory"]["projections"]["order"]
+    >().toEqualTypeOf<"orderCreated" | "orderSubmitted">();
   });
 
   it("registers them under the names of their files", () => {

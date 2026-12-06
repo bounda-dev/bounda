@@ -1,7 +1,7 @@
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { lineageOf } from "../../modules/lineage.ts";
+import { lineageOf, mergedReactionProblem } from "../../modules/lineage.ts";
 import { policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
@@ -87,6 +87,16 @@ const triggersOf = (
     if (declared) {
       throw new ConfigurationError(
         `${path}: "${trigger}" is now "${of.type}" in the aggregate "${source}"; name that in "on"`,
+      );
+    }
+    if (of.merged) {
+      throw new ConfigurationError(
+        `${path}: ${mergedReactionProblem({
+          name: trigger,
+          type: of.type,
+          aggregate: source,
+          reaction: "policy",
+        })}`,
       );
     }
     return of.type;

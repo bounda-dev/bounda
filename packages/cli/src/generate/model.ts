@@ -6,10 +6,13 @@ export interface ModuleRef {
 
 // An event's `<event>.upcast.ts`.
 export interface UpcastModel extends ModuleRef {
-  // Whether it exports `upcasts`: one that only renames its event exports `formerly` alone.
+  // Whether it exports `upcasts`: one that only renames its event, or takes other types in,
+  // exports `formerly` or `merged` alone.
   readonly chain: boolean;
   // The types the event was stored under before, oldest first; empty without `formerly`.
   readonly formerly: readonly string[];
+  // The types merged into the event; empty without `merged`.
+  readonly merged: readonly string[];
 }
 
 export interface EventModel extends ModuleRef {
@@ -23,7 +26,7 @@ export interface EventModel extends ModuleRef {
 export interface RetiredEventModel extends ModuleRef {
   readonly key: string;
   readonly typeName: string;
-  // Only ever `formerly`: the names a renamed type had before it was retired.
+  // Only ever `formerly` and `merged`: the names its events had before it was retired.
   readonly upcasts: UpcastModel | null;
 }
 

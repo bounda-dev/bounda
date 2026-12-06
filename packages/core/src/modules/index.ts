@@ -116,11 +116,15 @@ export type {
   StoredEventUnion,
 } from "./event.ts";
 export type {
-  FormerlyProblem,
-  FormerlyProblemsArgs,
-  FormerlyProblemsFunction,
+  LineageExport,
+  LineageProblem,
+  LineageProblemsArgs,
+  LineageProblemsFunction,
+  MergedReactionProblemArgs,
+  MergedReactionProblemFunction,
+  NamedReaction,
 } from "./lineage.ts";
-export { formerlyProblems } from "./lineage.ts";
+export { lineageProblems, mergedReactionProblem } from "./lineage.ts";
 export type {
   CapitalizeFunction,
   PolicyTriggerArgs,

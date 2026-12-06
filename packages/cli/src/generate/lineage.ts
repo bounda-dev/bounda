@@ -7,6 +7,8 @@ export interface LineageEntry {
   readonly key: string;
   readonly typeName: string;
   readonly retired: boolean;
+  // Whether the type is one its event's `merged` lists, as core's `EventLineage` says.
+  readonly merged: boolean;
 }
 
 export type Lineage = ReadonlyMap<string, LineageEntry>;
@@ -15,9 +17,9 @@ export interface LineageOfFunction {
   (aggregate: Pick<AggregateModel, "events" | "retired">): Lineage;
 }
 
-// Every type name an aggregate's events answer to, current, retired and former, as core's
-// `lineageOf` reads the registry. A current or retired name wins over a former one, which the
-// rules of `formerly` refuse anyway.
+// Every type name an aggregate's events answer to, current, retired, former and merged, as core's
+// `lineageOf` reads the registry. A current or retired name wins over a former or merged one,
+// which the rules of `formerly` and `merged` refuse anyway.
 export const lineageOf: LineageOfFunction = ({ events, retired }) => {
   const lineage = new Map<string, LineageEntry>();
   const owners = [
@@ -25,20 +27,25 @@ export const lineageOf: LineageOfFunction = ({ events, retired }) => {
     ...retired.map((event) => ({ event, retired: true })),
   ];
   for (const { event, retired } of owners) {
-    for (const name of event.upcasts?.formerly ?? []) {
-      lineage.set(name, { key: event.key, typeName: event.typeName, retired });
-    }
+    const of = { key: event.key, typeName: event.typeName, retired };
+    for (const name of event.upcasts?.formerly ?? []) lineage.set(name, { ...of, merged: false });
+    for (const name of event.upcasts?.merged ?? []) lineage.set(name, { ...of, merged: true });
   }
   for (const { event, retired } of owners) {
-    lineage.set(event.typeName, { key: event.key, typeName: event.typeName, retired });
+    lineage.set(event.typeName, {
+      key: event.key,
+      typeName: event.typeName,
+      retired,
+      merged: false,
+    });
   }
   return lineage;
 };
 
-// The runtime's own events, which it never renames nor retires.
+// The runtime's own events, which it never renames, merges nor retires.
 export const BOUNDA_LINEAGE: Lineage = new Map(
   Object.entries(BOUNDA_EVENTS).map(([key, typeName]) => [
     typeName,
-    { key, typeName, retired: false },
+    { key, typeName, retired: false, merged: false },
   ]),
 );

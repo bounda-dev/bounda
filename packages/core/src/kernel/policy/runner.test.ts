@@ -1081,6 +1081,45 @@ describe("a policy whose event was renamed", () => {
   });
 });
 
+describe("a policy whose event took another type in", () => {
+  const withPolicies = (policies: Registry["aggregates"][string]["policies"]): Registry => ({
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderImported"] } },
+        policies,
+      },
+    },
+    readModels: {},
+  });
+
+  it("refuses one named after the merged type, which would react to the event's every one, unless its on names the event", () => {
+    const handler = () => {};
+    expect(() =>
+      policiesOf(withPolicies({ archiveOnOrderImported: { module: { handler } } })),
+    ).toThrow(
+      'aggregates.order.policies.archiveOnOrderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a policy named after it would react to every OrderPlaced, not only those stored as OrderImported; to keep it under its name, export "on" naming "OrderPlaced"',
+    );
+    const kept = policiesOf(
+      withPolicies({
+        archiveOnOrderImported: { module: { on: "OrderPlaced", handler } },
+        notifyOnOrderPlaced: { module: { handler } },
+        remindOnOrderCreated: { module: { handler } },
+      }),
+    );
+    expect(kept.byEvent["order.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.archiveOnOrderImported",
+      "order.notifyOnOrderPlaced",
+      "order.remindOnOrderCreated",
+    ]);
+    expect(() =>
+      policiesOf(withPolicies({ archive: { module: { on: "OrderImported", handler } } })),
+    ).toThrow(
+      'aggregates.order.policies.archive: "OrderImported" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+    );
+  });
+});
+
 describe("a policy run that fails", () => {
   interface RunArgs {
     readonly event: { readonly aggregateId: string };

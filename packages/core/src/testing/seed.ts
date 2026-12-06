@@ -114,7 +114,8 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
 };
 
 // The set the version that stored a seed recorded: a retired type's, or one a retired type was
-// formerly, which no start of this code records, and any other type's given marks or `begins`.
+// formerly or merged in, which no start of this code records, and any other type's given marks or
+// `begins`.
 // The checks refused an aggregate the registry lacks.
 const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
   const { aggregateType, type } = seeded;

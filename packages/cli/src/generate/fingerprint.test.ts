@@ -32,7 +32,7 @@ const project = async (files: Readonly<Record<string, string>>): Promise<Project
         typeName: "Event",
         upcasts:
           `${path.slice(0, -3)}.upcast.ts` in files
-            ? { ...ref(`${path.slice(0, -3)}.upcast.ts`), chain: true, formerly: [] }
+            ? { ...ref(`${path.slice(0, -3)}.upcast.ts`), chain: true, formerly: [], merged: [] }
             : null,
       })),
     retired: [],

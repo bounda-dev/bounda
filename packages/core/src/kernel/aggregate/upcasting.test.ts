@@ -787,7 +787,8 @@ describe("events stored under a former name", () => {
           upcasts: {
             ...registry.aggregates.order.upcasts,
             orderContactSet: {
-              formerly: ["OrderAddressSet", "OrderPhoneSet"],
+              formerly: ["OrderAddressSet"],
+              merged: ["OrderPhoneSet"],
               upcasts: [
                 (payload: { readonly value: string }, { type }: UpcastContext) =>
                   type === "OrderAddressSet"

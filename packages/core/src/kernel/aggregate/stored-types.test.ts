@@ -159,8 +159,8 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(
       [
         "The store holds events this code does not account for:",
-        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderCancelledByCustomer" to `formerly` in the <event>.upcast.ts of the event it became',
-        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderLost" to `formerly` in the <event>.upcast.ts of the event it became',
+        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderCancelledByCustomer" to `formerly` in the <event>.upcast.ts of the event it became, or to `merged` in that of the event it was merged into',
+        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderLost" to `formerly` in the <event>.upcast.ts of the event it became, or to `merged` in that of the event it was merged into',
       ].join("\n"),
     );
   });
@@ -275,8 +275,12 @@ describe("checkStoredTypes of renamed types", () => {
             },
             retired: { orderNoteAdded: { retired: true } },
             upcasts: {
-              orderPlaced: { formerly: ["OrderCreated", "OrderOpened"], upcasts: [upcast] },
-              orderNoteAdded: { formerly: ["OrderRemarked"] },
+              orderPlaced: {
+                formerly: ["OrderCreated", "OrderOpened"],
+                merged: ["OrderCopied"],
+                upcasts: [upcast],
+              },
+              orderNoteAdded: { formerly: ["OrderRemarked"], merged: ["OrderCommented"] },
             },
           },
         },
@@ -285,40 +289,47 @@ describe("checkStoredTypes of renamed types", () => {
       ports,
     });
 
-  it("reads a former name in its current event's version", () => {
+  it("reads a former or merged name in its current event's version", () => {
     const lineage = renamed(false);
-    expect(
-      knownVersionOf({ aggregates: lineage, aggregateType: "order", type: "OrderCreated" }),
-    ).toBe(2);
-    expect(
-      knownVersionOf({ aggregates: lineage, aggregateType: "order", type: "OrderRemarked" }),
-    ).toBeNull();
+    for (const type of ["OrderCreated", "OrderCopied"]) {
+      expect(knownVersionOf({ aggregates: lineage, aggregateType: "order", type })).toBe(2);
+    }
+    for (const type of ["OrderRemarked", "OrderCommented"]) {
+      expect(knownVersionOf({ aggregates: lineage, aggregateType: "order", type })).toBeNull();
+    }
   });
 
-  it("accepts former names in any version their current event reads, and those of a retired event in any", () => {
+  it("accepts former and merged names in any version their current event reads, and those of a retired event in any", () => {
     expect(() =>
       checkStoredTypes({
         aggregates: renamed(false),
         types: [
           kind("order", "OrderCreated", 1, true),
           kind("order", "OrderOpened", 2, true),
+          kind("order", "OrderCopied", 1, true),
           kind("order", "OrderPlaced", 2, true),
           kind("order", "OrderRemarked", 9, true),
+          kind("order", "OrderCommented", 4, true),
         ],
       }),
     ).not.toThrow();
   });
 
-  it("refuses a former name written in a version past its current event's, as upcasters left behind rather than newer code", () => {
+  it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code", () => {
     expect(() =>
       checkStoredTypes({
         aggregates: renamed(false),
-        types: [kind("order", "OrderCreated", 3), kind("order", "OrderPlaced", 3)],
+        types: [
+          kind("order", "OrderCopied", 3),
+          kind("order", "OrderCreated", 3),
+          kind("order", "OrderPlaced", 3),
+        ],
       }),
     ).toThrow(
       [
         "The store holds events this code does not account for:",
-        "- order.OrderCreated was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
+        "- order.OrderCopied was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCopied had into order-placed.upcast.ts",
+        "- order.OrderCreated was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
         "- order.OrderPlaced was written in schema version 3, past the 2 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
       ].join("\n"),
     );

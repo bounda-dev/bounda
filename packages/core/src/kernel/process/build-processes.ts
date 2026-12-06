@@ -3,7 +3,7 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import { lineageOf } from "../../modules/lineage.ts";
+import { lineageOf, mergedReactionProblem } from "../../modules/lineage.ts";
 import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
@@ -144,12 +144,18 @@ const compileDeadlines = (
   );
 };
 
+interface FormerName {
+  readonly now: string;
+  readonly retired: boolean;
+  readonly merged: boolean;
+}
+
 // The qualified event types of the app: those a process can name, those the app retired, and
-// the former names of either, with what each is now.
+// the former and merged names of either, with what each is now.
 interface KnownEvents {
   readonly current: ReadonlySet<string>;
   readonly retired: ReadonlySet<string>;
-  readonly former: ReadonlyMap<string, { readonly now: string; readonly retired: boolean }>;
+  readonly former: ReadonlyMap<string, FormerName>;
 }
 
 const retiredEvent = (path: string, qualified: string): ConfigurationError =>
@@ -186,7 +192,8 @@ const knownEvents = (
 };
 
 // A handler's file names the event it takes; one named after a former name takes the current
-// event, so renaming an event leaves its handlers as they are.
+// event, so renaming an event leaves its handlers as they are, but one named after a merged name
+// would take every event of the type it was merged into.
 const compileHandlers = (
   path: string,
   entry: ProcessEntry,
@@ -203,6 +210,16 @@ const compileHandlers = (
       if (former?.retired === true) {
         throw new ConfigurationError(
           `${at}: "${named}" is now "${former.now}", a retired event, which nothing reacts to`,
+        );
+      }
+      if (former?.merged === true) {
+        throw new ConfigurationError(
+          `${at}: ${mergedReactionProblem({
+            name: capitalize(eventKey),
+            type: former.now.slice(source.length + 1),
+            aggregate: source,
+            reaction: "handler",
+          })}`,
         );
       }
       const qualified = former?.now ?? named;
@@ -412,7 +429,7 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
   const current = qualified((entry) => Object.keys(entry.events));
   const retired = qualified((entry) => Object.keys(entry.retired ?? {}));
   const formerly: Record<string, Record<string, string>> = {};
-  const former = new Map<string, { readonly now: string; readonly retired: boolean }>();
+  const former = new Map<string, FormerName>();
   for (const aggregate of Object.keys(registry.aggregates)) {
     for (const [name, of] of lineageOf(registry.aggregates, aggregate)) {
       if (name === of.type) continue;
@@ -421,6 +438,7 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
       former.set(qualifiedName, {
         now: qualifiedEventType(aggregate, of.type),
         retired: of.retired,
+        merged: of.merged,
       });
     }
   }

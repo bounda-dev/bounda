@@ -58,10 +58,10 @@ const entryOf = (
 
 // A retired type is named by every set the store recorded for it, which the walk seals under: one
 // set names it as it was named while current. An event is named by its lineage's identity, so a
-// rename alone names the same marks, and code from before it takes the same walk and answers. The
-// walk's also names every other former name: code that read one of them as a type of its own, as
-// before a merge, reads its events in that type's versions, so it is other code, which the walk
-// and a redaction never rewrite an event beside.
+// rename, the first or a later one, names the same marks, and code from before it takes the same
+// walk and answers. The walk's also names the types merged into the event: code from before the
+// merge read each as a type of its own, in that type's versions, so it is other code, which the
+// walk and a redaction never rewrite an event beside.
 const fingerprintOf = (
   { aggregates, processes }: MarksFingerprintArgs,
   versions: boolean,
@@ -74,11 +74,11 @@ const fingerprintOf = (
     const named = (type: string): string =>
       `event:${aggregate.name}.${aggregate.lineage.get(type)?.identity ?? type}`;
     const merged = (type: string): string => {
-      const others = [...aggregate.lineage]
-        .filter(([name, of]) => of.type === type && name !== type && name !== of.identity)
+      const absorbed = [...aggregate.lineage]
+        .filter(([, of]) => of.type === type && of.merged)
         .map(([name]) => name)
         .sort(codePointOrder);
-      return [named(type), ...others].join("+");
+      return [named(type), ...absorbed].join("+");
     };
     for (const event of Object.values(aggregate.eventsByType)) {
       add(

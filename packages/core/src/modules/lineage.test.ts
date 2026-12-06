@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formerlyOf, formerlyProblems, lineageOf } from "./lineage.ts";
+import {
+  formerlyOf,
+  lineageOf,
+  lineageProblems,
+  mergedOf,
+  mergedReactionProblem,
+} from "./lineage.ts";
 import type { Registry } from "./registry.ts";
 
 const noop = (): object => ({});
@@ -9,9 +15,9 @@ const aggregates = {
     events: { orderPlaced: { evolve: noop }, orderPaid: { evolve: noop } },
     retired: { orderArchived: { retired: true } },
     upcasts: {
-      orderPlaced: { formerly: ["OrderCreated", "OrderOpened"] },
-      orderPaid: { upcasts: [noop] },
-      orderArchived: { formerly: ["OrderShelved"] },
+      orderPlaced: { formerly: ["OrderCreated", "OrderOpened"], merged: ["OrderImported"] },
+      orderPaid: { upcasts: [noop], merged: ["PaymentTaken"] },
+      orderArchived: { formerly: ["OrderShelved"], merged: ["OrderClosed"] },
     },
     commands: {},
     policies: {},
@@ -20,15 +26,31 @@ const aggregates = {
 } as unknown as Registry["aggregates"];
 
 describe("lineageOf", () => {
-  it("reads every name an aggregate's events were stored under as its current event", () => {
+  it("reads every name an aggregate's events were stored under, their own or merged into them, as its current event", () => {
+    const placed = { type: "OrderPlaced", retired: false, identity: "OrderCreated" };
+    const paid = { type: "OrderPaid", retired: false, identity: "OrderPaid" };
+    const archived = { type: "OrderArchived", retired: true, identity: "OrderShelved" };
     expect([...lineageOf(aggregates, "order")]).toEqual([
-      ["OrderCreated", { type: "OrderPlaced", retired: false, identity: "OrderCreated" }],
-      ["OrderOpened", { type: "OrderPlaced", retired: false, identity: "OrderCreated" }],
-      ["OrderShelved", { type: "OrderArchived", retired: true, identity: "OrderShelved" }],
-      ["OrderPlaced", { type: "OrderPlaced", retired: false, identity: "OrderCreated" }],
-      ["OrderPaid", { type: "OrderPaid", retired: false, identity: "OrderPaid" }],
-      ["OrderArchived", { type: "OrderArchived", retired: true, identity: "OrderShelved" }],
+      ["OrderCreated", { ...placed, merged: false }],
+      ["OrderOpened", { ...placed, merged: false }],
+      ["OrderImported", { ...placed, merged: true }],
+      ["PaymentTaken", { ...paid, merged: true }],
+      ["OrderShelved", { ...archived, merged: false }],
+      ["OrderClosed", { ...archived, merged: true }],
+      ["OrderPlaced", { ...placed, merged: false }],
+      ["OrderPaid", { ...paid, merged: false }],
+      ["OrderArchived", { ...archived, merged: false }],
     ]);
+  });
+
+  it("gives a merge no identity of its own: the event's first own name keeps it, or its name of now", () => {
+    const merging = (module: object) =>
+      lineageOf(
+        { order: { ...aggregates.order, upcasts: { orderPlaced: module } } } as never,
+        "order",
+      ).get("OrderPlaced")?.identity;
+    expect(merging({ formerly: ["OrderCreated"], merged: ["OrderImported"] })).toBe("OrderCreated");
+    expect(merging({ merged: ["OrderCreated", "OrderImported"] })).toBe("OrderPlaced");
   });
 
   it("knows no name of an aggregate the registry lacks", () => {
@@ -47,21 +69,36 @@ describe("lineageOf", () => {
   });
 });
 
-describe("formerlyOf", () => {
-  it("gives the names a module lists, and none for what is not a list of names", () => {
-    expect(formerlyOf({ formerly: ["OrderCreated"] })).toEqual(["OrderCreated"]);
-    expect(formerlyOf({ upcasts: [noop] })).toEqual([]);
+describe("formerlyOf and mergedOf", () => {
+  it("give the names a module lists, and none for what is not a list of names", () => {
+    expect(formerlyOf({ formerly: ["OrderCreated"], merged: ["OrderImported"] })).toEqual([
+      "OrderCreated",
+    ]);
+    expect(mergedOf({ formerly: ["OrderCreated"], merged: ["OrderImported"] })).toEqual([
+      "OrderImported",
+    ]);
+    expect(formerlyOf({ upcasts: [noop] } as never)).toEqual([]);
+    expect(mergedOf({ upcasts: [noop] } as never)).toEqual([]);
     expect(formerlyOf(undefined)).toEqual([]);
     expect(formerlyOf({ formerly: "OrderCreated" } as never)).toEqual([]);
     expect(formerlyOf({ formerly: ["OrderCreated", 4] } as never)).toEqual(["OrderCreated"]);
+    expect(mergedOf({ merged: ["OrderImported", 4] } as never)).toEqual(["OrderImported"]);
   });
 });
 
-describe("formerlyProblems", () => {
-  const problemsOf = (formerly: Readonly<Record<string, unknown>>) =>
-    formerlyProblems({
+describe("lineageProblems", () => {
+  const problemsOf = (
+    formerly: Readonly<Record<string, unknown>>,
+    merged: Readonly<Record<string, unknown>> = {},
+  ) =>
+    lineageProblems({
       aggregate: "order",
-      formerly,
+      declared: Object.fromEntries(
+        [...new Set([...Object.keys(formerly), ...Object.keys(merged)])].map((key) => [
+          key,
+          { formerly: formerly[key], merged: merged[key] },
+        ]),
+      ),
       events: ["orderPlaced", "orderPaid"],
       retired: ["orderArchived"],
       reserved: ["ScheduledCommandFailed"],
@@ -148,5 +185,84 @@ describe("formerlyProblems", () => {
           'formerly names "OrderCreated", which OrderPlaced names too; a stored type reads as one event',
       },
     ]);
+  });
+
+  it("holds merged to the same rules, in the same words", () => {
+    expect(problemsOf({}, { orderPlaced: ["OrderImported", "OrderTaken"] })).toEqual([]);
+    expect(problemsOf({}, { orderPlaced: [], orderPaid: "PaymentTaken" })).toEqual([
+      {
+        key: "orderPlaced",
+        message: 'export "merged" must be a non-empty array of the event types merged into it',
+      },
+      {
+        key: "orderPaid",
+        message: 'export "merged" must be a non-empty array of the event types merged into it',
+      },
+    ]);
+    expect(
+      problemsOf(
+        {},
+        {
+          orderPlaced: [
+            "order-imported",
+            "OrderTaken",
+            "OrderTaken",
+            "OrderPaid",
+            "OrderArchived",
+            "ScheduledCommandFailed",
+          ],
+        },
+      ).map(({ message }) => message),
+    ).toEqual([
+      'merged names "order-imported", which is no event type such as "OrderCreated"',
+      'merged names "OrderTaken" twice',
+      'merged names "OrderPaid", which is an event of the aggregate "order" now; a name is current or merged',
+      'merged names "OrderArchived", which is a retired event of the aggregate "order"; a name is retired or merged',
+      `merged names "ScheduledCommandFailed", the runtime's own event`,
+    ]);
+  });
+
+  it("refuses a name in both formerly and merged of one event, and one two events claim across them", () => {
+    expect(
+      problemsOf(
+        { orderPlaced: ["OrderCreated"], orderArchived: ["OrderShelved"] },
+        { orderPlaced: ["OrderCreated", "OrderImported"], orderPaid: ["OrderImported"] },
+      ),
+    ).toEqual([
+      {
+        key: "orderPlaced",
+        message:
+          'merged names "OrderCreated", which formerly names too; a name is former or merged',
+      },
+      {
+        key: "orderPaid",
+        message:
+          'merged names "OrderImported", which OrderPlaced names too; a stored type reads as one event',
+      },
+    ]);
+    expect(
+      problemsOf({ orderPaid: ["OrderImported"] }, { orderArchived: ["OrderImported"] }),
+    ).toEqual([
+      {
+        key: "orderArchived",
+        message:
+          'merged names "OrderImported", which OrderPaid names too; a stored type reads as one event',
+      },
+    ]);
+  });
+});
+
+describe("mergedReactionProblem", () => {
+  it("says what a reaction named after a merged name would take, and how to keep it", () => {
+    const args = { name: "EmailChanged", type: "ContactChanged", aggregate: "customer" };
+    expect(mergedReactionProblem({ ...args, reaction: "policy" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+    );
+    expect(mergedReactionProblem({ ...args, reaction: "projection" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+    );
+    expect(mergedReactionProblem({ ...args, reaction: "handler" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; rename it on-contact-changed.ts',
+    );
   });
 });

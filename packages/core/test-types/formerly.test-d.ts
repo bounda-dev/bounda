@@ -36,6 +36,41 @@ describe("formerly", () => {
   it("tells an upcast the name the event was stored under", () => {
     expectTypeOf<UpcastContext["type"]>().toEqualTypeOf<string>();
   });
+});
+
+describe("merged", () => {
+  it("is an upcast module of its own, or sits next to formerly and upcasts", () => {
+    expectTypeOf<typeof orderPlacedUpcasts>().toExtend<UpcastsModule>();
+    expectTypeOf<{ readonly merged: readonly ["OrderSubmitted"] }>().toExtend<UpcastsModule>();
+    expectTypeOf<{
+      readonly formerly: readonly ["OrderCreated"];
+      readonly merged: readonly ["OrderSubmitted"];
+    }>().toExtend<UpcastsModule>();
+  });
+
+  it("lists names as strings, in an array", () => {
+    expectTypeOf<NonNullable<UpcastsModule["merged"]>>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<{ readonly merged: "OrderSubmitted" }>().not.toExtend<UpcastsModule>();
+    expectTypeOf<{ readonly merged: readonly number[] }>().not.toExtend<UpcastsModule>();
+  });
+
+  it("is in the registry beside formerly", () => {
+    expectTypeOf<
+      (typeof registry)["aggregates"]["order"]["upcasts"]["orderPlaced"]["merged"]
+    >().toEqualTypeOf<string[]>();
+  });
+
+  it("hands each upcast of the event the context that names the type each event was stored under, a merged one included", () => {
+    expectTypeOf<
+      Parameters<(typeof orderPlacedUpcasts.upcasts)[0]>[1]
+    >().toEqualTypeOf<UpcastContext>();
+  });
+
+  it("leaves redaction to name current and retired types only: the runtime resolves a merged one", () => {
+    expectTypeOf<RedactedFields<"order", "OrderSubmitted", "note">>().not.toExtend<
+      RedactionTarget<typeof registry>
+    >();
+  });
 
   it("leaves redaction to name current and retired types only: the runtime resolves a former one", () => {
     expectTypeOf<RedactedFields<"order", "OrderPlaced", "note">>().toExtend<

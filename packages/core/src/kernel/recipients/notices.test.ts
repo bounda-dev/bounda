@@ -316,11 +316,11 @@ describe("createRecipientNotices", () => {
     const lineage = new Map([
       [
         "CustomerSignedUp",
-        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" },
+        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp", merged: false },
       ],
       [
         "CustomerRegistered",
-        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" },
+        { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp", merged: false },
       ],
     ]);
     await createRecipientNotices({

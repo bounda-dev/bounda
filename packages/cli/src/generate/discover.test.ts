@@ -72,7 +72,15 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
     upcasts: [...aggregate.events, ...aggregate.retired].flatMap((event) =>
       event.upcasts === null
         ? []
-        : [[event.key, event.upcasts.chain, event.upcasts.formerly, event.upcasts.relativePath]],
+        : [
+            [
+              event.key,
+              event.upcasts.chain,
+              event.upcasts.formerly,
+              event.upcasts.merged,
+              event.upcasts.relativePath,
+            ],
+          ],
     ),
     retired: aggregate.retired.map((event) => [event.key, event.relativePath]),
     ports: aggregate.ports.map((port) => ({
@@ -176,11 +184,18 @@ describe("discoverProject on the order-app fixture", () => {
             ],
           ],
           upcasts: [
-            ["orderPlaced", true, ["OrderCreated"], "app/domain/order/order-placed.upcast.ts"],
+            [
+              "orderPlaced",
+              true,
+              ["OrderCreated"],
+              ["OrderSubmitted"],
+              "app/domain/order/order-placed.upcast.ts",
+            ],
             [
               "orderNoteAdded",
               false,
               ["OrderCommented"],
+              [],
               "app/domain/order/order-note-added.upcast.ts",
             ],
           ],
@@ -313,6 +328,11 @@ describe("discoverProject on the order-app fixture", () => {
               "orderCreated",
               ["orderPlaced"],
               "app/read/customer-directory/projections/order/order-created.ts",
+            ],
+            [
+              "orderSubmitted",
+              ["orderPlaced"],
+              "app/read/customer-directory/projections/order/order-submitted.ts",
             ],
           ],
           queries: [
@@ -578,7 +598,7 @@ describe("discoverProject and retired event types", () => {
       "app/domain/order/Order_Gone.ts: Event names must be kebab-case (lower-case letters, digits and dashes)",
       'app/domain/order/order-lost.ts: exports "retired" and "evolve" besides: a retired event exports only retired',
       'app/domain/order/status.ts: exports "retired" and "active" besides: a retired event exports only retired',
-      'app/domain/order/order-note-added.upcast.ts: order-note-added.ts is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
+      'app/domain/order/order-note-added.upcast.ts: order-note-added.ts is retired, and a retired event is read as stored: its upcast module exports only "formerly" and "merged"',
     ]);
   });
 
@@ -626,6 +646,7 @@ describe("discoverProject and renamed event types", () => {
   const HANDLER = "export const handler = () => {};\n";
   const PROJECT = "export const project = () => {};\n";
   const formerly = (value: string): string => `export const formerly = ${value};\n`;
+  const merged = (value: string): string => `export const merged = ${value};\n`;
   const on = (value: string, body = HANDLER): string => `export const on = ${value};\n${body}`;
 
   it("reads formerly as a literal, next to upcasts or alone, and the former names of a retired event", async () => {
@@ -724,10 +745,10 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaLost", which is a retired event of the aggregate "delta"; a name is retired or former',
       'app/domain/delta/delta-placed.upcast.ts: formerly names "ScheduledCommandFailed", the runtime\'s own event',
       'app/domain/delta/delta-placed.upcast.ts: formerly names "DeltaMade", which DeltaPaid names too; a stored type reads as one event',
-      'app/domain/epsilon/epsilon-lost.upcast.ts: exports no "formerly": the upcast module of a retired event names the types it was stored under before',
-      'app/domain/epsilon/epsilon-paid.upcast.ts: exports neither "upcasts" nor "formerly": an upcast module holds the event\'s schema history, its former names, or both',
+      'app/domain/epsilon/epsilon-lost.upcast.ts: exports neither "formerly" nor "merged": the upcast module of a retired event names the types its events were stored under',
+      'app/domain/epsilon/epsilon-paid.upcast.ts: exports none of "upcasts", "formerly" and "merged": an upcast module holds the event\'s schema history, its former names, the types merged into it, or any of them',
       'app/domain/epsilon/epsilon-placed.upcast.ts: export "formerly" as an array of string literals, oldest first, so bounda generate can read it: export const formerly = ["OrderCreated"]',
-      'app/domain/epsilon/epsilon-shipped.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" and "formerly" by name',
+      'app/domain/epsilon/epsilon-shipped.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts", "formerly" and "merged" by name',
       'app/domain/gamma/gamma-placed.upcast.ts: formerly names "gamma-created", which is no event type such as "OrderCreated"',
       'app/domain/gamma/gamma-placed.upcast.ts: formerly names "GammaMade" twice',
     ]);
@@ -809,6 +830,141 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/order/policies/payment/chase-on-payment-missed.ts: its name ends with "paymentMissed", now "paymentLost", a retired event of "payment", which nothing reacts to; delete the policy or export "on"',
       'app/domain/order/policies/remind-on-order-commented.ts: its name ends with "orderCommented", now "orderNoteAdded", a retired event of "order", which nothing reacts to; delete the policy or export "on"',
       'app/read/orders/projections/order/order-commented.ts: "orderCommented" is now "orderNoteAdded", a retired event of "order", which nothing projects; delete the projection or export "on"',
+    ]);
+  });
+
+  it("reads merged as a literal, alone, next to formerly and upcasts, or next to a retired event", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      [
+        "app/domain/order/order-placed.upcast.ts",
+        [
+          'export const formerly = ["OrderCreated"];',
+          "export const merged = [",
+          '  "OrderImported", // its events now read as an OrderPlaced',
+          "  'OrderCopied',",
+          "] as const;",
+          "export const upcasts = [(payload) => payload];",
+          "",
+        ].join("\n"),
+      ],
+      "app/domain/order/order-paid.ts",
+      ["app/domain/order/order-paid.upcast.ts", 'export const merged = ["PaymentTaken"];\n'],
+      ["app/domain/order/order-note-added.ts", RETIRED],
+      [
+        "app/domain/order/order-note-added.upcast.ts",
+        'export const formerly = ["OrderCommented"];\nexport const merged = ["OrderRemarked"];\n',
+      ],
+    ]);
+    const model = await discoverProject({ root });
+    const [order] = model.aggregates;
+    expect(
+      [...(order?.events ?? []), ...(order?.retired ?? [])].map((event) => [
+        event.key,
+        event.upcasts?.chain ?? null,
+        event.upcasts?.formerly ?? null,
+        event.upcasts?.merged ?? null,
+      ]),
+    ).toEqual([
+      ["orderPaid", false, [], ["PaymentTaken"]],
+      ["orderPlaced", true, ["OrderCreated"], ["OrderImported", "OrderCopied"]],
+      ["orderNoteAdded", false, ["OrderCommented"], ["OrderRemarked"]],
+    ]);
+    expect(model.warnings).toEqual([]);
+  });
+
+  it("holds merged to the rules boot holds it to, in the same words, and refuses one it cannot read", async () => {
+    const root = await project([
+      "app/domain/alpha/alpha-placed.ts",
+      ["app/domain/alpha/alpha-placed.upcast.ts", merged("[]")],
+      "app/domain/delta/delta-placed.ts",
+      "app/domain/delta/delta-paid.ts",
+      ["app/domain/delta/delta-lost.ts", RETIRED],
+      [
+        "app/domain/delta/delta-placed.upcast.ts",
+        `${formerly('["DeltaCreated"]')}${merged(
+          '["delta-made", "DeltaCreated", "DeltaPaid", "DeltaLost", "DeltaMade", "DeltaMade"]',
+        )}`,
+      ],
+      ["app/domain/delta/delta-paid.upcast.ts", merged('["DeltaMade", "ScheduledCommandFailed"]')],
+      "app/domain/epsilon/epsilon-placed.ts",
+      [
+        "app/domain/epsilon/epsilon-placed.upcast.ts",
+        'const names = ["EpsilonCreated"];\nexport const merged = names;\nexport const formerly = names;\n',
+      ],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/alpha/alpha-placed.upcast.ts: export "merged" must be a non-empty array of the event types merged into it',
+      `app/domain/delta/delta-paid.upcast.ts: merged names "ScheduledCommandFailed", the runtime's own event`,
+      'app/domain/delta/delta-placed.upcast.ts: merged names "delta-made", which is no event type such as "OrderCreated"',
+      'app/domain/delta/delta-placed.upcast.ts: merged names "DeltaCreated", which formerly names too; a name is former or merged',
+      'app/domain/delta/delta-placed.upcast.ts: merged names "DeltaPaid", which is an event of the aggregate "delta" now; a name is current or merged',
+      'app/domain/delta/delta-placed.upcast.ts: merged names "DeltaLost", which is a retired event of the aggregate "delta"; a name is retired or merged',
+      'app/domain/delta/delta-placed.upcast.ts: merged names "DeltaMade", which DeltaPaid names too; a stored type reads as one event',
+      'app/domain/delta/delta-placed.upcast.ts: merged names "DeltaMade" twice',
+      'app/domain/epsilon/epsilon-placed.upcast.ts: export "formerly" as an array of string literals, oldest first, so bounda generate can read it: export const formerly = ["OrderCreated"]',
+      'app/domain/epsilon/epsilon-placed.upcast.ts: export "merged" as an array of string literals, so bounda generate can read it: export const merged = ["OrderCreated"]',
+    ]);
+  });
+
+  it("refuses a policy, a projection or a process handler named after a merged name, unless a policy or a projection names the event in on, and hands the event's other files every one", async () => {
+    const files = [
+      "app/domain/customer/contact-changed.ts",
+      [
+        "app/domain/customer/contact-changed.upcast.ts",
+        `${formerly('["ContactSet"]')}${merged('["EmailChanged", "PhoneChanged"]')}`,
+      ],
+      ["app/domain/customer/address-noted.ts", RETIRED],
+      ["app/domain/customer/address-noted.upcast.ts", merged('["AddressSet"]')],
+      "app/domain/customer/policies/verify-on-email-changed.ts",
+      ["app/domain/customer/policies/text-on-phone-changed.ts", on('"ContactChanged"')],
+      "app/domain/customer/policies/audit-on-contact-changed.ts",
+      "app/domain/customer/policies/archive-on-contact-set.ts",
+      "app/domain/customer/policies/file-on-address-set.ts",
+      "app/domain/customer/processes/onboarding/index.ts",
+      "app/domain/customer/processes/onboarding/on-email-changed.ts",
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/customer/on-phone-changed.ts",
+      "app/read/contacts/view.ts",
+      ["app/read/contacts/projections/customer/email-changed.ts", PROJECT],
+      ["app/read/contacts/projections/customer/phone-changed.ts", on('"ContactChanged"', PROJECT)],
+      ["app/read/contacts/projections/customer/contact-set.ts", PROJECT],
+    ] as const;
+    expect(await problemsOf(await project(files))).toEqual([
+      'app/domain/customer/processes/onboarding/on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as EmailChanged; rename it on-contact-changed.ts',
+      'app/domain/order/processes/checkout/customer/on-phone-changed.ts: "PhoneChanged" was merged into "ContactChanged" in the aggregate "customer", so a handler named after it would handle every ContactChanged, not only those stored as PhoneChanged; rename it on-contact-changed.ts',
+      'app/domain/customer/policies/file-on-address-set.ts: its name ends with "addressSet", now "addressNoted", a retired event of "customer", which nothing reacts to; delete the policy or export "on"',
+      'app/domain/customer/policies/verify-on-email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a policy named after it would react to every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+      'app/read/contacts/projections/customer/email-changed.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+    ]);
+    const kept = await project(
+      files.filter(
+        (file) =>
+          typeof file !== "string" ||
+          !/(verify-on-email|on-email-changed|on-phone-changed|file-on-address)/.test(file),
+      ),
+    );
+    await writeFile(
+      join(kept, "app/read/contacts/projections/customer/email-changed.ts"),
+      on('"ContactChanged"', PROJECT),
+    );
+    const model = await discoverProject({ root: kept });
+    const customer = model.aggregates.find((aggregate) => aggregate.name === "customer");
+    expect(customer?.policies.map((policy) => [policy.key, policy.triggerKeys])).toEqual([
+      ["archiveOnContactSet", ["contactChanged"]],
+      ["auditOnContactChanged", ["contactChanged"]],
+      ["textOnPhoneChanged", ["contactChanged"]],
+    ]);
+    expect(
+      model.readModels[0]?.projections.map((projection) => [
+        projection.eventKey,
+        projection.triggerKeys,
+      ]),
+    ).toEqual([
+      ["contactSet", ["contactChanged"]],
+      ["emailChanged", ["contactChanged"]],
+      ["phoneChanged", ["contactChanged"]],
     ]);
   });
 

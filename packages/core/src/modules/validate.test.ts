@@ -94,13 +94,13 @@ describe("validateRegistry", () => {
           '  aggregates.order.retired.orderNoteAdded: export "retired" must be true',
           '  aggregates.order.retired.orderLost: export "retired" must be true',
           "  aggregates.order.retired.orderPlaced: is also aggregates.order.events.orderPlaced; an event is current or retired",
-          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
+          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly" and "merged"',
         ].join("\n"),
       ),
     );
   });
 
-  it("takes an upcast module that only renames, next to a current or a retired event", () => {
+  it("takes an upcast module that only renames or merges, next to a current or a retired event", () => {
     const upcast = (payload: unknown): unknown => payload;
     expect(() =>
       validateRegistry(
@@ -109,6 +109,17 @@ describe("validateRegistry", () => {
           upcasts: {
             orderPlaced: { formerly: ["OrderCreated"] },
             orderNoteAdded: { formerly: ["OrderRemarked"] },
+          },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: { merged: ["OrderCreated", "OrderImported"] },
+            orderNoteAdded: { formerly: ["OrderRemarked"], merged: ["OrderCommented"] },
           },
         }),
       ),
@@ -135,9 +146,9 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  aggregates.order.upcasts.orderPlaced: missing export "upcasts" or "formerly"',
-          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
-          '  aggregates.order.upcasts.orderLost: missing export "formerly"',
+          '  aggregates.order.upcasts.orderPlaced: missing export "upcasts", "formerly" or "merged"',
+          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly" and "merged"',
+          '  aggregates.order.upcasts.orderLost: missing export "formerly" or "merged"',
         ].join("\n"),
       ),
     );
@@ -172,6 +183,83 @@ describe("validateRegistry", () => {
         ].join("\n"),
       ),
     );
+  });
+
+  it("refuses a merged name by the rules of a former one, and one formerly or another event names too", () => {
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          events: { orderPlaced: { evolve: noop }, orderPaid: { evolve: noop } },
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: {
+              formerly: ["OrderCreated"],
+              merged: ["order-imported", "OrderCreated", "OrderPaid", "OrderNoteAdded"],
+            },
+            orderPaid: { merged: ["OrderCreated", "ScheduledCommandFailed", "PaymentTaken"] },
+            orderNoteAdded: { merged: [] as never },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: merged names "order-imported", which is no event type such as "OrderCreated"',
+          '  aggregates.order.upcasts.orderPlaced: merged names "OrderCreated", which formerly names too; a name is former or merged',
+          '  aggregates.order.upcasts.orderPlaced: merged names "OrderPaid", which is an event of the aggregate "order" now; a name is current or merged',
+          '  aggregates.order.upcasts.orderPlaced: merged names "OrderNoteAdded", which is a retired event of the aggregate "order"; a name is retired or merged',
+          '  aggregates.order.upcasts.orderPaid: merged names "OrderCreated", which OrderPlaced names too; a stored type reads as one event',
+          `  aggregates.order.upcasts.orderPaid: merged names "ScheduledCommandFailed", the runtime's own event`,
+          '  aggregates.order.upcasts.orderNoteAdded: export "merged" must be a non-empty array of the event types merged into it',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("refuses a projection named after a merged name unless its on names the event, and hands the event's other files the merged events", () => {
+    const registry = (projections: Registry["readModels"][string]["projections"]): Registry => ({
+      aggregates: {
+        order: {
+          ...order,
+          events: { ...order.events, contactChanged: { evolve: noop } },
+          upcasts: {
+            contactChanged: { formerly: ["ContactSet"], merged: ["EmailChanged", "PhoneChanged"] },
+          },
+        },
+      },
+      readModels: { orderSummary: { ...orderSummary, projections } },
+    });
+    expect(() =>
+      validateRegistry(
+        registry({
+          order: {
+            emailChanged: { project: noop },
+            phoneChanged: { on: "PhoneChanged", project: noop },
+            contactChanged: { project: noop },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.emailChanged: "EmailChanged" was merged into "ContactChanged" in the aggregate "order", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; to keep it under its name, export "on" naming "ContactChanged"',
+          '  readModels.orderSummary.projections.order.phoneChanged: "PhoneChanged" is now "ContactChanged" in the aggregate "order"; name that in "on"',
+        ].join("\n"),
+      ),
+    );
+    expect(() =>
+      validateRegistry(
+        registry({ order: { emailChanged: { on: "ContactChanged", project: noop } } }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(registry({ order: { contactSet: { project: noop } } })),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(registry({ order: { contactChanged: { project: noop } } })),
+    ).not.toThrow();
   });
 
   it("projects the current event for a file named after a former name, and refuses an on that names one", () => {
@@ -222,7 +310,7 @@ describe("validateRegistry", () => {
           retired: { orderNoteAdded: { retired: true } },
           upcasts: {
             orderPlaced: { formerly: ["OrderCreated"] },
-            contactChanged: { formerly: ["EmailChanged", "PhoneChanged"] },
+            contactChanged: { formerly: ["ContactSet", "ContactUpdated"] },
             orderNoteAdded: { formerly: ["OrderRemarked"] },
           },
         },
@@ -235,8 +323,8 @@ describe("validateRegistry", () => {
           order: {
             orderCreated: { project: noop },
             orderPlaced: { project: noop },
-            emailChanged: { project: noop },
-            phoneChanged: { project: noop },
+            contactSet: { project: noop },
+            contactUpdated: { project: noop },
             contactChanged: { project: noop },
           },
         }),
@@ -246,8 +334,8 @@ describe("validateRegistry", () => {
         [
           "Invalid registry:",
           '  readModels.orderSummary.projections.order.orderPlaced: "OrderPlaced" is projected by readModels.orderSummary.projections.order.orderCreated too, named after another of its names; keep one of them',
-          '  readModels.orderSummary.projections.order.phoneChanged: "ContactChanged" is projected by readModels.orderSummary.projections.order.emailChanged too, named after another of its names; keep one of them',
-          '  readModels.orderSummary.projections.order.contactChanged: "ContactChanged" is projected by readModels.orderSummary.projections.order.emailChanged too, named after another of its names; keep one of them',
+          '  readModels.orderSummary.projections.order.contactUpdated: "ContactChanged" is projected by readModels.orderSummary.projections.order.contactSet too, named after another of its names; keep one of them',
+          '  readModels.orderSummary.projections.order.contactChanged: "ContactChanged" is projected by readModels.orderSummary.projections.order.contactSet too, named after another of its names; keep one of them',
         ].join("\n"),
       ),
     );

@@ -76,12 +76,27 @@ describe("buildAggregates", () => {
     });
     const order = byName.order;
     expect(Object.fromEntries(order?.lineage ?? [])).toEqual({
-      OrderCreated: { type: "OrderPlaced", retired: false, identity: "OrderCreated" },
-      OrderPlaced: { type: "OrderPlaced", retired: false, identity: "OrderCreated" },
-      OrderPaid: { type: "OrderPaid", retired: false, identity: "OrderPaid" },
-      OrderArchived: { type: "OrderArchived", retired: false, identity: "OrderArchived" },
-      OrderRemarked: { type: "OrderNoted", retired: true, identity: "OrderRemarked" },
-      OrderNoted: { type: "OrderNoted", retired: true, identity: "OrderRemarked" },
+      OrderCreated: {
+        type: "OrderPlaced",
+        retired: false,
+        identity: "OrderCreated",
+        merged: false,
+      },
+      OrderPlaced: { type: "OrderPlaced", retired: false, identity: "OrderCreated", merged: false },
+      OrderPaid: { type: "OrderPaid", retired: false, identity: "OrderPaid", merged: false },
+      OrderArchived: {
+        type: "OrderArchived",
+        retired: false,
+        identity: "OrderArchived",
+        merged: false,
+      },
+      OrderRemarked: {
+        type: "OrderNoted",
+        retired: true,
+        identity: "OrderRemarked",
+        merged: false,
+      },
+      OrderNoted: { type: "OrderNoted", retired: true, identity: "OrderRemarked", merged: false },
     });
     // What writes knows only the current names, and the version counts on across the rename.
     expect(Object.keys(order?.eventsByType ?? {})).toEqual([

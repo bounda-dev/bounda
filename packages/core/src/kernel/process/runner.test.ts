@@ -267,6 +267,31 @@ describe("buildProcesses", () => {
     ).toThrow(`aggregates.order.processes.p.correlate: ${retired}`);
   });
 
+  it("refuses a handler whose file is named after a merged name, which would take every event of the type it was merged into", () => {
+    const merging = (handlers: Registry["aggregates"][string]["processes"][string]["handlers"]) =>
+      processesOf(
+        {
+          aggregates: {
+            order: {
+              ...orderAggregateEntry(),
+              upcasts: { orderPlaced: { merged: ["OrderImported"] } },
+              processes: {
+                p: { module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) }, handlers },
+              },
+            },
+          },
+          readModels: {},
+        },
+        config,
+      ).byName["order.p"];
+    expect(() => merging({ order: { orderImported: { handler: () => ({}) } } })).toThrow(
+      'aggregates.order.processes.p.handlers.order.orderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a handler named after it would handle every OrderPlaced, not only those stored as OrderImported; rename it on-order-placed.ts',
+    );
+    expect(
+      Object.keys(merging({ order: { orderPlaced: { handler: () => ({}) } } })?.handlers ?? {}),
+    ).toEqual(["order.OrderPlaced"]);
+  });
+
   it("takes a handler whose file is named after a former name for the current event, and tells a config that names one what it is now", () => {
     const named = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
       aggregates: {

@@ -25,8 +25,10 @@ interface Marked {
   readonly events?: Readonly<Record<string, PersonalMarks | null>>;
   readonly commands?: Readonly<Record<string, PersonalMarks | null>>;
   readonly process?: PersonalMarks | null;
-  // The names an event had before, oldest first, by its type.
+  // The names an event had before, oldest first, and those of the types merged into it, by its
+  // type.
   readonly formerly?: Readonly<Record<string, readonly string[]>>;
+  readonly merged?: Readonly<Record<string, readonly string[]>>;
   readonly versions?: Readonly<Record<string, number>>;
 }
 
@@ -40,7 +42,12 @@ const retiredRenamed = (
     lineage: Map<string, EventLineage>;
   };
   customer.retired = new Set(["CustomerRegistered"]);
-  const of = { type: "CustomerRegistered", retired: true, identity: "CustomerSignedUp" };
+  const of = {
+    type: "CustomerRegistered",
+    retired: true,
+    identity: "CustomerSignedUp",
+    merged: false,
+  };
   customer.lineage = new Map([
     ["CustomerSignedUp", of],
     ["CustomerRegistered", of],
@@ -70,6 +77,7 @@ const runtimes = ({
   commands = {},
   process = null,
   formerly = {},
+  merged = {},
   versions = {},
 }: Marked) => {
   const eventsByType = Object.fromEntries(
@@ -81,8 +89,11 @@ const runtimes = ({
   const lineage = new Map(
     Object.keys(events).flatMap((type) => {
       const names = formerly[type] ?? [];
-      const of = { type, retired: false, identity: names[0] ?? type };
-      return [...names, type].map((name) => [name, of] as const);
+      const of = { type, retired: false, identity: names[0] ?? type, merged: false };
+      return [
+        ...[...names, type].map((name) => [name, of] as const),
+        ...(merged[type] ?? []).map((name) => [name, { ...of, merged: true }] as const),
+      ];
     }),
   );
   const commandRuntimes = Object.fromEntries(
@@ -169,13 +180,14 @@ describe("walkFingerprint", () => {
 });
 
 describe("walkFingerprint of a merge", () => {
-  it("names each other former name merged in apart, whatever order formerly lists them in", () => {
+  it("names each type merged in apart, whatever order merged lists them in, and never a former name", () => {
     const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
     const merging = (...names: readonly string[]) =>
       walkFingerprint(
         runtimes({
           events: { CustomerJoined: marks },
-          formerly: { CustomerJoined: ["CustomerSignedUp", ...names] },
+          formerly: { CustomerJoined: ["CustomerSignedUp"] },
+          merged: { CustomerJoined: names },
         }),
       );
     expect(merging("CustomerZeta", "CustomerImported")).toEqual(
@@ -185,11 +197,18 @@ describe("walkFingerprint of a merge", () => {
     expect(merging("CustomerImported", "CustomerZeta")).not.toEqual(
       merging("CustomerImportedCustomerZeta"),
     );
+    const renamedTwice = walkFingerprint(
+      runtimes({
+        events: { CustomerJoined: marks },
+        formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      }),
+    );
+    expect(merging("CustomerImported")).not.toEqual(renamedTwice);
   });
 });
 
 describe("marksFingerprint", () => {
-  it("names a renamed event as its first name, so a first rename keeps both fingerprints, a later one or a merge walks apart, and a new upcast does", () => {
+  it("names a renamed event as its first name, so a rename keeps both fingerprints, the first and a later one, while a merge or a new upcast walks apart", () => {
     const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
     const other: PersonalMarks = { person: null, fields: ["phone"], categories: {} };
     const before = runtimes({ events: { CustomerSignedUp: marks } });
@@ -203,14 +222,13 @@ describe("marksFingerprint", () => {
     });
     for (const fingerprint of [marksFingerprint, walkFingerprint]) {
       expect(fingerprint(renamed)).toEqual(fingerprint(before));
+      expect(fingerprint(twice)).toEqual(fingerprint(renamed));
     }
-    expect(marksFingerprint(twice)).toEqual(marksFingerprint(renamed));
-    // Code before the second rename read its events under that name in versions of its own.
-    expect(walkFingerprint(twice)).not.toEqual(walkFingerprint(renamed));
     const two = runtimes({ events: { CustomerSignedUp: marks, CustomerImported: other } });
     const merged = runtimes({
       events: { CustomerJoined: marks },
-      formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      formerly: { CustomerJoined: ["CustomerSignedUp"] },
+      merged: { CustomerJoined: ["CustomerImported"] },
       versions: { CustomerJoined: 2 },
     });
     expect(marksFingerprint(merged)).not.toEqual(marksFingerprint(two));
@@ -223,11 +241,21 @@ describe("marksFingerprint", () => {
     });
     const mergedUnmarked = runtimes({
       events: { CustomerJoined: marks },
-      formerly: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      formerly: { CustomerJoined: ["CustomerSignedUp"] },
+      merged: { CustomerJoined: ["CustomerImported"] },
       versions: { CustomerJoined: 2 },
     });
     expect(marksFingerprint(mergedUnmarked)).toEqual(marksFingerprint(withUnmarked));
     expect(walkFingerprint(mergedUnmarked)).not.toEqual(walkFingerprint(withUnmarked));
+    // Every type merged into a new name, which the event's identity then is: the marks name it
+    // otherwise, as they name any new type.
+    const mergedFresh = runtimes({
+      events: { CustomerJoined: marks },
+      merged: { CustomerJoined: ["CustomerSignedUp", "CustomerImported"] },
+      versions: { CustomerJoined: 2 },
+    });
+    expect(marksFingerprint(mergedFresh)).not.toEqual(marksFingerprint(withUnmarked));
+    expect(walkFingerprint(mergedFresh)).not.toEqual(walkFingerprint(withUnmarked));
     const reshaped = runtimes({
       events: { CustomerRegistered: marks },
       formerly: { CustomerRegistered: ["CustomerSignedUp"] },

@@ -31,8 +31,9 @@ export interface AggregateEntry {
    */
   readonly stateFingerprint?: string;
   readonly events: EventModules;
-  // Keyed like `events` or `retired`; only events whose payload changed shape or that were
-  // renamed have one, and a retired event's holds only `formerly`.
+  // Keyed like `events` or `retired`; only events whose payload changed shape, that were renamed
+  // or that took other types in have one, and a retired event's holds only `formerly` and
+  // `merged`.
   readonly upcasts?: Readonly<Record<string, UpcastsModule>>;
   /**
    * The event types the aggregate retired, keyed like `events`: each module exports

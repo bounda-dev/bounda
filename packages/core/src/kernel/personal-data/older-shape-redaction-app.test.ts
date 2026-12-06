@@ -80,7 +80,8 @@ const contactAfter = {
   },
   upcasts: {
     contactSet: {
-      formerly: ["AddressSet", "PhoneSet"],
+      formerly: ["AddressSet"],
+      merged: ["PhoneSet"],
       upcasts: [
         ({ value }: { value: string | null }, context: UpcastContext) =>
           context.type === "AddressSet" ? { address: value, floors: 2 } : { phone: value },
@@ -107,7 +108,8 @@ const shouting = (careless: boolean) =>
     ...contactAfter,
     upcasts: {
       contactSet: {
-        formerly: ["AddressSet", "PhoneSet"],
+        formerly: ["AddressSet"],
+        merged: ["PhoneSet"],
         upcasts: [
           ({ value }: { value: string | null }, context: UpcastContext) =>
             context.type === "AddressSet"
@@ -123,7 +125,8 @@ const placeholder = registryOf({
   ...contactAfter,
   upcasts: {
     contactSet: {
-      formerly: ["AddressSet", "PhoneSet"],
+      formerly: ["AddressSet"],
+      merged: ["PhoneSet"],
       upcasts: [
         ({ value }: { value: string | null }, context: UpcastContext) =>
           context.type === "AddressSet" ? { address: "unknown" } : { phone: value },
@@ -634,7 +637,8 @@ const unreadable = registryOf({
   ...contactAfter,
   upcasts: {
     contactSet: {
-      formerly: ["AddressSet", "PhoneSet"],
+      formerly: ["AddressSet"],
+      merged: ["PhoneSet"],
       upcasts: [
         () => {
           throw new Error("no shape of then reads");
@@ -649,7 +653,8 @@ const movedTwice = registryOf({
   ...contactAfter,
   upcasts: {
     contactSet: {
-      formerly: ["AddressSet", "PhoneSet"],
+      formerly: ["AddressSet"],
+      merged: ["PhoneSet"],
       upcasts: [
         ({ value }: { value: string | null }, context: UpcastContext) =>
           context.type === "AddressSet" ? { location: value } : { phone: value },

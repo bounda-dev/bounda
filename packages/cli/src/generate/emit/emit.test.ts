@@ -221,6 +221,7 @@ describe("emitRegistry", () => {
                 relativePath: "app/domain/shipment/created.upcast.ts",
                 chain: true,
                 formerly: [],
+                merged: [],
               },
             },
           ],
@@ -304,6 +305,7 @@ describe("emitRegistry", () => {
                 relativePath: "app/domain/shipment/created.upcast.ts",
                 chain: true,
                 formerly: [],
+                merged: [],
               },
             },
           ],
@@ -1068,6 +1070,7 @@ describe("emitProject with renamed event types", () => {
     relativePath: `app/domain/shipment/${event}.upcast.ts`,
     chain,
     formerly,
+    merged: [],
   });
   const renamed: ProjectModel = {
     ...model,
