@@ -1284,6 +1284,22 @@ field depends on what the stored event holds in it:
 | sealed for another person | refuses: `it holds "email" sealed for another person` |
 | not at all | refuses: `it holds no "note"` |
 
+A field is named as the export gives it, in the event's current shape, and an event the
+[backfill](#marking-a-field-later) has not yet written in that shape, stored in an older one its
+[upcasters](/guides/changing-events/) bring up to date, is reached all the same: in the same
+transaction `redact` first writes it in its current shape as the backfill would, then seals the
+field there, so it reads, and is listed in the export, as redacted under the name the export gave.
+While an instance on other marks runs, as one still running the previous code in a rolling deploy,
+which may not read the current shape, the backfill leaves such an event as it is, and so does
+`redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
+from, which the upcasters tell by what each reads as `null` in turn, as after a forgetting; a field
+the current shape marks is reached even where the value it comes from is still in the clear. A
+field named as an earlier shape held it, as a ledger's entry recorded then names it, is reached the
+same way. An upcaster that cannot read as `null` a value sealed for the person cannot have that
+value sealed for good beside such an instance without leaving the event unreadable, so `redact`
+refuses there: `its upcasts cannot read "address" once what it comes from is gone`; once that
+instance has stopped, the same call reaches it.
+
 A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
 the store does not hold, of another type or that does not name the person; a stream and type the app
 knows nothing of is refused as `redact cannot reach <aggregateType>.<type>: the app has no such event
@@ -1367,9 +1383,14 @@ one under way, has projected the redaction and every read model to rebuild has b
 after it, each on its own database included; the worker then removes it, and makes unreadable what
 work that read the old value just before the redaction committed wrote of it after: an event of the
 person holding it sealed, whatever its type marks, one of a retired type or of an aggregate or a
-process this code no longer has included, gets a redaction of its own, a scheduled command or a dead letter goes as above,
+process this code no longer has included, gets a redaction of its own, by the names its current
+shape gives the fields where it was written in an older one, a scheduled command or a dead letter goes as above,
 and a subscriber's last failure on an event of theirs, or kept in the clear, that quotes it has its
-text sealed for good. The entry is part of the database, so a crash or a restart only pauses it; a
+text sealed for good. An instance whose code has no module for a type the redaction reached, as
+one still running the previous code while a deploy adds that type, leaves the entry to code that
+reads it, which rebuilds the read models that derive from it, as its reconciliation waits for what
+newer code wrote; a type of an aggregate this code dropped, which the store held when it started,
+waits only while an instance on other marks runs. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
 rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
 worker's log, show both.
@@ -1381,7 +1402,8 @@ processRestricted: "consent" })`, before the restriction is lifted with `unrestr
 is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
 for, and a restore of a copy taken before it, or a commit that never happened, redacts them again
 at the next reconciliation, under its own id and time, reaching each field sealed for the person by
-its envelope, one its type no longer marks included. A redaction racing a
+its envelope, one its type no longer marks included, and an event the copy holds in an older shape
+than the one the redaction named its fields in, as before the backfill rewrote it, as above. A redaction racing a
 forgetting is settled by whichever commits first, the other finding nothing left to open. Every
 [recipient](#recipients) that received data of the person in a category redacted is told, and a
 read model may project the event from `projections/bounda/personal-data-redacted.ts`, typed
