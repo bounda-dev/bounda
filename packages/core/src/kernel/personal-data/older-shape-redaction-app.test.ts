@@ -100,6 +100,24 @@ const registryOf = (customer: object) =>
 const before = registryOf(contactBefore);
 const after = registryOf(contactAfter);
 
+// The address in capitals since: what the upcast makes of the value, which reads `null` as a
+// forgotten one does, or, `careless`, cannot.
+const shouting = (careless: boolean) =>
+  registryOf({
+    ...contactAfter,
+    upcasts: {
+      contactSet: {
+        formerly: ["AddressSet", "PhoneSet"],
+        upcasts: [
+          ({ value }: { value: string | null }, context: UpcastContext) =>
+            context.type === "AddressSet"
+              ? { address: careless || value !== null ? (value as string).toUpperCase() : null }
+              : { phone: value },
+        ],
+      },
+    },
+  });
+
 // The data an app runs on, opened by each start as a restart opens it.
 interface Store {
   readonly open: () => Adapter;
@@ -331,6 +349,45 @@ describe.each([
       `redact cannot reach the event ${stored?.id}: it holds no "phone"`,
     );
     expect(await ledgerOf(store)).toEqual([]);
+  });
+});
+
+describe("a redaction of an event stored in an older shape whose upcast makes a field of a value", () => {
+  it("reaches the field as the export gives it, in the shape it is written in first, or by the value it comes from beside code before it", async () => {
+    for (const beside of [false, true]) {
+      const store = inMemory();
+      await writtenBefore(store);
+      const older = await start(store, before);
+      const { app, adapter } = await start(store, shouting(false), beside ? { beside: older } : {});
+      const [stored] = await contactOf(adapter);
+      expect(await contactData(app)).toMatchObject([{ data: { address: "BILBAO" } }]);
+
+      await app.redact("c-1", { events: [address(stored)] } as never);
+
+      const [redacted] = await contactOf(adapter);
+      expect(redacted?.metadata.schemaVersion).toBe(beside ? 1 : 2);
+      expect(redactedIn(redacted, beside ? "value" : "address")).toBe(true);
+      expect(await contactData(app)).toMatchObject([{ data: { address: null } }]);
+    }
+  });
+
+  it("refuses, beside code before it, a field its upcast cannot read once the value it comes from is gone, which it reaches once written in its current shape", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const beside = await start(store, shouting(true), { beside: older });
+    const [stored] = await contactOf(beside.adapter);
+    await expect(beside.app.redact("c-1", { events: [address(stored)] } as never)).rejects.toThrow(
+      `redact cannot reach the event ${stored?.id}: its upcasts cannot read "address" once what it comes from is gone`,
+    );
+    await beside.stop();
+    await older.stop();
+
+    const { app, adapter } = await start(store, shouting(true));
+    await app.redact("c-1", { events: [address(stored)] } as never);
+    const [rewritten] = await contactOf(adapter);
+    expect(redactedIn(rewritten, "address")).toBe(true);
+    expect(await contactData(app)).toMatchObject([{ data: { address: null } }]);
   });
 });
 

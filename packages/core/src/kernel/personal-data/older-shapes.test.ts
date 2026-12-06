@@ -230,6 +230,9 @@ describe("redactionSeals of an event stored in an older shape", () => {
     const reading: Upcast = ({ value }) => ({ address: (value as string).toUpperCase() });
     expect(await seals(reading, { value: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
     expect(await seals(reading, { value: testSealedValue("c-1", "k-2") }, ["address"])).toBe(false);
+    // An envelope they read as text, but not its `null`.
+    const texting: Upcast = ({ value }) => ({ address: (value as object).toString() });
+    expect(await seals(texting, { value: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
     // In the clear, what the upcasts make of it is what they read.
     expect(await seals(reading, { value: "Bilbao" }, ["address"])).toBe(false);
   });

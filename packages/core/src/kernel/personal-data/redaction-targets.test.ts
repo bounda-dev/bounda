@@ -366,6 +366,14 @@ describe("unsealedFor", () => {
     expect(unsealedFor(holder, "clear", "c-1")).toBe('it holds "clear" in the clear');
     expect(unsealedFor(holder, "gone", "c-1")).toBe('it holds no "gone"');
   });
+
+  it("names the field as asked, where the value it holds comes from a field stored otherwise", () => {
+    const holder = { theirs: sealed("c-2"), clear: "text" };
+    expect(unsealedFor(holder, "theirs", "c-1", "address")).toBe(
+      'it holds "address" sealed for another person',
+    );
+    expect(unsealedFor(holder, "clear", "c-1", "address")).toBe('it holds "address" in the clear');
+  });
 });
 
 describe("checkReachable", () => {
