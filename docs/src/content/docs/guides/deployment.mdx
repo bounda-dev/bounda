@@ -283,6 +283,11 @@ event types tells each instance which events it can read
   `app.status()` grows until an instance of the new code projects it.
 - An instance of the previous code that starts once the store holds such an event is refused,
   with a `ConfigurationError` naming each kind it cannot read.
+- A deploy that [renames an event type](/guides/changing-events/#renaming-an-event-type) rolls
+  the same way: an instance of the previous code meets an event written under the new name as one
+  of a type newer code wrote, `SCHEMA_AHEAD`, since it cannot know the type was renamed, and its
+  restart is refused. The new code reads what instances of the previous code still write under the
+  old name, and a backup from before the rename restores as it is.
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
@@ -332,6 +337,11 @@ Then, before the first deploy that retires anything:
   data](/guides/personal-data/#correcting-a-persons-data)).
 - **A start writes.** Every start records the marks of its event types the first time it meets
   them, and one that marks personal data takes the backfill's lease, on a tenant open to writes.
+- **`on` is read.** `bounda generate` reads the `on` of a policy or a projection, and refuses one
+  that is not written as a string literal or an array of them: write the event types out, `export
+  const on = ["OrderPaid", "OrderCancelled"]`. It types the handler with each event it names, so a
+  projection that exports `on` is no longer typed by its file name, and refuses an `on` that names
+  no event, one twice, or one its aggregate does not have or retired, as the start does.
 - **An adapter of your own** implements what [0.6.0 adds](/adapters/#an-adapter-of-your-own) to
   the stores, `StorageTransaction.checkpointStore` among them.
 

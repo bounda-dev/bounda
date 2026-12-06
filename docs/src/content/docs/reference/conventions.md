@@ -7,7 +7,8 @@ sidebar:
 
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
 `bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
-imports no module. This page is the contract in one place. [Project layout](/guides/project-layout/) and
+imports no module. The text it reads is what a module exports, and two values written as literals:
+the `formerly` of an upcast module and the `on` of a policy or a projection. This page is the contract in one place. [Project layout](/guides/project-layout/) and
 [Read models](/guides/read-models/) explain each kind of module with an example, and
 [Names](/guides/project-layout/#names) how a file name becomes the key and the type your code sees.
 
@@ -20,11 +21,11 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/state.ts` | optional: `initialState`, and `aggregateId` (the payload field holding the id) |
 | `app/domain/<aggregate>/<event>.ts` | `payload` (optional), and `begin` for the event that opens the aggregate or `evolve`, or both; nothing else at run time |
 | `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/changing-events/#retiring-an-event-type)) |
-| `app/domain/<aggregate>/<event>.upcast.ts` | `upcasts`, oldest version first, next to its event: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)) |
+| `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly` or both. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). Next to a retired event, `formerly` alone |
 | `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `recipient`, `satisfies Port.Recipient`, and the six handlers that tell it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
 | `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>` |
 | `app/domain/<aggregate>/commands/<command>.ts` | `payload` (optional), `rejections` (optional), `handler` |
-| `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional |
+| `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
 | `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)) |
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
@@ -33,11 +34,16 @@ Names are kebab-case. `<x>` is a name you choose.
 | `bounda.audit.ts`, at the project root | optional: `onPersonalDataAccess`, typed as `Audit.OnPersonalDataAccess`, where the [access log](/guides/personal-data/#who-opened-what) goes, and `onHostRejection`, typed as `Audit.OnHostRejection`, where the [host log](/guides/personal-data/#refused-requests) goes; without it, the host's logger |
 | `bounda.personal-data.ts`, at the project root | optional: `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/guides/personal-data/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without it, every personal field is in the default category |
 | `app/read/<read-model>/view.ts` | `fields`; `.person()` on at most one field, `.personal()` on those that hold that person's data, `.notPersonal()` on those that hold none; `holdsPersonalData = false` (optional) to state it keeps nothing of anyone's data though it projects events with personal fields |
-| `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional |
+| `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional, a string literal or an array of them, as a policy's |
 | `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`, required once its view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()` |
 | `app/read/<read-model>/projections/bounda/processing-restricted.ts`, `processing-restriction-lift-announced.ts`, `processing-restriction-lifted.ts` | `project`, optional |
 | `app/read/<read-model>/queries/<query>.ts` | `payload` (optional), `repository` (optional), `handler` |
 | `app/read/<read-model>/<port>.ts`, `infrastructure/<port>/<implementation>.ts` | as in an aggregate, `recipient`, its handlers and `returnsPersonalData` included; only the queries' `handler` receives them |
+
+A policy, a projection or a process handler named after a name an event type had before, one its
+`formerly` lists, reacts to the event it became, under its own name: renaming an event type leaves
+the files named after it as they are ([renaming an event
+type](/guides/changing-events/#renaming-an-event-type)).
 
 Any other module or directory at the root of an aggregate or a read model is yours: a value
 object, a domain service, a helper the handlers import. The generator leaves it alone, and so it
@@ -58,9 +64,17 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   aggregate does not have;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
-  `<event>.upcast.ts` with no event next to it or next to a retired one;
-- a process handler `on-<event>.ts` of a retired event, and a policy or a projection that exports
-  no `on` and whose name gives a retired event: nothing reacts to one;
+  `<event>.upcast.ts` with no event next to it, that exports neither `upcasts` nor `formerly`, or
+  that exports `upcasts` next to a retired event;
+- a `formerly` that is not written as an array of string literals, is empty, or names something
+  that is not an event type's name, a name twice, an event or a retired event of its aggregate, a
+  name another event of it lists, or `ScheduledCommandFailed`, which boot refuses in the same words;
+- a process handler `on-<event>.ts` of a retired event or of one of its former names, two handlers
+  of one process for one event under two of its names, and a policy or a projection that exports no
+  `on` and whose name gives a retired event or one of its former names: nothing reacts to one;
+- an `on` that is not written as a string literal or an array of them, that names no event or one
+  more than once, or that names an event its aggregate, or the runtime for `bounda`, does not have,
+  has retired, or had under that name before, which is refused saying the name it has now;
 - a port's module that exports a recipient's handler and no `recipient`;
 - a port whose module does not export an interface or a type alias named after it, a port
   directory with no implementation or with subdirectories, an implementation with no port, and a
@@ -124,8 +138,14 @@ Some rules need the modules themselves, so the app checks them when it is create
 `ConfigurationError`:
 
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
-  runtime's own `bounda` included, or is a retired one, and a process whose `config`, handlers or
-  `correlate` name a retired event; an event, a command or a process `state` that marks two fields
+  runtime's own `bounda` included, or is a retired one or a name an event had before, saying the
+  name it has now, an `on` that names no event or one more than once, and a process whose `config`
+  or `correlate` name a retired event or a former name, whose handlers are named after a retired
+  event, or two of whose handlers are named after two names of one event;
+- a `formerly` that is not a non-empty array of event type names, listed once, none of them an
+  event or a retired event of its aggregate, another event's former name or
+  `ScheduledCommandFailed`, and an upcast module that exports `upcasts` next to a retired event, or
+  neither `upcasts` nor `formerly`; an event, a command or a process `state` that marks two fields
   with `person`, and a process `state` that starts with a `personal` or `person` field set; a
   field given two of `personal`, `person` and `notPersonal`; a field or a column that can hold
   text and has none of them, and a payload or a state that holds text out of a mark's reach;

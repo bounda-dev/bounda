@@ -656,6 +656,33 @@ span](/reference/observability/). When retention is configured, a person an even
 it is resealed has that event recorded as their last activity, so the [retention](#retention) forgets
 them in their time.
 
+### Renamed event types
+
+An event type [renamed](/guides/changing-events/#renaming-an-event-type) is one type for its
+personal data, under every name in its `formerly`. Its events stored under a former name are read,
+sealed by the backfill, forgotten, exported, restricted and redacted as its events of today. The
+sets of marks a start recorded under any of its names are its own: the walk seals what a
+[retired](/guides/changing-events/#retiring-a-renamed-type) renamed type holds in the clear by
+every set of its names, and a renamed type keeps its upcast module, with `formerly` alone, when it
+is retired, or the sets recorded under its former names would belong to no type.
+
+The marks name an event by the first name of its `formerly`, so a rename alone changes none of what
+is sealed under them: the backfill does not walk the store again, and an answer
+[remembered](#remembered-answers) before the rename replays after it, even from an instance of the
+code before it, which takes the same walk. Reordering the `formerly` of a type that marks personal
+data, or [merging](/guides/changing-events/#merging-event-types) such types, names the marks
+otherwise, once: the walk runs again and the answers remembered before are erased, as after
+any change of marks. A new upcaster walks again, as it always does.
+
+A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
+a name its type had: an export taken before the rename names it so, and `redact` reaches the event
+by it. What a redaction records names each event by the type it was stored under, so code from
+before the rename, an instance of a rolling deploy or one started on a backup, finds it: the
+`events` of its `PersonalDataRedacted`, the read models whose scrub it schedules and its entry in
+the ledger. What the app hands out names the current type: a `PersonalDataRedacted` as policies,
+projections and [recipients](#recipients) receive it, a tenant's export and
+[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
+
 ## Forgetting a person
 
 ```ts
@@ -3218,6 +3245,9 @@ then hands out, in this order:
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
 | `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
+
+Every part names an event type by the name it has now, what was stored, filed or recorded before
+the type was [renamed](/guides/changing-events/#renaming-an-event-type) included.
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the
 controller, [article 15(4)](#someone-elses-data) keeps from one person what quotes another; between

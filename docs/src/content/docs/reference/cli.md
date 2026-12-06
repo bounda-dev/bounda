@@ -99,7 +99,11 @@ aggregate, a `stateFingerprint` of the modules that shape its state and of the t
 it, which its [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for) are valid for.
 Files whose content did not change are left alone; `+types` files whose module is gone are removed, and so are the folders
 their removal empties; a folder holding nothing but `+types` (and Finder's `.DS_Store`) is not
-taken for a module.
+taken for a module. It runs no module: besides what each exports, it reads two values written as
+literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) of an upcast module,
+held to the rules the start holds it to, and the `on` of a policy or a projection, which types its
+handler and must name events as they are named now
+([what the generator refuses](/reference/conventions/#what-the-generator-refuses)).
 
 ```bash
 bounda generate
@@ -1128,7 +1132,9 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` prints, one line of JSON each, the entry as a forget ledger keeps
-it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, every entry of the
+it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, its events named by
+the types they have now, one recorded before a type was
+[renamed](/guides/changing-events/#renaming-an-event-type) included, every entry of the
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its

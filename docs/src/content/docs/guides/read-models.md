@@ -55,7 +55,12 @@ carries their rows and a query of the read model is recorded in the access log: 
 ## Projections
 
 A projection `projections/<aggregate>/<event>.ts` reacts to that aggregate's event, or exports
-`on` for several of that aggregate's events:
+`on` for several of that aggregate's events: a string or an array of strings written as literals,
+`export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads, so `event` is
+typed as each of them, told apart by its `type`, and the generator refuses an `on` it cannot read or
+that names an event the aggregate does not have, has retired or has renamed. A projection named
+after a name its event [had before](/guides/changing-events/#renaming-an-event-type) projects the
+event it became, under its own name, so renaming an event leaves its projections as they are:
 
 ```ts
 // app/read/order-summary/projections/order/order-placed.ts
@@ -80,8 +85,8 @@ when it keeps nothing of the person's: see
 [Personal data](/guides/personal-data/#personal-data-in-read-models).
 
 An event type its aggregate [retired](/guides/changing-events/#retiring-an-event-type) is projected
-by nothing: `bounda generate` refuses a projection named after it that exports no `on`, and boot
-refuses an `on` that names it, so its projections go with it. What they wrote stays in the table
+by nothing: `bounda generate` refuses a projection named after it, or after a name it had, that
+exports no `on`, and both it and boot refuse an `on` that names it, so its projections go with it. What they wrote stays in the table
 until the read model is [rebuilt](/guides/deployment/#rebuilding-a-read-model), which replays the
 stream without the retired events; a rebuild is refused, as a start is, on a store holding a type no
 module names.

@@ -104,7 +104,8 @@ keys in memory has no text left to open.
 ## What a letter holds
 
 A letter records what gave up and why: its `kind` and `handler`, the event it was about (or the
-dropped command, with its payload), for a process the `instanceId` it failed in, how many
+dropped command, with its payload), its type under the name it has now, even for a letter filed
+before the type was [renamed](/guides/changing-events/#renaming-an-event-type), for a process the `instanceId` it failed in, how many
 `attempts` were made and when, the `errorType`, and
 the error itself as `errorName` (its class, `ValidationError`) and `errorCode` (its
 [code](/reference/errors/), when it is one of Bounda's), with its `errorMessage` and `errorStack`.

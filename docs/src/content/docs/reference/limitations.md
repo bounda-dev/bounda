@@ -12,12 +12,9 @@ get today. Each item says why, so nobody discovers it the hard way:
   events, so a change to that shape has the same problem an event payload has, and no
   `state.upcast.ts` yet. See
   [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).
-- **Renaming an event type.** Upcasters change a payload, not a type, and a
-  [retired](/guides/changing-events/#retiring-an-event-type) type is skipped by every fold, so a
-  new type does not take an old one's place in the streams that hold it. Keep the old module, even
-  if its `evolve` changes nothing; the same for a type whose events opened streams of an aggregate
-  whose state `begin` sets up, which cannot be retired. See
-  [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).
+- **Moving an event type to another aggregate.** A type is
+  [renamed](/guides/changing-events/#renaming-an-event-type) within its aggregate, whose streams
+  keep its events. See [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).
 - **One trace per request.** Spans carry `bounda.correlation_id` but a policy's span is a separate
   trace from the command's, because it runs in a later pass. See
   [Observability](/reference/observability/).

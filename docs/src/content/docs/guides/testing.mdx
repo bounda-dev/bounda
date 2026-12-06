@@ -210,6 +210,12 @@ See [testing on Cloudflare](/adapters/cloudflare/#testing).
 </TabItem>
 </Tabs>
 
+Its ids go on where the store leaves them: every test app over one adapter hands out ids of one
+sequence, and one over a store an earlier app wrote, a file reopened through another adapter
+included, starts past the last `id-<n>` its events, scheduled commands and dead letters hold. So a
+restart test boots twice over one store, or two apps run over it side by side, without two events
+sharing an id.
+
 A test app needs no master key, tenant key store nor forget ledger: given none, it keeps keys
 of its own in memory for each adapter, so every test app over the same adapter opens what another
 sealed, and an app that declares personal data keeps its forget ledger in memory too, the same for
@@ -503,7 +509,8 @@ result.
 - `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
 - `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
   a retired type that opened its stream then refuses to boot, as the deploy that retired it would.
-- Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own still start at `id-1`.
+- Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own start at `id-1`, or past
+  the last `id-<n>` the store holds.
 - They are written once per store: a later `createTestApp` over the same adapter, as in a restart
   test that boots twice, appends none again, so it can pass the same `events` both times. One that
   passes other seeds refuses to boot.
