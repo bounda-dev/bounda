@@ -140,7 +140,7 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
       push("number", number, true);
       continue;
     }
-    const regex = char === "/" && !operand ? matchEnd(REGEX, source, at) : null;
+    const regex = operand ? null : matchEnd(REGEX, source, at);
     if (regex !== null) {
       push("regex", regex, true);
       continue;

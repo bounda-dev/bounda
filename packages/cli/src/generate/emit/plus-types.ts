@@ -163,8 +163,10 @@ const eventOf = (
   eventKeys: readonly string[],
 ): string => {
   if (aggregateName === BOUNDA_AGGREGATE) return boundaEventOf(eventKeys);
-  const aggregate = model.aggregates.find((candidate) => candidate.name === aggregateName);
-  if (aggregate === undefined) return "core.StoredEvent";
+  // Discovery only lets an aggregate of the model through.
+  const aggregate = model.aggregates.find(
+    (candidate) => candidate.name === aggregateName,
+  ) as AggregateModel;
   return eventKeys.length === 0
     ? anyEvent(aggregate)
     : eventKeys.map((key) => storedEvent(aggregate, key)).join(" | ");

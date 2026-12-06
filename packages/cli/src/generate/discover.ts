@@ -780,8 +780,9 @@ const discoverUpcast = (
     );
     return null;
   }
+  // `checkLineage` refuses a string.
   const names = (value: string | readonly string[] | undefined): readonly string[] =>
-    value === undefined || typeof value === "string" ? [] : value;
+    Array.isArray(value) ? value : [];
   return {
     model: {
       ...moduleRef(context, path),
@@ -1294,15 +1295,12 @@ const triggersOfOn = (
   nothing: string,
 ): Triggers => {
   const names = typeof on === "string" ? [on] : on;
-  if (names.length === 0) {
-    return {
-      keys: [],
-      problems: [`"${ON_EXPORT}" names no event, so nothing ever triggers it; name at least one`],
-    };
-  }
   const keys: string[] = [];
   const repeated = new Set(names.filter((name, index) => names.indexOf(name) !== index));
   const problems = [...repeated].map((name) => `"${ON_EXPORT}" names "${name}" more than once`);
+  if (names.length === 0) {
+    problems.push(`"${ON_EXPORT}" names no event, so nothing ever triggers it; name at least one`);
+  }
   const of = `the aggregate "${source.name}"`;
   for (const name of new Set(names)) {
     const event = source.lineage.get(name);
@@ -1376,24 +1374,24 @@ const resolvePolicyTriggers = async (
       policies: aggregate.policies.map((policy): PolicyModel => {
         const source = sourceOf(policy.source ?? aggregate.name);
         const on = declaredOn(context, policy.path, texts.get(policy.path) as string);
-        if (on === undefined) return { ...policy, triggerKeys: [] };
+        if (on === undefined) return policy;
         if (on !== null) {
           const triggers = triggersOfOn(source, on, "reacts to");
           addAll(context, policy.path, triggers.problems);
           return { ...policy, triggerKeys: triggers.keys };
         }
-        // A name the rule gives is one of the lineage's.
-        const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] }) ?? "";
-        const event = source.lineage.get(type);
-        if (event === undefined) {
+        const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] });
+        if (type === null) {
           warnAbout(
             context,
             aggregate.name,
             policy.path,
             `its name ends with no event of "${source.name}" after "-on-" and it exports no "on", so boot refuses it; is the event misspelled?`,
           );
-          return { ...policy, triggerKeys: [] };
+          return policy;
         }
+        // A name the rule gives is one of the lineage's.
+        const event = source.lineage.get(type) as LineageEntry;
         if (event.retired) {
           context.problems.add(
             policy.path,
@@ -1401,7 +1399,7 @@ const resolvePolicyTriggers = async (
               ? `its name ends with "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`
               : `its name ends with "${uncapitalize(type)}", now "${event.key}", a retired event of "${source.name}", which nothing reacts to; delete the policy or export "on"`,
           );
-          return { ...policy, triggerKeys: [] };
+          return policy;
         }
         if (event.merged) {
           context.problems.add(
@@ -1413,7 +1411,7 @@ const resolvePolicyTriggers = async (
               reaction: "policy",
             }),
           );
-          return { ...policy, triggerKeys: [] };
+          return policy;
         }
         const reaction = `${source.name}.${policy.key.slice(0, -`On${type}`.length)}.${event.key}`;
         const other = reactions.get(reaction);
@@ -1441,7 +1439,7 @@ const resolveProjectionTriggers = async (
       projections: readModel.projections.map((projection): ProjectionModel => {
         const source = sourceOf(projection.aggregate);
         const on = declaredOn(context, projection.path, texts.get(projection.path) as string);
-        if (on === undefined) return { ...projection, triggerKeys: [] };
+        if (on === undefined) return projection;
         if (on !== null) {
           const triggers = triggersOfOn(source, on, "projects");
           addAll(context, projection.path, triggers.problems);
@@ -1455,7 +1453,7 @@ const resolveProjectionTriggers = async (
             projection.path,
             `"${projection.eventKey}" is not an event of "${projection.aggregate}" and the module exports no "on"; is the event misspelled?`,
           );
-          return { ...projection, triggerKeys: [] };
+          return projection;
         }
         if (event.retired) {
           context.problems.add(
@@ -1464,7 +1462,7 @@ const resolveProjectionTriggers = async (
               ? `"${projection.eventKey}" is a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`
               : `"${projection.eventKey}" is now "${event.key}", a retired event of "${projection.aggregate}", which nothing projects; delete the projection or export "on"`,
           );
-          return { ...projection, triggerKeys: [] };
+          return projection;
         }
         if (event.merged) {
           context.problems.add(
@@ -1476,7 +1474,7 @@ const resolveProjectionTriggers = async (
               reaction: "projection",
             }),
           );
-          return { ...projection, triggerKeys: [] };
+          return projection;
         }
         const projects = `${projection.aggregate}.${event.key}`;
         const other = projected.get(projects);

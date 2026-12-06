@@ -216,13 +216,10 @@ export const readExports: ReadExportsFunction = (source) => {
     isOpener(tokens[index] as Token) ? (closers[index] as number) + 1 : index + 1;
 
   const startsDeclaration = (index: number): boolean => {
-    const token = tokens[index];
-    const previous = tokens[index - 1];
-    if (token?.kind !== "name" || !DECLARATION_WORDS.has(token.text)) return false;
-    if ([".", "?.", "<", ",", "as", "export", "declare"].some((text) => is(previous, text))) {
-      return false;
-    }
-    return !(token.text === "import" && (is(tokens[index + 1], "(") || is(tokens[index + 1], ".")));
+    if (!DECLARATION_WORDS.has((tokens[index] as Token).text)) return false;
+    if ([".", "?.", "<", ","].some((text) => is(tokens[index - 1], text))) return false;
+    // `import(` and `import.meta` are expressions.
+    return !(is(tokens[index + 1], "(") || is(tokens[index + 1], "."));
   };
 
   // Whether the statement that began at `start` ends before the token at `index`: at a word that
@@ -271,7 +268,7 @@ export const readExports: ReadExportsFunction = (source) => {
       else if (is(token, ">")) {
         if (angles === 0) return index;
         angles -= 1;
-      } else if (angles === 0 && token.kind === "name" && OPERATOR_WORDS.has(token.text)) {
+      } else if (angles === 0 && OPERATOR_WORDS.has(token.text)) {
         return index;
       } else if (token.kind === "punctuator" && !isOpener(token)) {
         const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
@@ -353,7 +350,7 @@ export const readExports: ReadExportsFunction = (source) => {
   const variableStatement = (index: number, start: number, exports: boolean): number => {
     const declarators: Declarator[] = [];
     let at = index + 1;
-    while (at < tokens.length && !is(tokens[at], ";") && !endsBefore(at, start)) {
+    while (at < tokens.length && !endsBefore(at, start)) {
       const pattern = is(tokens[at], "{") || is(tokens[at], "[");
       const names = namesIn(at, next(at));
       at = declaratorEnd(next(at), start);
@@ -371,7 +368,7 @@ export const readExports: ReadExportsFunction = (source) => {
     for (const { names, value } of declarators) {
       for (const name of names) bind(name, lone ? value : null, exports);
     }
-    return is(tokens[at], ";") ? at + 1 : at;
+    return at;
   };
 
   // A declaration at `index`, past `export` or `declare`, of a statement that began at `start`;
@@ -395,10 +392,8 @@ export const readExports: ReadExportsFunction = (source) => {
       return named(is(tokens[index + 2], "*") ? index + 3 : index + 2);
     }
     if (is(token, "abstract") && sameLine && is(following, "class")) return named(index + 2);
-    const namespace = is(token, "enum") || is(token, "namespace") || is(token, "module");
-    if (namespace && sameLine && (following.kind === "name" || following.kind === "string")) {
-      return named(index + 1);
-    }
+    const namespace = is(token, "enum") || is(token, "namespace");
+    if (namespace && sameLine && following.kind === "name") return named(index + 1);
     return null;
   };
 
@@ -407,15 +402,16 @@ export const readExports: ReadExportsFunction = (source) => {
     const entries: ListEntry[] = [];
     let parts: Token[] = [];
     for (let index = open + 1; index <= close; index += 1) {
-      const token = tokens[index];
-      if (token !== undefined && index < close && !is(token, ",")) {
+      const token = tokens[index] as Token;
+      if (index < close && !is(token, ",")) {
         parts.push(token);
         continue;
       }
       // `type x` and `type x as y` are a type's; `type` alone or before `as` is a name.
       const type = parts.length % 2 === 0 && is(parts[0], "type");
-      const [first, last] = [parts[type ? 1 : 0], parts.at(-1)];
-      if (first !== undefined && last !== undefined) entries.push({ first, last, type });
+      if (parts.length > 0) {
+        entries.push({ first: parts[0] as Token, last: parts.at(-1) as Token, type });
+      }
       parts = [];
     }
     return entries;
@@ -425,14 +421,12 @@ export const readExports: ReadExportsFunction = (source) => {
     const end = statementEnd(start);
     for (let index = start + 1; index < end; index = next(index)) {
       const token = tokens[index] as Token;
-      if (is(token, "from") || is(token, "=") || token.kind === "string") break;
+      // The module specifier, which only attributes follow.
+      if (token.kind === "string") break;
       if (is(token, "{")) {
         for (const { last } of listEntries(index)) bind(nameOf(last), null, false);
-        continue;
-      }
-      const modifier = ["type", "defer", "source"].includes(token.text);
-      const alone = ["from", ",", "="].some((text) => is(tokens[index + 1], text));
-      if (token.kind === "name" && !is(token, "as") && (!modifier || alone)) {
+      } else if (["from", ",", "="].some((text) => is(tokens[index + 1], text))) {
+        // A default import, a namespace import or an `import =` alias.
         bind(token.text, null, false);
       }
     }
@@ -475,7 +469,7 @@ export const readExports: ReadExportsFunction = (source) => {
     const token = tokens[start];
     if (is(token, "export")) return exportStatement(start);
     if (is(token, "import") && startsDeclaration(start)) return importStatement(start);
-    const declared = is(token, "declare") && tokens[start + 1]?.newline === false;
+    const declared = is(token, "declare");
     return declaration(declared ? start + 1 : start, start, false) ?? statementEnd(start);
   };
 
@@ -495,8 +489,8 @@ export const readExports: ReadExportsFunction = (source) => {
       const close = closers[span.start] as number;
       const values: string[] = [];
       for (let at = span.start + 1; at < close; at += 2) {
-        const element = tokens[at]?.value;
-        if (element === null || element === undefined) return COMPUTED;
+        const element = (tokens[at] as Token).value;
+        if (element === null) return COMPUTED;
         values.push(element);
         if (at + 1 < close && !is(tokens[at + 1], ",")) return COMPUTED;
       }
@@ -505,7 +499,7 @@ export const readExports: ReadExportsFunction = (source) => {
     } else {
       return COMPUTED;
     }
-    while (index < span.end && (is(tokens[index], "as") || is(tokens[index], "satisfies"))) {
+    while (is(tokens[index], "as") || is(tokens[index], "satisfies")) {
       index = typeEnd(index + 1);
     }
     return index === span.end ? { kind: "literal", value } : COMPUTED;
@@ -521,8 +515,8 @@ export const readExports: ReadExportsFunction = (source) => {
       if (only === undefined) return ABSENT;
       if (named.length > 1 || only.name === null) return COMPUTED;
       if ("value" in only.binding) return literalIn(only.binding.value);
-      const values = locals.get(only.binding.local) ?? [];
-      return values.length === 1 ? literalIn(values[0] ?? null) : COMPUTED;
+      const values = locals.get(only.binding.local);
+      return values?.length === 1 ? literalIn(values[0] ?? null) : COMPUTED;
     },
   };
 };
