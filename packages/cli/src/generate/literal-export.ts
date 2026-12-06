@@ -12,11 +12,11 @@ export interface ModuleExports {
   readonly reExportsAll: boolean;
   // What it exports by name at run time.
   readonly names: ReadonlySet<string>;
-  // What it exports as `name`: a literal only for a lone `const` declarator, exported or listed,
-  // whose initializer is a string literal or an array of them, followed by nothing but `as` and
-  // `satisfies` clauses. Anything else that may export the name is `computed`, and so is every name
-  // of a module the reader cannot read whole: one whose brackets it cannot pair up, or that spells
-  // a name with an escape.
+  // What it exports as `name`: a literal only for a lone `const` declarator, not `declare`d,
+  // exported or listed, whose initializer is a string literal or an array of them, followed by
+  // nothing but `as` and `satisfies` clauses. Anything else that may export the name is `computed`,
+  // and so is every name of a module the reader cannot read whole: one whose brackets it cannot
+  // pair up, or that spells a name with an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -313,10 +313,17 @@ export const readExports: ReadExportsFunction = (source) => {
         ? is(tokens[index - 1], ")")
         : canEnd(tokens[index - 1] as Token);
       if (typed && after) {
-        index = typeEnd(index + 1);
+        let type = index + 1;
+        index = typeEnd(type);
         // A clause may follow a type that ends like no operand does: `as const satisfies T`.
-        while (is(tokens[index], "as") || is(tokens[index], "satisfies"))
-          index = typeEnd(index + 1);
+        while (is(tokens[index], "as") || is(tokens[index], "satisfies")) {
+          type = index + 1;
+          index = typeEnd(type);
+        }
+        // A type that ends at a line break ends the statement there unless the next line goes on
+        // with it, though it may end like no operand does: `as const`, `satisfies Array<T>`.
+        const following = tokens[index];
+        if (index > type && following?.newline && !continues(following)) return index;
       } else if (is(token, "<")) {
         index = typeArgumentsEnd(index) ?? index + 1;
       } else {
@@ -364,11 +371,35 @@ export const readExports: ReadExportsFunction = (source) => {
       if (!is(tokens[at], ",")) break;
       at += 1;
     }
-    const lone = declarators.length === 1 && is(tokens[index], "const");
+    // A `declare`d one is left out at run time, whatever its initializer says.
+    const ambient = index > start && is(tokens[index - 1], "declare");
+    const lone = declarators.length === 1 && is(tokens[index], "const") && !ambient;
     for (const { names, value } of declarators) {
       for (const name of names) bind(name, lone ? value : null, exports);
     }
     return at;
+  };
+
+  // Past a declaration at `index`, of a statement that began at `start`, that declares types alone,
+  // so that nothing of it is left at run time: a type alias, an interface, or a namespace whose
+  // body holds only such declarations, exported or not. `null` for any other.
+  const typesEnd = (index: number, start: number): number | null => {
+    const token = tokens[index];
+    const following = tokens[index + 1];
+    if (following?.kind !== "name" || following.newline) return null;
+    if (is(token, "type")) return statementEnd(start);
+    if (is(token, "interface")) return bodyEnd(start);
+    if (!is(token, "namespace")) return null;
+    let body = index + 2;
+    while (is(tokens[body], ".")) body += 2;
+    if (!is(tokens[body], "{")) return null;
+    const close = closers[body] as number;
+    for (let at = body + 1; at < close; ) {
+      const end = typesEnd(is(tokens[at], "export") ? at + 1 : at, at);
+      if (end === null) return null;
+      at = end;
+    }
+    return close + 1;
   };
 
   // A declaration at `index`, past `export` or `declare`, of a statement that began at `start`;
@@ -393,7 +424,9 @@ export const readExports: ReadExportsFunction = (source) => {
     }
     if (is(token, "abstract") && sameLine && is(following, "class")) return named(index + 2);
     const namespace = is(token, "enum") || is(token, "namespace");
-    if (namespace && sameLine && following.kind === "name") return named(index + 1);
+    if (namespace && sameLine && following.kind === "name") {
+      return typesEnd(index, start) ?? named(index + 1);
+    }
     return null;
   };
 
@@ -419,12 +452,20 @@ export const readExports: ReadExportsFunction = (source) => {
 
   const importStatement = (start: number): number => {
     const end = statementEnd(start);
+    // `import type` binds no name at run time; before `from`, `,` or `=`, `type` is the name a
+    // default import or an `import =` alias binds.
+    const types =
+      is(tokens[start + 1], "type") &&
+      !["from", ",", "="].some((text) => is(tokens[start + 2], text));
+    if (types) return end;
     for (let index = start + 1; index < end; index = next(index)) {
       const token = tokens[index] as Token;
       // The module specifier, which only attributes follow.
       if (token.kind === "string") break;
       if (is(token, "{")) {
-        for (const { last } of listEntries(index)) bind(nameOf(last), null, false);
+        for (const { last, type } of listEntries(index)) {
+          if (!type) bind(nameOf(last), null, false);
+        }
       } else if (["from", ",", "="].some((text) => is(tokens[index + 1], text))) {
         // A default import, a namespace import or an `import =` alias.
         bind(token.text, null, false);

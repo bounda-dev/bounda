@@ -162,6 +162,40 @@ describe("readExports", () => {
     );
   });
 
+  it("ends a type clause at a line break, however its type ends, where the next line cannot go on with it", () => {
+    for (const clause of [
+      "as const",
+      "satisfies readonly string[]",
+      "as readonly string[]",
+      "satisfies ReadonlyArray<string>",
+    ]) {
+      for (const following of [
+        "function helper() {}",
+        "run()",
+        "type Trigger = 1",
+        "class Trigger {}",
+        "// a note\nfunction helper() {}",
+        "/* a note */ run()",
+      ]) {
+        const source = `export const on = ["OrderPaid"] ${clause}\n${following}\n`;
+        expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+        const listed = `const on = ["OrderPaid"] ${clause}\n${following}\nexport { on };\n`;
+        expect(exportedLiteralOf(listed, "on"), listed).toEqual(literal(["OrderPaid"]));
+      }
+      for (const following of ["  .filter(Boolean)", "  + suffix", "  [0]", "  (other)"]) {
+        const source = `export const on = ["OrderPaid"] ${clause}\n${following}\n`;
+        expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+      }
+    }
+    for (const source of [
+      'export const on = "OrderPaid" as any\n  - 1;',
+      // A `<` that never closes compares, so the clause holds no type to end.
+      'export const on = "OrderPaid" as\n  any < 1;',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
   it("reads past strings, comments, templates and regular expressions that hold code", () => {
     const placeholder = ["$", "{"].join("");
     for (const source of [
@@ -264,10 +298,17 @@ describe("readExports", () => {
       'const other = 1, on = ["OrderPaid"];\nexport { on };',
       'const { on } = { on: ["OrderPaid"] };\nexport { on };',
       "declare const on: readonly string[];\nexport { on };",
+      'declare const on = "OrderPaid";\nexport { on };',
       "class on {}\nexport { on };",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
+    expect(
+      exportedLiteralOf(
+        'const ambient = state.declare\nconst on = ["OrderPaid"];\nexport { on };',
+        "on",
+      ),
+    ).toEqual(literal(["OrderPaid"]));
     expect(
       exportedLiteralOf(
         'import { on as trigger } from "./triggers";\nconst on = ["OrderPaid"];\nexport { on, trigger };',
@@ -284,8 +325,16 @@ describe("readExports", () => {
       'import on, * as other from "./triggers";',
       "import on = Triggers.on;",
       'import defer * as on from "./triggers";',
+      'import { type other, on } from "./triggers";',
+      'import type, { on } from "./triggers";',
       "export default function on() {}",
-      "namespace on {}",
+      "namespace on { export const other = 1; }",
+      "namespace on { type Other = string; function helper() {} }",
+      "namespace on { namespace inner { export const other = 1; } }",
+      "namespace on.inner { export const other = 1; }",
+      "namespace on { namespace\n  inner {} }",
+      "namespace on { type(); }",
+      "declare namespace on { const other: number; }",
       "declare function on(): void;",
       "function helper() {} function on() {}",
       "declare function helper(): void; function on() {}",
@@ -296,6 +345,36 @@ describe("readExports", () => {
       'import type Triggers from "./triggers";\nconst type = ["OrderPaid"];\nexport { type as on };',
       'import data from "./data.json" with { type: "json" };\nconst json = ["OrderPaid"];\nexport { json as on };',
     ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+    }
+    for (const declaration of ['import type from "./triggers";', "import type = Triggers.on;"]) {
+      const source = `${declaration}\nconst type = ["OrderPaid"];\nexport { type as on };`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    expect(
+      exportedLiteralOf('const on = ["OrderPaid"];\nexport { on };\nnamespace on', "on"),
+    ).toEqual(COMPUTED);
+  });
+
+  it("counts no declaration of types alone as binding a list export's local", () => {
+    for (const declaration of [
+      'import type { on } from "./triggers";',
+      'import { type on } from "./triggers";',
+      'import { type on as on, other } from "./triggers";',
+      'import type on from "./triggers";',
+      'import type * as on from "./triggers";',
+      'import type on = require("./triggers");',
+      "type on = readonly string[];",
+      "interface on {}",
+      "namespace on {}",
+      "namespace on {\n  export type Trigger = string\n  export interface Policy { trigger: Trigger }\n}",
+      "namespace on { type Trigger = string; interface Policy {} }",
+      "namespace on { namespace inner {} export namespace other.inner {} }",
+      "namespace on.inner {}",
+      "namespace on\n{}",
+      "declare namespace on {}",
+    ]) {
+      const source = `${declaration}\nconst on = ["OrderPaid"];\nexport { on };`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
     }
   });
@@ -385,6 +464,8 @@ describe("readExports", () => {
       "export type Triggers = { on: string[] };\nexport interface Handler { (on: string): void }\n",
       'export * as helpers from "./helpers";\nexport const handler = () => {};\n',
       'export type * from "./triggers";\n',
+      "export namespace on { export type Trigger = string; }\n",
+      "export declare namespace on {}\n",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(ABSENT);
       expect(exportedLiteralOf(source, "formerly"), source).toEqual(ABSENT);
@@ -414,6 +495,11 @@ describe("readExports", () => {
       'export const [on] = ["OrderPaid", "OrderPlaced"];',
       'export const { length: on } = "OrderPaid";',
       'export declare const on: Trigger;\ntype Trigger = "OrderPaid";',
+      "export namespace on { export const other = 1; }",
+      // Nothing is exported at run time, though the type says so.
+      'export declare const on = "OrderPaid";',
+      'export declare const on = ["OrderPaid"] as const;',
+      "export declare namespace on { const other: number; }",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
