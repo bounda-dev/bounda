@@ -118,6 +118,35 @@ describe("shapeHolding", () => {
   });
 });
 
+describe("olderShapeOf of an event stored past the first version", () => {
+  it("upcasts it from the version it was stored in", () => {
+    const registry = registryOf(({ value }) => ({ address: value }));
+    const twice = {
+      ...registry,
+      aggregates: {
+        customer: {
+          ...registry.aggregates.customer,
+          upcasts: {
+            contactSet: {
+              formerly: ["AddressSet"],
+              upcasts: [
+                ({ value }: Record<string, unknown>) => ({ address: value }),
+                ({ address }: Record<string, unknown>) => ({ address, floor: 2 }),
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as Registry;
+    const event = stored({ address: "Bilbao" }, { schemaVersion: 2 });
+    const shape = olderShapeOf({ event, aggregates: aggregatesOf(twice) });
+    expect(shape?.shapesOf(event.payload)).toEqual([
+      { address: "Bilbao" },
+      { address: "Bilbao", floor: 2 },
+    ]);
+  });
+});
+
 describe("sourcesOf", () => {
   const found = (
     upcast: Upcast,
@@ -207,6 +236,7 @@ describe("sourcesOf", () => {
       held: true,
     });
     expect(found(either, payload, "address")).toEqual({ fields: [], unread: false, held: true });
+    expect(found(either, payload, "address", ["first"]).unread).toBe(true);
     const joined: Upcast = ({ first, second }) => ({
       address:
         first === null && second === null
