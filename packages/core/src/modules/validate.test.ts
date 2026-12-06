@@ -100,6 +100,119 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("takes an upcast module that only renames, next to a current or a retired event", () => {
+    const upcast = (payload: unknown): unknown => payload;
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: { formerly: ["OrderCreated"] },
+            orderNoteAdded: { formerly: ["OrderRemarked"] },
+          },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          upcasts: { orderPlaced: { formerly: ["OrderCreated"], upcasts: [upcast] } },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          retired: { orderNoteAdded: { retired: true }, orderLost: { retired: true } },
+          upcasts: {
+            orderPlaced: {} as never,
+            orderNoteAdded: { formerly: ["OrderRemarked"], upcasts: [upcast] },
+            orderLost: {} as never,
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: missing export "upcasts" or "formerly"',
+          '  aggregates.order.upcasts.orderNoteAdded: "orderNoteAdded" is retired, and a retired event is read as stored: its upcast module exports only "formerly"',
+          '  aggregates.order.upcasts.orderLost: missing export "formerly"',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("refuses a former name that is malformed, repeated, current, retired, claimed twice or the runtime's", () => {
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          events: { orderPlaced: { evolve: noop }, orderPaid: { evolve: noop } },
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: {
+              formerly: ["order-created", "OrderOpened", "OrderOpened", "OrderPlaced"],
+            },
+            orderPaid: { formerly: ["OrderOpened", "OrderNoteAdded", "ScheduledCommandFailed"] },
+            orderNoteAdded: { formerly: [] as never },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: formerly names "order-created", which is no event type such as "OrderCreated"',
+          '  aggregates.order.upcasts.orderPlaced: formerly names "OrderOpened" twice',
+          '  aggregates.order.upcasts.orderPlaced: formerly names "OrderPlaced", which is an event of the aggregate "order" now; a name is current or former',
+          '  aggregates.order.upcasts.orderPaid: formerly names "OrderOpened", which OrderPlaced names too; a stored type reads as one event',
+          '  aggregates.order.upcasts.orderPaid: formerly names "OrderNoteAdded", which is a retired event of the aggregate "order"; a name is retired or former',
+          `  aggregates.order.upcasts.orderPaid: formerly names "ScheduledCommandFailed", the runtime's own event`,
+          '  aggregates.order.upcasts.orderNoteAdded: export "formerly" must be a non-empty array of the event types it was stored under, oldest first',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("projects the current event for a file named after a former name, and refuses an on that names one", () => {
+    const registry = (projections: Registry["readModels"][string]["projections"]): Registry => ({
+      aggregates: {
+        order: {
+          ...order,
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: { formerly: ["OrderCreated"] },
+            orderNoteAdded: { formerly: ["OrderRemarked"] },
+          },
+        },
+      },
+      readModels: { orderSummary: { ...orderSummary, projections } },
+    });
+    expect(() =>
+      validateRegistry(registry({ order: { orderCreated: { project: noop } } })),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        registry({
+          order: {
+            byOn: { on: ["OrderPlaced", "OrderCreated"], project: noop },
+            orderRemarked: { project: noop },
+            remarks: { on: "OrderRemarked", project: noop },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  readModels.orderSummary.projections.order.byOn: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+          '  readModels.orderSummary.projections.order.orderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing projects',
+          '  readModels.orderSummary.projections.order.remarks: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing projects',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("refuses a projection of a retired event type, by its file or its on", () => {
     const registry: Registry = {
       aggregates: { order: { ...order, retired: { orderNoteAdded: { retired: true } } } },

@@ -76,6 +76,38 @@ describe("buildReadModels", () => {
     await readModels.close();
   });
 
+  it("indexes a projection whose file is named after a former name by the current event", async () => {
+    const noop = () => ({});
+    const readModels = await buildReadModels({
+      registry: {
+        aggregates: {
+          order: {
+            events: { orderPlaced: { evolve: noop } },
+            upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels: {
+          orderSummary: {
+            view,
+            projections: { order: { orderCreated: { project: () => undefined } } },
+            queries: {},
+          },
+        },
+      },
+      config: resolveConfig({ storage: memory() }),
+      logger: silentLogger,
+    });
+    expect(
+      Object.entries(readModels.byName.orderSummary?.projectionsByEvent ?? {}).map(
+        ([type, list]) => [type, list.map(({ key, on }) => [key, on])],
+      ),
+    ).toEqual([["order.OrderPlaced", [["order.orderCreated", ["OrderPlaced"]]]]]);
+    await readModels.close();
+  });
+
   it("requires a real adapter for a read model configured on its own", async () => {
     await expect(
       buildReadModels({

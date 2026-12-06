@@ -956,6 +956,52 @@ describe("policies and the aggregate whose events they react to", () => {
   });
 });
 
+describe("a policy whose event was renamed", () => {
+  const withPolicy = (
+    key: string,
+    policy: Registry["aggregates"][string]["policies"][string],
+  ): Registry => ({
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        retired: { orderNoteAdded: { retired: true } },
+        upcasts: {
+          orderPlaced: { formerly: ["OrderCreated", "OrderOpened"] },
+          orderNoteAdded: { formerly: ["OrderRemarked"] },
+        },
+        policies: { [key]: policy },
+      },
+    },
+    readModels: {},
+  });
+
+  it("reacts to the current event under the name of a file that ends with a former one, keeping that name", () => {
+    const policies = policiesOf(withPolicy("payOnOrderCreated", { module: { handler: () => {} } }));
+    expect(policies.byName["order.payOnOrderCreated"]?.on).toEqual(["OrderPlaced"]);
+    expect(Object.keys(policies.byEvent)).toEqual(["order.OrderPlaced"]);
+  });
+
+  it("refuses an on that names a former name, saying the current one, and a former name of a retired event", () => {
+    expect(() =>
+      policiesOf(
+        withPolicy("pay", { module: { on: ["OrderPaid", "OrderOpened"], handler: () => {} } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderOpened" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+    );
+    expect(() =>
+      policiesOf(withPolicy("payOnOrderRemarked", { module: { handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.payOnOrderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to',
+    );
+    expect(() =>
+      policiesOf(withPolicy("pay", { module: { on: "OrderRemarked", handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to',
+    );
+  });
+});
+
 describe("a policy run that fails", () => {
   interface RunArgs {
     readonly event: { readonly aggregateId: string };

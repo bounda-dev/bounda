@@ -267,6 +267,107 @@ describe("buildProcesses", () => {
     ).toThrow(`aggregates.order.processes.p.correlate: ${retired}`);
   });
 
+  it("takes a handler whose file is named after a former name for the current event, and tells a config that names one what it is now", () => {
+    const named = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
+      aggregates: {
+        order: {
+          ...orderAggregateEntry(),
+          retired: { orderNoteAdded: { retired: true } },
+          upcasts: {
+            orderPlaced: { formerly: ["OrderCreated"] },
+            orderNoteAdded: { formerly: ["OrderRemarked"] },
+          },
+          processes: { p: process },
+        },
+      },
+      readModels: {},
+    });
+    const renamedHandler = processesOf(
+      named({
+        module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) },
+        handlers: { order: { orderCreated: { handler: () => ({}) } } },
+      }),
+      config,
+    ).byName["order.p"];
+    expect(Object.keys(renamedHandler?.handlers ?? {})).toEqual(["order.OrderPlaced"]);
+    expect(() =>
+      processesOf(
+        named({
+          module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) },
+          handlers: {
+            order: {
+              orderCreated: { handler: () => ({}) },
+              orderPlaced: { handler: () => ({}) },
+            },
+          },
+        }),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p.handlers.order.orderPlaced: "order.OrderPlaced" is handled by aggregates.order.processes.p.handlers.order.orderCreated too; keep one of them',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) },
+          handlers: { order: { orderRemarked: { handler: () => ({}) } } },
+        }),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p.handlers.order.orderRemarked: "order.OrderRemarked" is now "order.OrderNoteAdded", a retired event, which nothing reacts to',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: ({ events }: { events: Record<string, Record<string, string>> }) => ({
+              startedBy: [events.order?.OrderCreated],
+            }),
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p: "order.OrderCreated" is now "order.OrderPlaced"; name events.order.OrderPlaced',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: () => ({
+              startedBy: ["order.OrderPlaced"],
+              completedBy: ["order.OrderRemarked"],
+            }),
+          },
+          handlers: {},
+        }),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p: "order.OrderRemarked" is now "order.OrderNoteAdded", a retired event, which nothing reacts to',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: () => ({ startedBy: ["order.OrderPlaced"] }),
+            correlate: ({
+              from,
+            }: {
+              from: Record<string, Record<string, (c: unknown) => unknown>>;
+            }) => [from.order?.OrderCreated?.(() => null)],
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p.correlate: "order.OrderCreated" is now "order.OrderPlaced"; name events.order.OrderPlaced',
+    );
+  });
+
   it("rejects unknown events and state schemas without defaults", () => {
     const badEvent: Registry = {
       aggregates: {
