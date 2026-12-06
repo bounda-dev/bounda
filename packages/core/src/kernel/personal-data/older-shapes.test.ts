@@ -11,7 +11,7 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
+import { changedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
 import { redactionSeals } from "./redaction.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
@@ -153,6 +153,7 @@ describe("sourcesOf", () => {
     payload: Record<string, unknown>,
     field: string,
     sealed: readonly string[] = [],
+    marked: readonly string[] = [],
   ) => {
     const event = stored(payload);
     const shape = olderShapeOf({ event, aggregates: aggregatesOf(registryOf(upcast)) });
@@ -162,6 +163,7 @@ describe("sourcesOf", () => {
       payload,
       candidates: Object.keys(payload),
       sealed: new Set(sealed),
+      marked: new Set(marked),
       at: 1,
       field,
     });
@@ -213,6 +215,11 @@ describe("sourcesOf", () => {
       held: true,
     });
     expect(found(() => ({ floor: 2 }), { value: "Bilbao" }, "floor").held).toBe(true);
+    expect(
+      found(({ value }) => ({ address: null, floor: value }), { value: "Bilbao" }, "address", [
+        "value",
+      ]),
+    ).toEqual({ fields: [], unread: false, held: false });
     expect(found(({ value }) => ({ address: value }), { value: null }, "address").held).toBe(false);
     expect(
       found(({ value }) => ({ address: value ?? undefined }), { value: "Bilbao" }, "address"),
@@ -267,7 +274,7 @@ describe("sourcesOf", () => {
     ).toBe(false);
   });
 
-  it("takes the stored field that holds the value before one that only selects it, and one that selects with what it selects", () => {
+  it("takes the stored field that holds the value before one that only selects it, a sealed one alone, and of those nothing marks, one that selects with what it selects", () => {
     const selected: Upcast = ({ channel, contact }) => ({
       email: channel === "email" ? contact : undefined,
     });
@@ -277,17 +284,137 @@ describe("sourcesOf", () => {
     const lowered: Upcast = ({ channel, contact }) => ({
       email: channel === "email" && typeof contact === "string" ? contact.toLowerCase() : null,
     });
-    expect(sources(lowered, { channel: "email", contact: "Ann@Example.com" }, "email")).toEqual([
-      "channel",
-      "contact",
+    const payload = { channel: "email", contact: "Ann@Example.com" };
+    expect(found(lowered, payload, "email", ["contact"])).toEqual({
+      fields: ["contact"],
+      unread: false,
+      held: false,
+    });
+    expect(found(lowered, payload, "email", [], ["contact"]).fields).toEqual(["contact"]);
+    expect(sources(lowered, payload, "email")).toEqual(["channel", "contact"]);
+  });
+
+  it("takes a sealed stored field alone where it empties the field, though another holds the same value", () => {
+    const cities: Upcast = ({ billingCity, shippingCity }) => ({
+      address: billingCity,
+      shipping: shippingCity,
+    });
+    expect(
+      found(cities, { billingCity: "Bilbao", shippingCity: "Bilbao" }, "address", [
+        "billingCity",
+        "shippingCity",
+      ]),
+    ).toEqual({ fields: ["billingCity"], unread: false, held: false });
+    const flags: Upcast = ({ consent, active }) => ({ address: consent, active });
+    expect(found(flags, { consent: true, active: true }, "address", ["consent"]).fields).toEqual([
+      "consent",
     ]);
+  });
+
+  it("takes a sealed value alone, never the kind in the clear that tells where it goes", () => {
+    const trimmed: Upcast = ({ value, kind }) =>
+      kind === "home"
+        ? { address: (value as string | null)?.trim(), label: kind }
+        : { phone: value, label: kind };
+    expect(
+      found(trimmed, { value: " Bilbao ", kind: "home" }, "address", ["value"]).fields,
+    ).toEqual(["value"]);
+  });
+
+  it("takes sealed stored fields together where none alone empties the field, and falls back to those nothing marks while it still holds what they give", () => {
+    const either: Upcast = ({ value, previous }) => ({ address: value ?? previous });
+    expect(
+      found(either, { previous: "Getxo", value: "Bilbao" }, "address", ["value"]).fields,
+    ).toEqual(["value", "previous"]);
+    const composed: Upcast = ({ street, city }) => ({ address: `${street}, ${city}` });
+    expect(
+      found(composed, { street: "Gran Vía", city: "Bilbao" }, "address", ["street", "city"]),
+    ).toEqual({ fields: ["street", "city"], unread: false, held: true });
+    const joined: Upcast = ({ street, city, kind }) => ({
+      address:
+        kind === "home" ? [street, city].filter((part) => part !== null).join(", ") || null : null,
+    });
+    expect(
+      found(joined, { street: "Gran Vía", city: "Bilbao", kind: "home" }, "address", [
+        "street",
+        "city",
+      ]),
+    ).toEqual({ fields: ["street", "city"], unread: false, held: false });
+  });
+});
+
+describe("changedBy", () => {
+  it("names every field of the shape that nulling the stored fields changes, none where the upcasts cannot read it", () => {
+    const split: Upcast = ({ contact }) => {
+      const held = contact as { address?: string; phone?: string } | null;
+      return { address: held?.address ?? null, phone: held?.phone ?? null, floor: 2 };
+    };
+    const payload = { contact: { address: "Bilbao", phone: "600" } };
+    const shape = olderShapeOf({
+      event: stored(payload),
+      aggregates: aggregatesOf(registryOf(split)),
+    });
+    if (shape === null) throw new Error("not older");
+    expect(changedBy({ shape, payload, at: 1, nulled: new Set(["contact"]) })).toEqual([
+      "address",
+      "phone",
+    ]);
+    expect(changedBy({ shape, payload, at: 0, nulled: new Set(["contact"]) })).toEqual(["contact"]);
+    expect(changedBy({ shape, payload, at: 1, nulled: new Set() })).toEqual([]);
+    const flipped = olderShapeOf({
+      event: stored({ value: "Bilbao" }),
+      aggregates: aggregatesOf(
+        registryOf(({ value }) => (value === null ? { phone: "none" } : { address: value })),
+      ),
+    });
+    if (flipped === null) throw new Error("not older");
+    expect(
+      changedBy({
+        shape: flipped,
+        payload: { value: "Bilbao" },
+        at: 1,
+        nulled: new Set(["value"]),
+      }),
+    ).toEqual(["address", "phone"]);
+    const throwing = olderShapeOf({
+      event: stored({ value: "Bilbao" }),
+      aggregates: aggregatesOf(registryOf(({ value }) => ({ address: (value as string).trim() }))),
+    });
+    if (throwing === null) throw new Error("not older");
+    expect(
+      changedBy({
+        shape: throwing,
+        payload: { value: "Bilbao" },
+        at: 1,
+        nulled: new Set(["value"]),
+      }),
+    ).toEqual([]);
   });
 });
 
 describe("redactionSeals of an event stored in an older shape", () => {
   const found = testPersonalKey("k-1").fingerprint;
-  const seals = async (upcast: Upcast, payload: Record<string, unknown>, fields: string[]) => {
+  const seals = async (
+    upcast: Upcast,
+    payload: Record<string, unknown>,
+    fields: string[],
+    // The fields a set the store recorded under the former name marks.
+    recorded: readonly string[] = [],
+  ) => {
     const storage = await memory().createStorage();
+    if (recorded.length > 0) {
+      await storage.eventStore.recordMarks({
+        marks: [
+          {
+            aggregateType: "customer",
+            type: "AddressSet",
+            fingerprint: "then",
+            marks: { person: null, fields: recorded, categories: {} },
+          },
+        ],
+        at: "2026-01-01T00:00:00.000Z",
+      });
+    }
     await storage.eventStore.append({
       aggregateType: "customer",
       aggregateId: "c-1",
@@ -337,5 +464,36 @@ describe("redactionSeals of an event stored in an older shape", () => {
     expect(await seals(texting, { value: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
     // In the clear, what the upcasts make of it is what they read.
     expect(await seals(reading, { value: "Bilbao" }, ["address"])).toBe(false);
+  });
+
+  it("takes a value held in the clear alone where the marks of now or a set the store recorded mark it, never the kind beside it that tells where it goes", async () => {
+    const trimmed = (value: unknown) => (value === null ? null : (value as string).trim());
+    const named: Upcast = ({ address, kind }) =>
+      kind === "home" ? { address: trimmed(address), floor: 1 } : { floor: 0 };
+    expect(await seals(named, { address: " Bilbao ", kind: "home" }, ["address"])).toBe(true);
+    const valued: Upcast = ({ value, kind }) =>
+      kind === "home" ? { address: trimmed(value), floor: 1 } : { floor: 0 };
+    const payload = { value: " Bilbao ", kind: "home" };
+    expect(await seals(valued, payload, ["address"], ["value"])).toBe(true);
+    // Nothing marks it: taken with the kind, which changes the floor too.
+    expect(await seals(valued, payload, ["address"])).toBe(false);
+  });
+
+  it("leaves a stored field that feeds a field of the current shape besides those asked, and seals it asked with both", async () => {
+    const split: Upcast = ({ contact }) => {
+      const held = contact as { address?: string; phone?: string } | null;
+      return { address: held?.address ?? null, phone: held?.phone ?? null };
+    };
+    const payload = { contact: { address: "Bilbao", phone: "600" } };
+    expect(await seals(split, payload, ["address"])).toBe(false);
+    expect(await seals(split, payload, ["address", "phone"])).toBe(true);
+  });
+
+  it("never seals a value held in the clear under the category of the field asked where the current shape leaves its own field unmarked", async () => {
+    const reused: Upcast = ({ floor }) => ({ address: floor, floor: 2 });
+    expect(await seals(reused, { floor: "3B" }, ["address"])).toBe(false);
+    expect(
+      await seals(({ door }) => ({ address: door, floor: 2 }), { door: "3B" }, ["address"]),
+    ).toBe(true);
   });
 });

@@ -76,6 +76,8 @@ export interface SourcesOfArgs {
   readonly candidates: readonly string[];
   // Those of them the store holds sealed, whose `null` the upcasts read as a forgetting leaves them.
   readonly sealed: ReadonlySet<string>;
+  // Those of them the marks of now or a set the store recorded mark.
+  readonly marked: ReadonlySet<string>;
   readonly at: number;
   readonly field: string;
 }
@@ -103,47 +105,95 @@ const holds = (value: unknown): boolean =>
   value !== null && value !== undefined && value !== NO_SHAPE;
 
 // The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
-// it for the upcasts. Those that hold the value as it reads are taken first, together, since
-// either may stand in for the other, `contact ?? email`, and taking one that only selects it
-// instead, `channel === "email" ? contact : undefined`, would leave the value where it is. Then
-// every candidate whose `null` changes it, round after round, until it holds nothing they give
-// it: what only selects is taken with what it selects, never in its place.
-export const sourcesOf: SourcesOfFunction = ({ shape, payload, candidates, sealed, at, field }) => {
+// it for the upcasts: the fewest, of those that hold personal data before any other. One sealed or
+// marked alone where it leaves the field nothing, so an equal value beside it, `billing` and
+// `shipping`, stays; else those together; else, while the field still holds a value, any with them.
+export const sourcesOf: SourcesOfFunction = ({
+  shape,
+  payload,
+  candidates,
+  sealed,
+  marked,
+  at,
+  field,
+}) => {
   const valueWith = (nulled: ReadonlySet<string>): unknown => {
     const shapes = shape.shapesOf(payload, nulled);
     if (shapes === null) return NO_SHAPE;
     const held = shapes[at];
     return isRecord(held) ? held[field] : undefined;
   };
-  const fields = new Set<string>();
-  let base = valueWith(fields);
-  // Whether the upcasts cannot read as `null` together sealed fields that hold the value.
-  let unreadTogether = false;
-  const same = candidates.filter((candidate) => textOf(payload[candidate]) === textOf(base));
-  if (holds(base) && same.length > 0) {
-    const together = valueWith(new Set(same));
-    if (together === NO_SHAPE) {
-      unreadTogether = same.some((candidate) => sealed.has(candidate));
-    } else if (textOf(together) !== textOf(base)) {
-      for (const candidate of same) fields.add(candidate);
-      base = together;
+  // Those that hold the value as it reads first, together, since either may stand in for the
+  // other, `contact ?? email`, and taking one that only selects it instead, `channel === "email" ?
+  // contact : undefined`, would leave the value where it is; then every one whose `null` changes
+  // it, round after round, until it holds nothing they give it: what only selects is taken with
+  // what it selects, never in its place.
+  const together = (pool: readonly string[], from: readonly string[]): Sources => {
+    const fields = new Set(from);
+    let base = valueWith(fields);
+    // Whether the upcasts cannot read as `null` together sealed fields that hold the value.
+    let unreadTogether = false;
+    const same = pool.filter(
+      (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
+    );
+    if (holds(base) && same.length > 0) {
+      const nulled = valueWith(new Set([...fields, ...same]));
+      if (nulled === NO_SHAPE) {
+        unreadTogether = same.some((candidate) => sealed.has(candidate));
+      } else if (textOf(nulled) !== textOf(base)) {
+        for (const candidate of same) fields.add(candidate);
+        base = nulled;
+      }
     }
-  }
-  while (holds(base)) {
-    let unread = unreadTogether;
-    const changing = candidates.filter((candidate) => {
-      if (fields.has(candidate)) return false;
-      const value = valueWith(new Set([...fields, candidate]));
-      if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
-      unread ||= sealed.has(candidate);
-      return false;
+    while (holds(base)) {
+      let unread = unreadTogether;
+      const changing = pool.filter((candidate) => {
+        if (fields.has(candidate)) return false;
+        const value = valueWith(new Set([...fields, candidate]));
+        if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
+        unread ||= sealed.has(candidate);
+        return false;
+      });
+      if (changing.length === 0) return { fields: [...fields], unread, held: true };
+      for (const candidate of changing) fields.add(candidate);
+      base = valueWith(fields);
+    }
+    // Each read as `null` alone, but not all of them together: sealing them would leave the event
+    // unreadable.
+    if (base === NO_SHAPE) return { fields: [...fields], unread: true, held: true };
+    return { fields: [...fields], unread: false, held: false };
+  };
+  const personal = candidates.filter((candidate) => sealed.has(candidate) || marked.has(candidate));
+  if (holds(valueWith(new Set()))) {
+    const alone = personal.find((candidate) => {
+      const value = valueWith(new Set([candidate]));
+      return value !== NO_SHAPE && !holds(value);
     });
-    if (changing.length === 0) return { fields: [...fields], unread, held: true };
-    for (const candidate of changing) fields.add(candidate);
-    base = valueWith(fields);
+    if (alone !== undefined) return { fields: [alone], unread: false, held: false };
   }
-  // Each read as `null` alone, but not all of them together: sealing them would leave the event
-  // unreadable.
-  if (base === NO_SHAPE) return { fields: [...fields], unread: true, held: true };
-  return { fields: [...fields], unread: false, held: false };
+  const theirs = together(personal, []);
+  return theirs.held ? together(candidates, theirs.fields) : theirs;
+};
+
+export interface ChangedByArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly at: number;
+  readonly nulled: ReadonlySet<string>;
+}
+
+export interface ChangedByFunction {
+  (args: ChangedByArgs): readonly string[];
+}
+
+// The fields of the shape at `at` whose value changes once `nulled` read as `null` in the stored
+// one; none where the upcasts cannot read it either way.
+export const changedBy: ChangedByFunction = ({ shape, payload, at, nulled }) => {
+  const before = shape.shapesOf(payload)?.[at];
+  const after = shape.shapesOf(payload, nulled)?.[at];
+  if (!isRecord(before) || !isRecord(after)) return [];
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+    (field) => textOf(before[field]) !== textOf(after[field]),
+  );
 };

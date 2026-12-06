@@ -910,6 +910,234 @@ describe("a redaction of an event stored in an older shape that holds in the cle
   });
 });
 
+// A profile of then whose market, in the clear, may hold what the nationality does; the code of now
+// names the nationality otherwise.
+const profileBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    profileSet: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ nationality: personal(z.string()), market: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    setProfile: command(
+      "profileSet",
+      ["customerId", "nationality", "market"],
+      ({ nationality, market }) => ({ nationality, market }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const profileAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    profileSet: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ citizenship: personal(z.string()), market: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    profileSet: {
+      upcasts: [
+        ({ nationality, market }: { nationality: string | null; market: string }) => ({
+          citizenship: nationality,
+          market,
+        }),
+      ],
+    },
+  },
+  commands: {
+    setProfile: command(
+      "profileSet",
+      ["customerId", "nationality", "market"],
+      ({ nationality, market }) => ({ citizenship: nationality, market }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+// `notedAfter`, trimming the address it reads.
+const trimmedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactNoted: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).optional(),
+          phone: personal(z.string()).optional(),
+          label: notPersonal(z.string()),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactNoted: {
+      upcasts: [
+        ({ value, kind }: { value: string | null; kind: string }) =>
+          kind === "home"
+            ? { address: value === null ? null : value.trim(), label: kind }
+            : { phone: value, label: kind },
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// A contact of then held as one personal value, split since into its address and its phone.
+const nestedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ contact: personal(z.object({ address: z.string(), phone: z.string() })) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    saveContact: command(
+      "contactSaved",
+      ["customerId", "address", "phone"],
+      ({ address, phone }) => ({ contact: { address, phone } }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const nestedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).nullable(),
+          phone: personal(z.string()).nullable(),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactSaved: {
+      upcasts: [
+        ({ contact }: { contact: { address: string; phone: string } | null }) => ({
+          address: contact?.address ?? null,
+          phone: contact?.phone ?? null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])(
+  "a redaction beside code before it of an event stored in an older shape, on %s",
+  (_name, storeOf) => {
+    // What code before writes, read by it and by the code of now beside it.
+    const writtenThen = async (
+      store: Store,
+      then: Registry,
+      now: Registry,
+      write: (app: BoundaApp<Registry>) => Promise<unknown>,
+    ) => {
+      const first = await start(store, then);
+      await write(first.app);
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, then);
+      const { app, adapter } = await start(store, now, { beside: older });
+      const [stored] = await contactOf(adapter);
+      return { older, app, adapter, stored };
+    };
+    const asked = (event: StoredEvent | undefined, type: string, fields: readonly string[]) => ({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type,
+      id: event?.id,
+      fields,
+    });
+
+    it("seals the stored field the value comes from, never one in the clear that holds the same value", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        profileBefore,
+        profileAfter,
+        (then) => send(then, "setProfile", { customerId: "c-1", nationality: "ES", market: "ES" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "ProfileSet", ["citizenship"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "nationality")).toBe(true);
+      expect(kept?.payload).toMatchObject({ market: "ES" });
+      expect(await redactedOf(adapter)).toEqual([
+        [{ type: "ProfileSet", fields: ["nationality"] }],
+      ]);
+      const [now] = await contactData(app);
+      expect(now?.data).toEqual({ citizenship: null });
+      expect(now?.redacted).not.toContain("market");
+      expect(await contactData(older.app)).toEqual([
+        { type: "ProfileSet", data: { nationality: null }, redacted: ["nationality"] },
+      ]);
+    });
+
+    it("seals the value alone, never the kind in the clear that tells where it goes", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(store, notedBefore, trimmedAfter, (then) =>
+        send(then, "noteContact", { customerId: "c-1", value: " Bilbao ", kind: "home" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "ContactNoted", ["address"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "value")).toBe(true);
+      expect(kept?.payload).toMatchObject({ kind: "home" });
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ address: null }]);
+    });
+
+    it("refuses a field whose stored source feeds another field of the current shape, and seals it asked with both", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(store, nestedBefore, nestedAfter, (then) =>
+        send(then, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" }),
+      );
+
+      await expect(
+        app.redact("c-1", { events: [asked(stored, "ContactSaved", ["address"])] } as never),
+      ).rejects.toThrow(
+        `redact cannot reach the event ${stored?.id}: redacting "address" would also change "phone"`,
+      );
+      expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([]);
+      expect(await ledgerOf(store)).toEqual([]);
+      expect(await contactData(app)).toEqual([
+        { type: "ContactSaved", data: { address: "Bilbao", phone: "600" }, redacted: [] },
+      ]);
+
+      await app.redact("c-1", {
+        events: [asked(stored, "ContactSaved", ["address", "phone"])],
+      } as never);
+
+      expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(true);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([
+        { address: null, phone: null },
+      ]);
+    });
+  },
+);
+
 describe("what code before a change of shape writes after a redaction, settled by its scrub", () => {
   // The fields each redaction the forget ledger holds names, event by event.
   const redactedFields = async (store: Store) =>

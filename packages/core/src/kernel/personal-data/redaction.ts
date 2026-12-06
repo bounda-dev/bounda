@@ -54,7 +54,13 @@ import {
 import { openTextWith } from "./errors.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import { type OlderShape, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
+import {
+  changedBy,
+  type OlderShape,
+  olderShapeOf,
+  shapeHolding,
+  sourcesOf,
+} from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
@@ -364,6 +370,19 @@ const reachOlder = async ({
     }
   }
   const last = shapes.length - 1;
+  const recorded = aggregates.storedMarks.of(event.aggregateType, event.type);
+  const marked = new Set(
+    values.filter(
+      (field) =>
+        markedCategory(marks, field) !== null ||
+        recorded.some((set) => set?.fields.includes(field) === true),
+    ),
+  );
+  // A field of the current shape is personal whatever stored field its value comes from, and a
+  // stored field the current shape holds unmarked under its own name is not, whatever it feeds.
+  const categoryOf = (field: string, derived: string | null): string | null =>
+    markedCategory(marks, field) ??
+    (isRecord(current) && current[field] !== undefined ? null : derived);
   const reached = new Map<string, ReachedField>();
   for (const asked of target.fields) {
     const at = shapeHolding(shapes, asked);
@@ -371,12 +390,19 @@ const reachOlder = async ({
       if (strict) throw refusal(target, `it holds no "${asked}"`);
       continue;
     }
-    // A field the current shape marks is personal whatever stored field its value comes from.
     const derived = at === last ? markedCategory(marks, asked) : null;
     const sources =
       at === 0
         ? { fields: [asked], unread: false, held: true }
-        : sourcesOf({ shape: older, payload: read, candidates: values, sealed, at, field: asked });
+        : sourcesOf({
+            shape: older,
+            payload: read,
+            candidates: values,
+            sealed,
+            marked,
+            at,
+            field: asked,
+          });
     if (sources.unread) {
       if (strict) {
         throw refusal(target, `its upcasts cannot read "${asked}" once what it comes from is gone`);
@@ -390,14 +416,27 @@ const reachOlder = async ({
         throw refusal(target, `its upcasts make "${asked}" of nothing it holds for the person`);
       }
     }
-    for (const field of sources.fields) {
-      if (reached.has(field)) continue;
-      reached.set(field, { field, asked, category: markedCategory(marks, field) ?? derived });
+    const fields = sources.fields.map((field) => ({
+      field,
+      asked,
+      category: categoryOf(field, derived),
+    }));
+    if (strict) checkFields(holder, fields, target, personId);
+    // Sealed for good, they would take with them what else the shape makes of them: a client asks
+    // for that too, or waits for code that writes the event in its current shape.
+    const other = changedBy({
+      shape: older,
+      payload: read,
+      at,
+      nulled: new Set(sources.fields),
+    }).find((field) => !target.fields.includes(field));
+    if (other !== undefined) {
+      if (strict) throw refusal(target, `redacting "${asked}" would also change "${other}"`);
+      continue;
     }
+    for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
   }
-  const fields = [...reached.values()];
-  if (strict) checkFields(holder, fields, target, personId);
-  return { event, holder, lifecycle: false, fields, rewritten: null };
+  return { event, holder, lifecycle: false, fields: [...reached.values()], rewritten: null };
 };
 
 // The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
