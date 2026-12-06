@@ -272,19 +272,26 @@ describe("readExports", () => {
     ).toEqual(literal(["OrderCreated"]));
   });
 
-  it("reads a / after the head of if, while or for, or after a ! that starts a line, as a regular expression", () => {
+  it("reads a / after the head of if, while or for, a block, a type assertion or a ! that starts a line as a regular expression", () => {
     for (const source of [
       "export const project = ({ note }) => {\n  if (note) /[(]/.test(note);\n};\n",
       "export const project = ({ notes }) => {\n  while (notes.length) /[(]/.test(notes.pop());\n};\n",
       "export const project = ({ notes }) => {\n  for (const note of notes) /[(]/.test(note);\n};\n",
       "export const project = async ({ notes }) => {\n  for await (const note of notes) /[(]/.test(note);\n};\n",
       "export const project = ({ note }) => {\n  const text = note\n  !/[(]/.test(text) && log(text)\n}\n",
+      "export const project = ({ note }) => {\n  if (note) {\n    log(note);\n  }\n  /[(]/.test(note);\n};\n",
+      "export const project = () => {}\n/[(]/.test(note)\n",
+      "function helper() {}\n/[(]/.exec(note)\n",
+      "const pattern = <RegExp>/[(]/;\n",
     ]) {
       expect(
         exportedLiteralOf(`${source}export const on = ["OrderPaid"];\n`, "on"),
         source,
       ).toEqual(literal(["OrderPaid"]));
     }
+    expect(
+      exportedLiteralOf('if (note) {}\n/\'/.test(note); export const on = ["OrderPaid"];\n', "on"),
+    ).toEqual(literal(["OrderPaid"]));
   });
 
   it("refuses every name of a module whose brackets it cannot pair up, or that spells a name with an escape", () => {
@@ -292,8 +299,6 @@ describe("readExports", () => {
       "export const handler = () => {\n",
       "export const handler = () => {};\n});\n",
       "export const handler = (event) => [event);\n",
-      // A `/` that starts a statement after a block reads as a division.
-      "export const project = ({ note }) => {\n  if (note) {\n    log(note);\n  }\n  /[(]/.test(note);\n};\n",
       'export const \\u006fn = ["OrderPaid"];\n',
       'const on = ["OrderPaid"];\nexport { o\\u006e };\n',
     ]) {

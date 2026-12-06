@@ -65,7 +65,21 @@ describe("tokenize", () => {
   });
 
   it("reads a / after an operand as a division", () => {
-    for (const operand of ["total", "1", '"a"', "`a`", "/a/", "(a)", "a[0]", "a++"]) {
+    for (const operand of [
+      "total",
+      "1",
+      '"a"',
+      "`a`",
+      "/a/",
+      "(a)",
+      "a[0]",
+      "a++",
+      "a = {}",
+      "a ? {} : {}",
+      "<T>{}",
+      "a as Cents<2>",
+      "a as Array<Array<number>>",
+    ]) {
       expect(read(`${operand} / 2 / 3`).slice(-4), operand).toEqual([
         "punctuator /",
         "number 2",
@@ -90,6 +104,25 @@ describe("tokenize", () => {
       "punctuator /",
       "number 3",
     ]);
+  });
+
+  it("reads a / after a block's } or a type assertion's > as a regular expression", () => {
+    for (const source of [
+      "{}\n/[(]/",
+      "a;{}\n/[(]/",
+      "{{}\n/[(]/}",
+      "{}{}\n/[(]/",
+      "if (a) {}\n/[(]/",
+      "if (a) {} else {}\n/[(]/",
+      "() => {}\n/[(]/",
+      "function f() {}\n/[(]/",
+      "class A<T> {}\n/[(]/",
+      "a = <RegExp>/[(]/",
+      "a = <Array<RegExp>>/[(]/",
+      "a < b; a = <RegExp>/[(]/",
+    ]) {
+      expect(read(source), source).toContain("regex /[(]/");
+    }
   });
 
   it("reads a parenthesized head as a statement's only after if, while or for", () => {

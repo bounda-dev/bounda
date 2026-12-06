@@ -33,9 +33,20 @@ const REGEX =
 const PUNCTUATOR =
   /\.\.\.|\?\.(?!\d)|[=!]==?|=>|\*\*|&&|\|\||\?\?|\+\+|--|[-+*%&|^]=|[{}()[\];,<>~?:.@=!/+\-*%&|^]/y;
 
-// After these a `/` divides; after any other punctuator it starts a regular expression. A `>` closes
-// type arguments, as in `as Cents<2> / 100`: nothing compares with a regular expression.
-const OPERAND_ENDS: ReadonlySet<string> = new Set([")", "]", "}", ">", "++", "--"]);
+// After these a `/` divides; after any other punctuator but `)`, `}` and `>`, which may end an
+// operand or not, it starts a regular expression.
+const OPERAND_ENDS: ReadonlySet<string> = new Set(["]", "++", "--"]);
+// What a `{` opens a block after, where it opens an object or a type anywhere else that no operand
+// comes before; the start of the code is `undefined`.
+const BLOCK_AFTER: ReadonlySet<string | undefined> = new Set([
+  undefined,
+  ")",
+  ";",
+  "{",
+  "}",
+  "=>",
+  "else",
+]);
 // After these words a `/` starts a regular expression, unless a `.` or `?.` makes them a property;
 // after any other name it divides.
 const REGEX_AFTER_WORDS: ReadonlySet<string> = new Set([
@@ -94,9 +105,15 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
   const tokens: Token[] = [];
   // For each `(` still open, whether it opens a statement's head.
   const heads: boolean[] = [];
+  // For each `{` still open, whether it opens an object or a type, whose `}` ends an operand, rather
+  // than a block, after which a statement starts.
+  const braces: boolean[] = [];
+  // For each `<` not yet closed, whether an operand comes before it: one that none does opens a type
+  // assertion, `<RegExp>/[(]/`, or an arrow's type parameters, whose `>` ends no operand, where
+  // type arguments' `>` does: `as Cents<2> / 100`. Nothing compares with a regular expression.
+  const angles: boolean[] = [];
   let at = from === 0 ? (matchEnd(HASHBANG, source, 0) ?? 0) : from;
   let newline = false;
-  let braces = 0;
   // Whether the last token ends an operand, after which a `/` divides.
   let operand = false;
   const push = (kind: TokenKind, end: number, ends: boolean, value: string | null = null): void => {
@@ -107,6 +124,8 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
   };
   const endsOperand = (punctuator: string): boolean => {
     if (punctuator === ")") return heads.pop() !== true;
+    if (punctuator === "}") return braces.pop() === true;
+    if (punctuator === ">") return angles.pop() !== false;
     // On an operand's line a `!` asserts it non-null; after a line break it starts a statement.
     if (punctuator === "!") return operand && !newline;
     return OPERAND_ENDS.has(punctuator);
@@ -146,10 +165,10 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
       continue;
     }
     const end = matchEnd(PUNCTUATOR, source, at) ?? at + 1;
-    if (closing && char === "}" && braces === 0) return { tokens, end: at + 1 };
-    if (closing && char === "{") braces += 1;
-    if (closing && char === "}") braces -= 1;
+    if (closing && char === "}" && braces.length === 0) return { tokens, end: at + 1 };
     if (char === "(") heads.push(opensHead(tokens));
+    if (char === "{") braces.push(!operand && !BLOCK_AFTER.has(tokens.at(-1)?.text));
+    if (char === "<") angles.push(operand);
     push("punctuator", end, endsOperand(source.slice(at, end)));
   }
   return { tokens, end: at };
