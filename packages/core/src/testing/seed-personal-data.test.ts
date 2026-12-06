@@ -207,6 +207,40 @@ describe("createTestApp events with personal data", () => {
     await app.stop();
   });
 
+  it("records what the version marked of a seed stored under a former name of a retired type", async () => {
+    const adapter = memory();
+    const renamed = {
+      ...registry,
+      aggregates: {
+        customer: {
+          ...registry.aggregates.customer,
+          upcasts: { noteTaken: { formerly: ["NoteAdded"] } },
+        },
+      },
+    } as unknown as Registry;
+    const { app } = await createTestApp({
+      registry: renamed,
+      adapter,
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "NoteAdded",
+          payload: { note: "call after five" },
+        },
+      ],
+    });
+    const sets = await (await adapter.createStorage()).eventStore.marksOf({
+      aggregateType: "customer",
+      type: "NoteAdded",
+    });
+    expect(sets.map(({ fingerprint }) => fingerprint)).toEqual([
+      markSet({ aggregateType: "customer", type: "NoteAdded", marks: null, begins: false })
+        .fingerprint,
+    ]);
+    await app.stop();
+  });
+
   it("refuses to boot on a seed of a retired type whose version's module began its stream", async () => {
     const opened = (begins?: boolean): SeededEvent => ({
       aggregateType: "customer",

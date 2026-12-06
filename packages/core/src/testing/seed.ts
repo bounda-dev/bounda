@@ -41,8 +41,8 @@ export interface SeededEvent {
   readonly aggregateType: string;
   readonly aggregateId: string;
   /**
-   * The event's type as stored, `OrderPaid`: one a module of the aggregate reads, or one it
-   * retired.
+   * The event's type as stored, `OrderPaid`: one a module of the aggregate reads, one it retired,
+   * or a former name of either.
    */
   readonly type: string;
   /**
@@ -113,15 +113,15 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
   }
 };
 
-// The set the version that stored a seed recorded: a retired type's, which no start of this code
-// records, and any other type's given marks or `begins`. The checks refused an aggregate the
-// registry lacks.
+// The set the version that stored a seed recorded: a retired type's, or one a retired type was
+// formerly, which no start of this code records, and any other type's given marks or `begins`.
+// The checks refused an aggregate the registry lacks.
 const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
   const { aggregateType, type } = seeded;
   const marks = marksOfSeed(seeded);
   const aggregate = aggregates.byName[aggregateType] as AggregateRuntime;
   const begins = seeded.begins ?? false;
-  return marks === null && !begins && !aggregate.retired.has(type)
+  return marks === null && !begins && aggregate.lineage.get(type)?.retired !== true
     ? null
     : markSet({ aggregateType, type, marks, begins });
 };
