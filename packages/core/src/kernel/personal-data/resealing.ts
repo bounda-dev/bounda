@@ -11,7 +11,7 @@ import {
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { upcastPayload } from "../aggregate/upcasting.ts";
+import { contextOf, upcastPayload } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { digest } from "../read-model/fingerprint.ts";
@@ -697,7 +697,8 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
   const { runtime, marks } = rewrite;
   const { schemaVersion } = runtime;
   const from = event.metadata.schemaVersion;
-  const shaped = (payload: unknown): unknown => upcastPayload(runtime.upcasts, from, payload);
+  const shaped = (payload: unknown): unknown =>
+    upcastPayload(runtime.upcasts, from, payload, contextOf(event));
   const marked = (payload: unknown): readonly string[] =>
     isRecord(payload) ? marks.fields.filter((field) => payload[field] !== undefined) : [];
   let person = event.person;

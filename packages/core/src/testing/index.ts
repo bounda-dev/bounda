@@ -14,6 +14,7 @@ import { memory } from "../memory/index.ts";
 import type { OnHostRejection, OnPersonalDataAccess } from "../modules/audit.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppPortsConfig, AppTestPorts, EnvSection } from "../register/index.ts";
+import { type SeededEvent, seedEvents } from "./seed.ts";
 import { testWitnessOf } from "./witness.ts";
 
 /**
@@ -46,6 +47,13 @@ export type CreateTestAppArgs<R extends Registry> = {
    * database through adapters of their own name one `forgetLedger` each, the same.
    */
   readonly adapter?: Adapter;
+  /**
+   * Stored history, written before the app boots as the versions that stored it wrote it, for the
+   * app to upcast and check as it would events stored long ago. A store that holds them from an
+   * earlier boot gets none again; one that holds other seeds refuses to boot. Their ids are
+   * `seed-1`, `seed-2` and so on.
+   */
+  readonly events?: readonly SeededEvent[];
   readonly logger?: Logger;
   /**
    * Where the fixed clock starts. Defaults to 2026-01-01T00:00:00Z.
@@ -143,6 +151,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
   config = {},
   ports = {},
   adapter = memory(),
+  events = [],
   logger = silentLogger,
   now,
   env = {},
@@ -194,6 +203,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     onHostRejection,
     testForgetLedger: testLedgerOf(adapter),
     test: {
+      seed: ({ storage, aggregates }) => seedEvents({ storage, aggregates, events, clock }),
       ports,
       onMissing: (error) => {
         missing ??= error;
@@ -249,4 +259,5 @@ export type {
   RestrictedValueFound,
 } from "./expect-restricted.ts";
 export { expectRestricted, NotRestrictedError } from "./expect-restricted.ts";
+export type { SeededEvent, SeededMarks } from "./seed.ts";
 export { type CreateWitnessFunction, createWitness } from "./witness.ts";

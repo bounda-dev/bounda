@@ -62,7 +62,7 @@ export const registry = {
     },
     order: {
       state: orderState,
-      stateFingerprint: "94cf3e015d12ce1c",
+      stateFingerprint: "4e9bb0b4eb2019c3",
       events: { orderCancelled, orderPaid, orderPlaced },
       upcasts: { orderPlaced: orderPlacedUpcasts },
       retired: { orderNoteAdded },

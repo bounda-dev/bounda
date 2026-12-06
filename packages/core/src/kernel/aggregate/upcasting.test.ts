@@ -114,15 +114,36 @@ const stored = (
   person: overrides.person ?? null,
 });
 
+const context = { aggregateId: "o-1", timestamp: "2026-01-01T00:00:00.000Z", version: 4 };
+
 describe("upcastPayload", () => {
+  it("hands every step the context of the event, and lets a step ignore it", () => {
+    const seen: unknown[] = [];
+    const steps = [
+      (payload: { readonly n: number }, given: typeof context) => {
+        seen.push(given);
+        return { n: payload.n + 1 };
+      },
+      (payload: { readonly n: number }) => ({ n: payload.n * 2 }),
+      (payload: { readonly n: number }, given: typeof context) => {
+        seen.push(given);
+        return { n: payload.n, version: given.version };
+      },
+    ];
+    expect(upcastPayload(steps, 1, { n: 1 }, context)).toEqual({ n: 4, version: 4 });
+    expect(seen).toEqual([context, context]);
+  });
+
   it("runs the upcasts from the stored version on", () => {
-    expect(upcastPayload(placedUpcasts, 1, { total: 10 })).toEqual({
+    expect(upcastPayload(placedUpcasts, 1, { total: 10 }, context)).toEqual({
       money: { amount: 10, currency: "EUR" },
     });
-    expect(upcastPayload(placedUpcasts, 2, { amount: 7 })).toEqual({
+    expect(upcastPayload(placedUpcasts, 2, { amount: 7 }, context)).toEqual({
       money: { amount: 7, currency: "EUR" },
     });
-    expect(upcastPayload(placedUpcasts, 3, { money: { amount: 1, currency: "EUR" } })).toEqual({
+    expect(
+      upcastPayload(placedUpcasts, 3, { money: { amount: 1, currency: "EUR" } }, context),
+    ).toEqual({
       money: { amount: 1, currency: "EUR" },
     });
   });
@@ -182,6 +203,48 @@ describe("withUpcasting", () => {
     await store.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
     await store.recordSealed({ sets: [marked], through: 2 });
     expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
+  });
+
+  it("hands an upcast the aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
+    const contexts: unknown[] = [];
+    const spying = buildAggregates({
+      registry: {
+        ...registry,
+        aggregates: {
+          order: {
+            ...registry.aggregates.order,
+            upcasts: {
+              orderPlaced: {
+                upcasts: [
+                  (payload: PlacedV1, given: unknown) => {
+                    contexts.push(given);
+                    return { amount: payload.total };
+                  },
+                  (payload: PlacedV2): PlacedV3 => ({
+                    money: { amount: payload.amount, currency: "EUR" },
+                  }),
+                ],
+              },
+            },
+          },
+        },
+      } as unknown as Registry,
+      ports: choosePorts(registry, config),
+    });
+    const raw = (await memory().createStorage()).eventStore;
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-4",
+      expectedVersion: 0,
+      events: [stored({ id: "v1", aggregateId: "o-4", person: "c-1" })],
+    });
+    const store = withUpcasting({ eventStore: raw, aggregates: spying, stored: storedTypesOf([]) });
+    await store.load({ aggregateType: "order", aggregateId: "o-4" });
+    expect(contexts).toStrictEqual([
+      { aggregateId: "o-4", timestamp: "2026-01-01T00:00:00.000Z", version: 1 },
+    ]);
+    // So no step changes what the next one is handed.
+    expect(Object.isFrozen(contexts[0])).toBe(true);
   });
 
   const opened = async (held: readonly Parameters<typeof stored>[0][] = []) => {

@@ -1,8 +1,24 @@
+import type { StoredEvent } from "../contracts/event.ts";
+
+/**
+ * What an upcast may know about the stored event it is upgrading, besides its payload: where the
+ * event sits and when it was recorded. Read-only, and it carries no metadata.
+ */
+export interface UpcastContext {
+  readonly aggregateId: StoredEvent["aggregateId"];
+  readonly timestamp: StoredEvent["timestamp"];
+  /**
+   * The event's position in its stream, not its `schemaVersion`.
+   */
+  readonly version: StoredEvent["version"];
+}
+
 /**
  * One step of an event's schema history: turns the payload as version `n` stored it into the
- * payload of version `n + 1`. Pure, synchronous, and never sees the stored event's metadata.
+ * payload of version `n + 1`, given the context of the stored event. Pure and synchronous; a step
+ * that needs no context may declare only the payload.
  */
-export type Upcast<From, To> = (payload: From) => To;
+export type Upcast<From, To> = (payload: From, context: UpcastContext) => To;
 
 /**
  * The `upcasts` export of `<event>.upcast.ts`: one function per schema version the event has had,
@@ -10,11 +26,80 @@ export type Upcast<From, To> = (payload: From) => To;
  * upcasts is written with `schemaVersion` `n + 1`, and a stored event with version `v` is passed
  * through the upcasts from index `v - 1` on when it is read.
  *
- * Only the last step is checked against the current payload type: TypeScript cannot follow the
- * chain, so each step's input is what the step before returns and nothing more.
+ * Declare the export with `satisfies Event.Upcasts` or `as const`: annotating it with this type
+ * hides the individual links, so the generated check refuses it.
+ *
+ * This type alone checks only the last step against the current payload type; the generated types
+ * check every link (each must accept what the one before returns) through `UpcastsCheck`.
  */
 export type Upcasts<Final> = readonly [...Upcast<never, unknown>[], Upcast<never, Final>];
 
 export interface UpcastsModule {
   readonly upcasts: Upcasts<unknown>;
 }
+
+declare const upcastsError: unique symbol;
+
+export interface UpcastsError<Message extends string> {
+  readonly [upcastsError]: Message;
+}
+
+type LinkCheck<
+  Links,
+  Payload,
+  Previous,
+  Index extends readonly unknown[],
+> = Links extends readonly [infer Link, ...infer Rest]
+  ? Link extends (...args: infer Args) => infer Result
+    ? Link extends Upcast<never, unknown>
+      ? Index extends readonly []
+        ? NextLink<Rest, Payload, Result, Index>
+        : Args extends readonly []
+          ? UpcastsError<`upcasts[${Index["length"]}] declares no payload parameter, so it cannot accept what the previous upcast returns`>
+          : [Previous] extends [Args[0]]
+            ? NextLink<Rest, Payload, Result, Index>
+            : UpcastsError<`upcasts[${Index["length"]}] does not accept what the previous upcast returns`>
+      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the payload and an UpcastContext`>
+    : UpcastsError<`upcasts[${Index["length"]}] is not a function`>
+  : true;
+
+type NextLink<Rest, Payload, Result, Index extends readonly unknown[]> = Rest extends readonly []
+  ? [Result] extends [Payload]
+    ? true
+    : UpcastsError<"the last upcast does not return the event's current payload">
+  : LinkCheck<Rest, Payload, Result, [...Index, unknown]>;
+
+// What `UpcastsCheck` holds `upcasts` to: the chain itself when every link fits, else the error.
+export type ChainCheck<Links, Payload> = Links extends readonly []
+  ? UpcastsError<"upcasts is empty: an event that never changed has no upcast module">
+  : Links extends readonly unknown[]
+    ? number extends Links["length"]
+      ? Links extends readonly [...unknown[], unknown]
+        ? UpcastsError<"upcasts is annotated with a type that hides its links: declare it with `satisfies Event.Upcasts` or `as const`, without an annotation">
+        : UpcastsError<"upcasts is a plain array, not a tuple: declare it with `satisfies Event.Upcasts` or `as const`">
+      : LinkCheck<Links, Payload, never, []> extends infer Outcome
+        ? Outcome extends true
+          ? Links
+          : Outcome
+        : never
+    : UpcastsError<"upcasts is not an array">;
+
+type ExpectedModule<Payload, Module> = {
+  readonly [Key in keyof Module]: Key extends "upcasts"
+    ? ChainCheck<Module[Key], Payload>
+    : Module[Key];
+};
+
+/**
+ * Checks an `<event>.upcast.ts` module link by link: each upcast must take no more than the payload
+ * and an `UpcastContext`, each after the first must accept what the one before returns, the last
+ * must return the event's current `Payload`, and `upcasts` must be a tuple (declare it with
+ * `satisfies Event.Upcasts` or `as const`; a plain array, or a declaration annotated with the
+ * `Upcasts` type, is refused). The first upcast's payload is free. A broken chain fails to compile
+ * at the use of this type; the generated `+types` file already uses it for every event with an
+ * upcast module.
+ */
+export type UpcastsCheck<
+  Payload,
+  Module extends ExpectedModule<Payload, Module> & { readonly upcasts: unknown },
+> = Module;
