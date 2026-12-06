@@ -455,13 +455,41 @@ describe("readExports", () => {
       'export const on = "OrderPlaced" as string ? "OrderPaid" : "OrderPlaced";',
       'export const on = ["OrderPlaced"] as string[]\n  [0];',
       'export const on = "OrderPlaced" satisfies string\n  + "Paid";',
-      'export const on = ("OrderPaid");',
       'export const on = ["OrderPaid"]!;',
       'export const on = "OrderPaid" as any - 1;',
       'export const on = "OrderPaid" as Cents<2> - 1;',
       'export const on = "OrderPaid" as string > "OrderPlaced";',
       'export const on = "OrderPaid" as any < 1;',
       'export const on = "OrderPaid" as any < 1',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
+  it("reads a literal in parentheses or after a type assertion, and nothing else they hold", () => {
+    for (const source of [
+      'export const on = ("OrderPaid");',
+      'export const on = (("OrderPaid" as const));',
+      'export const on = (["OrderPaid"]) as const;',
+      'export const on = <const>["OrderPaid"];',
+      'export const on = <readonly string[]>["OrderPaid"]',
+      'export const on = <ReadonlyArray<Event["type"]>>(["OrderPaid"]);',
+      'export const on = (<const>["OrderPaid"]) satisfies readonly string[];',
+      'const triggers = <const>["OrderPaid"]\nexport { triggers as on }\n',
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(
+        literal(source.includes("[") ? ["OrderPaid"] : "OrderPaid"),
+      );
+    }
+    for (const source of [
+      'export const on = ("OrderPlaced", "OrderPaid");',
+      'export const on = ("OrderPaid")("OrderPlaced");',
+      "export const on = ();",
+      'export const on = [("OrderPaid")];',
+      "export const on = <const>triggers;",
+      'export const on = <const>["OrderPaid"] + "";',
+      'export const on = <const ["OrderPaid"];',
+      "export const on = <T,>(trigger: T) => trigger;",
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }

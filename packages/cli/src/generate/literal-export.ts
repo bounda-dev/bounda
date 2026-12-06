@@ -13,10 +13,10 @@ export interface ModuleExports {
   // What it exports by name at run time.
   readonly names: ReadonlySet<string>;
   // What it exports as `name`: a literal only for a lone `const` declarator, not `declare`d,
-  // exported or listed, whose initializer is a string literal or an array of them, followed by
-  // nothing but `as` and `satisfies` clauses. Anything else that may export the name is `computed`,
-  // and so is every name of a module the reader cannot read whole: one whose brackets it cannot
-  // pair up, or that spells a name with an escape.
+  // exported or listed, whose initializer is a string literal or an array of them, in parentheses
+  // or after a type assertion too, followed by nothing but `as` and `satisfies` clauses. Anything
+  // else that may export the name is `computed`, and so is every name of a module the reader cannot
+  // read whole: one whose brackets it cannot pair up, or that spells a name with an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -537,33 +537,43 @@ export const readExports: ReadExportsFunction = (source) => {
   let position = 0;
   while (position < tokens.length) position = statement(position);
 
-  // The literal a span holds, read up to its end.
-  const literalIn = (span: Span | null): ExportedLiteral => {
-    if (span === null) return COMPUTED;
-    const first = tokens[span.start];
-    let value: string | readonly string[];
-    let index: number;
+  // The strings of the array literal that `open` opens, `null` unless it holds nothing else.
+  const elements = (open: number): readonly string[] | null => {
+    const close = closers[open] as number;
+    const values: string[] = [];
+    for (let at = open + 1; at < close; at += 2) {
+      const element = (tokens[at] as Token).value;
+      if (element === null) return null;
+      values.push(element);
+      if (at + 1 < close && !is(tokens[at + 1], ",")) return null;
+    }
+    return values;
+  };
+
+  // The literal the tokens from `start` up to `end` hold, in parentheses or after a type assertion
+  // too, followed by nothing but `as` and `satisfies` clauses: `null` for anything else.
+  const literalBetween = (start: number, end: number): string | readonly string[] | null => {
+    const first = tokens[start];
+    if (is(first, "<")) {
+      const close = typeEnd(start + 1);
+      return is(tokens[close], ">") ? literalBetween(close + 1, end) : null;
+    }
+    let value: string | readonly string[] | null = null;
+    let index = start + 1;
     if (typeof first?.value === "string") {
       value = first.value;
-      index = span.start + 1;
-    } else if (is(first, "[")) {
-      const close = closers[span.start] as number;
-      const values: string[] = [];
-      for (let at = span.start + 1; at < close; at += 2) {
-        const element = (tokens[at] as Token).value;
-        if (element === null) return COMPUTED;
-        values.push(element);
-        if (at + 1 < close && !is(tokens[at + 1], ",")) return COMPUTED;
-      }
-      value = values;
-      index = close + 1;
-    } else {
-      return COMPUTED;
+    } else if (is(first, "(") || is(first, "[")) {
+      index = (closers[start] as number) + 1;
+      value = is(first, "(") ? literalBetween(start + 1, index - 1) : elements(start);
     }
-    while (is(tokens[index], "as") || is(tokens[index], "satisfies")) {
-      index = typeEnd(index + 1);
-    }
-    return index === span.end ? { kind: "literal", value } : COMPUTED;
+    if (value === null) return null;
+    while (is(tokens[index], "as") || is(tokens[index], "satisfies")) index = typeEnd(index + 1);
+    return index === end ? value : null;
+  };
+
+  const literalIn = (span: Span | null): ExportedLiteral => {
+    const value = span === null ? null : literalBetween(span.start, span.end);
+    return value === null ? COMPUTED : { kind: "literal", value };
   };
 
   return {
