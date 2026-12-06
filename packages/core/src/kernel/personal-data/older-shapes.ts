@@ -91,9 +91,10 @@ export interface Sources {
   // Those of `fields` whose `null` moves a value into another field of the shape: they tell where
   // the value goes, not what it is, and are taken only where nothing else empties it.
   readonly selectors: readonly string[];
-  // Whether the upcasts cannot read as `null` a sealed candidate while the field still holds a
-  // value: it is never taken, since sealing it for good would leave the event unreadable. Any
-  // other candidate they cannot read so, as an id they read as text, gives nothing.
+  // Whether the upcasts cannot read as `null` a sealed candidate that holds the value, or sealed
+  // candidates that hold it together: it is never taken, since sealing it for good would leave the
+  // event unreadable, and a guard taken in its place would leave the value readable where it is
+  // stored. Any other candidate they cannot read so, as an id they read as text, gives nothing.
   readonly unread: boolean;
   // Whether the field still holds a value once `fields` read as `null`: one the upcasts make
   // from nothing a redaction can seal, as a constant.
@@ -124,31 +125,57 @@ const nextOf = (char: string): string => {
 
 const isLetterOrDigit = (char: string): boolean => nextOf(char) !== char;
 
-type TextChange = (chars: readonly string[]) => readonly string[];
+interface Change {
+  readonly text: (chars: readonly string[]) => readonly string[];
+  readonly number: number;
+  // What a text with no letter or digit grows by.
+  readonly grown: string;
+}
 
-// Ways to change a text in kind: every letter and digit moved on by one, which no part the upcasts
-// take escapes, and the last alone, which keeps the form of one they parse, a date or a number.
-const TEXT_CHANGES: readonly TextChange[] = [
-  (chars) => chars.map(nextOf),
-  (chars) => {
-    const last = chars.findLastIndex(isLetterOrDigit);
-    return chars.map((char, at) => (at === last ? nextOf(char) : char));
+// Two ways to change a value in kind, each to another value than the other gives: every letter and
+// digit moved on, which no part the upcasts take escapes, the last by two; and the last alone, by
+// one, which keeps the form of one they parse, a date or a number.
+const CHANGES: readonly [Change, Change] = [
+  {
+    text: (chars) => {
+      const last = chars.findLastIndex(isLetterOrDigit);
+      return chars.map((char, at) => (at === last ? nextOf(nextOf(char)) : nextOf(char)));
+    },
+    number: 2,
+    grown: "x",
+  },
+  {
+    text: (chars) => {
+      const last = chars.findLastIndex(isLetterOrDigit);
+      return chars.map((char, at) => (at === last ? nextOf(char) : char));
+    },
+    number: 1,
+    grown: "y",
   },
 ];
 
-const changed = (value: unknown, change: TextChange): unknown => {
-  // A text with no letter or digit grows.
+const changed = (value: unknown, change: Change): unknown => {
   if (typeof value === "string") {
-    const text = change([...value]).join("");
-    return text === value ? `${value}x` : text;
+    const text = change.text([...value]).join("");
+    return text === value ? `${value}${change.grown}` : text;
   }
-  if (typeof value === "number") return value + 1;
+  if (typeof value === "number") return value + change.number;
   if (typeof value === "boolean") return !value;
   if (Array.isArray(value)) return value.map((item) => changed(item, change));
   if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([field, held]) => [field, changed(held, change)]),
   );
+};
+
+// Whether the text `after` is the text `before` with `held` in it once as `other` in its place.
+const asItIs = (before: string, held: unknown, other: unknown, after: string): boolean => {
+  const from = JSON.stringify(held);
+  const to = JSON.stringify(other);
+  for (let at = before.indexOf(from); at >= 0; at = before.indexOf(from, at + 1)) {
+    if (`${before.slice(0, at)}${to}${before.slice(at + from.length)}` === after) return true;
+  }
+  return false;
 };
 
 // A field one reading holds as `null` and the other lacks differs too, though `textOf` reads both
@@ -166,12 +193,12 @@ const differing = (
 // The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
 // it for the upcasts: the fewest, those that hold personal data before any other. One that holds
 // the value, as it is or as the upcasts make it over, goes before one that only guards it,
-// `consent ? email : null`, and one of `selectors` only where nothing else empties the field:
-// sealed for good in their place, the value would stay readable where it is stored. Once one that
-// holds it is taken, a guard never is, though what is left still reads as a value, `null null` of
-// `` consent ? `${first} ${last}` : null ``. Past those that hold personal data, one held in the
-// clear is taken only as a whole value the field falls back to, `value ?? previous`, never as a
-// part of one, `${title} ${name}`.
+// `consent ? email : null`, `consent ? name : "anonymous"`, and one of `selectors` only where
+// nothing else empties the field: sealed for good in their place, the value would stay readable
+// where it is stored. Once one that holds it is taken, a guard never is, though what is left still
+// reads as a value, `null null` of `` consent ? `${first} ${last}` : null ``. Past those that hold
+// personal data, one held in the clear is taken only as a whole value the field falls back to,
+// `value ?? previous`, never as a part of one, `${title} ${name}`.
 export const sourcesOf: SourcesOfFunction = ({
   shape,
   payload,
@@ -201,16 +228,32 @@ export const sourcesOf: SourcesOfFunction = ({
       differing(before, after).some((other) => other !== field && holds(after[other]))
     );
   };
-  // Whether the field, beside those taken, holds another value once the candidate holds another of
-  // its kind: what holds the value does, what only guards it leaves the field as it was or empty.
-  const carries = (taken: ReadonlySet<string>, candidate: string, base: unknown): boolean =>
-    TEXT_CHANGES.some((change) => {
-      const value = valueWith(taken, {
-        ...payload,
-        [candidate]: changed(payload[candidate], change),
-      });
-      return holds(value) && textOf(value) !== textOf(base);
-    });
+  // Whether the candidate holds the value, beside those taken, rather than guards it: two other
+  // values of its kind give the field two other values, where a guard sends both to the branch it
+  // does not take, empty or another value. One with a single other value, a boolean, holds it where
+  // the field holds it as it is, or, `solely`, where nothing else holds the value and its other
+  // value gives the field another, `smoker ? "high" : "low"`.
+  const carries = (
+    taken: ReadonlySet<string>,
+    candidate: string,
+    base: unknown,
+    solely: boolean,
+  ): boolean => {
+    const held = payload[candidate];
+    const tried = (change: Change) => {
+      const other = changed(held, change);
+      return { other, value: valueWith(taken, { ...payload, [candidate]: other }) };
+    };
+    const [first, second] = [tried(CHANGES[0]), tried(CHANGES[1])];
+    const changes = [first, second].some(
+      ({ value }) => holds(value) && textOf(value) !== textOf(base),
+    );
+    if (!changes) return false;
+    if (textOf(first.other) !== textOf(second.other)) {
+      return textOf(first.value) !== textOf(second.value);
+    }
+    return solely || asItIs(textOf(base), held, first.other, textOf(first.value));
+  };
   const reach = (pool: readonly string[], from?: Sources): Sources => {
     const fields = new Set(from?.fields);
     const selectors = new Set(from?.selectors);
@@ -227,9 +270,9 @@ export const sourcesOf: SourcesOfFunction = ({
       held,
     });
     let base = valueWith(fields);
-    // Whether the upcasts cannot read as `null` together sealed fields that hold the value, which
-    // may stand in for each other, `contact ?? email`.
-    let unreadTogether = false;
+    // Whether the upcasts cannot read as `null` a sealed field that holds the value, or, together,
+    // sealed fields that hold it, which may stand in for each other, `contact ?? email`.
+    let unread = from?.unread === true;
     if (holds(base)) {
       const same = pool.filter(
         (candidate) => !fields.has(candidate) && textOf(payload[candidate]) === textOf(base),
@@ -239,14 +282,14 @@ export const sourcesOf: SourcesOfFunction = ({
         const value = valueWith(new Set([...fields, candidate]));
         return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
       });
-      const taken = alone.find((candidate) => carries(fields, candidate, base)) ?? alone[0];
+      const taken = alone.find((candidate) => carries(fields, candidate, base, false)) ?? alone[0];
       if (taken !== undefined) {
         fields.add(taken);
         return reached(false, false);
       }
       const nulled = valueWith(new Set([...fields, ...same]));
       if (nulled === NO_SHAPE) {
-        unreadTogether = same.some((candidate) => sealed.has(candidate));
+        unread ||= same.some((candidate) => sealed.has(candidate));
       } else if (textOf(nulled) !== textOf(base)) {
         for (const candidate of same) fields.add(candidate);
         carried = true;
@@ -254,16 +297,22 @@ export const sourcesOf: SourcesOfFunction = ({
       }
     }
     while (holds(base)) {
-      let unread = unreadTogether;
+      // Sealed, the upcasts cannot read its `null`: never taken, and, where it holds the value,
+      // nothing else can stand in for it.
+      const unreadable: string[] = [];
       const changing = pool.filter((candidate) => {
         const value = valueWith(new Set([...fields, candidate]));
         if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
-        unread ||= sealed.has(candidate);
+        if (sealed.has(candidate)) unreadable.push(candidate);
         return false;
       });
-      if (changing.length === 0) return reached(unread, true);
       const sourcing = changing.filter((candidate) => !selects(fields, candidate));
-      const carrying = sourcing.filter((candidate) => carries(fields, candidate, base));
+      const solely =
+        !carried &&
+        ![...sourcing, ...unreadable].some((candidate) => carries(fields, candidate, base, false));
+      unread ||= unreadable.some((candidate) => carries(fields, candidate, base, solely));
+      if (changing.length === 0) return reached(unread, true);
+      const carrying = sourcing.filter((candidate) => carries(fields, candidate, base, solely));
       if (carried && carrying.length === 0) return reached(unread, true);
       const taken = carrying.length > 0 ? carrying : sourcing.length > 0 ? sourcing : changing;
       if (whole && holds(valueWith(new Set([...fields, ...taken])))) return reached(unread, true);
@@ -277,7 +326,7 @@ export const sourcesOf: SourcesOfFunction = ({
     // Each read as `null` alone, but not all of them together: sealing them would leave the event
     // unreadable.
     if (base === NO_SHAPE) return reached(true, true);
-    return reached(false, false);
+    return reached(unread, false);
   };
   const theirs = reach(
     candidates.filter((candidate) => sealed.has(candidate) || marked.has(candidate)),

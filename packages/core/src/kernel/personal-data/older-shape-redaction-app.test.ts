@@ -1374,6 +1374,80 @@ const consentedNameAfter = registryOf({
   processes: {},
 });
 
+// The same, a name in its place where the consent is not given.
+const anonymousNameAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    nameGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ fullName: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    nameGiven: {
+      upcasts: [
+        ({
+          consent,
+          first,
+          last,
+        }: {
+          consent: boolean | null;
+          first: string | null;
+          last: string | null;
+        }) => ({ fullName: consent ? `${first ?? ""} ${last ?? ""}`.trim() : "anonymous" }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// A date of birth a consent guards then; only the year since, which the upcast cannot make of a
+// date it reads as `null`.
+const bornBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    birthGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ consent: personal(z.boolean()), dob: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveBirth: command("birthGiven", ["customerId", "consent", "dob"], ({ consent, dob }) => ({
+      consent: consent === "yes",
+      dob,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const bornAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    birthGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ born: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    birthGiven: {
+      upcasts: [
+        ({ consent, dob }: { consent: boolean | null; dob: string }) => ({
+          born: consent ? dob.slice(0, 4) : null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
 // An address of then in two parts beside the consent to use it; one value since, with that
 // consent, nested once or, `deep`, twice.
 const consentedAddressBefore = registryOf({
@@ -1829,6 +1903,52 @@ describe.each([
           redacted: ["first", "last"],
         },
       ]);
+    });
+
+    it("seals the parts a name is joined from, never the consent that sends it to another name", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        consentedNameBefore,
+        anonymousNameAfter,
+        (then) =>
+          send(then, "giveName", { customerId: "c-1", consent: "yes", first: "Ann", last: "Lee" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "NameGiven", ["fullName"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "first")).toBe(true);
+      expect(redactedIn(kept, "last")).toBe(true);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([
+        [{ type: "NameGiven", fields: ["first", "last"] }],
+      ]);
+      expect(await contactData(older.app)).toEqual([
+        {
+          type: "NameGiven",
+          data: { consent: true, first: null, last: null },
+          redacted: ["first", "last"],
+        },
+      ]);
+    });
+
+    it("refuses a year made of a date its upcast cannot read as null, though the consent that guards it reads so", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(store, bornBefore, bornAfter, (then) =>
+        send(then, "giveBirth", { customerId: "c-1", consent: "yes", dob: "1990-05-01" }),
+      );
+
+      await expect(
+        app.redact("c-1", { events: [asked(stored, "BirthGiven", ["born"])] } as never),
+      ).rejects.toThrow(
+        `redact cannot reach the event ${stored?.id}: its upcasts cannot read "born" once what it comes from is gone`,
+      );
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(redactedIn(kept, "dob")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([]);
+      expect(await ledgerOf(store)).toEqual([]);
     });
 
     it("seals the parts an address nests, once or twice deep, never the consent that guards them", async () => {

@@ -1306,7 +1306,8 @@ holds a value, a field held in the clear that nothing marks, as a whole value th
 to, `value ?? previous`, never as a part of one, as the title of `` `${title} ${name}` ``, nor one
 the current shape keeps as a field of its own. It seals the value, as it is stored or as the
 upcasters make it over, trimmed or lowercased, rather than a field that guards it, as `consent` in
-`consent ? email : null`, every part of a value made of several, and never a field held in the
+`consent ? email : null` or in `` consent ? `${first} ${last}` : "anonymous" ``, every part of a
+value made of several, a `true` or `false` among them, and never a field held in the
 clear that only selects the value or holds an equal one, which keeps its category. Once it has the
 value, it never takes the guard of what is left, though that still reads as a value: of
 `` consent ? `${first} ${last}` : null `` it seals `first` and `last`, of
@@ -1322,8 +1323,10 @@ upcasts make "address" of nothing it holds for the person`, since no seal would 
 unreadable. A field named as an earlier shape held it, as a ledger's entry recorded then names it,
 is reached the same way. An upcaster that cannot read as `null` a value sealed for the person
 cannot have that value sealed for good beside such an instance without leaving the event
-unreadable, so `redact` refuses there: `its upcasts cannot read "address" once what it comes from
-is gone`; once that instance has stopped, the same call reaches it.
+unreadable, so `redact` refuses there, though a guard beside it would empty the field, as
+`consent` in `consent ? dob.slice(0, 4) : null`, since sealing the guard would leave the value
+readable where it is stored: `its upcasts cannot read "address" once what it comes from is gone`;
+once that instance has stopped, the same call reaches it.
 
 A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
 and not the others, which would count it applied and leave the rest readable. One that would

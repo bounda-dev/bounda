@@ -452,6 +452,61 @@ describe("sourcesOf", () => {
     ).toEqual(["email", "backup"]);
   });
 
+  it("takes no guard that sends the value to a branch that holds another, of any kind, but a value of two that the field holds as it is", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload)).fields;
+    const anonymous: Upcast = ({ consent, first, last }) => ({
+      fullName: consent ? `${first} ${last}` : "anonymous",
+    });
+    expect(sealed(anonymous, { consent: true, first: "Ann", last: "Lee" }, "fullName")).toEqual([
+      "first",
+      "last",
+    ]);
+    const elsewhere: Upcast = ({ kind, value }) => ({
+      address: kind === "home" ? ((value as string | null)?.trim() ?? null) : "elsewhere",
+    });
+    expect(sealed(elsewhere, { kind: "home", value: " Bilbao " }, "address")).toEqual(["value"]);
+    const adult: Upcast = ({ age, name }) => ({
+      label: (age as number) >= 18 ? `${name}, adult` : "a minor",
+    });
+    expect(sealed(adult, { age: 33, name: "Ann" }, "label")).toEqual(["name"]);
+    const verified: Upcast = ({ email, verified }) => ({ contact: { email, verified } });
+    expect(sealed(verified, { email: "ann@example.com", verified: true }, "contact")).toEqual([
+      "email",
+      "verified",
+    ]);
+    const labelled: Upcast = ({ name, verified }) => ({ label: `${name} (${verified})` });
+    expect(sealed(labelled, { name: "Ann", verified: false }, "label")).toEqual([
+      "name",
+      "verified",
+    ]);
+  });
+
+  it("tells it cannot take a sealed stored field the value comes from whose null the upcasts cannot read, though a guard empties the field, and none that gives another", () => {
+    const born: Upcast = ({ consent, dob }) => ({
+      born: consent ? (dob as string).slice(0, 4) : null,
+    });
+    const payload = { consent: true, dob: "1990-05-01" };
+    expect(found(born, payload, "born", ["consent", "dob"]).unread).toBe(true);
+    expect(found(born, payload, "born", ["dob"], ["consent"]).unread).toBe(true);
+    const greeted: Upcast = ({ name, dob }) => ({
+      greeting: name ? `${name} ${(dob as string).slice(0, 4)}` : null,
+    });
+    expect(
+      found(greeted, { name: "Ann", dob: "1990-05-01" }, "greeting", ["name", "dob"]).unread,
+    ).toBe(true);
+    const keyed: Upcast = ({ id, value }) => ({
+      address: `Hi ${value}`,
+      key: (id as string).trim(),
+    });
+    expect(found(keyed, { id: "c-1", value: "Ann" }, "address", ["id", "value"])).toEqual({
+      fields: ["value"],
+      selectors: [],
+      unread: false,
+      held: true,
+    });
+  });
+
   it("takes, past the sealed stored fields a value is made of, none in the clear that only guards what is left, joined, nested or nested two deep", () => {
     const greeted: Upcast = ({ optIn, name }) => ({ greeting: optIn ? `Hi ${name}` : null });
     expect(found(greeted, { optIn: true, name: "Ann" }, "greeting", ["name"])).toEqual({
