@@ -415,6 +415,68 @@ describe("sourcesOf", () => {
     expect(sealed(active, { consent: true, active: true }, "address")).toEqual(["active"]);
   });
 
+  it("takes, once it took what holds the value, never the guard whose null empties what is left, joined, nested or nested two deep", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload));
+    const joined: Upcast = ({ consent, first, last }) => ({
+      fullName: consent ? `${first} ${last}` : null,
+    });
+    expect(sealed(joined, { consent: true, first: "Ann", last: "Lee" }, "fullName")).toEqual({
+      fields: ["first", "last"],
+      selectors: [],
+      unread: false,
+      held: true,
+    });
+    const nested: Upcast = ({ consent, street, city }) => ({
+      address: consent ? { street, city } : null,
+    });
+    const deeper: Upcast = ({ consent, street, city }) => ({
+      address: consent ? { home: { street, city } } : null,
+    });
+    for (const upcast of [nested, deeper]) {
+      expect(
+        sealed(upcast, { consent: true, street: "Gran Vía", city: "Bilbao" }, "address").fields,
+      ).toEqual(["street", "city"]);
+    }
+    // Where a value it falls back to is left, that value, held in the clear, not the guard.
+    const fallback: Upcast = ({ consent, email, backup }) => ({
+      email: consent ? (email ?? backup) : null,
+    });
+    expect(
+      found(
+        fallback,
+        { consent: true, email: "ann@example.com", backup: "lee@example.com" },
+        "email",
+        ["consent", "email"],
+      ).fields,
+    ).toEqual(["email", "backup"]);
+  });
+
+  it("takes, past the sealed stored fields a value is made of, none in the clear that only guards what is left, joined, nested or nested two deep", () => {
+    const greeted: Upcast = ({ optIn, name }) => ({ greeting: optIn ? `Hi ${name}` : null });
+    expect(found(greeted, { optIn: true, name: "Ann" }, "greeting", ["name"])).toEqual({
+      fields: ["name"],
+      selectors: [],
+      unread: false,
+      held: true,
+    });
+    const nested: Upcast = ({ optIn, street }) => ({ address: optIn ? { street } : null });
+    const deeper: Upcast = ({ optIn, street }) => ({
+      address: optIn ? { home: { street } } : null,
+    });
+    for (const upcast of [nested, deeper]) {
+      expect(
+        found(upcast, { optIn: true, street: "Gran Vía" }, "address", ["street"]).fields,
+      ).toEqual(["street"]);
+    }
+    const prefixed: Upcast = ({ locale, phone }) => ({
+      phone: locale === "es" ? `+34 ${phone}` : phone,
+    });
+    expect(found(prefixed, { locale: "es", phone: "600" }, "phone", ["phone"]).fields).toEqual([
+      "phone",
+    ]);
+  });
+
   it("takes, past the sealed stored fields a value is made of, none in the clear that is only a part of it", () => {
     const titled: Upcast = ({ title, name }) => ({ fullName: `${title} ${name}` });
     expect(found(titled, { title: "Dr", name: "Ann" }, "fullName", ["name"])).toEqual({

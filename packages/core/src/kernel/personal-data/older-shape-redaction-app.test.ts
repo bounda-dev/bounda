@@ -1315,6 +1315,167 @@ const movedAfter = registryOf({
   processes: {},
 });
 
+// A name of then in two parts beside the consent to use it; joined since, with that consent, into
+// what is left of the parts, an empty name once both are gone.
+const consentedNameBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    nameGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          consent: personal(z.boolean()),
+          first: personal(z.string()),
+          last: personal(z.string()),
+        }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveName: command(
+      "nameGiven",
+      ["customerId", "consent", "first", "last"],
+      ({ consent, first, last }) => ({ consent: consent === "yes", first, last }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const consentedNameAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    nameGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ fullName: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    nameGiven: {
+      upcasts: [
+        ({
+          consent,
+          first,
+          last,
+        }: {
+          consent: boolean | null;
+          first: string | null;
+          last: string | null;
+        }) => ({ fullName: consent ? `${first ?? ""} ${last ?? ""}`.trim() : null }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// An address of then in two parts beside the consent to use it; one value since, with that
+// consent, nested once or, `deep`, twice.
+const consentedAddressBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          consent: personal(z.boolean()),
+          street: personal(z.string()),
+          city: personal(z.string()),
+        }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveAddress: command(
+      "addressGiven",
+      ["customerId", "consent", "street", "city"],
+      ({ consent, street, city }) => ({ consent: consent === "yes", street, city }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const consentedAddressAfter = (deep: boolean) =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      addressGiven: {
+        payload: ({ z, personal }: EventPayloadArgs) => {
+          const parts = z.object({ street: z.string().nullable(), city: z.string().nullable() });
+          return z.object({
+            address: personal(deep ? z.object({ home: parts }) : parts).nullable(),
+          });
+        },
+        evolve: same,
+      },
+    },
+    upcasts: {
+      addressGiven: {
+        upcasts: [
+          ({
+            consent,
+            street,
+            city,
+          }: {
+            consent: boolean | null;
+            street: string | null;
+            city: string | null;
+          }) => ({
+            address: consent ? (deep ? { home: { street, city } } : { street, city }) : null,
+          }),
+        ],
+      },
+    },
+    commands: {},
+    policies: {},
+    processes: {},
+  });
+
+// A name of then beside the opt-in to greet by it, held in the clear; a greeting since, with that
+// opt-in, which keeps its opening once the name is gone.
+const greetedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    nameGiven: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ optIn: notPersonal(z.boolean()), name: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveName: command("nameGiven", ["customerId", "optIn", "name"], ({ optIn, name }) => ({
+      optIn: optIn === "yes",
+      name,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const greetedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    nameGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ greeting: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    nameGiven: {
+      upcasts: [
+        ({ optIn, name }: { optIn: boolean | null; name: string | null }) => ({
+          greeting: optIn ? `Hi ${name ?? ""}` : null,
+        }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
 // An address of then in two parts, joined since; the upcast reads either part as `null`, but,
 // counting them, not both.
 const partedBefore = registryOf({
@@ -1635,6 +1796,94 @@ describe.each([
       expect(redactedIn(kept, "value")).toBe(true);
       expect(kept?.payload).toMatchObject({ previous: "Getxo" });
       expect(await redactedOf(adapter)).toEqual([[{ type: "CustomerMoved", fields: ["value"] }]]);
+    });
+
+    it("seals the parts a name is joined from, never the consent that guards what is left of them", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        consentedNameBefore,
+        consentedNameAfter,
+        (then) =>
+          send(then, "giveName", { customerId: "c-1", consent: "yes", first: "Ann", last: "Lee" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "NameGiven", ["fullName"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "first")).toBe(true);
+      expect(redactedIn(kept, "last")).toBe(true);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(await redactedOf(adapter)).toEqual([
+        [{ type: "NameGiven", fields: ["first", "last"] }],
+      ]);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ fullName: "" }]);
+      expect(await contactData(older.app)).toEqual([
+        {
+          type: "NameGiven",
+          data: { consent: true, first: null, last: null },
+          redacted: ["first", "last"],
+        },
+      ]);
+    });
+
+    it("seals the parts an address nests, once or twice deep, never the consent that guards them", async () => {
+      for (const deep of [false, true]) {
+        const store = storeOf();
+        const { older, app, adapter, stored } = await writtenThen(
+          store,
+          consentedAddressBefore,
+          consentedAddressAfter(deep),
+          (then) =>
+            send(then, "giveAddress", {
+              customerId: "c-1",
+              consent: "yes",
+              street: "Gran Vía",
+              city: "Bilbao",
+            }),
+        );
+
+        await app.redact("c-1", {
+          events: [asked(stored, "AddressGiven", ["address"])],
+        } as never);
+
+        const [kept] = await contactOf(adapter);
+        expect(redactedIn(kept, "street")).toBe(true);
+        expect(redactedIn(kept, "city")).toBe(true);
+        expect(redactedIn(kept, "consent")).toBe(false);
+        expect(await redactedOf(adapter)).toEqual([
+          [{ type: "AddressGiven", fields: ["street", "city"] }],
+        ]);
+        const emptied = { street: null, city: null };
+        expect((await contactData(app)).map(({ data }) => data)).toEqual([
+          { address: deep ? { home: emptied } : emptied },
+        ]);
+        expect(await contactData(older.app)).toEqual([
+          {
+            type: "AddressGiven",
+            data: { consent: true, street: null, city: null },
+            redacted: ["street", "city"],
+          },
+        ]);
+      }
+    });
+
+    it("seals the name a greeting is made of, never the opt-in in the clear that guards what is left of it", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(
+        store,
+        greetedBefore,
+        greetedAfter,
+        (then) => send(then, "giveName", { customerId: "c-1", optIn: "yes", name: "Ann" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "NameGiven", ["greeting"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "name")).toBe(true);
+      expect(kept?.payload).toMatchObject({ optIn: true });
+      expect(await redactedOf(adapter)).toEqual([[{ type: "NameGiven", fields: ["name"] }]]);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ greeting: "Hi " }]);
     });
 
     it("applies nothing of a redaction the reconciliation cannot apply whole, and all of it once code before it stops", async () => {

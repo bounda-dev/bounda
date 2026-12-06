@@ -1307,7 +1307,11 @@ to, `value ?? previous`, never as a part of one, as the title of `` `${title} ${
 the current shape keeps as a field of its own. It seals the value, as it is stored or as the
 upcasters make it over, trimmed or lowercased, rather than a field that guards it, as `consent` in
 `consent ? email : null`, every part of a value made of several, and never a field held in the
-clear that only selects the value or holds an equal one, which keeps its category; a redaction that
+clear that only selects the value or holds an equal one, which keeps its category. Once it has the
+value, it never takes the guard of what is left, though that still reads as a value: of
+`` consent ? `${first} ${last}` : null `` it seals `first` and `last`, of
+`consent ? { home: { street, city } } : null` `street` and `city`, and of
+`` optIn ? `Hi ${name}` : null `` `name` alone, the guard kept as it was; a redaction that
 needs such a field is refused, naming it: `it holds "kind", which "address" comes from, in the
 clear`. Then it reads the whole current shape with those fields gone: when another field of it
 changes too, as when one stored field gives two, `redact` refuses, `redacting "address" would also

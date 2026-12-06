@@ -167,9 +167,11 @@ const differing = (
 // it for the upcasts: the fewest, those that hold personal data before any other. One that holds
 // the value, as it is or as the upcasts make it over, goes before one that only guards it,
 // `consent ? email : null`, and one of `selectors` only where nothing else empties the field:
-// sealed for good in their place, the value would stay readable where it is stored. Past those
-// that hold personal data, one held in the clear is taken only as a whole value the field falls
-// back to, `value ?? previous`, never as a part of one, `${title} ${name}`.
+// sealed for good in their place, the value would stay readable where it is stored. Once one that
+// holds it is taken, a guard never is, though what is left still reads as a value, `null null` of
+// `` consent ? `${first} ${last}` : null ``. Past those that hold personal data, one held in the
+// clear is taken only as a whole value the field falls back to, `value ?? previous`, never as a
+// part of one, `${title} ${name}`.
 export const sourcesOf: SourcesOfFunction = ({
   shape,
   payload,
@@ -215,6 +217,9 @@ export const sourcesOf: SourcesOfFunction = ({
     // Past what those that hold personal data give: a value in the clear is taken whole or not at
     // all.
     const whole = fields.size > 0;
+    // Whether one that holds the value is taken: what is left in the field is what the others add,
+    // and only one that carries it more is taken.
+    let carried = whole;
     const reached = (unread: boolean, held: boolean): Sources => ({
       fields: [...fields],
       selectors: [...selectors],
@@ -244,6 +249,7 @@ export const sourcesOf: SourcesOfFunction = ({
         unreadTogether = same.some((candidate) => sealed.has(candidate));
       } else if (textOf(nulled) !== textOf(base)) {
         for (const candidate of same) fields.add(candidate);
+        carried = true;
         base = nulled;
       }
     }
@@ -258,12 +264,14 @@ export const sourcesOf: SourcesOfFunction = ({
       if (changing.length === 0) return reached(unread, true);
       const sourcing = changing.filter((candidate) => !selects(fields, candidate));
       const carrying = sourcing.filter((candidate) => carries(fields, candidate, base));
+      if (carried && carrying.length === 0) return reached(unread, true);
       const taken = carrying.length > 0 ? carrying : sourcing.length > 0 ? sourcing : changing;
       if (whole && holds(valueWith(new Set([...fields, ...taken])))) return reached(unread, true);
       for (const candidate of taken) {
         fields.add(candidate);
         if (sourcing.length === 0) selectors.add(candidate);
       }
+      carried ||= carrying.length > 0;
       base = valueWith(fields);
     }
     // Each read as `null` alone, but not all of them together: sealing them would leave the event
