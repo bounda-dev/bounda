@@ -168,6 +168,26 @@ describe("walkFingerprint", () => {
   });
 });
 
+describe("walkFingerprint of a merge", () => {
+  it("names each other former name merged in apart, whatever order formerly lists them in", () => {
+    const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+    const merging = (...names: readonly string[]) =>
+      walkFingerprint(
+        runtimes({
+          events: { CustomerJoined: marks },
+          formerly: { CustomerJoined: ["CustomerSignedUp", ...names] },
+        }),
+      );
+    expect(merging("CustomerZeta", "CustomerImported")).toEqual(
+      merging("CustomerImported", "CustomerZeta"),
+    );
+    expect(merging("CustomerImported")).not.toEqual(merging("CustomerZeta"));
+    expect(merging("CustomerImported", "CustomerZeta")).not.toEqual(
+      merging("CustomerImportedCustomerZeta"),
+    );
+  });
+});
+
 describe("marksFingerprint", () => {
   it("names a renamed event as its first name, so a first rename keeps both fingerprints, a later one or a merge walks apart, and a new upcast does", () => {
     const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };

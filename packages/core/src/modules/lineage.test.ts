@@ -102,6 +102,13 @@ describe("formerlyProblems", () => {
     expect(problemsOf({ orderPlaced: ["OrderCreated", "OrderCreated"] })).toEqual([
       { key: "orderPlaced", message: 'formerly names "OrderCreated" twice' },
     ]);
+    // Not a name, though it reads as one as text.
+    expect(problemsOf({ orderPlaced: [["OrderCreated"]] })).toEqual([
+      {
+        key: "orderPlaced",
+        message: 'formerly names ["OrderCreated"], which is no event type such as "OrderCreated"',
+      },
+    ]);
   });
 
   it("refuses a current, retired or reserved name, its own included", () => {

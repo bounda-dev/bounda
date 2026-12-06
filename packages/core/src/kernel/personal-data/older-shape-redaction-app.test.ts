@@ -611,3 +611,364 @@ describe("what code before a rename of a field writes after a redaction", () => 
     ]);
   });
 });
+
+// The address of now as code that marks nothing of it reads it: no rewrite seals it in the current
+// shape, so a redaction reaches the stored field it comes from.
+const unmarked = registryOf({
+  ...contactAfter,
+  events: {
+    contactSet: {
+      payload: ({ z, notPersonal }: EventPayloadArgs) =>
+        z.object({
+          address: notPersonal(z.string()).optional(),
+          phone: notPersonal(z.string()).optional(),
+          floors: notPersonal(z.number()).optional(),
+        }),
+      evolve: same,
+    },
+  },
+});
+
+// An upcast that cannot read any event of then.
+const unreadable = registryOf({
+  ...contactAfter,
+  upcasts: {
+    contactSet: {
+      formerly: ["AddressSet", "PhoneSet"],
+      upcasts: [
+        () => {
+          throw new Error("no shape of then reads");
+        },
+      ],
+    },
+  },
+});
+
+// The address moved twice: first to where it is, then to what it is.
+const movedTwice = registryOf({
+  ...contactAfter,
+  upcasts: {
+    contactSet: {
+      formerly: ["AddressSet", "PhoneSet"],
+      upcasts: [
+        ({ value }: { value: string | null }, context: UpcastContext) =>
+          context.type === "AddressSet" ? { location: value } : { phone: value },
+        ({ location, phone }: { location?: string | null; phone?: string | null }) =>
+          location === undefined ? { phone } : { address: location, floors: 2 },
+      ],
+    },
+  },
+});
+
+// The intention of a redaction, as a ledger holds it, applied again by hand.
+const intended = (events: readonly object[]): ForgetLedgerEntry =>
+  ({
+    personId: "c-1",
+    categories: null,
+    eventId: "by-hand",
+    forgottenAt: START.toISOString(),
+    reason: "requested",
+    committed: false,
+    redaction: { events },
+  }) as ForgetLedgerEntry;
+
+describe("a redaction of an event stored in an older shape, reached by its upcasts", () => {
+  it("refuses an event its upcasts cannot read, and leaves it applied again by hand", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const { app, adapter } = await start(store, unreadable);
+    const [stored] = await contactOf(adapter);
+
+    await expect(app.redact("c-1", { events: [address(stored)] } as never)).rejects.toThrow(
+      `redact cannot reach the event ${stored?.id}: its upcasts cannot read what it holds`,
+    );
+    await app.applyAgain([intended([address(stored)])]);
+    expect(redactedIn((await contactOf(adapter))[0], "value")).toBe(false);
+  });
+
+  it("writes it in its current shape through every upcast between", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const { app, adapter } = await start(store, movedTwice);
+    const [stored] = await contactOf(adapter);
+
+    await app.redact("c-1", { events: [address(stored)] } as never);
+
+    const [rewritten] = await contactOf(adapter);
+    expect(rewritten).toMatchObject({ metadata: { schemaVersion: 3 } });
+    expect(redactedIn(rewritten, "address")).toBe(true);
+  });
+
+  it("leaves it in the shape it is stored in when a field asked is one only that shape holds", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const { app, adapter } = await start(store, after);
+    const [stored] = await contactOf(adapter);
+
+    await app.redact("c-1", {
+      events: [{ ...address(stored), fields: ["address", "value"] }],
+    } as never);
+
+    const [kept] = await contactOf(adapter);
+    expect(kept).toMatchObject({ metadata: { schemaVersion: 1 } });
+    expect(redactedIn(kept, "value")).toBe(true);
+    expect(await redactedOf(adapter)).toEqual([[{ type: "AddressSet", fields: ["value"] }]]);
+  });
+
+  it("reaches, for code that no longer marks a field, the stored field its value comes from, sealed for the person", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const { app, adapter } = await start(store, unmarked);
+    const [stored] = await contactOf(adapter);
+
+    await app.redact("c-1", { events: [address(stored)] } as never);
+
+    const [kept] = await contactOf(adapter);
+    expect(kept).toMatchObject({ metadata: { schemaVersion: 1 } });
+    expect(redactedIn(kept, "value")).toBe(true);
+  });
+
+  it("redacts again, beside code before it, a value already redacted, as nothing left to redact", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const { app, adapter } = await start(store, after, { beside: older });
+    const [stored] = await contactOf(adapter);
+    await app.redact("c-1", { events: [address(stored)] } as never);
+
+    await app.redact("c-1", { events: [address(stored)] } as never);
+
+    expect(await redactedOf(adapter)).toEqual([[{ type: "AddressSet", fields: ["value"] }]]);
+  });
+
+  it("applies again by hand what it reaches, past a field held in the clear and one no shape holds", async () => {
+    // Every field asked held by the current shape, it is written in it first; one only no shape
+    // holds leaves it in the shape it is stored in.
+    for (const [fields, schemaVersion, field] of [
+      [["address", "floors"], 2, "address"],
+      [["address", "phone"], 1, "value"],
+    ] as const) {
+      const store = inMemory();
+      await writtenBefore(store);
+      const { app, adapter } = await start(store, after);
+      const [stored] = await contactOf(adapter);
+
+      expect(await app.applyAgain([intended([{ ...address(stored), fields }])])).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "applied" }),
+      ]);
+
+      const [redacted] = await contactOf(adapter);
+      expect(redacted).toMatchObject({ metadata: { schemaVersion } });
+      expect(redactedIn(redacted, field)).toBe(true);
+    }
+  });
+
+  it("leaves, applied again by hand beside code before it, a field its upcasts cannot read once what it comes from is gone", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const { app, adapter } = await start(store, shouting(true), { beside: older });
+    const [stored] = await contactOf(adapter);
+
+    await app.applyAgain([intended([address(stored)])]);
+
+    expect(redactedIn((await contactOf(adapter))[0], "value")).toBe(false);
+  });
+
+  it("records the intention applied again by hand naming each target as asked where the store holds no such event", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const { app, adapter } = await start(store, before);
+    const [stored] = await contactOf(adapter);
+    const target = {
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "AddressSet",
+      id: stored?.id,
+      fields: ["value"],
+    };
+    const missing = { ...target, id: "no-such-event" };
+    const misnamed = { ...target, type: "PhoneSet" };
+
+    await app.applyAgain([intended([target, missing, misnamed])]);
+
+    expect(redactedIn((await contactOf(adapter))[0], "value")).toBe(true);
+    expect((await ledgerOf(store)).map(({ redaction }) => redaction?.events)).toContainEqual([
+      target,
+      missing,
+      misnamed,
+    ]);
+  });
+});
+
+// A note of then that names in the clear what kind of contact its value is; the code of now reads
+// it to tell where the value goes, and keeps it as a label in the clear.
+const notedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactNoted: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ value: personal(z.string()), kind: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    noteContact: command("contactNoted", ["customerId", "value", "kind"], ({ value, kind }) => ({
+      value,
+      kind,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const notedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactNoted: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).optional(),
+          phone: personal(z.string()).optional(),
+          label: notPersonal(z.string()),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactNoted: {
+      upcasts: [
+        ({ value, kind }: { value: string | null; kind: string }) =>
+          kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
+      ],
+    },
+  },
+  commands: {
+    noteContact: command("contactNoted", ["customerId", "value", "kind"], ({ value, kind }) =>
+      kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+describe("a redaction of an event stored in an older shape that holds in the clear what its upcast reads", () => {
+  const noted = async (store: Store) => {
+    const first = await start(store, notedBefore);
+    await send(first.app, "noteContact", { customerId: "c-1", value: "Bilbao", kind: "home" });
+    await first.app.runUntilIdle();
+    await first.stop();
+  };
+  const asked = (event: StoredEvent | undefined, fields: readonly string[]) => ({
+    aggregateType: "customer",
+    aggregateId: "c-1",
+    type: "ContactNoted",
+    id: event?.id,
+    fields,
+  });
+
+  it("reads it with what it holds sealed, writing the event in its current shape", async () => {
+    const store = inMemory();
+    await noted(store);
+    const { app, adapter } = await start(store, notedAfter);
+    const [stored] = await contactOf(adapter);
+
+    await app.redact("c-1", { events: [asked(stored, ["address"])] } as never);
+
+    const [rewritten] = await contactOf(adapter);
+    expect(rewritten).toMatchObject({ metadata: { schemaVersion: 2 } });
+    expect(redactedIn(rewritten, "address")).toBe(true);
+  });
+
+  it("reaches a field asked as it was stored there alone, though one held in the clear has the same value", async () => {
+    const store = inMemory();
+    const first = await start(store, notedBefore);
+    await send(first.app, "noteContact", { customerId: "c-1", value: "home", kind: "home" });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const { app, adapter } = await start(store, notedAfter);
+    const [stored] = await contactOf(adapter);
+
+    await app.redact("c-1", { events: [asked(stored, ["value"])] } as never);
+
+    const [kept] = await contactOf(adapter);
+    expect(kept).toMatchObject({ metadata: { schemaVersion: 1 }, payload: { kind: "home" } });
+    expect(redactedIn(kept, "value")).toBe(true);
+  });
+
+  it("refuses, beside code before it, a field whose value comes from one held in the clear that nothing marks", async () => {
+    const store = inMemory();
+    await noted(store);
+    const older = await start(store, notedBefore);
+    const { app, adapter } = await start(store, notedAfter, { beside: older });
+    const [stored] = await contactOf(adapter);
+
+    await expect(
+      app.redact("c-1", { events: [asked(stored, ["label"])] } as never),
+    ).rejects.toThrow(`redact cannot reach the event ${stored?.id}: it holds "label" in the clear`);
+    expect(await ledgerOf(store)).toEqual([]);
+  });
+});
+
+describe("what code before a change of shape writes after a redaction, settled by its scrub", () => {
+  // The fields each redaction the forget ledger holds names, event by event.
+  const redactedFields = async (store: Store) =>
+    (await ledgerOf(store)).flatMap(({ redaction }) =>
+      redaction === undefined ? [] : [redaction.events.map(({ fields }) => fields)],
+    );
+
+  it("names a value written again by the field of the current shape it reaches, through every upcast between", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const { app, adapter } = await start(store, movedTwice, { beside: older });
+    const [stored] = await contactOf(adapter);
+    await app.redact("c-1", { events: [address(stored)] } as never);
+    await send(older.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+
+    await app.runUntilIdle();
+
+    expect(await redactedFields(store)).toEqual([[["address"]], [["address"]]]);
+  });
+
+  it("reads what it holds in the clear to place it", async () => {
+    const store = inMemory();
+    const first = await start(store, notedBefore);
+    await send(first.app, "noteContact", { customerId: "c-1", value: "Bilbao", kind: "home" });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const older = await start(store, notedBefore);
+    const { app, adapter } = await start(store, notedAfter, { beside: older });
+    const [stored] = await contactOf(adapter);
+    const noted = (event: StoredEvent | undefined) => ({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "ContactNoted",
+      id: event?.id,
+      fields: ["address"],
+    });
+    await app.redact("c-1", { events: [noted(stored)] } as never);
+    await send(older.app, "noteContact", { customerId: "c-1", value: "Bilbao", kind: "home" });
+
+    await app.runUntilIdle();
+
+    expect(await redactedFields(store)).toEqual([[["address"]], [["address"]]]);
+  });
+});
+
+describe("a redaction applied again by hand naming a marked field the event lacks", () => {
+  it("seals the fields it holds, and adds none", async () => {
+    const store = inMemory();
+    const { app, adapter } = await start(store, after);
+    await send(app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    const [stored] = await contactOf(adapter);
+
+    expect(
+      await app.applyAgain([intended([{ ...address(stored), fields: ["address", "phone"] }])]),
+    ).toEqual([expect.objectContaining({ kind: "redaction", outcome: "applied" })]);
+
+    const [redacted] = await contactOf(adapter);
+    expect(Object.keys(redacted?.payload as object)).toEqual(["address"]);
+    expect(redactedIn(redacted, "address")).toBe(true);
+  });
+});

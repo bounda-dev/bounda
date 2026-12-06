@@ -466,6 +466,40 @@ describe("checkRetiredMarks", () => {
     ).not.toThrow();
   });
 
+  it("names each retired type by aggregate, then by the name it was retired as, whichever name the store holds it under", () => {
+    const twoAggregates = {
+      aggregates: {
+        account: {
+          state: { initialState: {} },
+          events: {},
+          commands: {},
+          retired: { zeta: { retired: true } },
+        },
+        order: {
+          ...orderAggregateEntry(),
+          retired: { alpha: { retired: true }, beta: { retired: true } },
+          upcasts: { alpha: { formerly: ["Omega"] } },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry;
+    const lineage = buildAggregates({
+      registry: twoAggregates,
+      ports: choosePorts(
+        twoAggregates,
+        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }),
+      ),
+    });
+    const check = () =>
+      checkRetiredMarks({
+        aggregates: lineage,
+        types: [kind("order", "Omega", 1), kind("order", "Beta", 1), kind("account", "Zeta", 1)],
+      });
+    expect(check).toThrow(
+      /\n- account\.Zeta is retired[^\n]*\n- order\.Alpha is retired[^\n]*\n- order\.Beta is retired[^\n]*$/,
+    );
+  });
+
   it("refuses a retired type whose recorded marks seal in a category bounda.personal-data.ts neither declares nor retires, naming the type and each category", () => {
     const sealedIn = (
       categories: Readonly<Record<string, string>>,

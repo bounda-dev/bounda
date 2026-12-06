@@ -110,6 +110,17 @@ const nicknamed = registryOf(
 // The code after one that dropped the points altogether, which the store keeps.
 const pointless = registryOf({ customer: aggregate({ addressSet: valued }) });
 
+// The code the deploy brings instead: the loyalty programme keeps an address of its own, a type the
+// store held under another aggregate, while it held other types of this one.
+const addressed = registryOf({
+  customer: aggregate({ addressSet: valued }),
+  loyalty: {
+    ...aggregate({ pointsSet: valued }),
+    events: { pointsSet: valued, addressSet: valued },
+    commands: { setPoints: setting("pointsSet"), setLoyaltyAddress: setting("addressSet") },
+  },
+});
+
 const stops: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -226,6 +237,28 @@ describe("the scrub of a redaction that reached a type newer code wrote", () => 
   });
 });
 
+describe("the scrub of a redaction that reached a type newer code wrote, the store holding its name or its aggregate", () => {
+  it("waits, on an instance of the code before it, though no code of other marks runs any more", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const first = await start(data, before);
+    await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
+    await first.app.runUntilIdle();
+    await first.app.stop();
+
+    const older = await start(data, before);
+    const newer = await start(data, addressed, older);
+    await send(newer.app, "setLoyaltyAddress", { customerId: "c-1", value: "Donostia" });
+    await redactLast(newer.app, adapter, "loyalty", "AddressSet");
+    await newer.app.stop();
+
+    older.clock.advance(60 * 60_000);
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+  });
+});
+
 describe("scrubWaits", () => {
   const aggregates = buildAggregates({ registry: before, ports: {} });
   const waits = (
@@ -248,6 +281,7 @@ describe("scrubWaits", () => {
   it("waits on a type this code has no module for that the store did not hold when it started", async () => {
     expect(await waits(["customer.AddressSet", "customer.NicknameSet"])).toBe(true);
     expect(await waits(["gift.CardSent"], ["customer.NicknameSet"])).toBe(true);
+    expect(await waits(["gift.CardSent", "gift.CardOpened"], ["gift.CardSent"])).toBe(true);
   });
 
   it("waits on one the store held when it started only while code of other marks runs", async () => {

@@ -1871,6 +1871,33 @@ describe("an entry that names an event as it was stored before a rename", () => 
     ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
   });
 
+  it("is listed as stranded under the name of now by a database without Bounda's tables", async () => {
+    const left = memory();
+    const target = {
+      id: "e-ana",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      type: "CustomerRegistered",
+      fields: ["name"],
+    };
+    const asked = intention("ana", "redaction-ana", START, { redaction: { events: [target] } });
+    await (await left.createForgetLedger({ tenant: "acme" })).append([asked]);
+    const project: ProjectConfig = ({ tenant }) =>
+      tenant === "holder"
+        ? configOf(memory(), left)
+        : configOf(createNodeSqliteAdapter(":memory:").adapter, memory());
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: project,
+          registry: renamed,
+          tenant: "acme",
+          tenants: ["holder"],
+        })
+      ).entries,
+    ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
+  });
+
   it("is applied by hand", async () => {
     const config: Config = {
       storage: memory(),

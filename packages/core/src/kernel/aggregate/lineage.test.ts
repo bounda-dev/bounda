@@ -171,6 +171,27 @@ describe("currentNamesIn", () => {
     }
     const unknown = handled("OrderCreated");
     expect(currentNamesIn(unknown, { aggregates })).toBe(unknown.payload);
+    // A source of no aggregate this code has reads nothing.
+    expect(
+      currentNamesIn(handled("OrderCreated"), {
+        aggregates,
+        processes: processes(["order.OrderPlaced", "payment.PaymentTaken"]),
+      }),
+    ).toEqual({ state: {}, eventId: "e-1", eventType: "OrderPlaced" });
+  });
+
+  it("keeps the payload, by identity, of a parked event already under its current name", () => {
+    const parked = event({
+      aggregateType: "process:order.fulfilment",
+      type: PROCESS_EVENTS.eventParked,
+      payload: {
+        eventId: "e-1",
+        eventType: "OrderPlaced",
+        aggregateType: "order",
+        aggregateId: "o-1",
+      },
+    });
+    expect(currentNamesIn(parked, { aggregates })).toBe(parked.payload);
   });
 
   it("leaves every other event's payload alone", () => {
@@ -178,6 +199,22 @@ describe("currentNamesIn", () => {
       payload: { events: [{ aggregateType: "order", type: "OrderCreated" }] },
     });
     expect(currentNamesIn(other, { aggregates })).toBe(other.payload);
+    // An app's event named as one of the runtime's, and another of the runtime's, alike.
+    const named = (aggregateType: string, type: string, payload: object) =>
+      event({ aggregateType, type, payload });
+    const events = [{ id: "e-1", aggregateType: "order", type: "OrderCreated", fields: [] }];
+    const parked = { eventId: "e-1", eventType: "OrderCreated", aggregateType: "order" };
+    for (const kept of [
+      named("order", PERSONAL_DATA_REDACTED_EVENT, { personId: "c-1", events }),
+      named(BOUNDA_AGGREGATE, "PersonalDataForgotten", { personId: "c-1", events }),
+      named("order", PROCESS_EVENTS.eventParked, parked),
+      named("order", PROCESS_EVENTS.handled, { eventId: "e-1", eventType: "OrderCreated" }),
+      named("process:order.fulfilment", PROCESS_EVENTS.started, { eventType: "OrderCreated" }),
+    ]) {
+      expect(
+        currentNamesIn(kept, { aggregates, processes: processes(["order.OrderPlaced"]) }),
+      ).toBe(kept.payload);
+    }
   });
 });
 
@@ -256,7 +293,7 @@ describe("failureUnderCurrentName", () => {
     expect(await named(failure)).toBe(failure);
   });
 
-  it("reads nothing for a name no lineage holds as former, and keeps one whose event is gone", async () => {
+  it("reads nothing for a name no lineage holds as former, a current one included, and keeps one whose event is gone", async () => {
     const eventStore = await stored();
     const reads: unknown[] = [];
     const spying: Pick<EventStore, "readAll"> = {
@@ -268,6 +305,8 @@ describe("failureUnderCurrentName", () => {
     const named = failureUnderCurrentName({ eventStore: spying, aggregates });
     const current = { position: 1, eventId: "e-1", eventType: "OrderPaid" };
     expect(await named(current)).toBe(current);
+    const renamed = { position: 1, eventId: "e-1", eventType: "OrderPlaced" };
+    expect(await named(renamed)).toBe(renamed);
     expect(reads).toEqual([]);
     const gone = { position: 1, eventId: "e-9", eventType: "OrderCreated" };
     expect(await named(gone)).toBe(gone);

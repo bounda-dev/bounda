@@ -19,6 +19,7 @@ import {
   BACKFILL_PREFIX,
   createBackfillLease,
   createPersonalDataBackfill,
+  othersRunningIn,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -1014,6 +1015,20 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
   });
 
+  it("counts as running only an instance on other marks by its lease, never by its other rows", () => {
+    const at = START.getTime();
+    const row = (name: string) => ({ subscriber: `${BACKFILL_PREFIX}m2:${name}`, position: at });
+    expect(
+      othersRunningIn({
+        checkpoints: [row("started"), row("held-until"), row("stores")],
+        marks: "m1",
+        at,
+      }),
+    ).toBe(false);
+    expect(othersRunningIn({ checkpoints: [row("lease")], marks: "m1", at })).toBe(true);
+    expect(othersRunningIn({ checkpoints: [row("lease")], marks: "m2", at })).toBe(false);
+  });
+
   it("counts as running an instance whose walk is held, which renews its lease through the hold", async () => {
     const storage = await memory().createStorage();
     await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
@@ -1178,6 +1193,97 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await sealed()).toEqual({ own: 1, older: 2 });
     await pass();
     expect(await sealed()).toEqual({ own: 2, older: null });
+  });
+
+  it("records its own set no further while it is the last sealed, though a former name's recorded before it is sealed as far", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    const former = { ...own, type: "CustomerSignedUp", fingerprint: "former", marks: null };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    await storage.eventStore.recordSealed({ sets: [former], through: 1 });
+
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toEqual({ position: 2, caughtUp: true });
+    expect(await sealed()).toEqual({ CustomerSignedUp: 1, CustomerRegistered: 1 });
+  });
+
+  it("records its own set again once a former name's set of the same marks is sealed further", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    // A rename that changed no mark: the set under the former name has the same fingerprint.
+    const former = { ...own, type: "CustomerSignedUp" };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: null, CustomerRegistered: 1 });
+
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    await storage.eventStore.recordSealed({ sets: [former], through: 2 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 2, CustomerRegistered: 2 });
+  });
+
+  it("tells the set sealed last of each type apart from those of its other types", async () => {
+    const storage = await memory().createStorage();
+    const { code: one } = sealingCode();
+    const customer = one.byName.customer as AggregatesRuntime["byName"][string];
+    const registered = customer.eventsByType.CustomerRegistered;
+    const code = {
+      ...one,
+      byName: {
+        customer: {
+          ...customer,
+          eventsByType: {
+            CustomerRegistered: registered,
+            CustomerVerified: { ...registered, type: "CustomerVerified" },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    await storage.eventStore.recordMarks({
+      marks: currentMarkSets(code),
+      at: START.toISOString(),
+    });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerRegistered: 0, CustomerVerified: 0 });
+
+    // Each is the last sealed of its type: neither is recorded further.
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: true });
+    expect(await sealed()).toEqual({ CustomerRegistered: 0, CustomerVerified: 0 });
   });
 
   it("records no set sealed once a walk on other marks took its lease after the pass read none running, and does once that lease lapsed", async () => {
