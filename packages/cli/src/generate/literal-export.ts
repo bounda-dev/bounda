@@ -15,10 +15,9 @@ export interface ModuleExports {
   // What it exports as `name`: a literal only for a lone `const` declarator, not `declare`d,
   // exported or listed, whose initializer is a string literal or an array of them, in parentheses
   // or after a type assertion too, followed by nothing but `as` and `satisfies` clauses, and that the
-  // module names nowhere else where its code may change it, but inside a scope that binds the name
-  // again. Anything else that may export the name is `computed`, and so is every name of a module
-  // the reader cannot read whole: one whose brackets it cannot pair up, or that spells a name with
-  // an escape.
+  // module, outside the scopes that bind the name again, only reads. Anything else that may export
+  // the name is `computed`, and so is every name of a module the reader cannot read whole: one whose
+  // brackets it cannot pair up, or that spells a name with an escape.
   readonly literalOf: (name: string) => ExportedLiteral;
 }
 
@@ -62,6 +61,8 @@ interface Brackets {
   readonly closers: readonly number[];
   // Where each closing bracket opens; any other token, and one that closes none, at its own index.
   readonly openers: readonly number[];
+  // Where the innermost bracket that holds each token opens, a closing one its own: `-1` for none.
+  readonly parents: readonly number[];
   // Whether every bracket pairs up, so that the top level is where the reader takes it to be.
   readonly balanced: boolean;
 }
@@ -114,10 +115,65 @@ const ARROW_BODY_ENDS: ReadonlySet<string> = new Set([",", ";", ":", "=", "=>", 
 // Before a function's parameters in their expression, these may make `(…):` a conditional's branch
 // or a case rather than parameters and a return type, and `(…) {` a class's heritage.
 const AMBIGUOUS_WORDS: ReadonlySet<string> = new Set(["?", "case", "extends"]);
-// What makes the name after it a property's or a type's.
-const NAMING_BEFORE: ReadonlySet<string | undefined> = new Set([".", "?.", "typeof"]);
+// What makes the name after it a property's.
+const NAMING_BEFORE: ReadonlySet<string | undefined> = new Set([".", "?."]);
 // What makes the name before it a method or a call, a condition or an optional key.
 const READING_AFTER: ReadonlySet<string | undefined> = new Set(["(", "?"]);
+// Members of an array that hand their callback the array itself, past this many other arguments:
+// `(type, index, all) => …`.
+const CALLBACK_ARGUMENTS: ReadonlyMap<string, number> = new Map([
+  ["every", 2],
+  ["filter", 2],
+  ["find", 2],
+  ["findIndex", 2],
+  ["findLast", 2],
+  ["findLastIndex", 2],
+  ["flatMap", 2],
+  ["forEach", 2],
+  ["map", 2],
+  ["some", 2],
+  ["reduce", 3],
+  ["reduceRight", 3],
+]);
+// Members of an array that change nothing, whether read or called.
+const READ_MEMBERS: ReadonlySet<string> = new Set([
+  ...CALLBACK_ARGUMENTS.keys(),
+  "at",
+  "concat",
+  "entries",
+  "flat",
+  "includes",
+  "indexOf",
+  "join",
+  "keys",
+  "lastIndexOf",
+  "length",
+  "slice",
+  "toLocaleString",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "toString",
+  "values",
+  "with",
+]);
+// What updates the reference after it: `++on[0]`, `delete on[0]`.
+const UPDATES_BEFORE: ReadonlySet<string | undefined> = new Set(["++", "--", "delete"]);
+// What assigns to the reference before it, besides `++` and `--` on its line and the compound
+// assignments the tokens spell in parts.
+const ASSIGNMENTS: ReadonlySet<string> = new Set(["=", "+=", "-=", "*=", "%=", "&=", "|=", "^="]);
+// What spells a compound assignment before an `=`: `**=`, `/=`, `&&=`, `||=`, `??=`.
+const ASSIGNMENT_PARTS: ReadonlySet<string> = new Set(["**", "/", "&&", "||", "??"]);
+// What makes the pattern before it a target: `[on[0]] = …`, `for ([on[0]] of …)`.
+const PATTERN_ENDS: ReadonlySet<string | undefined> = new Set(["=", "of", "in"]);
+// What a reference may stand in parentheses with, as an assignment's target too: `(on[0] as T) = …`.
+const TYPE_CLAUSES: ReadonlySet<string | undefined> = new Set(["as", "satisfies"]);
+// What a `(` never calls, so that it groups what it holds: `{}\n(on[0]) = …`, `++(on[0])`.
+const NEVER_CALLED: ReadonlySet<string | undefined> = new Set(["}", "++", "--"]);
+const COMPARISONS: ReadonlySet<string | undefined> = new Set(["===", "!==", "==", "!="]);
+// What stands around a property of an object literal, when the name is its value.
+const PROPERTY_BEFORE: ReadonlySet<string | undefined> = new Set(["{", ",", ":"]);
+const PROPERTY_AFTER: ReadonlySet<string | undefined> = new Set(["}", ","]);
 // Words that end a type, and so may end a statement, only after these: `() => void`, `): void`,
 // `as const`. Anywhere else what comes after them goes on with them.
 const ENDING_AFTER: ReadonlyMap<string, ReadonlySet<string | undefined>> = new Map([
@@ -241,12 +297,17 @@ const endsType: CanEndFunction = (list, index) => {
   return token.kind === "punctuator" ? TYPE_ENDS.has(token.text) : !TYPE_OPERANDS.has(token.text);
 };
 
+const holdsThis = (tokens: readonly Token[]): boolean =>
+  tokens.some((token) => token.text === "this" || token.placeholders.some(holdsThis));
+
 const bracketsOf = (tokens: readonly Token[]): Brackets => {
   const closers = tokens.map(() => tokens.length);
   const openers = tokens.map((_, index) => index);
+  const parents: number[] = [];
   const open: { readonly index: number; readonly closer: string }[] = [];
   let balanced = true;
   tokens.forEach((token, index) => {
+    parents.push(open.at(-1)?.index ?? -1);
     const closer = CLOSER_OF.get(token.text);
     if (closer !== undefined) {
       open.push({ index, closer });
@@ -261,7 +322,7 @@ const bracketsOf = (tokens: readonly Token[]): Brackets => {
       }
     }
   });
-  return { closers, openers, balanced: balanced && open.length === 0 };
+  return { closers, openers, parents, balanced: balanced && open.length === 0 };
 };
 
 // The spans of `list` that a scope with a `local` of its own takes, where no `local` is the
@@ -387,25 +448,155 @@ const innerScopes = (list: readonly Token[], local: string): readonly Span[] => 
   return spans;
 };
 
-// Whether `list` names `local`, past the tokens `skip` takes, where its code may change the value:
-// not as a property or a type (after `.`, `?.` or `typeof`), a method or a call, which would throw
-// (before `(`), a condition or an optional key (before `?`), or a key or a parameter (before a `:`
-// that ends no conditional's branch), nor inside a scope with a `local` of its own.
-const namesValue = (
+// Whether `list` may change the value `local` names, past the tokens `skip` takes and outside the
+// scopes with a `local` of their own: whether it names it where it does more than read it. A name
+// that stands for something else reads nothing: a property (after `.` or `?.`), a method or a call,
+// which would throw (before `(`), a condition or an optional key (before `?`), and a key or a
+// parameter (before a `:` that ends no conditional's branch). What the reader cannot tell for sure
+// is no read, so that a doubt refuses the literal.
+const changes = (
   list: readonly Token[],
   local: string,
   skip: (index: number) => boolean,
 ): boolean => {
+  const { closers, openers, parents } = bracketsOf(list);
+  const next = (index: number): number =>
+    isOpener(list[index] as Token) ? (closers[index] as number) + 1 : index + 1;
+  const openerOf = (index: number): number => parents[index] as number;
+
+  // Whether the `(` at `open` groups what it holds rather than calls what comes before it.
+  const groups = (open: number): boolean =>
+    is(list[open], "(") &&
+    (open === 0 || !canEnd(list, open - 1) || NEVER_CALLED.has(list[open - 1]?.text));
+
+  // Whether the token at `index` stands in a pattern that is assigned to: `[on[0]] = …`.
+  const inPattern = (index: number): boolean => {
+    for (let open = openerOf(index); open >= 0; open = openerOf(open)) {
+      const after = list[(closers[open] as number) + 1]?.text;
+      if (!is(list[open], "(") && PATTERN_ENDS.has(after)) return true;
+    }
+    return false;
+  };
+
+  // Whether the token at `index` assigns to the reference before it, or updates it on its line.
+  const assigns = (index: number): boolean => {
+    const token = list[index];
+    if (token === undefined) return false;
+    if (ASSIGNMENTS.has(token.text)) return true;
+    if (token.text === "++" || token.text === "--") return !token.newline;
+    if (ASSIGNMENT_PARTS.has(token.text)) return is(list[index + 1], "=");
+    if (token.text !== "<" && token.text !== ">") return false;
+    // `<<=`, `>>=` and `>>>=` assign, where `<=` and `>=` compare.
+    let after = index + 1;
+    while (is(list[after], token.text)) after += 1;
+    return after > index + 1 && is(list[after], "=");
+  };
+
+  // What stands for the same value as the tokens from `start` up to `end`, `on` or `on[0]`: they,
+  // past a `!` on their line and the parentheses and type assertions they stand in, `(on as T)`.
+  const extent = (start: number, end: number): Span => {
+    let from = start;
+    let to = end;
+    for (;;) {
+      const token = list[to];
+      if (is(token, "!") && !(token as Token).newline) {
+        to += 1;
+      } else if (TYPE_CLAUSES.has(token?.text) && groups(openerOf(from))) {
+        from = openerOf(from);
+        to = (closers[from] as number) + 1;
+      } else if (is(token, ")") && groups(openers[to] as number)) {
+        from = openers[to] as number;
+        to += 1;
+      } else {
+        return { start: from, end: to };
+      }
+    }
+  };
+
+  // Whether the reference from `start` up to `end`, `on[0]` or `on.length`, is assigned to or
+  // updated, in parentheses, after `!` or a type assertion too: `(on[0] as T) = …`, `on[0]! = …`.
+  const assigned = (start: number, end: number): boolean => {
+    const { start: from, end: to } = extent(start, end);
+    const loop = is(list[to], "of") || (is(list[to], "in") && is(list[openerOf(from) - 1], "for"));
+    return UPDATES_BEFORE.has(list[from - 1]?.text) || assigns(to) || loop || inPattern(from);
+  };
+
+  // Whether the call that `open` opens hands its callback no more than `limit` arguments: its first
+  // argument is an arrow function that takes no more parameters, none of them a rest.
+  const takesAtMost = (open: number, limit: number): boolean => {
+    const arrow = is(list[open + 1], "async") && !is(list[open + 2], "=>") ? open + 2 : open + 1;
+    if (list[arrow]?.kind === "name" && is(list[arrow + 1], "=>")) return true;
+    const close = closers[arrow] as number;
+    if (!is(list[arrow], "(") || !is(list[close + 1], "=>")) return false;
+    let parameters = 0;
+    for (let at = arrow + 1; at < close; at = next(at)) {
+      if (is(list[at], "...")) return false;
+      if (at === arrow + 1 || is(list[at - 1], ",")) parameters += 1;
+    }
+    return parameters <= limit;
+  };
+
+  // Whether the value that stands from `start` up to `end` is read whole: spread, compared, its
+  // type taken, looped over, or a property of the object `export default` exports, which no code of
+  // the module reaches but through `this`.
+  const readsWhole = ({ start, end }: Span): boolean => {
+    const previous = list[start - 1]?.text;
+    const following = list[end]?.text;
+    if (previous === "...") return !inPattern(start);
+    if (previous === "typeof" || COMPARISONS.has(previous) || COMPARISONS.has(following)) {
+      return true;
+    }
+    if (previous === "of") return following === ")";
+    const open = openerOf(start);
+    const exported =
+      is(list[open], "{") && is(list[open - 1], "default") && is(list[open - 2], "export");
+    return (
+      exported &&
+      PROPERTY_BEFORE.has(previous) &&
+      PROPERTY_AFTER.has(following) &&
+      !holdsThis(list.slice(open, closers[open]))
+    );
+  };
+
+  // Whether the name at `index` only reads the value: an element or a member that changes nothing,
+  // neither assigned to nor called through an element, whose callback, if any, cannot get the
+  // array; or the value whole.
+  const reads = (index: number): boolean => {
+    const value = extent(index, index + 1);
+    const optional = is(list[value.end], "?.");
+    const access = optional ? value.end + 1 : value.end;
+    if (is(list[access], "[")) {
+      const end = (closers[access] as number) + 1;
+      const after = list[end];
+      // An element may be any member, `on["push"]`, which a call may change the value through.
+      const called =
+        is(after, "(") ||
+        is(after, "<") ||
+        after?.kind === "template" ||
+        (is(after, "?.") && is(list[end + 1], "("));
+      return !called && !assigned(value.start, end);
+    }
+    if (!optional && !is(list[access], ".")) return readsWhole(value);
+    const member = value.end + 1;
+    const name = list[member];
+    if (name?.kind !== "name" || !READ_MEMBERS.has(name.text)) return false;
+    const call = is(list[member + 1], "?.") ? member + 2 : member + 1;
+    const limit = CALLBACK_ARGUMENTS.get(name.text);
+    if (is(list[call], "(")) return limit === undefined || takesAtMost(call, limit);
+    return limit === undefined && !assigned(value.start, member + 1);
+  };
+
   const inner = list.map(() => false);
   for (const { start, end } of innerScopes(list, local)) inner.fill(true, start, end);
   for (const [index, token] of list.entries()) {
     if (inner[index]) continue;
-    if (token.placeholders.some((tokens) => namesValue(tokens, local, NEVER))) return true;
+    if (token.placeholders.some((tokens) => changes(tokens, local, NEVER))) return true;
     if (token.text !== local || skip(index)) continue;
     const previous = list[index - 1]?.text;
     const following = list[index + 1]?.text;
     if (NAMING_BEFORE.has(previous) || READING_AFTER.has(following)) continue;
-    if (following !== ":" || previous === "?") return true;
+    if ((following === ":" && previous !== "?") || reads(index)) continue;
+    return true;
   }
   return false;
 };
@@ -790,9 +981,10 @@ export const readExports: ReadExportsFunction = (source) => {
     return index === end ? value : null;
   };
 
-  // A binding its module names again may be changed before its export is read: `on.push(…)`.
-  const namedAgain = ({ name }: Initializer): boolean =>
-    namesValue(
+  // A binding its module does more with than read may be changed before its export is read:
+  // `on.push(…)`, `track(on)`.
+  const changed = ({ name }: Initializer): boolean =>
+    changes(
       tokens,
       (tokens[name] as Token).text,
       (index) => index === name || quiet.some((span) => index >= span.start && index < span.end),
@@ -801,7 +993,7 @@ export const readExports: ReadExportsFunction = (source) => {
   const literalIn = (initializer: Initializer | null): ExportedLiteral => {
     if (initializer === null) return COMPUTED;
     const value = literalBetween(initializer.start, initializer.end);
-    return value === null || namedAgain(initializer) ? COMPUTED : { kind: "literal", value };
+    return value === null || changed(initializer) ? COMPUTED : { kind: "literal", value };
   };
 
   return {

@@ -196,6 +196,21 @@ describe("readExports", () => {
     expect(performance.now() - start).toBeLessThan(BUDGET_MS);
   });
 
+  it("reads a literal its module reads many times in time linear in its length", () => {
+    // Far above what the reader takes, and far below what looking for the brackets around each
+    // read from the start of the module took.
+    const BUDGET_MS = 1_500;
+    const lines = Array.from(
+      { length: 5_000 },
+      (_, index) =>
+        `export const has${index} = (type) => {\n  if (on.includes(type) && on[0] === type) return [...on].length\n}\n`,
+    );
+    const source = `export const on = ["OrderPaid"]\n${lines.join("")}`;
+    const start = performance.now();
+    expect(exportedLiteralOf(source, "on")).toEqual(literal(["OrderPaid"]));
+    expect(performance.now() - start).toBeLessThan(BUDGET_MS);
+  });
+
   it("ends a statement at a line break only where the next line cannot go on with it", () => {
     expect(
       exportedLiteralOf(
@@ -559,7 +574,7 @@ describe("readExports", () => {
     }
   });
 
-  it("refuses a literal its module names again where its code may change it", () => {
+  it("refuses a literal its module may change, or hands to a function or a variable", () => {
     const placeholder = ["$", "{"].join("");
     for (const source of [
       'export const on = ["OrderPlaced"];\non.push("OrderPaid");',
@@ -584,6 +599,151 @@ describe("readExports", () => {
         "formerly",
       ),
     ).toEqual(COMPUTED);
+    for (const body of [
+      ...["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"].map(
+        (member) => `on.${member}("OrderPaid");`,
+      ),
+      ...["=", "+=", "-=", "**=", "/=", "<<=", ">>=", ">>>=", "&&=", "||=", "??="].map(
+        (assignment) => `on.length ${assignment} 1;`,
+      ),
+      "on.length++;",
+      "--on.length;",
+      "delete on.length;",
+      'on[0] = "OrderPaid";',
+      'on[0] += "OrderPaid";',
+      "on[0]--;",
+      "++on[0];",
+      "delete on[0];",
+      'on?.[0] = "OrderPaid";',
+      'on["push"]("OrderPaid");',
+      'on["push"]?.("OrderPaid");',
+      'on["push"]<string>("OrderPaid");',
+      'on["push"]`OrderPaid`;',
+      'on[0]! = "OrderPaid";',
+      '(on[0]) = "OrderPaid";',
+      "((on.length)) = 0;",
+      '(on[0] as string) = "OrderPaid";',
+      '(on[0] satisfies string) = "OrderPaid";',
+      '(<string>on[0]) = "OrderPaid";',
+      '(on[0]!) = "OrderPaid";',
+      "(on[0])++;",
+      "++(on[0]);",
+      "delete (on[0] as string);",
+      'export const handler = () => {}\n;(on[0]) = "OrderPaid";',
+      'export const handler = () => {\n  if (paid) {}\n  (on[0]) = "OrderPaid";\n};',
+      `export const note = \`${placeholder}(on[0]) = "OrderPaid"}\`;`,
+      '[on[0]] = ["OrderPaid"];',
+      "[first, on[1]] = [on[1], first];",
+      '({ first: on[0] } = { first: "OrderPaid" });',
+      '[...on] = ["OrderPaid"];',
+      'for (on[0] of ["OrderPaid"]) {}',
+      "for (on[0] in triggers) {}",
+      'for ([on[0]] of [["OrderPaid"]]) {}',
+      'Reflect.set(on, 0, "OrderPaid");',
+      "Object.setPrototypeOf(on, null);",
+      "makeHandler(on);",
+      "export const config = paid ? on : [];",
+      "export const config = on || [];",
+      `export const note = \`${placeholder}on}\`;`,
+      "export default [on];",
+      "export default make({ on });",
+      'export default { on, handler() {\n  this.on.push("OrderPaid");\n} };',
+      'on = ["OrderPaid"];',
+      "on++;",
+      '(on).push("OrderPaid");',
+      '(on as string[]).push("OrderPaid");',
+      '(<string[]>on).push("OrderPaid");',
+      'on!.push("OrderPaid");',
+      '(on as string[])[0] = "OrderPaid";',
+      "(on!).length = 0;",
+      "++(on as string[]).length;",
+      "(on as string[]) = [];",
+      "send(on as string[]);",
+      "send((on));",
+      "export const triggers = on as string[];",
+      '[...(on)] = ["OrderPaid"];',
+      "for (on of batches) {}",
+      'export const label = typeof on.push("OrderPaid");',
+      // A callback may get the array itself, past the element and its index.
+      "on.forEach((trigger, index, all) => all.pop());",
+      "on.reduce((count, trigger, index, all) => all.pop(), 0);",
+      "on.map((...args) => args);",
+      "on.map(function (trigger) {\n  return arguments;\n});",
+      "on.map(format);",
+      "on.map<string>((trigger) => trigger);",
+      "on.map?.((trigger, index, all) => all.pop());",
+      "on.map((trigger, index, all): number => all.pop());",
+      "export const each = on.forEach;",
+      "on.constructor.prototype.push = null;",
+    ]) {
+      const source = `export const on = ["OrderPlaced"];\n${body}`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
+  it("reads a literal its module only reads: an element, a member that changes nothing, a spread, a comparison, its type, a loop over it or a property exported by default", () => {
+    const placeholder = ["$", "{"].join("");
+    for (const body of [
+      "export const project = ({ event }) => {\n  if (on.includes(event.type)) return 1;\n};",
+      "export const triggers = [...on];",
+      "export const call = take(...on);",
+      "export default { on };",
+      "export default {\n  handler: () => {},\n  on,\n};",
+      "export default { triggers: on };",
+      "export const first = on[0];",
+      "export const first = on?.[0];",
+      "export const first = on[0]!;",
+      "export const last = on[on.length - 1];",
+      "export const first = (type) => type === on[0];",
+      "export const same = (other) => on === other || other != on;",
+      "export const legacy = (table) => on[0] in table;",
+      "export const count = on.length",
+      "export const many = on.length > 1 && on.length >= 2 && on.length <= 3 && on.length < 4;",
+      "export const text = on.length.toString();",
+      "export const first = on?.at(0);",
+      "export const has = on.includes?.(type);",
+      'export const joined = on.join(", ");',
+      "export const sorted = on.toSorted();",
+      "export const lower = on.at(0)!.toLowerCase();",
+      "export const take = () => send(on[0]);",
+      "export const take = () => send(on.length) as number;",
+      "export const take = () => (on[0] as string);",
+      "export const handler = () => {\n  if (on.length) ++count;\n  while (on[0]) --count;\n};",
+      "export const handler = () => {\n  const size = on.length\n  ++count\n};",
+      `export const note = \`${placeholder}on.join(", ")}\`;`,
+      "export const any = (type) => on.some((trigger) => trigger === type);",
+      "export const any = (type) => on.some(trigger => trigger === type);",
+      "export const any = (type) => on.some(async (trigger) => trigger === type);",
+      "export const any = (type) => on.some(async trigger => trigger === type);",
+      "export const any = (type) => on.some(async => async === type);",
+      "export const all = on.every((trigger, index) => index >= 0);",
+      "export const names = on.map(({ length }, index) => length + index);",
+      "export const total = on.reduce((count, trigger, index) => count + index, 0);",
+      "export const kind = typeof on;",
+      "export const has = (type) => (on as readonly string[]).includes(type);",
+      "export const has = (type) => (<readonly string[]>on).includes(type);",
+      "export const has = (type) => on!.includes(type);",
+      "export const first = (on satisfies readonly string[])[0];",
+      "export const count = (on).length;",
+      "export const copy = [...(on as string[])];",
+      "export type Trigger = typeof on[number];",
+      "export const handler = () => {\n  for (const trigger of on) log(trigger);\n};",
+    ]) {
+      const source = `export const on = ["OrderPlaced"];\n${body}`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPlaced"]));
+    }
+    const upcasts = [
+      'export const merged = ["OrderRejected"];',
+      "export const upcasts = [",
+      '  (payload, { type }) => ({ ...payload, by: merged.includes(type) ? "shop" : "customer" }),',
+      "];",
+    ].join("\n");
+    expect(exportedLiteralOf(upcasts, "merged")).toEqual(literal(["OrderRejected"]));
+    const renamed = [
+      'export const formerly = ["OrderCreated"];',
+      "export const upcasts = [(payload, { type }) => ({ ...payload, legacy: type === formerly[0] })];",
+    ].join("\n");
+    expect(exportedLiteralOf(renamed, "formerly")).toEqual(literal(["OrderCreated"]));
   });
 
   it("reads a literal whose name stands for something else wherever its module names it again", () => {
