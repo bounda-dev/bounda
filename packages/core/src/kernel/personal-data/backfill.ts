@@ -537,9 +537,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // clear later are sealed as, so this records it on each set some other walk recorded since. Only
   // while no lease of other marks was taken or renewed since `listed` read none running: the
   // transaction runs one at a time with those that take one. A type's sets are those of every name
-  // of its lineage, the one sealed last the one `StoredMarks.authority` names. The store clears the
-  // others of a name only: a former name's set recorded after a set and sealed as far stays the
-  // authority, and that set is recorded again, changing nothing, until the walk seals further.
+  // of its lineage, and the one sealed last is the one `StoredMarks.authority` names. The store
+  // clears a name's other sets only: a former name's set recorded after this one and sealed as far
+  // stays the authority, and this one is recorded again to no effect until the walk seals further.
   const recordSealed = async (listed: readonly BackfillRow[]): Promise<void> => {
     const lineageOf = ({ aggregateType, type }: EventTypeMarksKey): string =>
       JSON.stringify([aggregateType, lineageIdentityOf({ aggregates, aggregateType, type })]);

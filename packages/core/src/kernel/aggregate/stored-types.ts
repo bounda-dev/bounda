@@ -209,12 +209,13 @@ export interface CheckRetiredMarksFunction {
 /**
  * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of, under
  * any name it had, but no marks for, under any of them: no start recorded what it marked, so its
- * values written in the clear could never be sealed. A start records the marks of every type it has a module for, unless the tenant is
- * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
- * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
- * clear is sealed under would depend on the order instances started in, and one whose recorded
- * marks name a category `bounda.personal-data.ts` neither declares nor retires, which no retention
- * or exemption would keep what is sealed under it by.
+ * values written in the clear could never be sealed. A start records the marks of every type it
+ * has a module for, unless the tenant is frozen, until it thaws. Refuses too a retired type whose
+ * recorded marks give a field different categories that no walk settled, as `unsettledFields`
+ * names them: which one a value left in the clear is sealed under would depend on the order
+ * instances started in, and one whose recorded marks name a category `bounda.personal-data.ts`
+ * neither declares nor retires, which no retention or exemption would keep what is sealed under it
+ * by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
   // Each retired type once, under the name it was retired as, whichever of its names the store

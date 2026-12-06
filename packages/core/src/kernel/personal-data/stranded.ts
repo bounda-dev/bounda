@@ -5,6 +5,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   type ForgetLedgerSource,
@@ -218,14 +219,15 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
         return found;
       },
     });
-    // Each event named as it reads now, as a dead letter names it, ready to apply again.
-    const { aggregates } =
-      rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] });
-    return {
-      tenant,
-      entries: entries.map((entry) => entryUnderCurrentNames(aggregates, entry)),
-      unreached: [...unreached, ...unopened],
-    };
+    // A redaction's events named as they read now, as a dead letter names its event.
+    let aggregates: AggregatesRuntime | undefined;
+    const current = entries.map((entry) => {
+      if (entry.redaction === undefined) return entry;
+      aggregates ??= (rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] }))
+        .aggregates;
+      return entryUnderCurrentNames(aggregates, entry);
+    });
+    return { tenant, entries: current, unreached: [...unreached, ...unopened] };
   } finally {
     await named?.close?.();
   }
