@@ -61,11 +61,12 @@ const triggersOf = (
   const declared = module.on !== undefined;
   // With the retired and former names, a name that ends with one resolves to it, to be refused or
   // read as its event, rather than to a shorter current type it also ends with.
-  const triggers = declared
-    ? typeof module.on === "string"
-      ? [module.on]
-      : (module.on as readonly string[])
-    : [policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] })];
+  const triggers =
+    module.on === undefined
+      ? [policyTrigger({ key, events: [...new Set([...known, ...lineage.keys()])] })]
+      : typeof module.on === "string"
+        ? [module.on]
+        : module.on;
   return triggers.map((trigger) => {
     if (trigger === null) {
       throw new ConfigurationError(
