@@ -71,11 +71,9 @@ export interface AggregateRuntime {
    * The event types the aggregate retired, `OrderNoteAdded`: read as stored, never folded.
    */
   readonly retired: ReadonlySet<string>;
-  /**
-   * Every type the aggregate's events may be stored under, current, retired and former, by name:
-   * what an event stored under it is read as now. `eventsByType` and `retired` hold only current
-   * names, for what writes.
-   */
+  // Every type the aggregate's events may be stored under, current, retired and former, by name:
+  // what an event stored under it is read as now. `eventsByType` and `retired` hold only current
+  // names, for what writes.
   readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;

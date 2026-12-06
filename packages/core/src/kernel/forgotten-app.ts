@@ -52,9 +52,7 @@ export interface ForgottenRunner {
 
 export interface CreateForgottenRunnerArgs {
   readonly storage: AppStorage;
-  /**
-   * Whose lineage names the event of a letter written before a rename as it reads now.
-   */
+  // Whose lineage names the event of a letter written before a rename as it reads now.
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly config: ResolvedConfig;
   readonly notices: RecipientNotices;

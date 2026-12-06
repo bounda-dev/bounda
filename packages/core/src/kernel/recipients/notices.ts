@@ -127,10 +127,8 @@ export interface RecipientNotices {
 
 export interface CreateRecipientNoticesArgs {
   readonly recipients: RecipientsRuntime;
-  /**
-   * Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
-   * the store as written, which leaves payloads as stored.
-   */
+  // Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
+  // the store as written, which leaves payloads as stored.
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly storage: Pick<AppStorage, "eventStore" | "recipients" | "personalKeys">;
   /**

@@ -66,9 +66,6 @@ export interface StreamPersonalDataArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
-  /**
-   * Names the event of a subscriber failure kept from before a rename as it reads now.
-   */
   readonly failureUnderCurrentName: (
     failure: StoredSubscriberFailure,
   ) => Promise<StoredSubscriberFailure>;

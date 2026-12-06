@@ -212,9 +212,6 @@ export interface ReadAppStatusArgs {
   readonly lag: () => Promise<StatusLag>;
   readonly backfill?: (() => Promise<PersonalDataBackfillLag>) | undefined;
   readonly failures: SubscriberFailureStore;
-  /**
-   * Names the event of a failure kept from before a rename as it reads now.
-   */
   readonly failureUnderCurrentName: (
     failure: StoredSubscriberFailure,
   ) => Promise<StoredSubscriberFailure>;

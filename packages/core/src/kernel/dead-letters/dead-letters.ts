@@ -84,9 +84,7 @@ export interface DeadLetters {
 
 export interface CreateDeadLettersArgs {
   readonly storage: AppStorage;
-  /**
-   * Whose lineage names the event of a letter written before a rename as it reads now.
-   */
+  // Whose lineage names the event of a letter written before a rename as it reads now.
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly retries: DeadLetterRetry;
   readonly processes: Pick<ProcessDeadLetters, "parkedBehind" | "stillParked" | "abandon">;

@@ -56,9 +56,6 @@ export interface SubscriberFailures {
 
 export interface CreateSubscriberFailuresArgs {
   readonly store: SubscriberFailureStore;
-  /**
-   * Names the event of a failure kept from before a rename as it reads now.
-   */
   readonly underCurrentName: (failure: StoredSubscriberFailure) => Promise<StoredSubscriberFailure>;
   readonly keys: PersonalKeys;
   readonly persons: Pick<PersonStore, "restrictions">;

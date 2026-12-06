@@ -179,10 +179,8 @@ const runsOther =
 
 export interface OthersRunningArgs {
   readonly checkpoints: readonly { readonly subscriber: string; readonly position: number }[];
-  /**
-   * The fingerprint of this code's walk, as `walkFingerprint` names it; `null` for code that
-   * marks nothing, which has none.
-   */
+  // The fingerprint of this code's walk, as `walkFingerprint` names it; `null` for code that marks
+  // nothing, which has none.
   readonly marks: string | null;
   readonly at: number;
 }

@@ -95,9 +95,7 @@ export interface WithUpcastingArgs {
    * The kinds of event the catalogue held when the app started.
    */
   readonly stored: StoredTypes;
-  /**
-   * Whose sources tell the aggregate of the event a `ProcessHandled` names, for its current name.
-   */
+  // Whose sources tell the aggregate of the event a `ProcessHandled` names, for its current name.
   readonly processes?: Pick<ProcessesRuntime, "byName">;
 }
 
