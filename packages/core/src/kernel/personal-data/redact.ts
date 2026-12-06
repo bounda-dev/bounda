@@ -1,4 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
@@ -14,6 +15,7 @@ import {
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedTypeOf } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -38,7 +40,7 @@ import {
   redactWithin,
   scrubStores,
 } from "./redaction.ts";
-import { checkRedactionTargets, targetsUnderCurrentNames } from "./redaction-targets.ts";
+import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -121,22 +123,41 @@ const withdrawRefused = async (
   throw new ForgetLedgerUnavailableError(failure, "refusal", refused.message);
 };
 
+// Each target named as the store holds its event, when it names it by any name of its lineage, as
+// the redaction itself names it: code from before a rename, beside this code while it deploys or on
+// a copy restored, reads the ledger's entry by the name it knows. Any other is left as asked, to be
+// refused or skipped as it is.
+const asStored = async (
+  eventStore: Pick<EventStore, "readOne">,
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  targets: readonly RedactedEvent[],
+): Promise<readonly RedactedEvent[]> => {
+  const named: RedactedEvent[] = [];
+  for (const target of targets) {
+    const event = await eventStore.readOne({
+      aggregateType: target.aggregateType,
+      aggregateId: target.aggregateId,
+      eventId: target.id,
+    });
+    const reads = event !== null && targetUnderCurrentName(aggregates, target).type === event.type;
+    named.push(reads ? { ...target, type: storedTypeOf(event) } : target);
+  }
+  return named;
+};
+
 // Records the intention in the forget ledger, when there is one, then redacts in a transaction of
 // its own, with the intention's id and time: the ledger and the store name one redaction by one
 // id, so a reconciliation that finds the event skips the entry.
 export const redactIntended: RedactIntendedFunction = async ({
   redactions,
   personId,
-  targets: asked,
+  targets,
   identity,
   context,
   strict,
   record,
 }) => {
   const { storage, wrapping, intentions, aggregates, processes, ids, clock } = redactions;
-  // What the ledger and the store are given names each event as it reads now: an entry of the
-  // ledger applied again may name it as it was stored before a rename.
-  const targets = targetsUnderCurrentNames(aggregates, asked);
   if (record) {
     await intentions.record({
       personId,
@@ -144,7 +165,7 @@ export const redactIntended: RedactIntendedFunction = async ({
       eventId: identity.id,
       forgottenAt: identity.timestamp,
       reason: "requested",
-      redaction: { events: targets },
+      redaction: { events: await asStored(storage.eventStore, aggregates, targets) },
     });
   }
   // The keys are read and unwrapped ahead, as a reseal does, so the transaction never waits on a

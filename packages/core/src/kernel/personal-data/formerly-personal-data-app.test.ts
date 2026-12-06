@@ -381,13 +381,17 @@ let starts = 0;
 
 // An instance of the app, with ids of its own, as each instance over one store has.
 // Each start later than the one before, past the lease of the backfill's walk it left.
-const start = async (store: Store, registry: Registry) => {
+const start = async (
+  store: Store,
+  registry: Registry,
+  through: (adapter: Adapter) => Adapter = (adapter) => adapter,
+) => {
   starts += 1;
   const adapter = store.open();
   const app = await createApp<Registry>({
     registry,
     config: {
-      storage: adapter,
+      storage: through(adapter),
       runtime: { policies: { retry: { strategy: "none" } }, personalData: store.personalData },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
@@ -403,6 +407,29 @@ const start = async (store: Store, registry: Registry) => {
   stops.push(stop);
   return { app, adapter, stop };
 };
+
+// Every transaction of the store fails while `failing` holds "transact".
+const failingTransactions = (adapter: Adapter): Adapter => ({
+  ...adapter,
+  createStorage: async () => {
+    const storage = await adapter.createStorage();
+    return {
+      ...storage,
+      transact: (work) =>
+        failing.has("transact")
+          ? Promise.reject(new Error("the store is down"))
+          : storage.transact(work),
+    };
+  },
+});
+
+// The event types the forget ledger's redactions name, in its order.
+const redactedTypes = async (store: Store): Promise<readonly string[]> =>
+  (
+    await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).read({ limit: 100 })
+  ).flatMap(({ redaction }) =>
+    redaction === undefined ? [] : redaction.events.map(({ type }) => type),
+  );
 
 const send = (
   app: BoundaApp<Registry>,
@@ -569,7 +596,7 @@ describe.each([
     ).toEqual({ ...answered, eventTypes: ["RemarkAdded"] });
   });
 
-  it("redacts an event stored under the former name asked for under it, as an export from before names it, or under the name of now, writing the name of now", async () => {
+  it("redacts an event stored under the former name asked for under it, as an export from before names it, or under the name of now, recording the name it is stored under, which code from before reads", async () => {
     const store = storeOf();
     const first = await start(store, before);
     await noteOn(first.app, "o-1");
@@ -593,13 +620,25 @@ describe.each([
       redacted.map(({ payload }) =>
         (payload as PersonalDataRedactedPayload).events.map(({ type }) => type),
       ),
-    ).toEqual([["RemarkAdded"], ["RemarkAdded"]]);
-    const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
-    expect(
-      (await ledger.read({ limit: 100 })).flatMap(({ redaction }) =>
-        redaction === undefined ? [] : redaction.events.map(({ type }) => type),
-      ),
-    ).toEqual(["RemarkAdded", "RemarkAdded"]);
+    ).toEqual([["NoteAdded"], ["NoteAdded"]]);
+    expect(await redactedTypes(store)).toEqual(["NoteAdded", "NoteAdded"]);
+  });
+
+  it("records in the ledger, before its commit, a redaction asked under the name of now by the name the event is stored under", async () => {
+    const store = storeOf();
+    const first = await start(store, before);
+    await noteOn(first.app, "o-1");
+    await first.app.runUntilIdle();
+    await first.stop();
+
+    const { app, adapter } = await start(store, after, failingTransactions);
+    const [note] = await notesOf(adapter);
+    failing.add("transact");
+    await expect(
+      app.redact("c-1", { events: [target(note, "RemarkAdded")] } as never),
+    ).rejects.toThrow("the store is down");
+    failing.delete("transact");
+    expect(await redactedTypes(store)).toEqual(["NoteAdded"]);
   });
 
   it("rebuilds, for a redaction's scrub scheduled before the rename, the read model that derives from the event", async () => {
@@ -615,6 +654,22 @@ describe.each([
     await first.stop();
 
     const { app, adapter } = await start(store, after);
+    await app.runUntilIdle();
+    expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
+  });
+
+  it("lets code from before the rename, on the instance that takes a redaction's scrub, rebuild what derives from the event", async () => {
+    const store = storeOf();
+    const first = await start(store, before);
+    await noteOn(first.app, "o-1");
+    await first.app.runUntilIdle();
+    await first.stop();
+    const renamed = await start(store, after);
+    const [note] = await notesOf(renamed.adapter);
+    await renamed.app.redact("c-1", { events: [target(note, "RemarkAdded")] } as never);
+    await renamed.stop();
+
+    const { app, adapter } = await start(store, before);
     await app.runUntilIdle();
     expect(await rowsOf(adapter)).toEqual([{ orderId: "o-1", customerId: "c-1" }]);
   });
@@ -683,6 +738,25 @@ describe.each([
 });
 
 describe("personal data of an event type that was renamed, restored from a copy", () => {
+  it("redacts again, under code from before the rename, what code after it redacted of an event stored under the name of before", async () => {
+    const store = onFile();
+    const first = await start(store, before);
+    await noteOn(first.app, "o-1");
+    await first.app.runUntilIdle();
+    await first.stop();
+    const backup = store.copy?.();
+    if (backup === undefined) throw new Error("no copy");
+    const renamed = await start(store, after);
+    const [note] = await notesOf(renamed.adapter);
+    await renamed.app.redact("c-1", { events: [target(note, "RemarkAdded")] } as never);
+    await renamed.app.runUntilIdle();
+    await renamed.stop();
+
+    const { app } = await start(backup, before);
+    await app.runUntilIdle();
+    expect(await noteData(app)).toEqual([{ type: "NoteAdded", aggregateId: "o-1", note: null }]);
+  });
+
   it("redacts again, after a restore from before the redaction, what the ledger names under the former name", async () => {
     const store = onFile();
     const first = await start(store, before);
@@ -704,6 +778,6 @@ describe("personal data of an event type that was renamed, restored from a copy"
       again.map(({ payload }) =>
         (payload as PersonalDataRedactedPayload).events.map(({ type }) => type),
       ),
-    ).toEqual([["RemarkAdded"]]);
+    ).toEqual([["NoteAdded"]]);
   });
 });

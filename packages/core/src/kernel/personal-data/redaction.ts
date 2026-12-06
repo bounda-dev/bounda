@@ -19,6 +19,7 @@ import {
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedTypeOf } from "../aggregate/upcasting.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -625,7 +626,8 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       const done = await resealEvent(fresh, target, disposable, values);
       if (done === null) continue;
       resealed.push(done);
-      events.push({ ...target, fields: done.fields });
+      // Under the name the store holds the event under, which code from before a rename knows too.
+      events.push({ ...target, type: storedTypeOf(done.event), fields: done.fields });
     }
   } catch (error) {
     if (!(args.strict && args.refusals && error instanceof ValidationError)) throw error;
