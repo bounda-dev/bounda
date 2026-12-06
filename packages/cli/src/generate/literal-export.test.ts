@@ -44,8 +44,9 @@ describe("exportedLiteralOf", () => {
     expect(exportedLiteralOf('export const/* triggers */on = "OrderPaid";', "on")).toEqual(
       literal("OrderPaid"),
     );
-    expect(exportedLiteralOf('export const on = "Order${kind}";', "on")).toEqual(
-      literal("Order${kind}"),
+    const placeholder = ["$", "{kind}"].join("");
+    expect(exportedLiteralOf(`export const on = "Order${placeholder}";`, "on")).toEqual(
+      literal(`Order${placeholder}`),
     );
   });
 
@@ -59,7 +60,7 @@ describe("exportedLiteralOf", () => {
     expect(exportedLiteralOf('const on = "OrderPaid";\nexport { type on };', "on")).toEqual(ABSENT);
     expect(
       exportedLiteralOf(
-        'import { run } from "./run";\nconst trigger$ = ["OrderPaid"];\nexport { trigger$  as  on };',
+        'import { run } from "./run";\nconst trigger$=["OrderPaid"];\nexport { trigger$  as  on };',
         "on",
       ),
     ).toEqual(literal(["OrderPaid"]));
@@ -100,6 +101,7 @@ describe("exportedLiteralOf", () => {
       'export const on = "Order" + "Paid";',
       'export const on = "OrderPaid"\n  + suffix;',
       'export const on = ["OrderPaid"]\n  .filter(Boolean);',
+      'export const on = ["OrderPaid"] as const\n  .filter(Boolean);',
       `export const on = \`Order\${kind}\`;`,
       'export const on = "OrderPaid", other = 1;',
       'export const other = 1, on = "OrderPaid";',

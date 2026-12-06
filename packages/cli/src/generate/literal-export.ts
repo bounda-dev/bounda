@@ -68,8 +68,8 @@ const arrayAt = (code: string, from: number): Parsed<readonly string[]> | null =
 const TYPE_CLAUSE = /^(?:as|satisfies)\b[^;\n]*/;
 const CONTINUATION = /^(?:[.?+\-*/%|&^,[(<>=!]|(?:in|instanceof)\b)/;
 
-// Valid code puts only an operator after the literal on its own line, so what follows on the next
-// one, past no operator, is the next statement.
+// Past its type clauses, valid code puts only an operator after the literal on its line, so
+// anything else, a `;`, the end or the next line's statement, ends it.
 const endsStatement = (code: string, from: number): boolean => {
   let at = from;
   for (;;) {
@@ -81,7 +81,6 @@ const endsStatement = (code: string, from: number): boolean => {
     }
     at = next + clause[0].length;
   }
-  if (at >= code.length || code[at] === ";") return true;
   return !CONTINUATION.test(code.slice(at));
 };
 
