@@ -520,7 +520,9 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * not hold yet is committed first, so the stores agree. Resolves once every store is frozen, to
    * since when; calling it again resolves to the same freeze, finishing one cut short. Rejects
    * with `TenantForgottenError` for a forgotten tenant, and with `ValidationError` when `tenant`
-   * is not the app's.
+   * is not the app's. Rejects too, every store left as it found them, while the ledger holds an
+   * entry this code cannot commit yet: `ValidationError` for a redaction that waits to apply whole
+   * to an event stored in an older shape, `CategoryAheadError` for a category newer code declared.
    */
   freezeTenant(tenant: string): Promise<TenantFrozenResult>;
   /**

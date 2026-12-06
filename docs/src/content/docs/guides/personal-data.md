@@ -3228,8 +3228,9 @@ status.
    retires, which newer code wrote. `freezeTenant` commits the rest,
    then rejects, with `ValidationError` for the redaction, `The forget ledger holds a redaction,
    <id>, that waits to apply to an event stored in an older shape, ...`, and `CategoryAheadError`
-   for the category, the freeze cut short: the ledger takes no entry, the database every write.
-   Call it again once the deploy has finished.
+   for the category, freezing nothing: it lowers the ledger's fence again, so the ledger takes every
+   forgetting, restriction and redaction again, as the database does. Call it again once the deploy
+   has finished.
 3. The database's, and the tenant key store's record.
 4. Each read model's. A projection that had not caught up stays where it was, and the export says
    how far each one got.

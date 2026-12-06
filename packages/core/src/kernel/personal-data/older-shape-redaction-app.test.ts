@@ -1938,7 +1938,7 @@ describe.each([
       );
     });
 
-    it("refuses to freeze the tenant while a redaction waits for code before it to stop, the database left open, and freezes it with the redaction applied once that code has stopped", async () => {
+    it("refuses to freeze the tenant while a redaction waits for code before it to stop, freezing nothing, and freezes it with the redaction applied once that code has stopped", async () => {
       const store = storeOf();
       const { older, app, adapter, stored } = await writtenThen(
         store,
@@ -1955,10 +1955,12 @@ describe.each([
         message:
           "The forget ledger holds a redaction, by-hand, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished",
       });
-      // Cut short: the ledger takes no entry, the database every write.
+      // The ledger takes entries again, as the database takes every write.
       const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
-      expect(await ledger.fence.read()).toMatchObject({ state: "frozen" });
+      expect(await ledger.fence.read()).toEqual({ state: "open" });
       expect((await app.status()).frozenTenant).toBeNull();
+      await app.forget("c-2");
+      expect((await ledgerOf(store)).map(({ personId }) => personId)).toContain("c-2");
       expect(redactedIn((await contactOf(adapter))[0], "contact")).toBe(false);
 
       await older.stop();

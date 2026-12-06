@@ -42,7 +42,8 @@ const refuseForgotten = (fence: TenantFence): void => {
 // Every fence with the time the first raise took. The ledger goes first, so no intention lands
 // that the database would then refuse; what it recorded is committed while the database still
 // takes writes; the read models go last, as only the stream feeds them. A freeze cut short is
-// finished by the next one.
+// finished by the next one. One whose drain rejects while the database still takes writes lowers
+// the ledger's fence back: nothing says the tenant is frozen, so nothing may refuse a forgetting.
 export const freezeStores: FreezeStoresFunction = async ({
   tenant,
   storage,
@@ -61,7 +62,14 @@ export const freezeStores: FreezeStoresFunction = async ({
   if (ledger !== null) {
     refuseForgotten(await ledger.fence.set(fence));
   }
-  await drain();
+  try {
+    await drain();
+  } catch (error) {
+    if (ledger !== null && (await storage.fence.read()).state === "open") {
+      await ledger.fence.set({ state: "open" });
+    }
+    throw error;
+  }
   refuseForgotten(await storage.fence.set(fence));
   await tenantKeys?.freeze(fence.since);
   for (const { storage: readModel } of readModels) await readModel.fence.set(fence);
