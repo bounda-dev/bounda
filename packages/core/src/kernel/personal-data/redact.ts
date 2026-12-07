@@ -36,6 +36,7 @@ import {
   type RefusedRedaction,
   redactedMatcher,
   redactWithin,
+  scrubKeyHolders,
   scrubStores,
 } from "./redaction.ts";
 import { checkRedactionTargets } from "./redaction-targets.ts";
@@ -47,7 +48,12 @@ import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 export interface Redactions {
   readonly storage: Pick<
     Storage,
-    "transact" | "eventStore" | "personalKeys" | "subscriberFailures"
+    | "transact"
+    | "eventStore"
+    | "personalKeys"
+    | "subscriberFailures"
+    | "scheduler"
+    | "deadLetterStore"
   >;
   readonly wrapping: PersonalKeyWrapping;
   readonly intentions: Pick<ForgetIntentions, "record">;
@@ -121,6 +127,13 @@ const withdrawRefused = async (
   throw new ForgetLedgerUnavailableError(failure, "refusal", refused.message);
 };
 
+// Unwraps, ahead of a transaction that redacts for the person or scrubs their stores, every key
+// it opens: theirs, one a reseal superseded too, and those of whoever else their scheduled
+// commands and dead letters are sealed under, so it never waits on a remote key service.
+const unwrapAhead = async ({ storage, wrapping }: Redactions, personId: string): Promise<void> => {
+  await wrapping.over(storage.personalKeys).heldAllOf(await scrubKeyHolders({ storage, personId }));
+};
+
 // Records the intention in the forget ledger, when there is one, then redacts in a transaction of
 // its own, with the intention's id and time: the ledger and the store name one redaction by one
 // id, so a reconciliation that finds the event skips the entry.
@@ -144,9 +157,7 @@ export const redactIntended: RedactIntendedFunction = async ({
       redaction: { events: targets },
     });
   }
-  // Every key a value of the person may be sealed under, one a reseal superseded too, is unwrapped
-  // ahead, so the transaction never waits on a remote key service.
-  await wrapping.over(storage.personalKeys).heldAllOf([personId]);
+  await unwrapAhead(redactions, personId);
   const outcome = await throughFreeze<RedactOutcome>({
     work: () =>
       transactRetrying({
@@ -416,6 +427,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
       });
     }
     const disposable = await createDisposableKey();
+    await unwrapAhead(redactions, personId);
     const late = await transactRetrying({
       storage,
       concurrencyRetries,

@@ -1,4 +1,4 @@
-import type { StorageTransaction } from "../../adapter/adapter.ts";
+import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
@@ -49,7 +49,7 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
-import { openTextWith } from "./errors.ts";
+import { openTextWith, textPersons } from "./errors.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
@@ -527,6 +527,37 @@ export const scrubStores: ScrubStoresFunction = async (args) => {
     cancelledCommands: await cancelHolding(args, keyOf),
     removedDeadLetters: await sealLetters(args, keyOf),
   };
+};
+
+export interface ScrubKeyHoldersArgs {
+  // The stores as written, read before the transaction that scrubs them.
+  readonly storage: Pick<Storage, "scheduler" | "deadLetterStore">;
+  readonly personId: string;
+}
+
+export interface ScrubKeyHoldersFunction {
+  (args: ScrubKeyHoldersArgs): Promise<readonly string[]>;
+}
+
+const envelopePersons = (payload: unknown): readonly string[] =>
+  isRecord(payload)
+    ? Object.values(payload)
+        .filter(isSealed)
+        .map(({ $personal }) => $personal.person)
+    : [];
+
+// Everyone `scrubStores` opens a key of: the person, and whoever else the payloads of their
+// scheduled commands and dead letters, and the error texts of those letters, are sealed under.
+export const scrubKeyHolders: ScrubKeyHoldersFunction = async ({ storage, personId }) => {
+  const commands = await storage.scheduler.listByPerson({ person: personId });
+  const letters = await storage.deadLetterStore.listByPerson({ person: personId });
+  return [
+    ...new Set([
+      personId,
+      ...commands.flatMap(({ command }) => envelopePersons(command.payload)),
+      ...letters.flatMap((letter) => [...textPersons(letter), ...envelopePersons(letter.payload)]),
+    ]),
+  ];
 };
 
 export interface ErrorText {
