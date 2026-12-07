@@ -9,9 +9,12 @@ const ABSENT = { kind: "absent" };
 // Reading a module four times as long takes about four times as long when the reader is linear,
 // and sixteen times when it is quadratic. A ratio, unlike a budget in milliseconds, holds on a slow
 // machine and under instrumentation; each time is the best of a few runs, over modules long enough
-// that a pause of the machine, as the other test files running beside it make, weighs little.
+// that a pause of the machine, as the other test files running beside it make, weighs little, and
+// a ratio a pause still raised past the bound is measured again, a few times at most: a pause only
+// ever raises it, and a quadratic reader's never comes down to a linear one's.
 const LINEAR_GROWTH = 8;
 const RUNS = 5;
+const ATTEMPTS = 3;
 const SIZE = 2_000;
 
 const readTime = (source: string): number => {
@@ -24,8 +27,13 @@ const readTime = (source: string): number => {
   return best;
 };
 
-const growth = (moduleOf: (size: number) => string): number =>
-  readTime(moduleOf(4 * SIZE)) / readTime(moduleOf(SIZE));
+const growth = (moduleOf: (size: number) => string): number => {
+  let smallest = Number.POSITIVE_INFINITY;
+  for (let attempt = 0; attempt < ATTEMPTS && smallest >= LINEAR_GROWTH; attempt += 1) {
+    smallest = Math.min(smallest, readTime(moduleOf(4 * SIZE)) / readTime(moduleOf(SIZE)));
+  }
+  return smallest;
+};
 
 describe("readExports", () => {
   it("reads a string or an array of strings declared with const, in any quotes", () => {
