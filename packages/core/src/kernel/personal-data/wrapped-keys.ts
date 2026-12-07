@@ -84,6 +84,8 @@ export interface CategoryKey {
   readonly retainedSince: string | null;
 }
 
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 export interface InSealingOrderFunction {
   (keys: readonly CategoryKey[]): readonly CategoryKey[];
 }
@@ -93,14 +95,8 @@ export interface InSealingOrderFunction {
  * keys always nest alike.
  */
 export const inSealingOrder: InSealingOrderFunction = (keys) =>
-  [...keys].sort((a, b) =>
-    a.category === b.category
-      ? a.key.fingerprint < b.key.fingerprint
-        ? -1
-        : 1
-      : a.category < b.category
-        ? -1
-        : 1,
+  [...keys].sort(
+    (a, b) => byText(a.category, b.category) || byText(a.key.fingerprint, b.key.fingerprint),
   );
 
 export interface PersonalKeyWrapping {
@@ -208,9 +204,10 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     kept.delete(fingerprint);
     keptAt.delete(fingerprint);
     if (person === undefined) return;
-    const fingerprints = byPerson.get(person);
-    fingerprints?.delete(fingerprint);
-    if (fingerprints?.size === 0) byPerson.delete(person);
+    // Every key kept is listed under its person.
+    const fingerprints = byPerson.get(person) as Set<string>;
+    fingerprints.delete(fingerprint);
+    if (fingerprints.size === 0) byPerson.delete(person);
   };
 
   // A wall clock set back makes a key look younger than it can be: it is taken as expired.
@@ -254,7 +251,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
   // Exportable only to be wrapped again, never to be kept. A key under a master key or none was
   // stored before tenant keys, and is read so only until the rotation wraps it under the tenant's:
   // the one path where a raw key, kept unwrapped, ever reaches JavaScript.
-  const unwrap = async (stored: StoredPersonalKey, extractable: boolean): Promise<CryptoKey> => {
+  const unwrap = async (stored: StoredPersonalKey, extractable = false): Promise<CryptoKey> => {
     const { kid } = stored;
     const wrapped = fromBase64(stored.key);
     let key: CryptoKey;
@@ -295,8 +292,8 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     key.catch(() => {
       if (kept.get(fingerprint) === created) drop(fingerprint);
     });
-    const [oldest] = kept.keys();
-    if (kept.size > keep && oldest !== undefined) drop(oldest);
+    const [oldest = fingerprint] = kept.keys();
+    if (kept.size > keep) drop(oldest);
     armExpiry();
   };
 
@@ -314,7 +311,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     const entry = kept.get(fingerprint);
     const named = successor === undefined ? {} : { successor };
     if (entry === undefined) {
-      const key = unwrap(stored, false);
+      const key = unwrap(stored);
       remember(fingerprint, person, key);
       return { fingerprint, cryptoKey: await key, retained, ...named };
     }
@@ -330,11 +327,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     const exportable = await generateWrappableKey();
     const fingerprint = await fingerprintOf(exportable);
     const wrapped = await wrapUnderTenantKey(exportable, tenant.key);
-    const cryptoKey = await unwrapUnderTenantKey({
-      wrapped,
-      tenantKey: tenant.key,
-      extractable: false,
-    });
+    const cryptoKey = await unwrapUnderTenantKey({ wrapped, tenantKey: tenant.key });
     return {
       stored: { key: toBase64(wrapped), fingerprint, kid: tenant.kid },
       key: { fingerprint, cryptoKey, retained: false },
@@ -349,7 +342,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
   };
 
   const dropPerson = (person: string): void => {
-    for (const fingerprint of [...(byPerson.get(person) ?? [])]) drop(fingerprint);
+    for (const fingerprint of new Set(byPerson.get(person))) drop(fingerprint);
   };
 
   return {
@@ -360,14 +353,13 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     wrapped,
     drop: dropPerson,
     generate,
-    unwrap: (stored) => unwrap(stored, false),
+    unwrap: (stored) => unwrap(stored),
     isTenantWrapped: ({ kid }) => kid !== null && !masterKids.has(kid) && tenantKeys.knows(kid),
     derivationBase: async (stored) => {
-      await unwrap(stored, false);
+      await unwrap(stored);
       return unwrapUnderTenantKey({
         wrapped: fromBase64(stored.key),
         tenantKey: await tenantKeyOf(stored.kid ?? ""),
-        extractable: false,
         as: "derivation",
       });
     },
