@@ -93,8 +93,8 @@ export interface CreateTenantFreezerFunction {
 
 // `freezeStores` one at a time on this instance. Beside another, a freeze whose drain rejects
 // lowers the ledger's fence while the other, drained, freezes the database: an intention landing
-// in between would be refused its commit. Between instances that window stays, as
-// `freezeStores` tells.
+// in between would be refused its commit. Between instances it still may, until the one that
+// lowered the fence raises it again.
 export const createTenantFreezer: CreateTenantFreezerFunction = (stores) => {
   const mutex = createMutex();
   return { freeze: (drain) => mutex.run(() => freezeStores({ ...stores, drain })) };
