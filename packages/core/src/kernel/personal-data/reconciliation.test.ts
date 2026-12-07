@@ -774,7 +774,7 @@ describe("the forget ledger's reconciliation, by landing", () => {
   it("settles once it read the ledger through and left no redaction for being young, though it left a forgetting", async () => {
     const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
     const forgetting = await setUp({ entries: [intended("c-1", "e-1", young)], persons: ["c-1"] });
-    expect(await forgetting.reconciliation.settle(NOW)).toBe(true);
+    expect(await forgetting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
     expect(await forgetting.storage.personalKeys.get("c-1", "default")).not.toBeNull();
     const redaction = {
       ...intended("c-1", "d-1", young),
@@ -783,9 +783,52 @@ describe("the forget ledger's reconciliation, by landing", () => {
       },
     };
     const redacting = await setUp({ entries: [redaction], persons: ["c-1"] });
-    expect(await redacting.reconciliation.settle(NOW)).toBe(false);
+    expect(await redacting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
     const failing = await setUp({ entries: [], readsBeforeFailing: 0 });
-    expect(await failing.reconciliation.settle(NOW)).toBe(false);
+    expect(await failing.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
+  });
+
+  it("settles at once after a run past the time asked that read the ledger through and left nothing young or waiting, and reconciles again otherwise", async () => {
+    const { reconciliation, reads } = await setUp({ entries: [] });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    const read = reads.length;
+    expect(await reconciliation.settle(NOW, NOW.getTime() - 1)).toBe(true);
+    expect(reads.length).toBe(read);
+    expect(await reconciliation.settle(NOW, NOW.getTime())).toBe(true);
+    expect(reads.length).toBeGreaterThan(read);
+    // A copy restored may hold again what an instance of other code left.
+    await reconciliation.restored(false);
+    const restored = reads.length;
+    expect(await reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
+    expect(reads.length).toBeGreaterThan(restored);
+
+    const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
+    const redacting = await setUp({
+      entries: [
+        {
+          ...intended("c-1", "d-1", young),
+          redaction: {
+            events: [
+              { id: "e-1", aggregateType: "c", aggregateId: "c-1", type: "T", fields: ["f"] },
+            ],
+          },
+        },
+      ],
+      persons: ["c-1"],
+    });
+    expect(await redacting.reconciliation.reconcile(NOW)).toBe(0);
+    const redactingRead = redacting.reads.length;
+    expect(await redacting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
+    expect(redacting.reads.length).toBeGreaterThan(redactingRead);
+
+    const waiting = await setUp({
+      entries: [{ ...entry("c-1", "e-1", at(1)), categories: ["health"] }],
+      persons: ["c-1"],
+    });
+    await waiting.reconciliation.reconcile(NOW);
+    const waitingRead = waiting.reads.length;
+    expect(await waiting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
+    expect(waiting.reads.length).toBeGreaterThan(waitingRead);
   });
 
   it("reads every page past the last landing of the one before, whatever the order of the event ids", async () => {

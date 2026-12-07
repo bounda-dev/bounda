@@ -2285,7 +2285,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             ...(reconciliation === undefined
               ? {}
               : {
-                  settle: () => reconciliation.settle(clock.now()),
+                  settle: (after) => reconciliation.settle(clock.now(), after),
                 }),
           });
     // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled

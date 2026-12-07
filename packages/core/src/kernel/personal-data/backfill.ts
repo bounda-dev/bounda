@@ -158,14 +158,14 @@ export interface CreatePersonalDataBackfillArgs {
   readonly logger: Logger;
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
-  // Runs a reconciliation, once an instance on other marks no longer runs, before the walk writes
-  // any event in its current shape: one a redaction that waited for that instance names in an older
-  // shape is written so by the redaction itself, sealed, and one whose redaction this code has yet
-  // to read is not written past it. Resolves whether it read the ledger through and left no
-  // redaction for being young, which that instance may have recorded just before it stopped; the
-  // walk rewrites nothing until one has. Without it, the walk leaves only the events
+  // Resolves whether a reconciliation that ran after `after` read the ledger through and left no
+  // redaction for being young, reconciling unless one did. The walk writes no event in its current
+  // shape until one has since this instance started, and since it last saw an instance on other
+  // marks running: a redaction such an instance recorded just before it stopped, naming an event's
+  // fields in an older shape, is written so by the redaction itself, sealed, and one this code has
+  // yet to read is not written past. Without it, the walk leaves only the events
   // `heldBackPositions` names.
-  readonly settle?: () => Promise<boolean>;
+  readonly settle?: (after: number) => Promise<boolean>;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -290,10 +290,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
   const pause = createPause();
-  // Whether a reconciliation ran since this instance last saw one on other marks running, or since
-  // it started, where something was left in an older shape for one.
+  // Whether `settle` resolved since this instance started, last saw an instance on other marks
+  // running, or found the database gone back, which the reconciliation itself forgets its runs at.
   let settled = false;
-  let othersSeen = false;
+  // When it last saw an instance on other marks running.
+  let settleAfter = Number.NEGATIVE_INFINITY;
   let restUntil = Number.NEGATIVE_INFINITY;
   // The end of the hold this instance last met: it passes before then only to renew the lease.
   let holdEnd = Number.NEGATIVE_INFINITY;
@@ -651,12 +652,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
     const others = othersRunning(at, listed);
     if (others) {
-      othersSeen = true;
       settled = false;
+      settleAfter = at;
     } else if (!settled) {
-      const left = othersSeen || heldBack.size > 0 || (await checkpointStore.get(rows.rewrite)) > 0;
-      if (left && settle !== undefined) {
-        if (!(await settle())) {
+      // Whatever this instance saw: one stopped just before it started left no lease to see.
+      if (settle !== undefined) {
+        if (!(await settle(settleAfter))) {
           restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
           return 0;
         }

@@ -1351,10 +1351,10 @@ earlier shape, as an entry the previous code recorded names them, the fields of 
 they give, those another field gives too included, which it logs as a warning, `a redaction sealed
 fields beside those it names, which this code cannot tell from them ...`: an erasure seals what may
 hold the person's data rather than leave it readable. The backfill never writes such an event in
-its current shape first: once no instance of the previous code runs, a reconciliation runs before
-it writes anything, and while that one leaves a redaction younger than a minute,
-`FORGET_LEDGER_GRACE_MS`, which an instance of the previous code may have recorded just before it
-stopped, the backfill writes nothing and runs another a minute later. Nor does a redaction found
+its current shape first: it writes nothing until a reconciliation that ran since the instance
+started, and since no instance of the previous code runs, leaves no redaction younger than a
+minute, `FORGET_LEDGER_GRACE_MS`, which an instance of the previous code may have recorded just
+before it stopped, and runs another a minute later until one has. Nor does a redaction found
 refused when it was asked, or with nothing of the person's left, hold the backfill back. One whose
 fields give fields of the current shape this code cannot tell, it can never apply, as below.
 

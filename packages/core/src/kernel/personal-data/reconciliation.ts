@@ -668,12 +668,12 @@ export interface ForgetLedgerReconciliation {
 }
 
 export interface ForgetLedgerSettling extends ForgetLedgerReconciliation {
-  // Reconciles, and resolves whether it read the ledger through and left no redaction for being
-  // young: what the backfill runs before it writes any event in its current shape, once no instance
-  // of other code runs. Such an intention may be one an instance of that code recorded before it
-  // stopped, naming an event's fields in the shape that code wrote it in, which no upcaster reads
-  // back once the event is written in its current one.
-  settle(now: Date): Promise<boolean>;
+  // Resolves whether a run after `after` read the ledger through and left no redaction for being
+  // young, reconciling unless the last run that read it through did: what the backfill waits for
+  // before it writes any event in its current shape. Such an intention may be one an instance of
+  // other code recorded before it stopped, naming an event's fields in the shape that code wrote it
+  // in, which no upcaster reads back once the event is written in its current one.
+  settle(now: Date, after: number): Promise<boolean>;
 }
 
 // A store the tenant's entries were kept in before, which its configuration names among
@@ -792,6 +792,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   let done = false;
   // A restore was found since the last reconciliation that read the ledger through.
   let restoredSince = false;
+  // When the last run that read the ledger through ran, unless it left a redaction for being young
+  // or an entry waiting, which a run once what it waits for ends applies.
+  let settledAt: number | null = null;
   let undone = 0;
   // The highest generation of the entries that told what `undone` counts, which the restore
   // declared moves past.
@@ -1206,6 +1209,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     }
     done = true;
     restoredSince = false;
+    settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
     dueAt = result.young;
     periodicAt = at + reconcileEveryMs;
     await release().catch((error: unknown) =>
@@ -1290,7 +1294,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   return {
     reconcile,
-    settle: async (now) => {
+    settle: async (now, after) => {
+      if (settledAt !== null && settledAt > after) return true;
       const result = await reconciled(now);
       return !("failed" in result) && !result.youngRedaction;
     },
@@ -1351,6 +1356,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     restored: async (first) => {
       done = false;
       restoredSince = true;
+      settledAt = null;
       undone = 0;
       past = 0;
       dueAt = clock.now().getTime();

@@ -125,7 +125,7 @@ interface WalkerArgs {
   readonly logger?: Logger;
   readonly eventStore?: GuardedEventStore;
   readonly code?: AggregatesRuntime;
-  readonly settle?: () => Promise<boolean>;
+  readonly settle?: (after: number) => Promise<boolean>;
 }
 
 const walker = ({
@@ -1471,11 +1471,14 @@ describe("the backfill's walk beside an instance on other marks", () => {
       (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata
         .schemaVersion;
     const settled: (number | undefined)[] = [];
+    // After when a run of it settles the walk: the pass that last saw that instance running.
+    const afters: number[] = [];
     let reads = false;
     const { backfill, clock } = walker({
       storage,
-      settle: async () => {
+      settle: async (after) => {
         settled.push(await version());
+        afters.push(after);
         return reads;
       },
     });
@@ -1485,6 +1488,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
     expect(await backfill.sweep(clock.now())).toBe(0);
     expect(settled).toEqual([1]);
+    expect(afters).toEqual([START.getTime()]);
     expect(await version()).toBe(1);
     // It rests a follow interval before it tries again.
     expect(await backfill.sweep(clock.now())).toBe(0);
@@ -1593,21 +1597,26 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(settled).toBe(1);
   });
 
-  it("runs no reconciliation where nothing was left in an older shape for one", async () => {
+  it("runs the reconciliation once before its first pass, though it saw no instance on other marks and nothing was left in an older shape", async () => {
     const storage = await memory().createStorage();
     await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
     let settled = 0;
     const { backfill, clock } = walker({
       storage,
-      settle: async () => {
+      settle: async (after) => {
+        // Any run since this instance started settles it.
+        expect(after).toBe(Number.NEGATIVE_INFINITY);
         settled += 1;
         return true;
       },
     });
 
     await backfill.sweep(clock.now());
+    await append(storage, pending("contact", "c-2", "ContactAdded", { mail: "b" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
 
-    expect(settled).toBe(0);
+    expect(settled).toBe(1);
     expect(await backfill.status()).toMatchObject({ caughtUp: true });
   });
 
