@@ -51,7 +51,7 @@ const storesOf = (calls: string[], held: Partial<Record<string, TenantFence>> = 
 });
 
 describe("freezing a tenant's stores", () => {
-  it("fences the ledger, commits what it holds, then the database, the key record and the read models", async () => {
+  it("fences the ledger, commits what it holds, then the database, the ledger again, the key record and the read models", async () => {
     const calls: string[] = [];
     const frozen = await freezeStores({
       ...storesOf(calls),
@@ -65,6 +65,7 @@ describe("freezing a tenant's stores", () => {
       "ledger frozen",
       "drain",
       "storage frozen",
+      "ledger frozen",
       `keys frozen ${AT}`,
       "orders frozen",
       "totals frozen",
@@ -137,6 +138,75 @@ describe("freezing a tenant's stores", () => {
       freezeStores({ ...storesOf(unledgered), ledger: null, clock, drain }),
     ).rejects.toBe(refused);
     expect(unledgered).toEqual([]);
+  });
+
+  describe("beside another freeze of the tenant whose drain commits what the ledger holds", () => {
+    // The stores two instances of one tenant share; the ledger's fence lowered once `lowering`
+    // lets it.
+    const sharedOf = (lowering: Promise<void> = Promise.resolve()) => {
+      const calls: string[] = [];
+      const stores = storesOf(calls);
+      const { fence } = stores.ledger;
+      const ledger = {
+        fence: {
+          read: fence.read,
+          set: async (asked: TenantFence) => {
+            if (asked.state === "open") await lowering;
+            return fence.set(asked);
+          },
+        },
+      };
+      return { ...stores, ledger };
+    };
+    const clock = createFixedClock(new Date(AT));
+    const refused = new Error("an entry waits");
+
+    it("leaves the ledger frozen with the database, though the drain that rejects lowers it after the other raised it", async () => {
+      const shared = sharedOf();
+      let release: () => void = () => undefined;
+      const draining = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const other = freezeStores({ ...shared, clock, drain: () => draining });
+      await expect(
+        freezeStores({
+          ...shared,
+          clock,
+          drain: async () => {
+            throw refused;
+          },
+        }),
+      ).rejects.toBe(refused);
+      release();
+      const { frozenAt } = await other;
+
+      expect(await shared.ledger.fence.read()).toEqual(FROZEN);
+      expect(await whollyFrozen(shared)).toBe(frozenAt);
+    });
+
+    it("raises the ledger's fence again when the other froze the database before it lowered it", async () => {
+      let lower: () => void = () => undefined;
+      const shared = sharedOf(
+        new Promise<void>((resolve) => {
+          lower = resolve;
+        }),
+      );
+      const rejected = freezeStores({
+        ...shared,
+        clock,
+        drain: async () => {
+          throw refused;
+        },
+      }).catch((error: unknown) => error);
+      // It has read the database open and waits to lower the ledger's fence.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const { frozenAt } = await freezeStores({ ...shared, clock, drain: async () => undefined });
+      lower();
+
+      expect(await rejected).toBe(refused);
+      expect(await shared.ledger.fence.read()).toEqual(FROZEN);
+      expect(await whollyFrozen(shared)).toBe(frozenAt);
+    });
   });
 
   it("lifts every fence, the key record's first and the ledger's last, and refuses a forgotten tenant", async () => {
