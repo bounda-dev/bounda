@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
+import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
+import type { StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { startedBy } from "../shared/causation.ts";
 import {
   newStoredKey,
   openedKey,
@@ -14,7 +17,12 @@ import {
   withoutLedger,
 } from "../test-support.ts";
 import { seal } from "./crypto.ts";
-import { type Redactions, redactPersonalData } from "./redact.ts";
+import { type Redactions, redactPersonalData, settleRedaction } from "./redact.ts";
+import {
+  REDACTION_SCRUB_COMMAND,
+  type RedactionScrubPayload,
+  redactionScrubKey,
+} from "./redaction.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -36,12 +44,26 @@ const aggregates = {
 
 const stream = { aggregateType: "customer", aggregateId: "c-1" };
 
-// The storage, and its keys telling whether each was unwrapped inside a transaction or ahead of it.
+// The storage, telling whose keys are read outside a transaction, by whatever read, and its keys,
+// telling whether each was unwrapped inside one or ahead of it.
 const unwrapping = (storage: Storage) => {
   let inside = false;
+  const read: string[] = [];
   const unwrapped: string[] = [];
+  const keys = storage.personalKeys;
+  const of = (person: string): string => {
+    read.push(person);
+    return person;
+  };
   const watched: Storage = {
     ...storage,
+    personalKeys: {
+      ...keys,
+      get: (person, category) => keys.get(of(person), category),
+      find: (person, fingerprint) => keys.find(of(person), fingerprint),
+      list: (person) => keys.list(of(person)),
+      listMany: (persons) => keys.listMany(persons.map(of)),
+    },
     transact: (work) =>
       storage.transact(async (transaction) => {
         inside = true;
@@ -63,7 +85,7 @@ const unwrapping = (storage: Storage) => {
     master: testMaster,
     clock: createFixedClock(),
   });
-  return { storage: watched, wrapping, unwrapped };
+  return { storage: watched, wrapping, read, unwrapped };
 };
 
 const redactionsOver = (storage: Storage, wrapping: Redactions["wrapping"]): Redactions => {
@@ -84,57 +106,214 @@ const redactionsOver = (storage: Storage, wrapping: Redactions["wrapping"]): Red
   };
 };
 
+// The value sealed for the person under a key of theirs.
+const sealedUnder = async (
+  stored: StoredPersonalKey,
+  person: string,
+  value: unknown,
+  category = "default",
+) => seal({ key: await openedKey(stored), person, category, value });
+
+// A key of each person, in force for the default category.
+const keyed = async (storage: Storage, ...persons: readonly string[]) => {
+  const keys: Record<string, StoredPersonalKey> = {};
+  for (const person of persons) {
+    keys[person] = await storage.personalKeys.add(person, "default", await newStoredKey());
+  }
+  return (person: string): StoredPersonalKey => keys[person] as StoredPersonalKey;
+};
+
+// The customer's `CustomerRegistered`, its email sealed under `key`.
+const register = async (storage: Storage, key: StoredPersonalKey) => {
+  await storage.eventStore.append({
+    ...stream,
+    expectedVersion: 0,
+    events: [
+      {
+        ...stream,
+        id: "e-1",
+        version: 1,
+        type: "CustomerRegistered",
+        payload: { email: await sealedUnder(key, "c-1", "ada@example.com") },
+        timestamp: "2026-01-01T00:00:00.000Z",
+        metadata: {
+          correlationId: "c",
+          causationId: "c",
+          commandId: "c",
+          depth: 0,
+          schemaVersion: 1,
+          system: false,
+        },
+        person: "c-1",
+      },
+    ],
+  });
+};
+
+const redactEmail = (redactions: Redactions) =>
+  redactPersonalData({
+    redactions,
+    personId: "c-1",
+    options: {
+      events: [{ ...stream, id: "e-1", type: "CustomerRegistered", fields: ["email"] }],
+    },
+    report: { changing: () => undefined, changed: () => undefined },
+  });
+
+const at = new Date("2026-01-02T00:00:00.000Z");
+
+const letter: NewDeadLetter = {
+  id: "l-1",
+  kind: "policy",
+  handler: "customer.greet",
+  eventId: "e-1",
+  eventType: "CustomerRegistered",
+  ...stream,
+  person: "c-1",
+  errorType: "terminal",
+  errorName: "Error",
+  errorMessage: "boom",
+  attempts: 1,
+  firstFailedAt: at.toISOString(),
+  lastFailedAt: at.toISOString(),
+};
+
 describe("redact", () => {
   it("unwraps ahead of its transaction a key a reseal superseded and has not destroyed, which a value it redacts is still sealed under", async () => {
     const storage: Storage = await memory().createStorage();
     const old = await newStoredKey();
     await storage.personalKeys.add("c-1", "default", old);
-    await storage.eventStore.append({
-      ...stream,
-      expectedVersion: 0,
-      events: [
-        {
-          ...stream,
-          id: "e-1",
-          version: 1,
-          type: "CustomerRegistered",
-          payload: {
-            email: await seal({
-              key: await openedKey(old),
-              person: "c-1",
-              category: "default",
-              value: "ada@example.com",
-            }),
-          },
-          timestamp: "2026-01-01T00:00:00.000Z",
-          metadata: {
-            correlationId: "c",
-            causationId: "c",
-            commandId: "c",
-            depth: 0,
-            schemaVersion: 1,
-            system: false,
-          },
-          person: "c-1",
-        },
-      ],
-    });
+    await register(storage, old);
     const next = { ...(await newStoredKey()), at: "2026-01-02T00:00:00.000Z" };
     await storage.transact((transaction) => transaction.personalKeys.supersede("c-1", old, next));
     const watched = unwrapping(storage);
 
-    const dispatch = await redactPersonalData({
-      redactions: redactionsOver(watched.storage, watched.wrapping),
-      personId: "c-1",
-      options: {
-        events: [{ ...stream, id: "e-1", type: "CustomerRegistered", fields: ["email"] }],
-      },
-      report: { changing: () => undefined, changed: () => undefined },
-    });
+    const dispatch = await redactEmail(redactionsOver(watched.storage, watched.wrapping));
 
     expect(dispatch.eventTypes).toEqual([PERSONAL_DATA_REDACTED_EVENT]);
     const held = await storage.eventStore.readOne({ ...stream, eventId: "e-1" });
     expect(held?.payload).toMatchObject({ email: { $personal: { redacted: true } } });
     expect(watched.unwrapped).toEqual(["ahead", "ahead"]);
+  });
+
+  it("unwraps ahead of its transaction the keys of everyone a scheduled command or a dead letter of the person is sealed under, reading no one else's", async () => {
+    const storage: Storage = await memory().createStorage();
+    const keyOf = await keyed(storage, "c-1", "agent-1", "agent-2", "agent-3", "agent-4", "z-1");
+    await register(storage, keyOf("c-1"));
+    const payloadWith = async (agent: string) => ({
+      payload: {
+        orderId: "o-1",
+        email: await sealedUnder(keyOf("c-1"), "c-1", "ada@example.com"),
+        agent: await sealedUnder(keyOf(agent), agent, "grace"),
+      },
+      persons: [
+        { person: "c-1", fingerprint: keyOf("c-1").fingerprint },
+        { person: agent, fingerprint: keyOf(agent).fingerprint },
+      ],
+    });
+    const { payload, persons } = await payloadWith("agent-1");
+    await storage.scheduler.schedule({
+      dedupeKey: "later",
+      command: { type: "Greet", aggregateId: "c-1", payload },
+      executeAt: at,
+      scheduledAt: at,
+      context: startedBy("c", undefined),
+      persons,
+    });
+    await storage.deadLetterStore.add({
+      ...letter,
+      id: "dropped",
+      kind: "scheduled",
+      handler: "Greet",
+      ...(await payloadWith("agent-2")),
+    });
+    // Its text under the keys of the person, of whom its instance's state names around them, and
+    // of whom the step read around those.
+    await storage.deadLetterStore.add({
+      ...letter,
+      kind: "process",
+      handler: "shop.delivery",
+      statePerson: "agent-3",
+      readPersons: ["agent-4"],
+      errorMessage: await sealedUnder(
+        keyOf("agent-4"),
+        "agent-4",
+        await sealedUnder(
+          keyOf("agent-3"),
+          "agent-3",
+          await sealedUnder(keyOf("c-1"), "c-1", "no ada@example.com"),
+        ),
+      ),
+    });
+    const watched = unwrapping(storage);
+
+    const dispatch = await redactEmail(redactionsOver(watched.storage, watched.wrapping));
+
+    expect(dispatch.eventTypes).toEqual([PERSONAL_DATA_REDACTED_EVENT]);
+    expect(await storage.scheduler.get("later")).toBeNull();
+    expect(await storage.deadLetterStore.get("dropped")).toBeNull();
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      errorMessage: { $personal: { person: "c-1", redacted: true } },
+    });
+    expect(watched.unwrapped).toEqual(["ahead", "ahead", "ahead", "ahead", "ahead"]);
+    expect([...watched.read].sort()).toEqual(["agent-1", "agent-2", "agent-3", "agent-4", "c-1"]);
+  });
+
+  it("unwraps ahead of the transaction of a redaction's late scrub every key the person's scheduled commands and dead letters are sealed under: theirs of another category, and someone else's", async () => {
+    const storage: Storage = await memory().createStorage();
+    const keyOf = await keyed(storage, "c-1", "agent-1");
+    const contact = await storage.personalKeys.add("c-1", "contact", await newStoredKey());
+    await storage.scheduler.schedule({
+      dedupeKey: "later",
+      command: {
+        type: "Call",
+        aggregateId: "c-1",
+        payload: {
+          orderId: "o-1",
+          phone: await sealedUnder(contact, "c-1", "+34 600", "contact"),
+        },
+      },
+      executeAt: at,
+      scheduledAt: at,
+      context: startedBy("c", undefined),
+      persons: [{ person: "c-1", fingerprint: contact.fingerprint }],
+    });
+    await storage.deadLetterStore.add({
+      ...letter,
+      readPersons: ["agent-1"],
+      errorMessage: await sealedUnder(
+        keyOf("agent-1"),
+        "agent-1",
+        await sealedUnder(contact, "c-1", "no ada@example.com", "contact"),
+      ),
+    });
+    const watched = unwrapping(storage);
+
+    await settleRedaction({
+      redactions: redactionsOver(watched.storage, watched.wrapping),
+      entry: {
+        dedupeKey: redactionScrubKey("r-1"),
+        command: {
+          type: REDACTION_SCRUB_COMMAND,
+          aggregateId: "c-1",
+          payload: {
+            personId: "c-1",
+            position: 0,
+            values: [await sealedUnder(keyOf("c-1"), "c-1", "ada@example.com")],
+            types: ["customer.CustomerRegistered"],
+          } satisfies RedactionScrubPayload,
+        },
+        executeAt: at.toISOString(),
+        context: startedBy("c", undefined),
+        attempts: 0,
+      },
+      batchSize: 10,
+    });
+
+    expect(await storage.scheduler.get("later")).not.toBeNull();
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      errorMessage: { $personal: { person: "c-1", redacted: true } },
+    });
+    expect(watched.unwrapped).toEqual(["ahead", "ahead", "ahead"]);
   });
 });
