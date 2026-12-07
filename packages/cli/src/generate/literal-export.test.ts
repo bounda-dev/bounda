@@ -8,12 +8,15 @@ const ABSENT = { kind: "absent" };
 
 // Reading a module four times as long takes about four times as long when the reader is linear,
 // and sixteen times when it is quadratic. A ratio, unlike a budget in milliseconds, holds on a slow
-// machine and under instrumentation; each time is the best of a few runs.
+// machine and under instrumentation; each time is the best of a few runs, over modules long enough
+// that a pause of the machine, as the other test files running beside it make, weighs little.
 const LINEAR_GROWTH = 8;
+const RUNS = 5;
+const SIZE = 2_000;
 
 const readTime = (source: string): number => {
   let best = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 3; run += 1) {
+  for (let run = 0; run < RUNS; run += 1) {
     const start = performance.now();
     exportedLiteralOf(source, "on");
     best = Math.min(best, performance.now() - start);
@@ -22,7 +25,7 @@ const readTime = (source: string): number => {
 };
 
 const growth = (moduleOf: (size: number) => string): number =>
-  readTime(moduleOf(4_000)) / readTime(moduleOf(1_000));
+  readTime(moduleOf(4 * SIZE)) / readTime(moduleOf(SIZE));
 
 describe("readExports", () => {
   it("reads a string or an array of strings declared with const, in any quotes", () => {
@@ -206,7 +209,7 @@ describe("readExports", () => {
         (_, index) =>
           `const small${index} = total < ${index}\nconst isSmall${index} = (n: number): boolean => n < ${index}\n`,
       ).join("")}export const on = ["OrderPaid"]\n`;
-    expect(exportedLiteralOf(moduleOf(1_000), "on")).toEqual(literal(["OrderPaid"]));
+    expect(exportedLiteralOf(moduleOf(SIZE), "on")).toEqual(literal(["OrderPaid"]));
     expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
   });
 
