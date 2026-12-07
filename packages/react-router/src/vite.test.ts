@@ -2,8 +2,15 @@ import { EventEmitter } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createFixedClock, type FixedClock } from "@bounda-dev/core";
-import type { Logger, Plugin, ResolvedConfig, ViteDevServer } from "vite";
+import { createFixedClock, type FixedClock, type Registry } from "@bounda-dev/core";
+import {
+  createServer,
+  type Logger,
+  normalizePath,
+  type Plugin,
+  type ResolvedConfig,
+  type ViteDevServer,
+} from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bounda } from "./vite.ts";
 import { createBoundaPlugin } from "./vite-plugin.ts";
@@ -93,6 +100,10 @@ interface Harness {
   readonly load: (id: string, consumer: "client" | "server") => unknown;
   readonly resolve: (id: string) => unknown;
   readonly serve: () => EventEmitter;
+  // What Vite does with a changed file before it invalidates the modules that import it.
+  readonly change: (file: string) => Promise<void>;
+  // The files whose modules the plugin invalidated, in each environment.
+  readonly invalidated: string[];
   readonly close: () => Promise<void>;
   readonly clock: FixedClock;
 }
@@ -101,10 +112,25 @@ const harness = (root: string, options?: Parameters<typeof bounda>[0]): Harness 
   const clock = createFixedClock();
   const plugin = createBoundaPlugin({ ...options, clock });
   const recorded = recordingLogger();
+  const invalidated: string[] = [];
+  // An environment's module graph, which holds one module for each file.
+  const moduleGraph = {
+    getModulesByFile: (file: string) => new Set([{ file }]),
+    invalidateModule: ({ file }: { readonly file: string }) => void invalidated.push(file),
+  };
   return {
     plugin,
     recorded,
     clock,
+    invalidated,
+    change: async (file) => {
+      const watchChange = hookOf(plugin, "watchChange") as (
+        this: unknown,
+        id: string,
+        change: { readonly event: "update" },
+      ) => Promise<void>;
+      await watchChange.call({}, file, { event: "update" });
+    },
     close: async () => {
       const closeBundle = hookOf(plugin, "closeBundle") as (this: unknown) => Promise<void>;
       await closeBundle.call({});
@@ -134,7 +160,8 @@ const harness = (root: string, options?: Parameters<typeof bounda>[0]): Harness 
         this: unknown,
         server: ViteDevServer,
       ) => void;
-      configureServer.call({}, { watcher } as unknown as ViteDevServer);
+      const environments = { client: { moduleGraph }, ssr: { moduleGraph } };
+      configureServer.call({}, { watcher, environments } as unknown as ViteDevServer);
       return watcher;
     },
   };
@@ -578,6 +605,126 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     clock.advance(20);
     await until(() => exists(join(root, ".bounda/registry.ts")));
     await close();
+  });
+
+  it("rewrites the registry before Vite invalidates a changed module, and has Vite read it anew", async () => {
+    const root = await project();
+    const { configure, start, serve, change, invalidated, recorded, clock, close } = harness(root, {
+      debounceMs: 20,
+    });
+    configure("serve");
+    await start();
+    serve();
+    const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+    const registry = join(root, ".bounda/registry.ts");
+    await writeFile(
+      policy,
+      (await readFile(policy, "utf8")).replace(
+        '["OrderPaid", "OrderCancelled"]',
+        '["OrderPaid", "OrderCancelled", "OrderPlaced"]',
+      ),
+    );
+    let changed = false;
+    const changing = change(policy).then(() => {
+      changed = true;
+    });
+    // As the environments of a dev server each ask, before the change has a regeneration.
+    const again = change(policy);
+    await settle(20);
+    expect(changed).toBe(false);
+    expect(clock.pending()).toBe(1);
+    clock.advance(20);
+    // The registry's own change, which the regeneration writes, waits for it too.
+    let rewritten = false;
+    const registryChange = change(registry).then(() => {
+      rewritten = true;
+    });
+    expect(rewritten).toBe(false);
+    await Promise.all([changing, again, registryChange]);
+    expect(await readFile(registry, "utf8")).toContain(
+      'auditSettlement: { on: ["OrderPaid", "OrderCancelled", "OrderPlaced"] }',
+    );
+    expect(invalidated).toEqual(
+      [policy, registry, policy, registry].map((file) => normalizePath(file)),
+    );
+    // A change the generator reads nothing of goes on at once, and so does one to the registry
+    // when no regeneration runs.
+    await change(join(root, "app/routes/home.tsx"));
+    await change(registry);
+    expect(clock.pending()).toBe(0);
+    expect(invalidated).toHaveLength(4);
+    expect(recorded.errors).toEqual([]);
+    await close();
+  });
+
+  it("never has a dev server read a changed module beside the registry written before it, nor the other way", async () => {
+    const root = await project();
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [bounda({ debounceMs: 20 })],
+      // The project's modules import core, which a project installs.
+      resolve: { alias: { "@bounda-dev/core": join(repoRoot, "packages/core/dist/index.js") } },
+      server: { middlewareMode: true, ws: false },
+      appType: "custom",
+    });
+    try {
+      await server.pluginContainer.buildStart({});
+      const registry = join(root, ".bounda/registry.ts");
+      // What the module exports as `on`, and what the registry says the generator read of it.
+      const read = async () => {
+        const loaded = (await server.ssrLoadModule(registry)) as { readonly registry: Registry };
+        const order = loaded.registry.aggregates.order;
+        return [
+          JSON.stringify(order?.policies.auditSettlement?.module.on),
+          JSON.stringify(order?.literals?.policies?.auditSettlement?.on),
+        ];
+      };
+      expect(await read()).toEqual([
+        '["OrderPaid","OrderCancelled"]',
+        '["OrderPaid","OrderCancelled"]',
+      ]);
+      const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+      await writeFile(
+        policy,
+        (await readFile(policy, "utf8")).replace(
+          '["OrderPaid", "OrderCancelled"]',
+          '["OrderPaid", "OrderCancelled", "OrderPlaced"]',
+        ),
+      );
+      const edited = '["OrderPaid","OrderCancelled","OrderPlaced"]';
+      const apart: (string | undefined)[][] = [];
+      let after = 0;
+      // Read as requests would, until the edit is in and for as long again.
+      for (const deadline = Date.now() + 10_000; Date.now() < deadline && after < 100; ) {
+        const [exported, generated] = await read();
+        if (exported !== generated) apart.push([exported, generated]);
+        if (exported === edited && generated === edited) after += 1;
+        await settle(2);
+      }
+      expect(after).toBe(100);
+      expect(apart).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("lets every change it holds go on when the server closes", async () => {
+    const root = await project();
+    const { configure, start, serve, change, clock, close } = harness(root, { debounceMs: 20 });
+    configure("serve");
+    await start();
+    serve();
+    const changing = change(join(root, "app/domain/order/order-paid.ts"));
+    expect(clock.pending()).toBe(1);
+    await close();
+    await expect(changing).resolves.toBeUndefined();
+    // Before a dev server, as in a watching build, it regenerates nothing on a change.
+    const building = harness(root, { debounceMs: 20 });
+    building.configure("build");
+    await building.change(join(root, "app/domain/order/order-paid.ts"));
+    expect(building.clock.pending()).toBe(0);
   });
 
   it("drops a regeneration still waiting when the server closes", async () => {
