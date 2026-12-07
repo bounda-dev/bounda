@@ -171,7 +171,10 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
       push("number", number, true);
       continue;
     }
-    const regex = operand ? null : matchEnd(REGEX, source, at);
+    // First on its line, a `/` is taken for a regular expression wherever one closes on the line:
+    // after a statement that ends with a type, a block or an import's specifier one starts the next
+    // statement, and a line that goes on with a division rarely holds two.
+    const regex = operand && !newline ? null : matchEnd(REGEX, source, at);
     if (regex !== null) {
       push("regex", regex, true);
       continue;

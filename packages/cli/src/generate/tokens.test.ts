@@ -126,6 +126,31 @@ describe("tokenize", () => {
     }
   });
 
+  it("reads a / first on its line as a regular expression wherever one closes on that line", () => {
+    const pattern = "/[(`'\"]/";
+    for (const before of [
+      "function log(): void {}",
+      "class A { m(): void {} }",
+      "type Row = { id: string }",
+      "switch (kind) { case 1: {}",
+      'import x from "./x"',
+      'export * from "./x"',
+      "type Row = string",
+      "let rows: string[]",
+      "total",
+    ]) {
+      const source = `${before}\n${pattern}.test(a)`;
+      expect(read(source), source).toContain(`regex ${pattern}`);
+    }
+    expect(read("total\n/ count\n/ 2")).toEqual([
+      "name total",
+      "punctuator /",
+      "name count",
+      "punctuator /",
+      "number 2",
+    ]);
+  });
+
   it("reads a parenthesized head as a statement's only after if, while or for", () => {
     expect(read("(a) / 2")[3]).toBe("punctuator /");
     expect(read("await (a) / 2")[4]).toBe("punctuator /");

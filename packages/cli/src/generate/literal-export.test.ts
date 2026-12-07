@@ -353,6 +353,20 @@ describe("readExports", () => {
     expect(
       exportedLiteralOf('if (note) {}\n/\'/.test(note); export const on = ["OrderPaid"];\n', "on"),
     ).toEqual(literal(["OrderPaid"]));
+    // A quote or a backtick in it would hide what follows, were it read as a division.
+    for (const before of [
+      "function log(): void {}",
+      "type Row = { id: string }",
+      "switch (kind) { case 1: {}\n}",
+      'import { log } from "./log"',
+      "type Row = string",
+      "let rows: string[]",
+    ]) {
+      for (const pattern of ["/`/", "/'/", '/"/']) {
+        const source = `${before}\n${pattern}.test(note); export const on = ["OrderPaid"]\nexport const project = () => {}\n`;
+        expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+      }
+    }
   });
 
   it("refuses every name of a module whose brackets it cannot pair up, or that spells a name with an escape", () => {
@@ -751,6 +765,20 @@ describe("readExports", () => {
     }
     expect(readExports('export type * from "./r";').reExportsAll).toBe(false);
     expect(readExports('export * as r from "./r";').reExportsAll).toBe(false);
+  });
+
+  it("ends a statement at a line break after a property named like a keyword, as after any name", () => {
+    for (const source of [
+      "export const pick = lib.default\nrun, other = 1\n",
+      "export const pick = lib?.new\nrun, other = 1\n",
+      "export const pick = (row) => row.readonly\nrun, other = 1\n",
+      "export const pick = row as typeof guards.is\nrun, other = 1\n",
+    ]) {
+      expect([...readExports(source).names], source).toEqual(["pick"]);
+    }
+    expect([
+      ...readExports("type Guard = typeof guards.is\nexport const other = 1\n").names,
+    ]).toEqual(["other"]);
   });
 
   it("names no type argument, parameter or default export's own name as an export", () => {

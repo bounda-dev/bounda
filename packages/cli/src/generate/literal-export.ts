@@ -176,6 +176,11 @@ const nameOf = (token: Token | undefined): string | null =>
 
 const isOpener = (token: Token): boolean => CLOSER_OF.has(token.text);
 
+// Whether the token at `index` is a property's name, which ends what it stands in like any name
+// whatever word it spells: `lib.default`, `guards.is`.
+const isProperty = (list: readonly Token[], index: number): boolean =>
+  NAMING_BEFORE.has(list[index - 1]?.text);
+
 // Whether an expression, or a type, may end with the token at `index` of `list`.
 interface CanEndFunction {
   (list: readonly Token[], index: number): boolean;
@@ -187,6 +192,7 @@ const endingAfter = (
   const ends: CanEndFunction = (list, index) => {
     const token = list[index] as Token;
     if (token.kind === "name") {
+      if (isProperty(list, index)) return true;
       const after = ending.get(token.text);
       return after === undefined
         ? !OPERAND_WORDS.has(token.text)
@@ -214,7 +220,8 @@ const continues = (token: Token): boolean => {
 // number, and a line break ends it.
 const endsType: CanEndFunction = (list, index) => {
   const token = list[index] as Token;
-  return token.kind === "punctuator" ? TYPE_ENDS.has(token.text) : !TYPE_OPERANDS.has(token.text);
+  if (token.kind === "punctuator") return TYPE_ENDS.has(token.text);
+  return isProperty(list, index) || !TYPE_OPERANDS.has(token.text);
 };
 
 const bracketsOf = (tokens: readonly Token[]): Brackets => {
@@ -305,7 +312,10 @@ export const readExports: ReadExportsFunction = (source) => {
       const previous = tokens[index - 1] as Token;
       if (index > start && startsDeclaration(index)) return stop(index);
       if (index > start && angles === 0) {
-        const goesOn = is(token, "|") || is(token, "&") || TYPE_OPERANDS.has(previous.text);
+        const goesOn =
+          is(token, "|") ||
+          is(token, "&") ||
+          (TYPE_OPERANDS.has(previous.text) && !isProperty(tokens, index - 1));
         if (token.newline && !goesOn) return index;
       }
       if (is(token, "<")) angles += 1;
@@ -420,7 +430,7 @@ export const readExports: ReadExportsFunction = (source) => {
     }
     // A `declare`d one is left out at run time, whatever its initializer says, even where the
     // statement before, going on in a doubt, took its `declare`.
-    const ambient = is(tokens[index - 1], "declare") && !NAMING_BEFORE.has(tokens[index - 2]?.text);
+    const ambient = is(tokens[index - 1], "declare") && !isProperty(tokens, index - 1);
     const lone = declarators.length === 1 && is(tokens[index], "const") && !ambient;
     for (const { names, value } of declarators) {
       for (const name of names) bind(name, lone ? value : null, exports);
