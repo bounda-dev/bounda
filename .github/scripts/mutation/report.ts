@@ -15,6 +15,7 @@ export interface MutantResult {
   readonly mutatorName?: string;
   readonly replacement?: string;
   readonly location?: Location;
+  readonly statusReason?: string;
   readonly coveredBy?: readonly string[];
   readonly killedBy?: readonly string[];
   // Milliseconds the mutant's run took, written only when the mutant ran: a mutant an incremental
@@ -48,6 +49,32 @@ export interface Report {
   readonly testFiles?: Readonly<Record<string, TestFile>>;
   readonly [field: string]: unknown;
 }
+
+export interface TestKeyFunction {
+  (path: string, test: TestDefinition): string;
+}
+
+// What tells a test apart across reports, where its id does not: its file, its name and where
+// it starts, as Stryker's incremental mode tells it. Two tests of one name in a file are two
+// tests, and one test run in two environments is one. A test without a location, as one declared
+// in another module comes, starts the file: Stryker writes it either way.
+export const testKey: TestKeyFunction = (path, { name, location }) =>
+  [path, name, location?.start.line ?? 1, location?.start.column ?? 1].join("\u0000");
+
+export interface MutantKeyFunction {
+  (mutant: MutantResult): string;
+}
+
+// What tells a mutant apart from the others of its file, as long as the file's source is the same.
+export const mutantKey: MutantKeyFunction = ({ mutatorName, replacement, location }) =>
+  [
+    mutatorName,
+    replacement,
+    location?.start.line,
+    location?.start.column,
+    location?.end.line,
+    location?.end.column,
+  ].join("\u0000");
 
 export interface Score {
   readonly score: number;

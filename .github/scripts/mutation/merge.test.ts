@@ -24,6 +24,10 @@ const renumbered = {
   },
 };
 
+// The test files as they are now: `a.test.ts` as `tests` holds it, `b.test.ts` edited.
+const testSource = (path: string): string | undefined =>
+  path === "a.test.ts" ? "a" : path === "b.test.ts" ? "after" : undefined;
+
 const sources = (...paths: readonly string[]): readonly SourceFile[] =>
   paths.map((path) => ({ path, source: path }));
 
@@ -60,6 +64,7 @@ describe("mergeReports", () => {
       ],
       previous: undefined,
       keep: sources("one.ts", "two.ts"),
+      testSource,
     });
     expect(merged.files["one.ts"]?.source).toBe("one");
     expect(merged.files["two.ts"]?.source).toBe("two");
@@ -74,6 +79,7 @@ describe("mergeReports", () => {
       ],
       previous: undefined,
       keep: sources("one.ts", "two.ts"),
+      testSource,
     });
     const nameOf = new Map(
       merged.testFiles?.["a.test.ts"]?.tests.map(({ id, name }) => [id, name]),
@@ -93,6 +99,7 @@ describe("mergeReports", () => {
       shards: [{ report: shardOne, files: new Set(["one.ts"]) }],
       previous,
       keep: sources("one.ts", "two.ts"),
+      testSource,
     });
     expect(merged.files["two.ts"]?.source).toBe("previous");
     const first = merged.testFiles?.["a.test.ts"]?.tests.find(({ name }) => name === "first");
@@ -134,6 +141,7 @@ describe("mergeReports", () => {
       ],
       previous,
       keep: sources("one.ts"),
+      testSource,
     });
     expect(merged.files["one.ts"]?.mutants.map(({ duration }) => duration)).toEqual([
       300,
@@ -149,6 +157,7 @@ describe("mergeReports", () => {
         files: { "three.ts": { source: "old", mutants: [{ status: "Survived" }] } },
       },
       keep: sources("one.ts", "three.ts"),
+      testSource,
     });
     expect(Object.keys(merged.files)).toEqual(["one.ts", "three.ts"]);
     expect(merged.files["three.ts"]).toEqual({
@@ -163,6 +172,7 @@ describe("mergeReports", () => {
       shards: [{ report: shardOne, files: new Set(["one.ts"]) }],
       previous: undefined,
       keep: sources("one.ts", "three.ts"),
+      testSource,
     });
     expect(Object.keys(merged.files)).toEqual(["one.ts"]);
   });
@@ -182,6 +192,7 @@ describe("mergeReports", () => {
       ],
       previous: undefined,
       keep: sources("one.ts"),
+      testSource,
     });
     expect(Object.keys(merged.files)).toEqual(["one.ts"]);
     expect(merged.files["one.ts"]?.mutants[0]?.killedBy).toEqual([]);
@@ -203,6 +214,7 @@ describe("mergeReports", () => {
       ],
       previous: undefined,
       keep: sources("one.ts", "two.ts"),
+      testSource,
     });
     const listed = merged.testFiles?.["a.test.ts"]?.tests ?? [];
     expect(listed.map(({ name }) => name).sort()).toEqual(["first", "second"]);
@@ -212,11 +224,13 @@ describe("mergeReports", () => {
     expect(coveredBy?.map((id) => nameOf.get(id))).toEqual(["second", "first"]);
   });
 
-  it("knows a test by its name, as shards give its location or leave it out", () => {
+  it("knows a test without a location as the one that starts the file, as Stryker writes it either way", () => {
     const unplaced = {
       "a.test.ts": {
         source: "a",
-        tests: renumbered["a.test.ts"].tests.map(({ id, name }) => ({ id, name })),
+        tests: renumbered["a.test.ts"].tests.map(({ id, name, location }) =>
+          name === "first" ? { id, name } : { id, name, location },
+        ),
       },
     };
     const merged = mergeReports({
@@ -226,6 +240,7 @@ describe("mergeReports", () => {
       ],
       previous: undefined,
       keep: sources("one.ts", "two.ts"),
+      testSource,
     });
     const listed = merged.testFiles?.["a.test.ts"]?.tests ?? [];
     expect(listed.map(({ name }) => name)).toEqual(["first", "second"]);
@@ -234,7 +249,71 @@ describe("mergeReports", () => {
     expect(killedBy?.map((id) => nameOf.get(id))).toEqual(["first"]);
   });
 
+  it("keeps the tests of the previous report no shard ran, while their file is as it was", () => {
+    const previous: Report = {
+      files: {
+        "two.ts": {
+          source: "two",
+          mutants: [{ status: "Killed", coveredBy: ["0", "1", "2"], killedBy: ["1", "2"] }],
+        },
+      },
+      testFiles: {
+        "a.test.ts": { source: "a", tests: [{ id: "0", name: "first" }] },
+        "only-two.test.ts": { source: "same", tests: [{ id: "1", name: "kills two" }] },
+        "gone.test.ts": { source: "gone", tests: [{ id: "2", name: "killed two" }] },
+      },
+    };
+    // The shard that mutated `one.ts` ran only the tests that reach it.
+    const shard: Report = {
+      files: { "one.ts": { source: "one", mutants: [] } },
+      testFiles: { "a.test.ts": { source: "a", tests: [{ id: "5", name: "first" }] } },
+    };
+    const merged = mergeReports({
+      shards: [{ report: shard, files: new Set(["one.ts"]) }],
+      previous,
+      keep: sources("one.ts", "two.ts"),
+      testSource: (path) => (path === "only-two.test.ts" ? "same" : testSource(path)),
+    });
+    expect(Object.keys(merged.testFiles ?? {})).toEqual(["a.test.ts", "only-two.test.ts"]);
+    const kills = merged.testFiles?.["only-two.test.ts"]?.tests[0]?.id;
+    expect(merged.files["two.ts"]?.mutants[0]?.killedBy).toEqual([kills]);
+    expect(merged.files["two.ts"]?.mutants[0]?.coveredBy).toHaveLength(2);
+  });
+
+  it("takes from a file of the previous report the tests edited since it ran", () => {
+    const previous: Report = {
+      files: {
+        "two.ts": {
+          source: "two",
+          mutants: [{ status: "Killed", coveredBy: ["0", "1"], killedBy: ["1"] }],
+        },
+      },
+      testFiles: {
+        "a.test.ts": { source: "a", tests: [{ id: "0", name: "first" }] },
+        "b.test.ts": { source: "before", tests: [{ id: "1", name: "edited" }] },
+      },
+    };
+    const shard: Report = {
+      files: { "one.ts": { source: "one", mutants: [] } },
+      testFiles: {
+        "a.test.ts": { source: "a", tests: [{ id: "5", name: "first" }] },
+        "b.test.ts": { source: "after", tests: [{ id: "6", name: "edited" }] },
+      },
+    };
+    const merged = mergeReports({
+      shards: [{ report: shard, files: new Set(["one.ts"]) }],
+      previous,
+      keep: sources("one.ts", "two.ts"),
+      testSource,
+    });
+    const first = merged.testFiles?.["a.test.ts"]?.tests[0]?.id;
+    expect(merged.files["two.ts"]?.mutants[0]).toMatchObject({
+      coveredBy: [first],
+      killedBy: [],
+    });
+  });
+
   it("refuses to merge nothing", () => {
-    expect(() => mergeReports({ shards: [], previous: undefined, keep: [] })).toThrow();
+    expect(() => mergeReports({ shards: [], previous: undefined, keep: [], testSource })).toThrow();
   });
 });

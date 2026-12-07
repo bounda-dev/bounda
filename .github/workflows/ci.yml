@@ -203,9 +203,6 @@ jobs:
     outputs:
       vitest_results: ${{ steps.vitest-results.outputs.cache-matched-key != '' }}
       packages: ${{ steps.list.outputs.packages }}
-      mutated: ${{ steps.list.outputs.mutated }}
-      planned: ${{ steps.list.outputs.planned }}
-      max_shards: ${{ steps.list.outputs.max_shards }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -222,9 +219,21 @@ jobs:
           else
             base="HEAD~1"
           fi
-          changed=$(git diff --name-only "$base" HEAD)
+          # A release changes nothing a test or a mutant can tell: each package's changelog, and
+          # in its manifest the version alone. Left out, the pull request that versions the
+          # packages selects none, instead of every one it bumps.
+          changed=$(git diff --name-only "$base" HEAD | while IFS= read -r file; do
+            case "$file" in
+              (packages/*/CHANGELOG.md) continue ;;
+              (packages/*/package.json)
+                before=$(git show "$base:$file" 2>/dev/null | jq 'del(.version)' 2>/dev/null || true)
+                after=$(jq 'del(.version)' "$file" 2>/dev/null || true)
+                if [ -n "$before" ] && [ "$before" = "$after" ]; then continue; fi ;;
+            esac
+            echo "$file"
+          done)
           all="core sqlite postgresql cli react-router create-bounda cloudflare test-containers"
-          if echo "$changed" | grep -qE '^(pnpm-workspace\.yaml|pnpm-lock\.yaml|patches/|\.github/workflows/ci\.yml|\.github/actions/|tsconfig\.base\.json)'; then
+          if echo "$changed" | grep -qE '^(pnpm-workspace\.yaml|pnpm-lock\.yaml|patches/|\.github/workflows/(ci|mutation)\.yml|\.github/actions/|\.github/scripts/mutation|tsconfig\.base\.json)'; then
             selected="$all"
           else
             selected=""
@@ -234,18 +243,7 @@ jobs:
           fi
           packages=$(printf '%s\n' $selected | sed '/^$/d' | jq -R . | jq -sc .)
           echo "packages=$packages" >> "$GITHUB_OUTPUT"
-          echo "Mutation testing for: $packages"
-          # The packages whose full mutation run is too long for one job, and the most shards each
-          # may take; the plan takes as few as its changes need.
-          max_shards='{"core": 8, "cli": 2, "postgresql": 3}'
-          # The merge queue skips mutation testing: the pull request ran it on the same changes, and
-          # main runs it again once they land.
-          if [ "${{ github.event_name }}" = "merge_group" ]; then mutated="[]"; else mutated="$packages"; fi
-          {
-            echo "mutated=$mutated"
-            echo "planned=$(jq -c --argjson max "$max_shards" '[.[] | select($max[.] != null)]' <<<"$mutated")"
-            echo "max_shards=$max_shards"
-          } >> "$GITHUB_OUTPUT"
+          echo "Changed packages: $packages"
       # The test shards split the suite by each file's duration in the last run (BalancedShards in
       # vitest.sequencer.ts), each on its own: restored once here and handed to both, the
       # durations are the same for each, so no file runs twice or never.
@@ -322,293 +320,30 @@ jobs:
       - run: DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib node -e "" 2>&1 | grep -q GuardMalloc
       - run: pnpm --filter @bounda-dev/sqlite exec vitest run src/close-once.test.ts
 
-  # A package whose full mutation run would not fit one job is split into shards. The plan, made
-  # once here from the package's last report, takes the fewest shards, up to the package's most,
-  # whose slowest should finish within MUTATION_TARGET_MINUTES, gives each the files whose mutants
-  # add up to an even share of the run's time, predicts in the job summary how long each will
-  # take (.github/scripts/mutation-plan.ts), and hands every shard that same report as its
-  # incremental file: each reuses what it can of the whole package, and no file is mutated twice
-  # or never.
-  mutation-plan:
-    name: Mutation plan (${{ matrix.package }})
-    needs: changes
-    if: needs.changes.outputs.planned != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        package: ${{ fromJSON(needs.changes.outputs.planned) }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 24
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/${{ matrix.package }}/.stryker-tmp/incremental.json
-          key: stryker-${{ matrix.package }}-${{ github.sha }}
-          restore-keys: stryker-${{ matrix.package }}-
-      - shell: bash
-        env:
-          PACKAGE: ${{ matrix.package }}
-          MAX_SHARDS: ${{ fromJSON(needs.changes.outputs.max_shards)[matrix.package] }}
-          # A shard held is a runner the repository's other jobs wait for: past this, more shards
-          # finish sooner but cost every other pull request its wait.
-          MUTATION_TARGET_MINUTES: 10
-          # The mutation job's timeout-minutes.
-          MUTATION_TIMEOUT_MINUTES: 60
-        run: |
-          mkdir -p plan
-          incremental="packages/$PACKAGE/.stryker-tmp/incremental.json"
-          # Without a cache, as before main's first one lands, the report main last sent to the
-          # dashboard serves: with no report at all, the shards test every mutant, a full run whose
-          # shards the plan can only spread by size.
-          if [ ! -f "$incremental" ]; then
-            mkdir -p "$(dirname "$incremental")"
-            if curl --fail --silent --show-error --location --max-time 300 --retry 2 --output "$incremental" \
-              "https://dashboard.stryker-mutator.io/api/reports/github.com/${GITHUB_REPOSITORY}/main?module=$PACKAGE" \
-              && jq -e '.files | type == "object"' "$incremental" > /dev/null; then
-              echo "No cached $PACKAGE report: planned from the dashboard's" >> plan.log
-            else
-              rm -f "$incremental"
-              echo "::warning::No $PACKAGE report in the cache or on the dashboard: the shards test every mutant"
-            fi
-          fi
-          node .github/scripts/mutation-plan.ts "$PACKAGE" "$MAX_SHARDS" "$MUTATION_TARGET_MINUTES" "$incremental" > plan/plan.json 2>> plan.log
-          # A file is the smallest unit a shard takes: one whose mutants alone near the mutation
-          # job's timeout needs splitting in the source, not more shards.
-          awk -v package="$PACKAGE" -v limit="$MUTATION_TIMEOUT_MINUTES" '/^Shard / && $(NF-1) > limit * 0.8 {
-            sub(":", "", $2)
-            print "::warning::Shard " $2 " of " package " is predicted to take " $(NF-1) " of its " limit " minutes"
-          }' plan.log
-          if [ -f "$incremental" ]; then cp "$incremental" plan/incremental.json; fi
-          {
-            echo "## Mutation plan: $PACKAGE"
-            echo
-            echo '```text'
-            cat plan.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mutation-plan-${{ matrix.package }}
-          path: plan/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
-
-  # The mutation jobs: one for each package without a plan, one for each shard a plan took.
-  mutation-matrix:
-    name: Mutation matrix
-    needs: [changes, mutation-plan]
-    if: ${{ !cancelled() && needs.changes.outputs.mutated != '[]' && needs.mutation-plan.result != 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      include: ${{ steps.matrix.outputs.include }}
-    steps:
-      - if: needs.changes.outputs.planned != '[]'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: mutation-plan-*
-          path: plans
-      - id: matrix
-        shell: bash
-        env:
-          MUTATED: ${{ needs.changes.outputs.mutated }}
-        run: |
-          include=$(for package in $(jq -r '.[]' <<<"$MUTATED"); do
-            plan="plans/mutation-plan-$package/plan.json"
-            if [ -f "$plan" ]; then
-              jq -c --arg package "$package" \
-                'length as $shards | range($shards) | {package: $package, shard: (. + 1), shards: $shards, planned: true}' "$plan"
-            else
-              jq -nc --arg package "$package" '{package: $package, shard: 1, shards: 1, planned: false}'
-            fi
-          done | jq -sc .)
-          echo "include=$include" >> "$GITHUB_OUTPUT"
-
-  # The timeout fits a full run of a job, not just an incremental one: GitHub evicts a cache nobody
-  # has read for a week, and a job the timeout cancels saves none, since Stryker writes its
-  # incremental file at the end. A shard's report carries the whole package, its own files run and
-  # the rest as the incremental file had them, so each shard holds the break threshold on about
-  # the package's score. It starts alongside `check` rather than after it: mutation is the
-  # longest job, and waiting would add `check`'s whole run to every pull request's.
+  # Mutation testing of the packages the change reaches, held to each one's break threshold: only
+  # what the change can have made worse is tested (mutation.yml, where the nightly and weekly runs
+  # test the rest). The merge queue skips it: the pull request ran it on the same changes, and
+  # the push to main starts from the pull request's reports.
   mutation:
-    name: Mutation (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
-    needs: mutation-matrix
-    if: ${{ !cancelled() && needs.mutation-matrix.result == 'success' }}
-    runs-on: ubuntu-latest
-    # The plan job's MUTATION_TIMEOUT_MINUTES follows it.
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.mutation-matrix.outputs.include) }}
-    env:
-      # Stryker runs the tests once per mutant: PostgreSQL's and the libSQL server's keep one
-      # container for all of them.
-      BOUNDA_PG_REUSE: "1"
-      BOUNDA_LIBSQL_REUSE: "1"
-      PACKAGE: ${{ matrix.package }}
-      SHARD: ${{ matrix.planned && format('-{0}-of-{1}', matrix.shard, matrix.shards) || '' }}
-      # As in the test job.
-      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-    steps:
-      # As in the test job.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: ./.github/actions/setup
-      - if: ${{ !matrix.planned }}
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/${{ matrix.package }}/.stryker-tmp/incremental.json
-          key: stryker-${{ matrix.package }}-${{ github.sha }}
-          restore-keys: stryker-${{ matrix.package }}-
-      - if: matrix.planned
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mutation-plan-${{ matrix.package }}
-          path: plan
-      - run: pnpm build
-      - shell: bash
-        env:
-          STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
-        run: |
-          args=()
-          if [ "${{ matrix.planned }}" = "true" ]; then
-            if [ -f plan/incremental.json ]; then
-              mkdir -p "packages/$PACKAGE/.stryker-tmp"
-              cp plan/incremental.json "packages/$PACKAGE/.stryker-tmp/incremental.json"
-            fi
-            mkdir -p "packages/$PACKAGE/reports/mutation"
-            jq '.[${{ matrix.shard }} - 1]' plan/plan.json > "packages/$PACKAGE/reports/mutation/files.json"
-            files=$(jq -r 'join(",")' "packages/$PACKAGE/reports/mutation/files.json")
-            # Without --mutate, Stryker would mutate the whole package.
-            if [ -z "$files" ]; then
-              echo "::error::The plan gave shard ${{ matrix.shard }} no file"
-              exit 1
-            fi
-            # A shard's report is merged with the others' by the mutation-report job, which sends
-            # the whole to the dashboard. Stryker runs only the tests related to the files it
-            # mutates, and a shard may hold none any test reaches, such as files of types only.
-            args=(--mutate "$files" --allowEmpty --reporters clear-text,progress,html,json)
-          elif [ "$GITHUB_REF" = "refs/heads/main" ] && [ -n "${STRYKER_DASHBOARD_API_KEY:-}" ]; then
-            args=(--reporters clear-text,progress,html,dashboard)
-          fi
-          # Vitest adds a job summary on every run Stryker starts, one per mutant, past what GitHub
-          # takes; the step below writes the one that matters.
-          env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" test:mutation "${args[@]}" 2>&1 | tee mutation.log
-          # Stryker writes no report when the files it mutates hold no mutant. An empty one tells the
-          # merge the shard ran, so it records those files and the next plan weighs them at nothing.
-          report="packages/$PACKAGE/reports/mutation/mutation.json"
-          if [ "${{ matrix.planned }}" = "true" ] && [ ! -f "$report" ]; then
-            if [ -f plan/incremental.json ]; then
-              jq '.files = {} | .testFiles = {}' plan/incremental.json > "$report"
-            else
-              echo '{"schemaVersion":"1.0","thresholds":{"high":80,"low":60},"files":{}}' > "$report"
-            fi
-          fi
-      - if: always()
-        shell: bash
-        run: |
-          {
-            echo "## Mutation testing: ${PACKAGE}${SHARD}"
-            echo
-            echo '```text'
-            awk '/^-*\|/,/^-*\|$/ { if (n++ < 60) print substr($0, 1, 200) }' mutation.log
-            grep -E "Final mutation score" mutation.log | sed 's/.*INFO MutationTestReportHelper//' | head -n 1 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      # A planned package's cache is the merged report, which the mutation-report job saves.
-      - if: always() && !matrix.planned
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/${{ matrix.package }}/.stryker-tmp/incremental.json
-          key: stryker-${{ matrix.package }}-${{ github.sha }}
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mutation-${{ matrix.package }}${{ env.SHARD }}
-          path: |
-            packages/${{ matrix.package }}/reports/mutation/mutation.html
-            packages/${{ matrix.package }}/reports/mutation/mutation.json
-            packages/${{ matrix.package }}/reports/mutation/files.json
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 14
-
-  # The shards of a package add up to the report of a whole run: its score in the summary, the
-  # package's next incremental file in the cache, and on main the whole report on the dashboard,
-  # as the dashboard reporter sends one. It runs once the shards ran, whether or not they passed;
-  # a shard that left no report keeps its files' results from the report the plan started from.
-  mutation-report:
-    name: Mutation report (${{ matrix.package }})
-    needs: [changes, mutation]
-    if: ${{ !cancelled() && needs.changes.outputs.planned != '[]' && (needs.mutation.result == 'success' || needs.mutation.result == 'failure') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        package: ${{ fromJSON(needs.changes.outputs.planned) }}
-    env:
-      PACKAGE: ${{ matrix.package }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mutation-plan-${{ matrix.package }}
-          path: plan
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: mutation-${{ matrix.package }}-*-of-*
-          path: shards
-      - shell: bash
-        env:
-          STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
-        run: |
-          directories=()
-          shards=$(jq length plan/plan.json)
-          for shard in $(seq 1 "$shards"); do directories+=("shards/mutation-$PACKAGE-$shard-of-$shards"); done
-          incremental="packages/$PACKAGE/.stryker-tmp/incremental.json"
-          mkdir -p "$(dirname "$incremental")"
-          node .github/scripts/mutation-report.ts "$PACKAGE" "$incremental" plan/incremental.json "${directories[@]}" | tee score.txt
-          {
-            echo "## Mutation testing: $PACKAGE"
-            echo
-            echo '```text'
-            cat score.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          # The dashboard only shows the score: when it is down, main stays green and says so.
-          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ -n "${STRYKER_DASHBOARD_API_KEY:-}" ]; then
-            curl --fail-with-body --silent --show-error -X PUT \
-              -H "X-Api-Key: $STRYKER_DASHBOARD_API_KEY" -H "Content-Type: application/json" \
-              --data-binary @"$incremental" \
-              "https://dashboard.stryker-mutator.io/api/reports/github.com/${GITHUB_REPOSITORY}/main?module=$PACKAGE" \
-              || echo "::warning::The Stryker dashboard did not take the $PACKAGE report"
-          fi
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/${{ matrix.package }}/.stryker-tmp/incremental.json
-          key: stryker-${{ matrix.package }}-${{ github.sha }}
+    name: Mutation
+    needs: changes
+    if: needs.changes.outputs.packages != '[]' && github.event_name != 'merge_group'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/mutation.yml
+    with:
+      packages: ${{ needs.changes.outputs.packages }}
+      mode: regressions
+    secrets: inherit
 
   # The one check branch protection and a merge queue need to require: it fails when any job above
   # failed or was cancelled, and passes when the rest succeeded or were skipped because the change
   # does not reach them.
   passed:
     name: CI passed
-    needs: [check, test, test-report, docs, version, changes, windows, guard-malloc, mutation-plan, mutation-matrix, mutation, mutation-report]
+    needs: [check, test, test-report, docs, version, changes, windows, guard-malloc, mutation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

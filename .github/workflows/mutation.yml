@@ -1,0 +1,350 @@
+name: Mutation
+
+# Mutation testing with Stryker, in the three modes of .github/scripts/mutation/mode.ts:
+# - `regressions`, which ci.yml calls on every pull request and push to main for the packages the
+#   change reaches: it tests what the change can have made worse and holds the score, a floor, to
+#   each package's break threshold;
+# - `incremental`, every night on main, for the survivors the day's new tests may kill: the score
+#   is exact again;
+# - `full`, every Sunday, every mutant anew: what catches a result gone stale for a reason an
+#   incremental run cannot see, such as a dependency or a change in another package.
+# A branch gets its exact score ahead of the night with
+# `gh workflow run mutation.yml --ref <branch> -f mode=incremental`.
+#
+# A run starts from the reports of earlier ones and leaves its own for the next: main's in a
+# cache every ref can read, a pull request's in a cache of its own, and, as an artifact, for the
+# push to main that merges it, which cannot read a pull request's caches.
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: The packages to test, as a JSON array of their directory names.
+        type: string
+        required: true
+      mode:
+        description: regressions, incremental or full.
+        type: string
+        required: true
+  schedule:
+    - cron: "23 2 * * 1-6"
+    # The `full` run: the MODE below tells it by this very expression.
+    - cron: "23 2 * * 0"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to test again of what earlier reports hold.
+        type: choice
+        options: [incremental, full, regressions]
+        default: incremental
+      packages:
+        description: The packages to test, as a JSON array of their directory names; all when empty.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  # To fetch the reports of the pull request a push to main merged.
+  actions: read
+  pull-requests: read
+
+env:
+  MODE: ${{ inputs.mode || (github.event.schedule == '23 2 * * 0' && 'full') || 'incremental' }}
+  PACKAGES: ${{ inputs.packages || '["core","sqlite","postgresql","cli","react-router","create-bounda","cloudflare","test-containers"]' }}
+  # Whose reports the run leaves: main's, which every ref starts from, or its own ref's.
+  SCOPE: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}
+
+jobs:
+  # What each package has to test, and in how many jobs. A package whose results an earlier report
+  # already holds for this very tree takes none; any other takes the fewest shards whose slowest
+  # should finish within the mode's minutes, since every shard holds one of the few runners all
+  # pull requests share (.github/scripts/mutation-plan.ts).
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      # The key is never there: the newest cache under the prefix is restored.
+      - name: Restore main's reports
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mutation/main
+          key: mutation-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutation-main-
+      - name: Restore this ref's reports
+        if: env.SCOPE == 'pr'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mutation/pr
+          key: mutation-pr-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutation-pr-
+      # A push to main is a pull request merged, whose last run tested these very changes. Its
+      # reports usually name the tree main now has, and the plan then takes no shard. A pull
+      # request from a fork is left out: its run is not the repository's word. Best effort: with
+      # no report, the plan starts from main's own.
+      - name: Fetch the reports of the pull request this push merged
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq "map(select(.merged_at != null and .head.repo.full_name == \"$GITHUB_REPOSITORY\")) | first | .head.sha // empty") || head=""
+          if [ -z "$head" ]; then
+            echo "No pull request of this repository merged as $GITHUB_SHA"
+            exit 0
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&status=completed" \
+            --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty') || run=""
+          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir mutation/merged; then
+            echo "The reports of run $run:"
+            ls -l mutation/merged
+          else
+            echo "The last run of $head left no mutation report"
+          fi
+      - id: plan
+        shell: bash
+        env:
+          # The most shards a package takes, one unless named here.
+          MAX_SHARDS: '{"core": 8, "cli": 2, "postgresql": 3}'
+          # The same for a run that tests every mutant: `full`, or any run of a package no
+          # earlier report knows.
+          MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 4}'
+          # The run job's timeout-minutes.
+          MUTATION_TIMEOUT_MINUTES: 60
+          # The report of `core` is a hundred megabytes, and the plan may read three.
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$PACKAGES" > /dev/null; then
+            echo "::error::The packages to test must be a JSON array of directory names, not: $PACKAGES"
+            exit 1
+          fi
+          # What an incremental run of a package looks at, its sources and its tests, and what the
+          # run is made of, the toolchain and this pipeline, so that a change to either runs
+          # through it. What a change to another package does to its results no incremental run
+          # sees: the `full` run does.
+          tree() {
+            git rev-parse "HEAD:packages/$1" HEAD:pnpm-lock.yaml HEAD:pnpm-workspace.yaml \
+              HEAD:tsconfig.base.json HEAD:vitest.sequencer.ts HEAD:vitest.timeout.ts HEAD:vitest.trace.ts \
+              HEAD:.github/scripts HEAD:.github/actions HEAD:.github/workflows/mutation.yml \
+              | sha256sum | cut -d ' ' -f 1
+          }
+          for package in $(jq -r '.[]' <<<"$PACKAGES"); do
+            reports=("mutation/pr/$package.json" "mutation/merged/$package.json" "mutation/main/$package.json")
+            limits="$MODE"
+            if [ ! -f "${reports[0]}" ] && [ ! -f "${reports[1]}" ] && [ ! -f "${reports[2]}" ]; then limits=full; fi
+            # The minutes a shard should take. On the path of a merge a shard held is a runner
+            # the repository's other jobs wait for, and a minute more is one every pull request
+            # waits; off it, fewer and longer shards cost nobody a wait.
+            case "$limits" in
+              regressions) target=8; max="$MAX_SHARDS" ;;
+              incremental) target=20; max="$MAX_SHARDS" ;;
+              *) target=30; max="$MAX_SHARDS_FULL" ;;
+            esac
+            fingerprint=$(tree "$package")
+            MUTATION_MAX_SHARDS=$(jq -r --arg package "$package" '.[$package] // 1' <<<"$max") \
+              MUTATION_TARGET_MINUTES="$target" \
+              node .github/scripts/mutation-plan.ts "$package" "$MODE" "$fingerprint" "${reports[@]}" | tee -a plan.log
+          done
+          include=$(for package in $(jq -r '.[]' <<<"$PACKAGES"); do
+            jq -c --arg package "$package" \
+              '(.shards | length) as $shards | range($shards) | {package: $package, shard: (. + 1), shards: $shards}' "plan/$package/plan.json"
+          done | jq -sc .)
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Mutation plan: $MODE"
+            echo
+            echo '```text'
+            grep -v '^::' plan.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-plan
+          path: plan/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
+  # no threshold: its report counts the mutants the mask hid as killed, and only its own files
+  # are its to tell, so the report job holds the score. The timeout fits a shard of a run that
+  # tests every mutant. It starts alongside ci.yml's `check` rather than after it: mutation is
+  # the longest job, and waiting would add `check`'s whole run to every pull request's.
+  run:
+    name: Run (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    needs: plan
+    if: needs.plan.outputs.include != '[]'
+    runs-on: ubuntu-latest
+    # The plan job's MUTATION_TIMEOUT_MINUTES follows it.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
+    env:
+      # Stryker runs the tests once per mutant: PostgreSQL's and the libSQL server's keep one
+      # container for all of them.
+      BOUNDA_PG_REUSE: "1"
+      BOUNDA_LIBSQL_REUSE: "1"
+      PACKAGE: ${{ matrix.package }}
+      SHARD: ${{ matrix.shard }}
+      # As in ci.yml's test job.
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      # As in ci.yml's test job.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mutation-plan
+          path: plan
+      - run: pnpm build
+      - shell: bash
+        run: |
+          NODE_OPTIONS=--max-old-space-size=8192 node .github/scripts/mutation-shard.ts "$PACKAGE" "$SHARD"
+          # Vitest adds a job summary on every run Stryker starts, one per mutant, past what GitHub
+          # takes; the report job writes the one that matters.
+          env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" exec stryker run reports/mutation/stryker.shard.json
+          # Stryker writes no report when the files it mutates hold no mutant. An empty one tells
+          # the report job the shard ran, so it records those files and the next plan weighs them
+          # at nothing.
+          report="packages/$PACKAGE/reports/mutation/mutation.json"
+          if [ ! -f "$report" ]; then
+            echo '{"schemaVersion":"1.0","thresholds":{"high":80,"low":60},"files":{}}' > "$report"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-${{ matrix.package }}-${{ matrix.shard }}-of-${{ matrix.shards }}
+          path: |
+            packages/${{ matrix.package }}/reports/mutation/mutation.json
+            packages/${{ matrix.package }}/reports/mutation/files.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+
+  # The shards of a package add up to the report of a whole run (.github/scripts/mutation-report.ts):
+  # its score and the mutants the run found in the summary, the report where the next run starts
+  # from, a page to read it in, and on main the Stryker dashboard. The score is held here to each
+  # package's break threshold, after everything is kept, so a run under it is not tested again.
+  #
+  # It runs whatever became of the shards: one that left no report keeps its files' results from
+  # the seed. That holds for a cancelled run too, so the shards that had finished when a new
+  # commit arrived are not run again for it.
+  report:
+    name: Report
+    needs: [plan, run]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mutation-plan
+          path: plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: mutation-*-of-*
+          path: shards
+      # A cancelled run with no shard finished has nothing to keep, and the run that replaced it
+      # waits for this job.
+      - id: shards
+        shell: bash
+        env:
+          CANCELLED: ${{ needs.run.result == 'cancelled' }}
+        run: |
+          mkdir -p shards
+          reports=$(find shards -name mutation.json | wc -l)
+          if [ "$CANCELLED" = "true" ] && [ "$reports" -eq 0 ]; then proceed=false; else proceed=true; fi
+          echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
+      - if: steps.shards.outputs.proceed == 'true'
+        uses: ./.github/actions/setup
+      - id: report
+        if: steps.shards.outputs.proceed == 'true'
+        shell: bash
+        env:
+          # The report of `core` is a hundred megabytes, and its shards each bring their share.
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          below=false
+          for package in $(jq -r '.[]' <<<"$PACKAGES"); do
+            code=0
+            node .github/scripts/mutation-report.ts "$package" > summary.md || code=$?
+            cat summary.md >> "$GITHUB_STEP_SUMMARY"
+            if [ "$code" -eq 2 ]; then
+              below=true
+              echo "::error::The mutation score of $package is under its break threshold"
+            elif [ "$code" -ne 0 ]; then
+              exit "$code"
+            fi
+          done
+          echo "below=$below" >> "$GITHUB_OUTPUT"
+      # The reports of the packages this run did not test stay as the newest cache has them.
+      - name: Restore the reports this run adds its own to
+        if: steps.shards.outputs.proceed == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mutation/${{ env.SCOPE }}
+          key: mutation-${{ env.SCOPE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutation-${{ env.SCOPE }}-
+      - if: steps.shards.outputs.proceed == 'true'
+        shell: bash
+        run: |
+          mkdir -p mutation/out "mutation/$SCOPE"
+          cp -R mutation/out/. "mutation/$SCOPE/"
+      - if: steps.shards.outputs.proceed == 'true' && hashFiles('mutation/out/*') != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mutation/${{ env.SCOPE }}
+          key: mutation-${{ env.SCOPE }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # What the push to main that merges this pull request starts from.
+      - if: steps.shards.outputs.proceed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-report
+          path: mutation/out/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+      - if: steps.shards.outputs.proceed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-html
+          path: mutation/view/*.html
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+      # The dashboard only shows the score: when it does not take a report, main stays green and
+      # says so.
+      - if: steps.shards.outputs.proceed == 'true' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
+        run: |
+          if [ -z "${STRYKER_DASHBOARD_API_KEY:-}" ]; then exit 0; fi
+          for package in $(jq -r '.[]' <<<"$PACKAGES"); do
+            if [ ! -f "mutation/view/$package.json" ]; then continue; fi
+            curl --fail-with-body --silent --show-error --max-time 120 -X PUT \
+              -H "X-Api-Key: $STRYKER_DASHBOARD_API_KEY" -H "Content-Type: application/json" \
+              --data-binary @"mutation/view/$package.json" \
+              "https://dashboard.stryker-mutator.io/api/reports/github.com/${GITHUB_REPOSITORY}/main?module=$package" \
+              || echo "::warning::The Stryker dashboard did not take the $package report"
+          done
+      - name: Hold each score to its break threshold
+        if: steps.report.outputs.below == 'true'
+        shell: bash
+        run: exit 1
