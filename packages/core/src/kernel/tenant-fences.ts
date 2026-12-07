@@ -51,6 +51,12 @@ const freshToken = (): string => crypto.randomUUID();
 const fencesOf = (readModels: FencedStores["readModels"]): readonly TenantFenceStore[] =>
   readModels.map(({ storage }) => storage.fence);
 
+// A fence as a call read or set it, and the store that holds it.
+interface HeldFence {
+  readonly store: TenantFenceStore;
+  readonly fence: TenantFence;
+}
+
 // Sets `fence` over `found` in one compare-and-set, and resolves whether it stands: `false` once
 // another call changed the fence after `found` was read.
 const replaced = async (
@@ -74,7 +80,7 @@ const raiseLedger = async (
   ledger: TenantFenceStore,
   tenant: string,
   since: string,
-): Promise<TenantFence> => {
+): Promise<HeldFence> => {
   for (;;) {
     const found = await ledger.read();
     refuseForgotten(found);
@@ -84,7 +90,7 @@ const raiseLedger = async (
       since: found.state === "frozen" ? found.since : since,
       token: freshToken(),
     };
-    if (await replaced(ledger, found, raised)) return raised;
+    if (await replaced(ledger, found, raised)) return { store: ledger, fence: raised };
   }
 };
 
@@ -113,8 +119,7 @@ const follow = async (
 const lowerLedger = async (
   storage: TenantFenceStore,
   readModels: readonly TenantFenceStore[],
-  ledger: TenantFenceStore,
-  raised: TenantFence,
+  raised: HeldFence,
 ): Promise<void> => {
   for (;;) {
     const found = await storage.read();
@@ -122,7 +127,7 @@ const lowerLedger = async (
     const opened: TenantFence = { state: "open", token: freshToken() };
     if (!(await replaced(storage, found, opened))) continue;
     await follow(storage, readModels, opened);
-    await ledger.set({ state: "open" }, { expected: raised });
+    await raised.store.set({ state: "open" }, { expected: raised.fence });
     return;
   }
 };
@@ -150,9 +155,7 @@ export const freezeStores: FreezeStoresFunction = async ({
     try {
       await drain();
     } catch (error) {
-      if (ledger !== null && raised !== null) {
-        await lowerLedger(storage.fence, fencesOf(readModels), ledger.fence, raised);
-      }
+      if (raised !== null) await lowerLedger(storage.fence, fencesOf(readModels), raised);
       throw error;
     }
     const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
@@ -200,14 +203,17 @@ export const unfreezeStores: UnfreezeStoresFunction = async ({
   refuseForgotten(await storage.fence.read());
   await tenantKeys?.unfreeze();
   for (;;) {
-    const held = ledger === null ? null : refuseForgotten(await ledger.fence.read());
+    const held: HeldFence | null =
+      ledger === null
+        ? null
+        : { store: ledger.fence, fence: refuseForgotten(await ledger.fence.read()) };
     const found = await storage.fence.read();
     refuseForgotten(found);
     const opened: TenantFence = { state: "open", token: freshToken() };
     if (!(await replaced(storage.fence, found, opened))) continue;
     await follow(storage.fence, fencesOf(readModels), opened);
-    if (ledger === null || held === null) return;
-    if (await replaced(ledger.fence, held, { state: "open" })) return;
+    if (held === null) return;
+    if (await replaced(held.store, held.fence, { state: "open" })) return;
   }
 };
 
@@ -383,11 +389,10 @@ export const createFreezeKeeper: CreateFreezeKeeperFunction = ({
         for (const { store, fence } of raised) {
           await replaced(store.fence, fence, { state: "open", token: freshToken() });
         }
-        if (ledger !== null && ledgerRaised !== null) {
+        if (ledgerRaised !== null) {
           await lowerLedger(
             storage.fence,
             readModels().map(({ fence }) => fence),
-            ledger.fence,
             ledgerRaised,
           );
         }
