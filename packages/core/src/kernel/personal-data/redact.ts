@@ -144,9 +144,9 @@ export const redactIntended: RedactIntendedFunction = async ({
       redaction: { events: targets },
     });
   }
-  // The keys are read and unwrapped ahead, as a reseal does, so the transaction never waits on a
-  // remote key service.
-  await wrapping.over(storage.personalKeys).heldAll(personId);
+  // Every key a value of the person may be sealed under, one a reseal superseded too, is unwrapped
+  // ahead, so the transaction never waits on a remote key service.
+  await wrapping.over(storage.personalKeys).heldAllOf([personId]);
   const outcome = await throughFreeze<RedactOutcome>({
     work: () =>
       transactRetrying({
