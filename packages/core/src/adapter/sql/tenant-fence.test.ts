@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SqlDatabase, SqlTransaction } from "./database.ts";
 import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
-import { createSqlTenantFence, tenantFenceTableStatement } from "./tenant-fence.ts";
+import {
+  createSqlTenantFence,
+  tenantFenceTableStatement,
+  tenantFenceTokenStatement,
+} from "./tenant-fence.ts";
 
 // Every statement, and whether it ran in a transaction, as `write` opens one.
 const recording = (rows: readonly Record<string, unknown>[] = []) => {
@@ -33,6 +37,15 @@ describe("the SQL tenant fence", () => {
   it("creates one row per fenced scope, none while open", () => {
     expect(tenantFenceTableStatement('"fence"')).toContain(
       'CREATE TABLE IF NOT EXISTS "fence" (\n    "scope" TEXT NOT NULL PRIMARY KEY,',
+    );
+  });
+
+  it("adds the token column, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(tenantFenceTokenStatement('"fence"', postgresqlDialect)).toBe(
+      'ALTER TABLE "fence" ADD COLUMN IF NOT EXISTS "token" TEXT',
+    );
+    expect(tenantFenceTokenStatement('"fence"', sqliteDialect)).toBe(
+      'ALTER TABLE "fence" ADD COLUMN "token" TEXT',
     );
   });
 

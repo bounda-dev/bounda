@@ -238,7 +238,7 @@ describe("the SQLite schema scopes", () => {
     }
   });
 
-  it("takes the forget ledger's disclosure column as there already, from a migration that stopped before recording its version", async () => {
+  it("takes the forget ledger's categories, restriction, redaction and disclosure columns as there already, from migrations that stopped before recording their versions", async () => {
     const { database, db } = onNodeSqlite();
     const migrate = () =>
       migrateSqlite({
@@ -248,7 +248,7 @@ describe("the SQLite schema scopes", () => {
       });
     await migrate();
     db.prepare(
-      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' AND "version" = 7`,
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' AND "version" >= 4`,
     ).run();
     await migrate();
     expect(
@@ -387,27 +387,35 @@ describe("the SQLite schema scopes", () => {
     ]);
   });
 
-  it("adds the token column to a fence's table raised before, holding none for the fence raised", async () => {
+  it("adds the token column to a fence's table raised before, the database's and the ledger's, holding none for the fence raised", async () => {
     const { database, db } = onNodeSqlite();
-    const scopes = [sqliteCheckpointsScope(storageTablesFor("app_"))];
+    const scopes = [
+      sqliteCheckpointsScope(storageTablesFor("app_")),
+      sqliteForgetLedgerScope(`"app_forget_ledger"`),
+    ];
     await migrateSqlite({ db: database, prefix: "app_", scopes });
-    db.exec(`ALTER TABLE "app_tenant_fence" DROP COLUMN "token"`);
-    db.exec(
-      `INSERT INTO "app_tenant_fence" VALUES ('app', 'acme', 'frozen', '2026-03-01T00:00:00.000Z')`,
-    );
+    const fences = ["app_tenant_fence", "app_forget_ledger_fence"];
+    for (const fence of fences) {
+      db.exec(`ALTER TABLE "${fence}" DROP COLUMN "token"`);
+      db.exec(
+        `INSERT INTO "${fence}" VALUES ('app', 'acme', 'frozen', '2026-03-01T00:00:00.000Z')`,
+      );
+    }
     db.prepare(
-      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'checkpoints' AND "version" = 6`,
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE ("scope" = 'checkpoints' AND "version" = 6) OR ("scope" = 'forget-ledger' AND "version" = 16)`,
     ).run();
     await migrateSqlite({ db: database, prefix: "app_", scopes });
-    expect(db.prepare(`SELECT * FROM "app_tenant_fence"`).all()).toEqual([
-      {
-        scope: "app",
-        tenant: "acme",
-        state: "frozen",
-        since: "2026-03-01T00:00:00.000Z",
-        token: null,
-      },
-    ]);
+    for (const fence of fences) {
+      expect(db.prepare(`SELECT * FROM "${fence}"`).all(), fence).toEqual([
+        {
+          scope: "app",
+          tenant: "acme",
+          state: "frozen",
+          since: "2026-03-01T00:00:00.000Z",
+          token: null,
+        },
+      ]);
+    }
   });
 
   it("takes the forget ledger marks' time column as there already, from a migration that stopped before recording its version", async () => {
