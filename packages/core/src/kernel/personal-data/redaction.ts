@@ -733,15 +733,19 @@ const namedFor = (target: RedactedEvent, stored: number): RedactedEvent => {
 
 // Of a type this code has no module for, a target named in another schema version than its event
 // is stored in may name another field by a name the event holds: never sealed by name, it seals
-// every field the marks tie to the person. This code can never apply it where they tie none.
+// every field the marks tie to the person. This code can never apply it where they tie none: what
+// it keeps it for is what a set of marks ties to the person, or, where none marks a field the event
+// holds, any value it holds, in the clear too, since nothing tells which is theirs.
 const reachedByMarks = (
   target: RedactedEvent,
   { event, holder }: Holding,
   marks: PersonalMarks | null,
-  held: ReachedTarget,
+  aggregates: AggregatesRuntime,
 ): ReachedTarget | Unapplied => {
   const fields = (marks?.fields ?? []).filter((field) => holdsValue(holder[field]));
   if (fields.length === 0) {
+    const marked = markedNowOrThen(aggregates, event, marks);
+    const held = heldValues(event, holder, Object.keys(holder).some(marked) ? marked : () => true);
     const why = `it names its fields as schema version ${String(target.schemaVersion)} held them, is stored in version ${event.metadata.schemaVersion}, which this code has no module for, and no marks tell which of its fields hold the person's data`;
     return { blocked: runtimeText(refusal(target, why)), ahead: null, held };
   }
@@ -812,7 +816,7 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
   }
   const ofAggregate = !event.metadata.system && processOfStream(event.aggregateType) === null;
   if (upcast === null && ofAggregate && version !== undefined && version !== stored) {
-    return reachedByMarks(target, holding, marks, held());
+    return reachedByMarks(target, holding, marks, aggregates);
   }
   // Never strict: a client names its fields in the version this code reads, which is past no
   // version stored here.

@@ -1782,4 +1782,51 @@ describe("a redaction of events whose targets name other schema versions than th
       });
     });
   });
+
+  describe("of a type this code has no module for, named in another schema version than its event's", () => {
+    const gone = (payload: Record<string, unknown>): Held => ({
+      id: "e-1",
+      type: "CustomerGone",
+      schemaVersion: 2,
+      payload,
+    });
+    const target = targetOf("e-1", ["note"], 1, "CustomerGone");
+
+    it("counts every value its event holds where no marks speak of any of its fields, in the clear too, and nothing once it holds none", async () => {
+      expect(await seals([gone({ note: "ring" })], [target])).toBe(true);
+      expect(await seals([gone({ note: null })], [target])).toBe(false);
+    });
+
+    it("keeps it, applying nothing of it, while its event holds a value in the clear", async () => {
+      const storage = await storageOf([gone({ note: "ring" })]);
+      const at = "2026-01-01T00:00:00.000Z";
+      const done = await storage.transact((transaction) =>
+        redactWithin({
+          transaction,
+          keys: testWrapping().over(transaction.personalKeys),
+          aggregates: aggregatesOf(registryOf(moved)),
+          processes: { byName: {} },
+          ids: { next: () => "id" },
+          clock: { now: () => new Date(at), after: () => () => undefined },
+          personId: "c-1",
+          targets: [target],
+          identity: { id: "r-1", timestamp: at },
+          context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+          strict: false,
+          kept: true,
+          portOf: (port) => port,
+          rewrites: async () => true,
+        }),
+      );
+
+      expect(done).toEqual({
+        waiting: true,
+        blocked: expect.objectContaining({
+          message:
+            "redact cannot reach the event e-1: it names its fields as schema version 1 held them, is stored in version 2, which this code has no module for, and no marks tell which of its fields hold the person's data",
+        }),
+        ahead: null,
+      });
+    });
+  });
 });
