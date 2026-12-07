@@ -20,8 +20,8 @@ export interface MergeReportsFunction {
   (args: MergeReportsArgs): Report;
 }
 
-const keyOf = (path: string, { name, location }: TestDefinition): string =>
-  [path, name, location?.start.line ?? "", location?.start.column ?? ""].join("\u0000");
+// Not by location: a shard may give a test's or leave it out.
+const keyOf = (path: string, { name }: TestDefinition): string => `${path}\u0000${name}`;
 
 const keysById = (report: Report): ReadonlyMap<string, string> =>
   new Map(
@@ -60,7 +60,9 @@ const withDurations = (result: FileResult, earlier: FileResult | undefined): Fil
 // Test ids are only unique within one report: each shard numbers the same tests its own way, so
 // the merged report numbers them anew and maps every mutant's `coveredBy` and `killedBy` onto
 // those numbers. Without that, a merged report read as an incremental file would credit a kill to
-// the wrong test.
+// the wrong test. A shard's report leaves out the new tests that cover none of its mutants, so a
+// test file takes the tests of every shard: one missing would be new to every later run, which
+// would test again each mutant it covers.
 export const mergeReports: MergeReportsFunction = ({ shards, previous, keep }) => {
   const sources: readonly Report[] = [
     ...shards.map(({ report }) => report),
@@ -74,15 +76,15 @@ export const mergeReports: MergeReportsFunction = ({ shards, previous, keep }) =
   const testSources = shards.length > 0 ? shards.map(({ report }) => report) : sources;
   for (const report of testSources) {
     for (const [path, testFile] of Object.entries(report.testFiles ?? {})) {
-      if (testFiles[path] !== undefined) continue;
-      testFiles[path] = {
-        ...testFile,
-        tests: testFile.tests.map((test) => {
-          const id = String(idByKey.size);
-          idByKey.set(keyOf(path, test), id);
-          return { ...test, id };
-        }),
-      };
+      const added = testFile.tests.flatMap((test) => {
+        const key = keyOf(path, test);
+        if (idByKey.has(key)) return [];
+        const id = String(idByKey.size);
+        idByKey.set(key, id);
+        return [{ ...test, id }];
+      });
+      const merged = testFiles[path] ?? { ...testFile, tests: [] };
+      testFiles[path] = { ...merged, tests: [...merged.tests, ...added] };
     }
   }
 

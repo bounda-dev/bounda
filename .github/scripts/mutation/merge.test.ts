@@ -187,6 +187,53 @@ describe("mergeReports", () => {
     expect(merged.files["one.ts"]?.mutants[0]?.killedBy).toEqual([]);
   });
 
+  it("keeps every test any shard lists, as each leaves out new ones that cover none of its mutants", () => {
+    const merged = mergeReports({
+      shards: [
+        {
+          report: {
+            ...shardOne,
+            testFiles: {
+              "a.test.ts": { source: "a", tests: tests["a.test.ts"].tests.slice(0, 1) },
+            },
+          },
+          files: new Set(["one.ts"]),
+        },
+        { report: shardTwo, files: new Set(["two.ts"]) },
+      ],
+      previous: undefined,
+      keep: sources("one.ts", "two.ts"),
+    });
+    const listed = merged.testFiles?.["a.test.ts"]?.tests ?? [];
+    expect(listed.map(({ name }) => name).sort()).toEqual(["first", "second"]);
+    expect(new Set(listed.map(({ id }) => id)).size).toBe(2);
+    const nameOf = new Map(listed.map(({ id, name }) => [id, name]));
+    const coveredBy = merged.files["two.ts"]?.mutants[0]?.coveredBy;
+    expect(coveredBy?.map((id) => nameOf.get(id))).toEqual(["second", "first"]);
+  });
+
+  it("knows a test by its name, as shards give its location or leave it out", () => {
+    const unplaced = {
+      "a.test.ts": {
+        source: "a",
+        tests: renumbered["a.test.ts"].tests.map(({ id, name }) => ({ id, name })),
+      },
+    };
+    const merged = mergeReports({
+      shards: [
+        { report: shardOne, files: new Set(["one.ts"]) },
+        { report: { ...shardTwo, testFiles: unplaced }, files: new Set(["two.ts"]) },
+      ],
+      previous: undefined,
+      keep: sources("one.ts", "two.ts"),
+    });
+    const listed = merged.testFiles?.["a.test.ts"]?.tests ?? [];
+    expect(listed.map(({ name }) => name)).toEqual(["first", "second"]);
+    const nameOf = new Map(listed.map(({ id, name }) => [id, name]));
+    const killedBy = merged.files["two.ts"]?.mutants[0]?.killedBy;
+    expect(killedBy?.map((id) => nameOf.get(id))).toEqual(["first"]);
+  });
+
   it("refuses to merge nothing", () => {
     expect(() => mergeReports({ shards: [], previous: undefined, keep: [] })).toThrow();
   });
