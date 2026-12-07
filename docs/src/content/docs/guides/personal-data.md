@@ -3329,17 +3329,21 @@ On one instance, freezes and unfreezes run one after the other. Beside another i
 ledger's fence and the database's by a compare-and-set, under a token of its own: a freeze raises
 the database's fence only over the one it read before it raised the ledger's, and a freeze or an
 unfreeze lowers the ledger's fence only from the one it read before it set the database's open. A
-call whose compare-and-set finds a fence changed meanwhile reads both again before it goes on. So
-the database is never frozen while the ledger is open, whatever runs beside, and whatever stops or
-stalls between two steps:
+call whose compare-and-set finds a fence changed meanwhile reads both again before it goes on. The
+tenant key record follows: a freeze writes it frozen only while it stands as the freeze read it
+before the database's fence, and an unfreeze lifts it before it opens the database's fence and
+again after, going round again when a freeze froze the database in between. So the database is
+never frozen while the ledger is open, whatever runs beside, and whatever stops or stalls between
+two steps:
 
 - A second freeze freezes over the first's fences, and both resolve to the same freeze.
 - Of two freezes whose drains differ, as in a deploy where an entry waits for one release and not
   the other, the one that rejects leaves the ledger frozen once the other froze the database.
-- A freeze beside an unfreeze ends with both stores frozen or both open, as whichever of the two
-  set the database's fence last left them.
+- A freeze beside an unfreeze ends with every store and the key record frozen or every one open,
+  as whichever of the two set the database's fence last left them.
 - A call that stops between two steps leaves at most the ledger's fence raised with the database's
-  open, a freeze cut short, which the next freeze or unfreeze finishes.
+  open, a freeze cut short, which the next freeze or unfreeze finishes, or the key record behind
+  the database's fence, which the next call, or the keeper of a freeze the record holds, settles.
 - A read model's fence follows the database's: each call sets it to the very fence it gave the
   database, token included, and only while the database still holds that fence, so a delayed call
   never leaves a read model frozen beside an open database, nor open beside a frozen one.

@@ -27,7 +27,7 @@ export interface FencedStores {
   readonly storage: Pick<Storage, "fence">;
   readonly readModels: readonly { readonly storage: Pick<ReadModelStorage, "fence"> }[];
   readonly ledger: Pick<ForgetLedger, "fence"> | null;
-  readonly tenantKeys: Pick<TenantKeys, "freeze" | "unfreeze"> | null;
+  readonly tenantKeys: Pick<TenantKeys, "revision" | "freeze" | "unfreeze"> | null;
 }
 
 export interface FreezeStoresArgs extends FencedStores {
@@ -137,7 +137,8 @@ const lowerLedger = async (
 // the stream feeds them. A freeze cut short is finished by the next one. One whose drain rejects
 // lowers the ledger's fence back while the database's stands open: nothing says the tenant is
 // frozen, so nothing may refuse a forgetting. Another call that changed the database's fence
-// meanwhile has everything read again.
+// meanwhile, or the key record since the round began, has everything read again: an unfreeze writes
+// the record once it opened the database's fence, so a freeze it opened under records no freeze.
 export const freezeStores: FreezeStoresFunction = async ({
   tenant,
   storage,
@@ -148,6 +149,7 @@ export const freezeStores: FreezeStoresFunction = async ({
   drain,
 }) => {
   for (;;) {
+    const revision = await tenantKeys?.revision();
     const found = await storage.fence.read();
     refuseForgotten(found);
     const since = found.state === "frozen" ? found.since : clock.now().toISOString();
@@ -160,7 +162,7 @@ export const freezeStores: FreezeStoresFunction = async ({
     }
     const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
     if (!(await replaced(storage.fence, found, fence))) continue;
-    await tenantKeys?.freeze(since);
+    if (revision !== undefined && (await tenantKeys?.freeze(since, revision)) === null) continue;
     await follow(storage.fence, fencesOf(readModels), fence);
     return { tenant, frozenAt: since };
   }
@@ -190,10 +192,11 @@ export interface UnfreezeStoresFunction {
 }
 
 // The key record goes first, so a record that says frozen means the database was, unless a copy
-// restored by hand lowered it (see `createFreezeKeeper`). The ledger's fence goes last: an
-// intention it took while the database still refused its commit would be committed by a
-// reconciliation after the caller was told it was refused. A freeze that raised the ledger's fence
-// since it was read, open or not, has it lowered once more, from what it holds then.
+// restored by hand lowered it (see `createFreezeKeeper`), and again once the database's fence is
+// open, which a freeze that read the record before then can no longer write frozen. The ledger's
+// fence goes last: an intention it took while the database still refused its commit would be
+// committed by a reconciliation after the caller was told it was refused. A freeze that raised the
+// ledger's fence since it was read, open or not, has it lowered once more, from what it holds then.
 export const unfreezeStores: UnfreezeStoresFunction = async ({
   storage,
   readModels,
@@ -211,6 +214,11 @@ export const unfreezeStores: UnfreezeStoresFunction = async ({
     refuseForgotten(found);
     const opened: TenantFence = { state: "open", token: freshToken() };
     if (!(await replaced(storage.fence, found, opened))) continue;
+    if (tenantKeys !== null) {
+      await tenantKeys.unfreeze();
+      // A freeze whose fence landed before that lift wrote the record frozen before it.
+      if ((await storage.fence.read()).state !== "open") continue;
+    }
     await follow(storage.fence, fencesOf(readModels), opened);
     if (held === null) return;
     if (await replaced(held.store, held.fence, { state: "open" })) return;

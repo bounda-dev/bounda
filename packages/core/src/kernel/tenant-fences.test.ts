@@ -37,6 +37,28 @@ const fenceOf = (name: string, calls: string[], held: TenantFence = { state: "op
   return store;
 };
 
+// The key record, as `TenantKeys` writes it: a freeze against the revision it read, recorded as
+// `keys stale` where another write landed since, an unfreeze always.
+const recordOf = (calls: string[]) => {
+  let revision = 1;
+  return {
+    revision: async () => revision,
+    freeze: async (at: string, read: number) => {
+      if (read !== revision) {
+        calls.push("keys stale");
+        return null;
+      }
+      revision += 1;
+      calls.push(`keys frozen ${at}`);
+      return at;
+    },
+    unfreeze: async () => {
+      revision += 1;
+      calls.push("keys open");
+    },
+  };
+};
+
 const storesOf = (calls: string[], held: Partial<Record<string, TenantFence>> = {}) => ({
   tenant: "acme",
   storage: { fence: fenceOf("storage", calls, held.storage) },
@@ -45,15 +67,7 @@ const storesOf = (calls: string[], held: Partial<Record<string, TenantFence>> = 
     { storage: { fence: fenceOf("totals", calls, held.totals) } },
   ],
   ledger: { fence: fenceOf("ledger", calls, held.ledger) },
-  tenantKeys: {
-    freeze: async (at: string) => {
-      calls.push(`keys frozen ${at}`);
-      return at;
-    },
-    unfreeze: async () => {
-      calls.push("keys open");
-    },
-  },
+  tenantKeys: recordOf(calls),
 });
 
 describe("freezing a tenant's stores", () => {
@@ -68,6 +82,46 @@ describe("freezing a tenant's stores", () => {
     });
     expect(frozen).toEqual({ tenant: "acme", frozenAt: AT });
     expect(calls).toEqual([
+      "ledger frozen",
+      "drain",
+      "storage frozen",
+      `keys frozen ${AT}`,
+      "orders frozen",
+      "totals frozen",
+    ]);
+  });
+
+  it("goes round again once the key record changed since it read it, as an unfreeze that opened the database after that read lifts it", async () => {
+    const calls: string[] = [];
+    const stores = storesOf(calls);
+    let lifted = false;
+    const frozen = await freezeStores({
+      ...stores,
+      storage: {
+        fence: {
+          read: stores.storage.fence.read,
+          set: async (asked, options) => {
+            const set = await stores.storage.fence.set(asked, options);
+            if (!lifted) {
+              lifted = true;
+              await stores.tenantKeys.unfreeze();
+            }
+            return set;
+          },
+        },
+      },
+      clock: createFixedClock(new Date(AT)),
+      drain: async () => {
+        calls.push("drain");
+      },
+    });
+    expect(frozen).toEqual({ tenant: "acme", frozenAt: AT });
+    expect(calls).toEqual([
+      "ledger frozen",
+      "drain",
+      "storage frozen",
+      "keys open",
+      "keys stale",
       "ledger frozen",
       "drain",
       "storage frozen",
@@ -283,12 +337,13 @@ describe("freezing a tenant's stores", () => {
     expect(await whollyFrozen(stores)).toBe(frozenAt);
   });
 
-  it("lifts every fence, the key record's first and the ledger's last, and refuses a forgotten tenant", async () => {
+  it("lifts every fence, the key record's first and again once the database's is open, and the ledger's last, and refuses a forgotten tenant", async () => {
     const calls: string[] = [];
     await unfreezeStores(storesOf(calls, { storage: FROZEN, ledger: FROZEN }));
     expect(calls).toEqual([
       "keys open",
       "storage open",
+      "keys open",
       "orders open",
       "totals open",
       "ledger open",
@@ -342,6 +397,7 @@ describe("freezing a tenant's stores", () => {
       "totals frozen",
       "keys open",
       "storage open",
+      "keys open",
       "totals open",
       "ledger open",
     ]);

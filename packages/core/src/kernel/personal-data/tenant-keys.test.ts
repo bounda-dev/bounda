@@ -311,8 +311,8 @@ describe("openTenantKeys", () => {
     const keys = await open(at);
     const other = await open(at);
     const since = "2026-01-02T00:00:00.000Z";
-    expect(await keys.freeze(since)).toBe(since);
-    expect(await keys.freeze("2026-01-03T00:00:00.000Z")).toBe(since);
+    expect(await keys.freeze(since, await keys.revision())).toBe(since);
+    expect(await keys.freeze("2026-01-03T00:00:00.000Z", await keys.revision())).toBe(since);
     expect(await at.store.get("acme")).toMatchObject({ frozenAt: since, forgotten: null });
     const frozen = new TenantFrozenError("acme", since);
     for (const instance of [keys, other]) {
@@ -321,28 +321,62 @@ describe("openTenantKeys", () => {
       // What opens goes on.
       expect((await instance.current()).kid).toBe((await keys.kids()).kid);
     }
+    const read = await keys.revision();
     await other.unfreeze();
     const thawed = await at.store.get("acme");
     expect(thawed).not.toHaveProperty("frozenAt");
-    // Lifting a freeze already lifted writes nothing.
+    // Lifting a freeze already lifted writes the record all the same: a freeze against a revision
+    // read before it, as one that read the database's fence before the thaw opened it, writes
+    // nothing.
+    const again = await keys.revision();
     await other.unfreeze();
-    expect(await at.store.get("acme")).toEqual(thawed);
+    expect(await at.store.get("acme")).toEqual({ ...thawed, revision: again + 1 });
+    expect(await keys.freeze("2026-01-04T00:00:00.000Z", read)).toBeNull();
+    expect(await keys.freeze("2026-01-04T00:00:00.000Z", again)).toBeNull();
+    expect(await at.store.get("acme")).not.toHaveProperty("frozenAt");
     const rotated = await keys.rotate();
     await other.refresh();
     expect((await other.kids()).kid).toBe(rotated);
   });
 
+  it("records no freeze once another write lands between its read of the record and its own", async () => {
+    const at = world();
+    let racing = false;
+    const keys = await open(at, {
+      store: {
+        ...at.store,
+        get: async (tenant) => {
+          const read = await at.store.get(tenant);
+          if (racing && read !== null) {
+            racing = false;
+            // An unfreeze on another instance writes the record once this one read it.
+            await at.store.put(tenant, read, read.revision);
+          }
+          return read;
+        },
+      },
+    });
+    const revision = await keys.revision();
+    racing = true;
+    expect(await keys.freeze("2026-01-02T00:00:00.000Z", revision)).toBeNull();
+    expect(await at.store.get("acme")).toMatchObject({ revision: revision + 1 });
+    expect(await at.store.get("acme")).not.toHaveProperty("frozenAt");
+    expect(keys.frozenAt()).toBeNull();
+  });
+
   it("ends a freeze with the forgetting, which a freeze can no longer follow", async () => {
     const at = world();
     const keys = await open(at);
-    await keys.freeze("2026-01-02T00:00:00.000Z");
+    await keys.freeze("2026-01-02T00:00:00.000Z", await keys.revision());
     const forgetting = { at: "2026-01-03T00:00:00.000Z", eventId: "e-1" };
     expect(await keys.forget(forgetting)).toEqual(forgetting);
     expect(await at.store.get("acme")).not.toHaveProperty("frozenAt");
     const gone = new TenantForgottenError("acme", forgetting.at);
-    await expect(keys.freeze("2026-01-04T00:00:00.000Z")).rejects.toThrow(gone);
+    const revision = await keys.revision();
+    await expect(keys.freeze("2026-01-04T00:00:00.000Z", revision)).rejects.toThrow(gone);
+    // A forgotten tenant's record is written no more.
     await keys.unfreeze();
-    expect(await at.store.get("acme")).toMatchObject({ forgotten: forgetting });
+    expect(await at.store.get("acme")).toMatchObject({ forgotten: forgetting, revision });
   });
 
   it("holds the declarations of recipients a frozen start adds, each once, through a thaw and a forgetting, until removed", async () => {
@@ -361,7 +395,7 @@ describe("openTenantKeys", () => {
       at,
     });
     expect(keys.pendingRecipients()).toEqual([]);
-    await keys.freeze("2026-01-02T00:00:00.000Z");
+    await keys.freeze("2026-01-02T00:00:00.000Z", await keys.revision());
     // Nothing to remove writes nothing.
     const before = (await at.store.get("acme"))?.revision;
     await keys.removePendingRecipients(["d-1"]);

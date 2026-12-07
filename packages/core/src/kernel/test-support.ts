@@ -514,6 +514,7 @@ export const testTenantKeys: TenantKeys = {
   claimForgettingRecord: async () => ({ heldUntil: null }),
   settleForgettingRecord: async () => undefined,
   forget: async (forgetting) => forgetting,
+  revision: async () => 1,
   freeze: async (at) => at,
   unfreeze: async () => undefined,
   pendingRecipients: () => [],

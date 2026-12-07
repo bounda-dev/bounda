@@ -534,8 +534,9 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
   /**
    * Lifts `freezeTenant`: every store takes the tenant's writes again, and the background work
    * goes on, here at once and on another instance within `TENANT_CHECK_INTERVAL_MS`. Resolves
-   * once every fence is lowered, the ledger's last, unless a freeze raised them after; at once for
-   * a tenant not frozen. Rejects as `freezeTenant` does.
+   * once every fence is lowered, the ledger's last, and the tenant key record no longer says
+   * frozen, unless a freeze raised them after; at once for a tenant not frozen. Rejects as
+   * `freezeTenant` does.
    */
   unfreezeTenant(tenant: string): Promise<void>;
   /**

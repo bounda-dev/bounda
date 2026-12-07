@@ -150,10 +150,14 @@ export interface TenantKeys {
   forget(forgetting: TenantForgetting): Promise<TenantForgetting>;
   // Since when the tenant is frozen, as the record read last says; `null` while it is not.
   frozenAt(): string | null;
-  // Records the tenant frozen since `at`, unless it is already, and resolves to since when it is.
-  // Rejects with `TenantForgottenError` once the tenant is forgotten.
-  freeze(at: string): Promise<string>;
-  // Lifts what `freeze` recorded.
+  // Reads the record again and resolves its revision, which every write raises.
+  revision(): Promise<number>;
+  // Records the tenant frozen since `at`, unless it is already, while the record still stands at
+  // `revision`, and resolves to since when it is; `null` once another write changed it, as
+  // `unfreeze` does. Rejects with `TenantForgottenError` once the tenant is forgotten.
+  freeze(at: string, revision: number): Promise<string | null>;
+  // Lifts what `freeze` recorded, writing the record though it is not frozen, so a `freeze` against
+  // a revision read before writes nothing.
   unfreeze(): Promise<void>;
   // The declarations of recipients the record held as read last, oldest first.
   pendingRecipients(): readonly PendingRecipientDeclaration[];
@@ -637,16 +641,20 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
       kept.clear();
       return written.forgotten ?? forgetting;
     },
-    freeze: async (at) => {
-      const written = await update((current) => {
-        live(current);
-        return current.frozenAt === undefined ? { ...current, frozenAt: at } : null;
-      });
-      return written.frozenAt ?? at;
+    revision: async () => (await reread()).revision,
+    freeze: async (at, revision) => {
+      const current = await reread();
+      live(current);
+      if (current.revision !== revision) return null;
+      if (current.frozenAt !== undefined) return current.frozenAt;
+      const next = { ...current, frozenAt: at };
+      if (!(await store.put(tenant, next, revision))) return null;
+      record = { ...next, revision: revision + 1 };
+      return at;
     },
     unfreeze: async () => {
       await update((current) => {
-        if (current.frozenAt === undefined) return null;
+        if (current.forgotten !== null) return null;
         const { frozenAt: _, ...rest } = current;
         return rest;
       });
