@@ -1,6 +1,7 @@
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError, RestoreUnreconciledError } from "../../contracts/errors.ts";
+import type { BoundaApp, RestoreDeclaration } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
@@ -33,6 +34,7 @@ export interface RestoreSettlement {
   readonly vouch: RestoreVouch;
   // Resolves to how many persons the reconciliation it ran forgot again.
   restart(found: Restored): Promise<number>;
+  readonly declare: BoundaApp["restored"];
   declareUndone(): Promise<void>;
   reconcileFirst(): Promise<void>;
   // Called only in an app with a ledger.
@@ -136,6 +138,16 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   return {
     vouch: { before: vouchBefore, after: vouchAfter },
     restart: restartFound,
+    declare: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
+      const declared = await restores.declare({ again });
+      // Counted nothing: the restore it would declare was handled already.
+      if (declared.counted) {
+        await restartFound(declared);
+        // Settled before it resolves, as no read is under way that the restore could have fed.
+        if (ledger !== null) await settleRestore();
+      }
+      return { counted: declared.counted };
+    },
     declareUndone,
     reconcileFirst,
     settle: settleRestore,

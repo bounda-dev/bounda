@@ -2,11 +2,16 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { DeadLetterRetention } from "../dead-letters/retention.ts";
 import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
+import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
+import type { RetentionSweep } from "../personal-data/retention.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
-import type { Upkeep } from "./upkeep.ts";
+import type { Rekeying } from "./rekeying.ts";
 
-export interface CreateDueTimesArgs
-  extends Pick<Upkeep, "retention" | "rotation" | "reseal" | "reconciliation" | "backfill"> {
+export interface CreateDueTimesArgs extends Rekeying {
+  readonly retention: RetentionSweep | undefined;
+  readonly reconciliation: ForgetLedgerReconciliation | undefined;
+  readonly backfill: PersonalDataBackfill | undefined;
   readonly storage: Pick<AppStorage, "scheduler">;
   readonly worker: Pick<ScheduledCommandWorker, "leaseMs">;
   readonly letterRetention: Pick<DeadLetterRetention, "nextDueAt">;
