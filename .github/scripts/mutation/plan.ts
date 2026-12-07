@@ -1,12 +1,10 @@
+import { changesBetween } from "./changes.ts";
 import type { SourceFile } from "./files.ts";
 import type { FileResult, MutantResult, Report } from "./report.ts";
+import { neverRuns, type RunsAgainArgs, runsAgain } from "./rerun.ts";
 
-export interface PlanShardsArgs {
+export interface PlanShardsArgs extends RunsAgainArgs {
   readonly files: readonly SourceFile[];
-  // The package's last report, which Stryker reads as its incremental file.
-  readonly report: Report | undefined;
-  // A test file's current source, undefined once it is gone.
-  readonly testSource: (path: string) => string | undefined;
   readonly shards: number;
 }
 
@@ -55,10 +53,6 @@ const DEFAULT_MUTANTS_PER_CHARACTER = 1 / 60;
 // on those runs, the durations of a file's mutants from a sample of them.
 const PRIOR_TESTS = 200;
 
-// Stryker runs neither: an ignored mutant is never tested, and one no test covers fails no test.
-const notRun = ({ status }: MutantResult): boolean =>
-  status === "Ignored" || status === "NoCoverage";
-
 interface Mean {
   sum: number;
   count: number;
@@ -106,7 +100,7 @@ const runTimeOf = (
     const pace = paceOf(mutants);
     const msPerTest = (pace.sum + reportPace * PRIOR_TESTS) / (pace.count + PRIOR_TESTS);
     return (mutant) => {
-      if (notRun(mutant)) return 0;
+      if (neverRuns(mutant)) return 0;
       const { status, duration, testsCompleted } = mutant;
       const ms =
         duration ??
@@ -132,21 +126,16 @@ interface Load {
   mutants: number;
 }
 
-// A file's cost is the time Stryker will take on the mutants it runs again, which an incremental
-// run reads from what changed since the report: every mutant of a file whose source changed or
-// that the report lacks, and those a changed test file covers. Mutants differ in cost by orders
-// of magnitude, as a file covered by whole-app tests runs them for each mutant, so the files are
-// weighed by time, not count. Sorted heaviest first.
+// A file's cost is the time Stryker will take on the mutants it runs again (`runsAgain`).
+// Mutants differ in cost by orders of magnitude, as a file covered by whole-app tests runs them
+// for each mutant, so the files are weighed by time, not count. Sorted heaviest first.
 const costsOf = ({
   files,
   report,
   testSource,
+  mode,
 }: Omit<PlanShardsArgs, "shards">): readonly Cost[] => {
-  const changedTests = new Set<string>();
-  for (const [path, testFile] of Object.entries(report?.testFiles ?? {})) {
-    if (testFile.source !== undefined && testSource(path) === testFile.source) continue;
-    for (const { id } of testFile.tests) changedTests.add(id);
-  }
+  const runs = runsAgain({ report, testSource, mode });
   const runTime = runTimeOf(report);
   const counted = files.filter(({ path }) => report?.files[path] !== undefined);
   const characters = counted.reduce((sum, { source }) => sum + source.length, 0);
@@ -157,7 +146,7 @@ const costsOf = ({
     const timeOf = runTime(result);
     for (const mutant of result.mutants) {
       counts.mutants += 1;
-      if (notRun(mutant)) continue;
+      if (neverRuns(mutant)) continue;
       counts.run += 1;
       counts.ms += timeOf(mutant);
     }
@@ -175,21 +164,33 @@ const costsOf = ({
       const mutants = source.length * mutantsPerCharacter;
       return { path, ms: mutants * msPerMutant, mutants };
     }
+    // Stryker reuses the mutants of a changed file whose code the change does not reach.
+    const changes = result.source === source ? undefined : changesBetween(result.source, source);
+    const reached = ({ location }: MutantResult): boolean =>
+      changes !== undefined &&
+      (location === undefined || changes.reaches(location.start.line, location.end.line));
+    const timeOf = runTime(result);
+    const whole = emptyMean();
     let ms = 0;
     let mutants = 0;
-    const changed = result.source !== source;
-    const timeOf = runTime(result);
     for (const mutant of result.mutants) {
-      if (notRun(mutant)) continue;
-      const { coveredBy = [], killedBy = [] } = mutant;
-      if (changed || [...coveredBy, ...killedBy].some((test) => changedTests.has(test))) {
+      if (neverRuns(mutant)) continue;
+      add(whole, timeOf(mutant));
+      if (runs(mutant, reached(mutant))) {
         ms += timeOf(mutant);
         mutants += 1;
       } else {
         ms += REUSED_MUTANT_MS;
       }
     }
-    return { path, ms, mutants };
+    // The code a change adds brings mutants no report knows: as many as its size suggests, each
+    // at the pace of the file's own, whose tests they share.
+    const added = (changes?.added ?? 0) * mutantsPerCharacter;
+    return {
+      path,
+      ms: ms + added * (meanOf(whole) ?? msPerMutant),
+      mutants: mutants + added,
+    };
   };
 
   return files.map(costOf).sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : 1));

@@ -1,5 +1,6 @@
 import type { SourceFile } from "./files.ts";
-import type { FileResult, MutantResult, Report, TestDefinition, TestFile } from "./report.ts";
+import { type FileResult, type MutantResult, mutantKey, type Report } from "./report.ts";
+import { numberTests } from "./tests.ts";
 
 export interface ShardReport {
   readonly report: Report;
@@ -14,31 +15,13 @@ export interface MergeReportsArgs {
   readonly previous: Report | undefined;
   // The files the package mutates now; any other is gone.
   readonly keep: readonly SourceFile[];
+  // A test file's current source, undefined once it is gone.
+  readonly testSource: (path: string) => string | undefined;
 }
 
 export interface MergeReportsFunction {
   (args: MergeReportsArgs): Report;
 }
-
-// Not by location: a shard may give a test's or leave it out.
-const keyOf = (path: string, { name }: TestDefinition): string => `${path}\u0000${name}`;
-
-const keysById = (report: Report): ReadonlyMap<string, string> =>
-  new Map(
-    Object.entries(report.testFiles ?? {}).flatMap(([path, { tests }]) =>
-      tests.map((test): [string, string] => [test.id, keyOf(path, test)]),
-    ),
-  );
-
-const mutantKey = ({ mutatorName, replacement, location }: MutantResult): string =>
-  [
-    mutatorName,
-    replacement,
-    location?.start.line,
-    location?.start.column,
-    location?.end.line,
-    location?.end.column,
-  ].join("\u0000");
 
 // Stryker writes a mutant's duration only when it tests the mutant, so a mutant a shard reused
 // takes the one the previous report kept. Without that, the plan would soon know no mutant's time.
@@ -57,62 +40,32 @@ const withDurations = (result: FileResult, earlier: FileResult | undefined): Fil
   };
 };
 
-// Test ids are only unique within one report: each shard numbers the same tests its own way, so
-// the merged report numbers them anew and maps every mutant's `coveredBy` and `killedBy` onto
-// those numbers. Without that, a merged report read as an incremental file would credit a kill to
-// the wrong test. A shard's report leaves out the new tests that cover none of its mutants, so a
-// test file takes the tests of every shard: one missing would be new to every later run, which
-// would test again each mutant it covers.
-export const mergeReports: MergeReportsFunction = ({ shards, previous, keep }) => {
+// A shard's report lists only the tests that reach its own files, so the merged report lists the
+// tests of every shard. Those of the previous report are listed too while their file is as that
+// report knew it: the files of a shard that left no report keep the tests that killed their
+// mutants, which no other shard may have run, and without them Stryker tests every one of those
+// mutants again. A test whose file changed or is gone is not listed, and no mutant keeps it.
+export const mergeReports: MergeReportsFunction = ({ shards, previous, keep, testSource }) => {
+  const standing: Report | undefined = previous && {
+    ...previous,
+    testFiles: Object.fromEntries(
+      Object.entries(previous.testFiles ?? {}).filter(
+        ([path, { source }]) => source !== undefined && testSource(path) === source,
+      ),
+    ),
+  };
   const sources: readonly Report[] = [
     ...shards.map(({ report }) => report),
-    ...(previous === undefined ? [] : [previous]),
+    ...(standing === undefined ? [] : [standing]),
   ];
   const [first] = sources;
   if (first === undefined) throw new Error("No report to merge");
-
-  const idByKey = new Map<string, string>();
-  const testFiles: Record<string, TestFile> = {};
-  const testSources = shards.length > 0 ? shards.map(({ report }) => report) : sources;
-  for (const report of testSources) {
-    for (const [path, testFile] of Object.entries(report.testFiles ?? {})) {
-      const added = testFile.tests.flatMap((test) => {
-        const key = keyOf(path, test);
-        if (idByKey.has(key)) return [];
-        const id = String(idByKey.size);
-        idByKey.set(key, id);
-        return [{ ...test, id }];
-      });
-      const merged = testFiles[path] ?? { ...testFile, tests: [] };
-      testFiles[path] = { ...merged, tests: [...merged.tests, ...added] };
-    }
-  }
-
-  const renumber = (report: Report, result: FileResult): FileResult => {
-    const keys = keysById(report);
-    const map = (ids: readonly string[] | undefined): readonly string[] | undefined =>
-      ids?.flatMap((id) => {
-        const merged = idByKey.get(keys.get(id) ?? "");
-        return merged === undefined ? [] : [merged];
-      });
-    return {
-      ...result,
-      mutants: result.mutants.map((mutant): MutantResult => {
-        const coveredBy = map(mutant.coveredBy);
-        const killedBy = map(mutant.killedBy);
-        return {
-          ...mutant,
-          ...(coveredBy === undefined ? {} : { coveredBy }),
-          ...(killedBy === undefined ? {} : { killedBy }),
-        };
-      }),
-    };
-  };
+  const { testFiles, renumber } = numberTests({ reports: sources });
 
   const files: Record<string, FileResult> = {};
   for (const { path, source } of keep) {
     const shard = shards.find(({ files: owned }) => owned.has(path))?.report;
-    const report = shard ?? previous;
+    const report = shard ?? standing;
     const result = report?.files[path];
     if (report !== undefined && result !== undefined) {
       files[path] = renumber(

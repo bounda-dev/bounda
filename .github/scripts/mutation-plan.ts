@@ -1,54 +1,116 @@
-// Splits a package's `mutate` files among the fewest mutation shards, up to a most, whose slowest
-// is predicted to take no more than a target, and prints, as JSON, the files of each:
-// `node .github/scripts/mutation-plan.ts <package> <max shards> <target minutes> <incremental.json>`,
-// with the mutation job's timeout in MUTATION_TIMEOUT_MINUTES.
-// The incremental file, the package's last report, need not exist; without it the files spread
-// by size. Every shard reads the same plan, made once, so no file is mutated twice or never. Each
-// shard's line on stderr predicts the time its job will take.
-import { existsSync, readFileSync } from "node:fs";
+// Plans a package's mutation run and writes it under `plan/<package>/`: `plan.json`, the mode,
+// the tree and the files of each shard, and `seed.json`, the report the shards start from, when
+// an earlier run left one:
+// `node .github/scripts/mutation-plan.ts <package> <mode> <tree> <report.json>...`, with the
+// most shards the package may take in MUTATION_MAX_SHARDS, the minutes its slowest should take
+// in MUTATION_TARGET_MINUTES and the mutation job's timeout in MUTATION_TIMEOUT_MINUTES.
+//
+// The reports are the package's from earlier runs, the closest to this one first; those missing
+// are skipped. Beside each, `<report>.tree` names the tree the report holds whole, as <tree> names
+// this run's: the package's sources and all its results depend on. A report of this very tree
+// leaves nothing to test, so the plan takes no shard and the report stands as the run's own;
+// under `incremental` only once no survivor in it awaits a test. Every shard reads the same plan,
+// made once, so no file is mutated twice or never. It prints what it planned, each shard with
+// the time its job should take.
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mutateFiles } from "./mutation/files.ts";
+import { owesSurvivors } from "./mutation/mask.ts";
+import { parseMode } from "./mutation/mode.ts";
 import { planFewestShards } from "./mutation/plan.ts";
+import { type Planned, planDirectory } from "./mutation/planned.ts";
 import type { Report } from "./mutation/report.ts";
+import { seedReport } from "./mutation/seed.ts";
 
-// A shard predicted past this share of its job's timeout may not finish within it. The workflow
-// warns past the same share.
+// A shard predicted past this share of its job's timeout may not finish within it.
 const NEAR_TIMEOUT = 0.8;
 
-const [name = "", maxShardsText = "", targetText = "", incremental = ""] = process.argv.slice(2);
-const maxShards = Number(maxShardsText);
-const targetMinutes = Number(targetText);
+const [name = "", modeText, tree = "", ...reports] = process.argv.slice(2);
+const mode = parseMode(modeText);
+const maxShards = Number(process.env.MUTATION_MAX_SHARDS);
+const targetMinutes = Number(process.env.MUTATION_TARGET_MINUTES);
 const timeoutMinutes = Number(process.env.MUTATION_TIMEOUT_MINUTES);
 if (
   name === "" ||
-  incremental === "" ||
+  tree === "" ||
   !Number.isInteger(maxShards) ||
   maxShards < 1 ||
   !(targetMinutes > 0) ||
   !(timeoutMinutes > 0)
 ) {
   throw new Error(
-    "usage: MUTATION_TIMEOUT_MINUTES=<minutes> mutation-plan.ts <package> <max shards> <target minutes> <incremental.json>",
+    "usage: MUTATION_MAX_SHARDS=<shards> MUTATION_TARGET_MINUTES=<minutes> MUTATION_TIMEOUT_MINUTES=<minutes> mutation-plan.ts <package> <mode> <tree> <report.json>...",
   );
 }
 const directory = join("packages", name);
+const output = planDirectory(name);
+mkdirSync(output, { recursive: true });
 const read = (path: string): string | undefined =>
   existsSync(path) ? readFileSync(path, "utf8") : undefined;
-const previous = read(incremental);
-const plan = planFewestShards({
-  files: mutateFiles(directory).map((path) => ({
+const parsed = new Map<string, Report>();
+const readReport = (path: string): Report => {
+  const report = parsed.get(path) ?? (JSON.parse(readFileSync(path, "utf8")) as Report);
+  parsed.set(path, report);
+  return report;
+};
+const writePlan = (shards: Planned["shards"]): void => {
+  const planned: Planned = { mode, tree, shards };
+  writeFileSync(join(output, "plan.json"), `${JSON.stringify(planned)}\n`);
+};
+const treeOf = (report: string): string | undefined =>
+  read(report.replace(/\.json$/, ".tree"))?.trim();
+const say = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
+
+const found = reports.filter((path) => existsSync(path));
+const whole =
+  mode === "full"
+    ? undefined
+    : found.find(
+        (path) =>
+          treeOf(path) === tree && (mode === "regressions" || !owesSurvivors(readReport(path))),
+      );
+if (whole !== undefined) {
+  copyFileSync(whole, join(output, "seed.json"));
+  writePlan([]);
+  say(`${name}: nothing to test, ${whole} holds the results of this tree`);
+} else {
+  const files = mutateFiles(directory).map((path) => ({
     path,
     source: readFileSync(join(directory, path), "utf8"),
-  })),
-  report: previous === undefined ? undefined : (JSON.parse(previous) as Report),
-  testSource: (path) => read(join(directory, path)),
-  maxShards,
-  targetMinutes,
-  limitMinutes: timeoutMinutes * NEAR_TIMEOUT,
-});
-for (const [index, { files, mutants, minutes }] of plan.entries()) {
-  process.stderr.write(
-    `Shard ${index + 1}/${plan.length}: ${files.length} files, ${Math.round(mutants)} mutants to run, about ${Math.ceil(minutes)} minutes\n`,
+  }));
+  const testSource = (path: string): string | undefined => read(join(directory, path));
+  const seed = seedReport({ candidates: found.map(readReport), files, testSource, mode });
+  const [only] = found;
+  // A lone report is the seed as it stands: copied, a hundred megabytes are not written anew.
+  if (only !== undefined && found.length === 1) copyFileSync(only, join(output, "seed.json"));
+  else if (seed !== undefined) writeFileSync(join(output, "seed.json"), JSON.stringify(seed));
+  const plan = planFewestShards({
+    files,
+    report: seed,
+    testSource,
+    mode,
+    maxShards,
+    targetMinutes,
+    limitMinutes: timeoutMinutes * NEAR_TIMEOUT,
+  });
+  writePlan(plan.map((shard) => shard.files));
+  say(
+    found.length === 0
+      ? `${name}: no earlier report, every mutant is tested`
+      : `${name}: from ${found.join(", ")}`,
   );
+  for (const [index, { files: paths, mutants, minutes }] of plan.entries()) {
+    say(
+      `${name} ${index + 1}/${plan.length}: ${paths.length} files, ${Math.round(mutants)} mutants to run, about ${Math.ceil(minutes)} minutes`,
+    );
+    // A file is the smallest unit a shard takes: one whose mutants alone near the mutation job's
+    // timeout needs splitting in the source, not more shards.
+    if (minutes > timeoutMinutes * NEAR_TIMEOUT) {
+      say(
+        `::warning::Shard ${index + 1}/${plan.length} of ${name} is predicted to take ${Math.ceil(minutes)} of its ${timeoutMinutes} minutes`,
+      );
+    }
+  }
 }
-process.stdout.write(`${JSON.stringify(plan.map(({ files }) => files))}\n`);

@@ -1,20 +1,43 @@
 import { describe, expect, it } from "vitest";
 import type { SourceFile } from "./files.ts";
+import { NOT_TESTED_AGAIN } from "./mask.ts";
 import { type PlanShardsArgs, planFewestShards, planShards } from "./plan.ts";
 import type { MutantResult, Report } from "./report.ts";
 
+// Killed by the test "0", which `kept` holds and `keeping` leaves as it was.
 const mutants = (count: number, fields: Partial<MutantResult> = {}): readonly MutantResult[] =>
-  Array.from({ length: count }, () => ({ status: "Killed", coveredBy: ["0"], ...fields }));
+  Array.from({ length: count }, () => ({
+    status: "Killed",
+    coveredBy: ["0"],
+    killedBy: ["0"],
+    ...fields,
+  }));
 
 const file = (path: string, source = `// ${path}`): SourceFile => ({ path, source });
 
 const unchanged = (report: Report) => (path: string) => report.testFiles?.[path]?.source;
 
+const kept = { "kept.test.ts": { source: "kept", tests: [{ id: "0", name: "kept" }] } };
+
+// `kept` and a test file edited since the report, which holds the test "1".
+const edited = {
+  ...kept,
+  "edited.test.ts": { source: "before", tests: [{ id: "1", name: "edited" }] },
+};
+
+const keeping = (path: string): string | undefined =>
+  path === "kept.test.ts" ? "kept" : path === "edited.test.ts" ? "after" : undefined;
+
 // A plan of one shard for the files whose sources changed since the report, which run every one
 // of their mutants: its minutes, less those of a shard with nothing to run, are its work.
 const work = (results: Report["files"], measured: Report["files"] = {}): number => {
-  const report: Report = { files: { ...measured, ...results } };
-  const args: Omit<PlanShardsArgs, "files"> = { report, testSource: () => undefined, shards: 1 };
+  const report: Report = { files: { ...measured, ...results }, testFiles: kept };
+  const args: Omit<PlanShardsArgs, "files"> = {
+    report,
+    testSource: keeping,
+    mode: "incremental",
+    shards: 1,
+  };
   const idle = planShards({
     ...args,
     files: Object.keys(measured).map((path) => file(path, path)),
@@ -32,7 +55,13 @@ const work = (results: Report["files"], measured: Report["files"] = {}): number 
 describe("planShards", () => {
   it("gives every file to exactly one shard", () => {
     const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map((path) => file(path));
-    const plan = planShards({ files, report: undefined, testSource: () => undefined, shards: 3 });
+    const plan = planShards({
+      files,
+      report: undefined,
+      testSource: () => undefined,
+      mode: "incremental",
+      shards: 3,
+    });
     expect(plan).toHaveLength(3);
     expect(plan.flatMap(({ files: paths }) => paths).sort()).toEqual(files.map(({ path }) => path));
   });
@@ -43,7 +72,13 @@ describe("planShards", () => {
       file("mid.ts", "x".repeat(200)),
       file("small.ts", "x".repeat(100)),
     ];
-    const plan = planShards({ files, report: undefined, testSource: () => undefined, shards: 2 });
+    const plan = planShards({
+      files,
+      report: undefined,
+      testSource: () => undefined,
+      mode: "incremental",
+      shards: 2,
+    });
     expect(plan.map(({ files: paths }) => paths)).toEqual([["big.ts"], ["mid.ts", "small.ts"]]);
   });
 
@@ -60,6 +95,7 @@ describe("planShards", () => {
       files: ["slow.ts", "fast-1.ts", "fast-2.ts", "fast-3.ts"].map((path) => file(path, "new")),
       report,
       testSource: () => undefined,
+      mode: "incremental",
       shards: 2,
     });
     expect(plan.map(({ files: paths }) => paths)).toEqual([
@@ -92,6 +128,7 @@ describe("planShards", () => {
       files: [file("changed.ts", "new"), file("same-1.ts", "same-1"), file("same-2.ts", "same-2")],
       report,
       testSource: unchanged(report),
+      mode: "incremental",
       shards: 2,
     });
     expect(plan.map(({ files: paths }) => paths)).toEqual([
@@ -102,30 +139,187 @@ describe("planShards", () => {
     expect(plan[0]?.minutes).toBeGreaterThan(plan[1]?.minutes ?? Number.POSITIVE_INFINITY);
   });
 
-  it("counts the mutants a changed test file covers or kills", () => {
+  it("counts, of a changed file, the mutants whose code the change reaches", () => {
+    const on = (start: number, end = start): Partial<MutantResult> => ({
+      location: { start: { line: start, column: 1 }, end: { line: end, column: 9 } },
+      duration: 100,
+    });
     const report: Report = {
       files: {
-        "covered.ts": {
-          source: "covered",
+        "a.ts": {
+          source: "one\ntwo\nthree\nfour\nfive",
           mutants: [
-            ...mutants(3, { coveredBy: ["1"] }),
-            ...mutants(2, { coveredBy: [], killedBy: ["1"] }),
+            ...mutants(1, on(1)),
+            ...mutants(2, on(3)),
+            ...mutants(4, on(4)),
+            ...mutants(8, on(1, 5)),
+            ...mutants(16, on(5)),
           ],
         },
-        "other.ts": { source: "other", mutants: mutants(5, { coveredBy: ["0"] }) },
       },
-      testFiles: {
-        "kept.test.ts": { source: "kept", tests: [{ id: "0", name: "kept" }] },
-        "changed.test.ts": { source: "before", tests: [{ id: "1", name: "changed" }] },
+      testFiles: kept,
+    };
+    const planned = (source: string): number | undefined =>
+      planShards({
+        files: [file("a.ts", source)],
+        report,
+        testSource: keeping,
+        mode: "regressions",
+        shards: 1,
+      })[0]?.mutants;
+    expect(planned("one\ntwo\nthree\nfour\nfive")).toBe(0);
+    // The line edited, the one after it, which Stryker's diff may reach into, and what spans both.
+    expect(planned("one\ntwo\n3\nfour\nfive")).toBe(14);
+    expect(planned("one\ntwo\nfour\nfive")).toBe(14);
+  });
+
+  it("counts the code a change adds at the report's mutants per character", () => {
+    const before = `${"x".repeat(98)}\n\n`;
+    const after = `${before}${"y".repeat(49)}\n`;
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: before,
+          mutants: mutants(10, {
+            location: { start: { line: 1, column: 1 }, end: { line: 1, column: 9 } },
+            duration: 6000,
+          }),
+        },
       },
+      testFiles: kept,
+    };
+    const planned = (source: string) =>
+      planShards({
+        files: [file("a.ts", source)],
+        report,
+        testSource: keeping,
+        mode: "regressions",
+        shards: 1,
+      })[0];
+    // Ten mutants in the file's 150 characters, 50 of them new.
+    expect(planned(after)?.mutants).toBeCloseTo((50 * 10) / 150);
+    // Each at the pace of the file's own mutants, six seconds.
+    expect((planned(after)?.minutes ?? 0) - (planned(before)?.minutes ?? 0)).toBeGreaterThan(0.1);
+  });
+
+  it("counts a killed mutant none of whose killing tests is left as it was", () => {
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: "a",
+          mutants: [
+            ...mutants(3, { coveredBy: ["0", "1"], killedBy: ["1"] }),
+            ...mutants(2, { coveredBy: ["0", "1"], killedBy: ["0", "1"] }),
+            ...mutants(4, { coveredBy: ["0", "1"], killedBy: [] }),
+          ],
+        },
+      },
+      testFiles: edited,
     };
     const plan = planShards({
-      files: [file("covered.ts", "covered"), file("other.ts", "other")],
+      files: [file("a.ts", "a")],
       report,
-      testSource: (path) => (path === "changed.test.ts" ? "after" : unchanged(report)(path)),
+      testSource: keeping,
+      mode: "incremental",
+      shards: 1,
+    });
+    expect(plan[0]?.mutants).toBe(7);
+  });
+
+  it("counts any other mutant a test of a changed file covers", () => {
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: "a",
+          mutants: [
+            ...mutants(3, { status: "Timeout", coveredBy: ["0", "1"], killedBy: [] }),
+            ...mutants(2, { status: "Survived", coveredBy: ["1"], killedBy: [] }),
+            ...mutants(5, { status: "Survived", coveredBy: ["0"], killedBy: [] }),
+            ...mutants(5, { status: "Timeout", coveredBy: ["0"], killedBy: [] }),
+          ],
+        },
+      },
+      testFiles: edited,
+    };
+    const plan = planShards({
+      files: [file("a.ts", "a")],
+      report,
+      testSource: keeping,
+      mode: "incremental",
       shards: 1,
     });
     expect(plan[0]?.mutants).toBe(5);
+  });
+
+  it("counts a survivor an earlier run left untested against the tests changed since", () => {
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: "a",
+          mutants: [
+            ...mutants(2, { status: "Survived", killedBy: [], statusReason: NOT_TESTED_AGAIN }),
+            ...mutants(3, { status: "Survived", killedBy: [] }),
+          ],
+        },
+      },
+      testFiles: kept,
+    };
+    const args = { files: [file("a.ts", "a")], report, testSource: keeping, shards: 1 };
+    expect(planShards({ ...args, mode: "incremental" })[0]?.mutants).toBe(2);
+    expect(planShards({ ...args, mode: "regressions" })[0]?.mutants).toBe(0);
+  });
+
+  it("leaves to the mask, under regressions, a survivor a test left as it was still covers", () => {
+    const report: Report = {
+      files: {
+        "same.ts": {
+          source: "same",
+          mutants: [
+            ...mutants(4, { status: "Survived", coveredBy: ["0", "1"], killedBy: [] }),
+            ...mutants(2, { status: "Survived", coveredBy: ["1"], killedBy: [] }),
+            ...mutants(1, { killedBy: ["1"] }),
+          ],
+        },
+        "changed.ts": {
+          source: "old",
+          mutants: [
+            ...mutants(8, { status: "Survived", coveredBy: ["0", "1"], killedBy: [] }),
+            ...mutants(1),
+          ],
+        },
+      },
+      testFiles: edited,
+    };
+    const args = {
+      files: [file("same.ts", "same"), file("changed.ts", "new")],
+      report,
+      testSource: keeping,
+      shards: 1,
+    };
+    // The mask holds for the four survivors of `same.ts` a test left as it was covers; the
+    // survivors of `changed.ts` are new mutants to Stryker, mask or not.
+    expect(planShards({ ...args, mode: "regressions" })[0]?.mutants).toBe(12);
+    expect(planShards({ ...args, mode: "incremental" })[0]?.mutants).toBe(16);
+  });
+
+  it("runs every mutant under full, whatever the report holds", () => {
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: "a",
+          mutants: [
+            ...mutants(5),
+            ...mutants(2, { status: "Survived", killedBy: [] }),
+            ...mutants(3, { status: "Ignored" }),
+            ...mutants(1, { status: "NoCoverage", coveredBy: [], killedBy: [] }),
+          ],
+        },
+      },
+      testFiles: kept,
+    };
+    const args = { files: [file("a.ts", "a")], report, testSource: keeping, shards: 1 };
+    expect(planShards({ ...args, mode: "full" })[0]?.mutants).toBe(7);
+    expect(planShards({ ...args, mode: "incremental" })[0]?.mutants).toBe(0);
   });
 
   it("treats a removed test file as changed", () => {
@@ -137,6 +331,7 @@ describe("planShards", () => {
       files: [file("a.ts", "a")],
       report,
       testSource: () => undefined,
+      mode: "incremental",
       shards: 1,
     });
     expect(plan[0]?.mutants).toBe(4);
@@ -203,11 +398,13 @@ describe("planShards", () => {
   it("estimates a file the report lacks from the report's mutants per character", () => {
     const report: Report = {
       files: { "known.ts": { source: "x".repeat(100), mutants: mutants(10) } },
+      testFiles: kept,
     };
     const plan = planShards({
       files: [file("known.ts", "x".repeat(100)), file("new.ts", "x".repeat(50))],
       report,
-      testSource: () => undefined,
+      testSource: keeping,
+      mode: "incremental",
       shards: 1,
     });
     expect(plan[0]?.mutants).toBeCloseTo(5);
@@ -220,11 +417,13 @@ describe("planShards", () => {
         "a.ts": { source: "a", mutants: mutants(10) },
         "b.ts": { source: "b", mutants: mutants(10) },
       },
+      testFiles: kept,
     };
     const plan = planShards({
       files: [file("types.ts", "x".repeat(4000)), file("a.ts", "a"), file("b.ts", "b")],
       report,
-      testSource: () => undefined,
+      testSource: keeping,
+      mode: "incremental",
       shards: 2,
     });
     expect(plan.map(({ files: paths }) => paths)).toEqual([["a.ts", "types.ts"], ["b.ts"]]);
@@ -240,13 +439,15 @@ describe("planShards", () => {
         "b.ts": { source: "b.ts", mutants: mutants(2) },
         "c.ts": { source: "c.ts", mutants: mutants(1) },
       },
+      testFiles: kept,
     };
     const plan = planShards({
       files: [...empty, "a.ts", "b.ts", "c.ts"].map((path) =>
         file(path, path === "a.ts" ? "new" : path),
       ),
       report,
-      testSource: () => undefined,
+      testSource: keeping,
+      mode: "incremental",
       shards: 3,
     });
     for (const { files: paths } of plan) {
@@ -256,7 +457,12 @@ describe("planShards", () => {
 
   it("plans the same way for the same input, whatever the files' order", () => {
     const files = ["c.ts", "a.ts", "b.ts", "d.ts"].map((path) => file(path));
-    const args = { report: undefined, testSource: () => undefined, shards: 2 };
+    const args = {
+      report: undefined,
+      testSource: () => undefined,
+      mode: "incremental" as const,
+      shards: 2,
+    };
     expect(planShards({ ...args, files })).toEqual(
       planShards({ ...args, files: [...files].reverse() }),
     );
@@ -276,6 +482,7 @@ describe("planFewestShards", () => {
       ),
     },
     testSource: () => undefined,
+    mode: "incremental" as const,
   });
   const even = changed({ "a.ts": 100, "b.ts": 100, "c.ts": 100, "d.ts": 100 });
   const slowest = (plan: readonly { readonly minutes: number }[]): number =>

@@ -1,0 +1,370 @@
+import { execFile } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { NOT_TESTED_AGAIN } from "./mask.ts";
+import type { Mode } from "./mode.ts";
+import type { Planned } from "./planned.ts";
+import type { MutantResult, Report } from "./report.ts";
+
+// The plan, shard and report scripts as the mutation workflow runs them, on a package of two
+// functions and with Stryker itself in between. The mask stands on what Stryker's incremental
+// mode does with the file it is handed, which no type or changelog promises: these runs are
+// where an upgrade of Stryker that changes it fails.
+
+const scripts = join(import.meta.dirname, "..");
+const stryker = join(
+  dirname(createRequire(import.meta.url).resolve("@stryker-mutator/core/package.json")),
+  "bin",
+  "stryker.js",
+);
+// Stryker's runs are Vitest runs of their own: they must not take themselves for this one's.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
+);
+
+const SOURCE = `export function add(a: number, b: number): number {
+  return a + b;
+}
+
+export function isPositive(n: number): boolean {
+  return n > 0;
+}
+`;
+
+// `add` edited where its sum is, and a function no test reaches.
+const SOURCE_CHANGED = `${SOURCE.replace("a + b", "b + a")}
+export function negate(n: number): number {
+  return -n;
+}
+`;
+
+// One more function below, which reaches no mutant there was.
+const SOURCE_APPENDED = `${SOURCE_CHANGED}
+export function double(n: number): number {
+  return n * 2;
+}
+`;
+
+const spec = (subject: string, name: string, assertion: string): string =>
+  `import { expect, it } from "vitest";
+import { ${subject} } from "../src/math.ts";
+
+it("${name}", () => {
+  ${assertion}
+});
+`;
+
+const ADDS = spec("add", "adds", "expect(add(1, 2)).toBe(3);");
+// Kills no longer the mutant that subtracts.
+const ADDS_WEAKER = spec("add", "adds", 'expect(add(1, 2)).toBeTypeOf("number");');
+// Leaves alive the mutants that take zero for positive.
+const POSITIVE = spec("isPositive", "tells a positive number", "expect(isPositive(1)).toBe(true);");
+const ZERO = spec("isPositive", "tells zero apart", "expect(isPositive(0)).toBe(false);");
+
+const SUBTRACTS = "ArithmeticOperator a - b";
+const ALWAYS = "ConditionalExpression true";
+const OR_ZERO = "EqualityOperator n >= 0";
+const SUBTRACTS_SWAPPED = "ArithmeticOperator b - a";
+
+interface Exit {
+  readonly stdout: string;
+  readonly code: number;
+}
+
+interface Round {
+  readonly planned: string;
+  // What Stryker itself reported, before the report script; none when the plan took no shard.
+  readonly raw: Report | undefined;
+  readonly report: Report;
+  readonly summary: string;
+  readonly code: number;
+  readonly tree: string;
+}
+
+let root = "";
+const rounds: Record<string, Round> = {};
+
+const at = (...path: readonly string[]): string => join(root, ...path);
+const write = (path: string, content: string): void => {
+  mkdirSync(dirname(at(path)), { recursive: true });
+  writeFileSync(at(path), content);
+};
+const readReport = (path: string): Report => JSON.parse(readFileSync(path, "utf8")) as Report;
+
+const run = (file: string, args: readonly string[], cwd: string): Promise<Exit> =>
+  new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [file, ...args],
+      {
+        cwd,
+        env: {
+          ...env,
+          MUTATION_MAX_SHARDS: "1",
+          MUTATION_TARGET_MINUTES: "8",
+          MUTATION_TIMEOUT_MINUTES: "60",
+        },
+      },
+      (error, stdout, stderr) => {
+        if (error === null) resolve({ stdout, code: 0 });
+        else if (typeof error.code === "number") {
+          resolve({ stdout: `${stdout}${stderr}`, code: error.code });
+        } else reject(error);
+      },
+    );
+  });
+
+const succeed = async (file: string, args: readonly string[], cwd = root): Promise<string> => {
+  const { stdout, code } = await run(file, args, cwd);
+  if (code !== 0) throw new Error(`${file} ${args.join(" ")} exited with ${code}:\n${stdout}`);
+  return stdout;
+};
+
+// One run of the workflow: the plan, the shard it takes if any, the report, and the report kept
+// where the next run looks for it, as the workflow's cache does.
+const round = async (mode: Mode, tree: string): Promise<Round> => {
+  for (const left of ["plan", "shards", "mutation/out", "mutation/view"]) {
+    rmSync(at(left), { recursive: true, force: true });
+  }
+  const planned = await succeed(join(scripts, "mutation-plan.ts"), [
+    "fixture",
+    mode,
+    tree,
+    "mutation/pr/fixture.json",
+  ]);
+  const { shards } = JSON.parse(readFileSync(at("plan/fixture/plan.json"), "utf8")) as Planned;
+  let raw: Report | undefined;
+  if (shards.length > 0) {
+    await succeed(join(scripts, "mutation-shard.ts"), ["fixture", "1"]);
+    await succeed(stryker, ["run", "reports/mutation/stryker.shard.json"], at("packages/fixture"));
+    cpSync(at("packages/fixture/reports/mutation"), at("shards/mutation-fixture-1-of-1"), {
+      recursive: true,
+    });
+    raw = readReport(at("shards/mutation-fixture-1-of-1/mutation.json"));
+  }
+  const { stdout: summary, code } = await run(
+    join(scripts, "mutation-report.ts"),
+    ["fixture"],
+    root,
+  );
+  cpSync(at("mutation/out"), at("mutation/pr"), { recursive: true });
+  return {
+    planned,
+    raw,
+    report: readReport(at("mutation/out/fixture.json")),
+    summary,
+    code,
+    tree: readFileSync(at("mutation/out/fixture.tree"), "utf8").trim(),
+  };
+};
+
+const mutantsOf = (report: Report | undefined): Readonly<Record<string, MutantResult>> =>
+  Object.fromEntries(
+    (report?.files["src/math.ts"]?.mutants ?? []).map((mutant) => [
+      `${mutant.mutatorName} ${mutant.replacement}`,
+      mutant,
+    ]),
+  );
+
+// The mutants that start on a line of `src/math.ts`.
+const startingAt = (report: Report | undefined, line: number): readonly MutantResult[] =>
+  (report?.files["src/math.ts"]?.mutants ?? []).filter(
+    ({ location }) => location?.start.line === line,
+  );
+
+const namesOf = (report: Report, tests: readonly string[] = []): readonly string[] => {
+  const names = new Map(
+    Object.values(report.testFiles ?? {}).flatMap(({ tests: listed }) =>
+      listed.map(({ id, name }): [string, string] => [id, name]),
+    ),
+  );
+  return tests.map((id) => names.get(id) ?? id).sort();
+};
+
+beforeAll(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "bounda-mutation-")));
+  symlinkSync(join(scripts, "..", "..", "node_modules"), at("node_modules"), "junction");
+  write("packages/fixture/src/math.ts", SOURCE);
+  write("packages/fixture/test/add.spec.ts", ADDS);
+  write("packages/fixture/test/positive.spec.ts", POSITIVE);
+  write(
+    "packages/fixture/vitest.config.ts",
+    `import { defineConfig } from "vitest/config";
+
+export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
+`,
+  );
+  write(
+    "packages/fixture/stryker.config.json",
+    JSON.stringify({
+      testRunner: "vitest",
+      plugins: ["@stryker-mutator/vitest-runner"],
+      vitest: { configFile: "vitest.config.ts" },
+      mutate: ["src/**/*.ts"],
+      incremental: true,
+      incrementalFile: ".stryker-tmp/incremental.json",
+      tempDirName: ".stryker-tmp",
+      concurrency: 2,
+      thresholds: { high: 90, low: 80, break: 60 },
+    }),
+  );
+
+  rounds.first = await round("regressions", "tree-1");
+  rounds.again = await round("regressions", "tree-1");
+
+  write("packages/fixture/test/add.spec.ts", ADDS_WEAKER);
+  write("packages/fixture/test/zero.spec.ts", ZERO);
+  rounds.changed = await round("regressions", "tree-2");
+  rounds.exact = await round("incremental", "tree-2");
+  rounds.settled = await round("incremental", "tree-2");
+
+  write("packages/fixture/src/math.ts", SOURCE_CHANGED);
+  rounds.edited = await round("regressions", "tree-3");
+
+  write("packages/fixture/src/math.ts", SOURCE_APPENDED);
+  rounds.appended = await round("regressions", "tree-4");
+}, 300_000);
+
+afterAll(() => {
+  if (root !== "") rmSync(root, { recursive: true, force: true });
+});
+
+describe("the mutation pipeline, on Stryker", () => {
+  it("tests every mutant of a package no report knows", () => {
+    const { planned, report, summary, code, tree } = rounds.first ?? ({} as Round);
+    expect(planned).toContain("fixture: no earlier report, every mutant is tested");
+    expect(
+      Object.fromEntries(
+        Object.entries(mutantsOf(report)).map(([name, { status }]) => [name, status]),
+      ),
+    ).toEqual({
+      "BlockStatement {}": "Killed",
+      [SUBTRACTS]: "Killed",
+      [ALWAYS]: "Survived",
+      "ConditionalExpression false": "Killed",
+      [OR_ZERO]: "Survived",
+      "EqualityOperator n <= 0": "Killed",
+    });
+    expect(summary).toContain("### fixture: 71.43");
+    expect(summary).toContain("2 undetected mutants this run found");
+    expect(code).toBe(0);
+    expect(tree).toBe("tree-1");
+  });
+
+  it("takes no shard for a tree a report already holds", () => {
+    const { planned, raw, report, summary, code } = rounds.again ?? ({} as Round);
+    expect(planned).toContain("fixture: nothing to test");
+    expect(raw).toBeUndefined();
+    expect(report).toEqual(rounds.first?.report);
+    expect(summary).toContain("Nothing to test");
+    expect(code).toBe(0);
+  });
+
+  it("has Stryker reuse a masked survivor that a test left as it was still covers", () => {
+    const raw = mutantsOf(rounds.changed?.raw);
+    for (const survivor of [ALWAYS, OR_ZERO]) {
+      expect(raw[survivor]).toMatchObject({
+        status: "Killed",
+        statusReason: expect.stringContaining("bounda:known-survivor:"),
+      });
+      expect(raw[survivor]).not.toHaveProperty("duration");
+    }
+  });
+
+  it("gives the survivor its verdict back, owing it the tests new since", () => {
+    const { report, summary } = rounds.changed ?? ({} as Round);
+    const mutants = mutantsOf(report);
+    for (const survivor of [ALWAYS, OR_ZERO]) {
+      expect(mutants[survivor]).toMatchObject({
+        status: "Survived",
+        statusReason: NOT_TESTED_AGAIN,
+      });
+      expect(mutants[survivor]).not.toHaveProperty("killedBy");
+      expect(namesOf(report, mutants[survivor]?.coveredBy)).toEqual(["tells a positive number"]);
+    }
+    expect(summary).toContain("The score is a floor: 2 survivors");
+  });
+
+  it("still finds, under the mask, the mutant a weaker test no longer kills", () => {
+    const { report, summary, code, tree } = rounds.changed ?? ({} as Round);
+    const subtracts = mutantsOf(report)[SUBTRACTS];
+    expect(subtracts).toMatchObject({ status: "Survived" });
+    expect(subtracts?.duration).toBeTypeOf("number");
+    expect(subtracts?.statusReason).toBeUndefined();
+    expect(summary).toContain("1 undetected mutants this run found");
+    expect(summary).toContain("src/math.ts:2:10 Survived ArithmeticOperator a - b");
+    expect(tree).toBe("tree-2");
+    // Four of seven detected: the score is held to the merged report, not to the shard's.
+    expect(summary).toContain("### fixture: 57.14");
+    expect(summary).toContain("**Under the break threshold of 60.**");
+    expect(code).toBe(2);
+  });
+
+  it("tests the survivors owed, and only those, in an incremental run of the same tree", () => {
+    const { planned, raw, report, summary, code } = rounds.exact ?? ({} as Round);
+    expect(planned).not.toContain("nothing to test");
+    const mutants = mutantsOf(report);
+    for (const survivor of [ALWAYS, OR_ZERO]) {
+      expect(mutants[survivor]).toMatchObject({ status: "Killed" });
+      expect(namesOf(report, mutants[survivor]?.killedBy)).toEqual(["tells zero apart"]);
+      expect(mutantsOf(raw)[survivor]?.duration).toBeTypeOf("number");
+    }
+    expect(mutants[SUBTRACTS]).toMatchObject({ status: "Survived" });
+    expect(mutantsOf(raw)[SUBTRACTS]).not.toHaveProperty("duration");
+    expect(summary).not.toContain("The score is a floor");
+    expect(summary).toContain("### fixture: 85.71");
+    expect(code).toBe(0);
+  });
+
+  it("takes no shard once an incremental run owes the tree nothing", () => {
+    const { planned, report } = rounds.settled ?? ({} as Round);
+    expect(planned).toContain("fixture: nothing to test");
+    expect(report).toEqual(rounds.exact?.report);
+  });
+
+  it("has Stryker test, of a changed file, the mutants the change reaches and the code it adds", () => {
+    const { raw, summary, code } = rounds.edited ?? ({} as Round);
+    // The body of `add`, which the edited line is in, and the edited line's own mutant.
+    const reached = [...startingAt(raw, 1), ...startingAt(raw, 2)];
+    expect(reached.map(({ status }) => status).sort()).toEqual(["Killed", "Survived"]);
+    expect(reached.every(({ duration }) => duration !== undefined)).toBe(true);
+    // `isPositive`, three lines further down than it was, is reused.
+    const beyond = [...startingAt(raw, 5), ...startingAt(raw, 6)];
+    expect(beyond).toHaveLength(5);
+    expect(beyond.every(({ status }) => status === "Killed")).toBe(true);
+    expect(beyond.some(({ duration }) => duration !== undefined)).toBe(false);
+    const added = [...startingAt(raw, 9), ...startingAt(raw, 10)];
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every(({ status }) => status === "NoCoverage")).toBe(true);
+    expect(summary).toContain(`${1 + added.length} undetected mutants this run found`);
+    expect(code).toBe(0);
+  });
+
+  it("keeps the mask on the survivor of a changed file that the change does not reach", () => {
+    const { raw, report, summary } = rounds.appended ?? ({} as Round);
+    expect(mutantsOf(rounds.edited?.report)[SUBTRACTS_SWAPPED]).toMatchObject({
+      status: "Survived",
+    });
+    expect(mutantsOf(raw)[SUBTRACTS_SWAPPED]).toMatchObject({
+      status: "Killed",
+      statusReason: expect.stringContaining("bounda:known-survivor:"),
+    });
+    expect(mutantsOf(raw)[SUBTRACTS_SWAPPED]).not.toHaveProperty("duration");
+    const survivor = mutantsOf(report)[SUBTRACTS_SWAPPED];
+    expect(survivor).toMatchObject({ status: "Survived" });
+    expect(survivor?.statusReason).toBeUndefined();
+    expect(summary).not.toContain("The score is a floor");
+  });
+});

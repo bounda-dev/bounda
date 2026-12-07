@@ -1,38 +1,167 @@
-// Merges the mutation reports of a package's shards into one, as a run of the whole package
-// writes it, and prints its score: `node .github/scripts/mutation-report.ts <package>
-// <merged.json> <previous.json> <shard>...`. Each shard directory holds the shard's
-// `mutation.json` and the `files.json` it mutated; the previous report, which need not exist,
-// gives the files of a shard that left none. The merged report is the package's next
-// incremental file.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// Turns what the shards of a package's mutation run left into the run's report:
+// `node .github/scripts/mutation-report.ts <package>`. It reads the plan under `plan/<package>/`
+// and each shard's `mutation.json` and `files.json` under
+// `shards/mutation-<package>-<shard>-of-<shards>/`, and writes:
+// - `mutation/out/<package>.json`, the report of the whole package as one run would write it,
+//   the survivors a `regressions` run masked given back their verdict: the next run's seed;
+// - `mutation/out/<package>.tree`, naming the plan's tree as the one the report holds whole, or
+//   no tree when a shard left no report, as its files keep the results the seed had;
+// - `mutation/view/<package>.html` and `mutation/view/<package>.json`, the report without its
+//   tests, to open in a browser and to send to the Stryker dashboard.
+// It prints the summary as Markdown: the score, and the mutants this run found undetected.
+//
+// It exits with BELOW_BREAK when the score is under the `thresholds.break` of the package's
+// Stryker configuration, which no shard holds on its own.
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { mutateFiles } from "./mutation/files.ts";
-import { mergeReports } from "./mutation/merge.ts";
+import { undetectedBy } from "./mutation/found.ts";
+import {
+  NOT_TESTED_AGAIN,
+  owesSurvivors,
+  settleSurvivors,
+  unmaskSurvivors,
+} from "./mutation/mask.ts";
+import { mergeReports, type ShardReport } from "./mutation/merge.ts";
+import { planDirectory, readPlanned } from "./mutation/planned.ts";
 import { type Report, scoreOf } from "./mutation/report.ts";
+import { reportHtml, viewOf } from "./mutation/view.ts";
 
-const [name = "", output = "", previousPath = "", ...shardDirectories] = process.argv.slice(2);
-if (name === "" || output === "" || previousPath === "") {
-  throw new Error("usage: mutation-report.ts <package> <merged.json> <previous.json> <shard>...");
-}
-const packageDirectory = join("packages", name);
+const BELOW_BREAK = 2;
+// The mutants the summary lists; the report holds them all.
+const LISTED = 100;
+
+const [name = ""] = process.argv.slice(2);
+if (name === "") throw new Error("usage: mutation-report.ts <package>");
+const directory = join("packages", name);
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
-const shards = shardDirectories
-  .filter((directory) => existsSync(join(directory, "mutation.json")))
-  .map((directory) => ({
-    report: readJson<Report>(join(directory, "mutation.json")),
-    files: new Set(readJson<readonly string[]>(join(directory, "files.json"))),
-  }));
-const merged = mergeReports({
-  shards,
-  previous: existsSync(previousPath) ? readJson<Report>(previousPath) : undefined,
-  keep: mutateFiles(packageDirectory).map((path) => ({
-    path,
-    source: readFileSync(join(packageDirectory, path), "utf8"),
-  })),
-});
-writeFileSync(output, JSON.stringify(merged));
+const say = (line = ""): void => {
+  process.stdout.write(`${line}\n`);
+};
 
-const { score, detected, valid, survived, noCoverage } = scoreOf(merged);
-process.stdout.write(
-  `Final mutation score of ${shards.length} of ${shardDirectories.length} shards: ${score.toFixed(2)} (${detected} of ${valid} mutants detected, ${survived} survived, ${noCoverage} without coverage)\n`,
+const { mode, tree, shards: plan } = readPlanned(name);
+const planned = plan.length;
+const seedPath = join(planDirectory(name), "seed.json");
+const seed = existsSync(seedPath) ? readJson<Report>(seedPath) : undefined;
+const shards = Array.from({ length: planned }, (_, index) =>
+  join("shards", `mutation-${name}-${index + 1}-of-${planned}`),
+)
+  .filter((shard) => existsSync(join(shard, "mutation.json")))
+  .map((shard): ShardReport => {
+    const files = new Set(readJson<readonly string[]>(join(shard, "files.json")));
+    const whole = readJson<Report>(join(shard, "mutation.json"));
+    // A shard's report also carries the package's other files, as its incremental file handed
+    // them in: let go here, a package of many shards is not held in memory once for each.
+    const report: Report = {
+      ...whole,
+      files: Object.fromEntries(Object.entries(whole.files).filter(([path]) => files.has(path))),
+    };
+    return {
+      report:
+        mode === "regressions" && seed !== undefined
+          ? unmaskSurvivors({ report, seed })
+          : settleSurvivors(report),
+      files,
+    };
+  });
+
+// Nothing to tell: a run stopped before any shard of a package no earlier run knows had ended.
+if (shards.length === 0 && seed === undefined) {
+  say(`### ${name}: no report`);
+  say();
+  say(`None of its ${planned} shards left a report, and no earlier run had.`);
+  say();
+  process.exit();
+}
+
+const output = join("mutation", "out");
+const view = join("mutation", "view");
+mkdirSync(output, { recursive: true });
+mkdirSync(view, { recursive: true });
+// With no shard planned the seed already holds this tree's results, and is the run's report.
+const report =
+  planned === 0 && seed !== undefined
+    ? seed
+    : mergeReports({
+        shards,
+        previous: seed,
+        keep: mutateFiles(directory).map((path) => ({
+          path,
+          source: readFileSync(join(directory, path), "utf8"),
+        })),
+        testSource: (path) =>
+          existsSync(join(directory, path))
+            ? readFileSync(join(directory, path), "utf8")
+            : undefined,
+      });
+if (planned === 0) copyFileSync(seedPath, join(output, `${name}.json`));
+else writeFileSync(join(output, `${name}.json`), JSON.stringify(report));
+writeFileSync(join(output, `${name}.tree`), shards.length === planned ? `${tree}\n` : "");
+
+const readable = viewOf(report);
+writeFileSync(join(view, `${name}.json`), JSON.stringify(readable));
+const stryker = createRequire(
+  createRequire(import.meta.url).resolve("@stryker-mutator/core/package.json"),
 );
+writeFileSync(
+  join(view, `${name}.html`),
+  reportHtml({
+    report: readable,
+    elements: readFileSync(
+      stryker.resolve("mutation-testing-elements/dist/mutation-test-elements.js"),
+      "utf8",
+    ),
+  }),
+);
+
+const { score, detected, valid, survived, noCoverage } = scoreOf(report);
+const { thresholds } = readJson<{ readonly thresholds?: { readonly break?: number | null } }>(
+  join(directory, "stryker.config.json"),
+);
+const below = typeof thresholds?.break === "number" && score < thresholds.break;
+const awaiting = Object.values(report.files).reduce(
+  (count, { mutants }) =>
+    count + mutants.filter(({ statusReason }) => statusReason === NOT_TESTED_AGAIN).length,
+  0,
+);
+say(`### ${name}: ${score.toFixed(2)}`);
+say();
+say(
+  `${detected} of ${valid} mutants detected, ${survived} survived, ${noCoverage} without coverage.`,
+);
+if (below) say(`**Under the break threshold of ${thresholds?.break}.**`);
+if (planned === 0) say("Nothing to test: an earlier run already holds the results of this tree.");
+else if (shards.length < planned) {
+  say(
+    `**${planned - shards.length} of ${planned} shards left no report:** their files keep the results the run started from.`,
+  );
+}
+if (owesSurvivors(report)) {
+  say(
+    `The score is a floor: ${awaiting} survivors were not tested against the tests changed since they survived, which an \`incremental\` run does.`,
+  );
+}
+const undetected = undetectedBy({ shards, seed });
+if (undetected.length > 0) {
+  const oneLine = (text: string | undefined): string => {
+    const [first = ""] = (text ?? "").split("\n");
+    return first.length > 80 ? `${first.slice(0, 80)}…` : first;
+  };
+  say();
+  say(`<details><summary>${undetected.length} undetected mutants this run found</summary>`);
+  say();
+  say("```text");
+  for (const { path, mutant } of undetected.slice(0, LISTED)) {
+    const { line, column } = mutant.location?.start ?? { line: 0, column: 0 };
+    say(
+      `${path}:${line}:${column} ${mutant.status} ${mutant.mutatorName ?? ""} ${oneLine(mutant.replacement)}`,
+    );
+  }
+  if (undetected.length > LISTED) say(`and ${undetected.length - LISTED} more, in the report`);
+  say("```");
+  say();
+  say("</details>");
+}
+say();
+if (below) process.exitCode = BELOW_BREAK;
