@@ -1065,7 +1065,11 @@ describe("planEventReseal of a retired type", () => {
 });
 
 describe("planUpcastReseal", () => {
-  const upcasting = (marks: PersonalMarks | null) =>
+  type Upcast = (payload: { customerId?: string; mail?: string | null; note?: string }) => unknown;
+  const upcasting = (
+    marks: PersonalMarks | null,
+    upcast: Upcast = (payload) => ({ customerId: payload.customerId, email: payload.mail }),
+  ) =>
     ({
       byName: {
         customer: {
@@ -1075,12 +1079,7 @@ describe("planUpcastReseal", () => {
               type: "CustomerRegistered",
               personal: marks,
               schemaVersion: 2,
-              upcasts: [
-                (payload: { customerId?: string; mail?: string | null; note?: string }) => ({
-                  customerId: payload.customerId,
-                  email: payload.mail,
-                }),
-              ],
+              upcasts: [upcast],
             },
           },
           retired: new Set(),
@@ -1118,6 +1117,16 @@ describe("planUpcastReseal", () => {
       schemaVersion: 2,
     });
     expect(plan(upcasting(marked), { payload: { mail: "ana@example.com" } })).toBe("unsealable");
+    // One the upcasts make no object of names nobody, and holds nothing marked.
+    expect(
+      plan(
+        upcasting(marked, () => null),
+        { payload: { mail: "ana@example.com" } },
+      ),
+    ).toEqual({
+      bare: null,
+      schemaVersion: 2,
+    });
   });
 
   it("hands the upcasts the type, aggregate id, timestamp and version of the event, and nothing else", () => {

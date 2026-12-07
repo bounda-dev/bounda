@@ -132,6 +132,11 @@ describe("freezing a tenant's stores", () => {
     await expect(freezeStores({ ...short, clock, drain })).rejects.toBe(refused);
     expect(cut).toEqual(["ledger frozen"]);
     expect(await short.ledger.fence.read()).toEqual(FROZEN);
+    const unledgered: string[] = [];
+    await expect(
+      freezeStores({ ...storesOf(unledgered), ledger: null, clock, drain }),
+    ).rejects.toBe(refused);
+    expect(unledgered).toEqual([]);
   });
 
   it("lifts every fence, the key record's first and the ledger's last, and refuses a forgotten tenant", async () => {

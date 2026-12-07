@@ -2076,6 +2076,7 @@ describe.each([
         name: "ValidationError",
         message:
           "The forget ledger holds a redaction, by-hand, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished",
+        issues: [{ path: [], message: "Expected no redaction waiting to apply" }],
       });
       // The ledger takes entries again, as the database takes every write.
       const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
@@ -2292,8 +2293,17 @@ describe.each([
           id: stored?.id,
           fields,
         };
-        await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
-          intended([target]),
+        const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+        await ledger.append([intended([target])]);
+        // Another entry landed after it: each reconciliation reads it again all the same.
+        await ledger.append([
+          {
+            personId: "c-2",
+            categories: null,
+            eventId: "later",
+            forgottenAt: START.toISOString(),
+            reason: "requested",
+          },
         ]);
         const recording = createRecordingLogger("omit");
         const registry = unmarkedAfter(upcast);

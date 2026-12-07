@@ -1013,6 +1013,31 @@ describe("the forget ledger's periodic reconciliation", () => {
     expect(pruned).toEqual([waiting.forgottenAt]);
   });
 
+  it("keeps, pruning past keepFor, the oldest of the entries it left to apply later, in whatever order they landed, and prunes up to keepFor past one younger", async () => {
+    const pruned: string[] = [];
+    const prune: ForgetLedger["prune"] = async ({ before }) => {
+      pruned.push(before);
+      return 0;
+    };
+    const waiting = (personId: string, minute: number) => ({
+      ...entry(personId, `e-${personId}`, at(minute)),
+      categories: ["profile"],
+    });
+    const { reconciliation } = await periodic({
+      prune,
+      keepForMs: 60_000,
+      entries: [waiting("c-1", 10), waiting("c-2", 5), waiting("c-3", 20)],
+    });
+    await reconciliation.reconcile(NOW);
+    await reconciliation.sweep(later(EVERY));
+    expect(pruned).toEqual([at(5)]);
+    const keepForMs = 2 * 60 * 60_000;
+    const young = await periodic({ prune, keepForMs, entries: [waiting("c-4", 10)] });
+    await young.reconciliation.reconcile(NOW);
+    await young.reconciliation.sweep(later(EVERY));
+    expect(pruned).toEqual([at(5), new Date(later(EVERY).getTime() - keepForMs).toISOString()]);
+  });
+
   it("records a prune that removed entries, or that rejected, in the access log, and one that removed none nowhere", async () => {
     const before = new Date(NOW.getTime() + EVERY - 60_000).toISOString();
     const record = (outcome: string, detail: unknown, error: unknown = undefined) => ({

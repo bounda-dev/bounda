@@ -12,13 +12,13 @@ import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { changedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
-import { redactionSeals } from "./redaction.ts";
+import { checkReachable, redactionSeals } from "./redaction.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
 
 // `customer.ContactSet`, in the version after its upcasts, which `contactSet` is stored in: its
 // address is personal there, its floor is not.
-const registryOf = (...upcasts: readonly Upcast[]): Registry =>
+const registryMarking = (marked: boolean, upcasts: readonly Upcast[]): Registry =>
   ({
     aggregates: {
       customer: {
@@ -27,7 +27,7 @@ const registryOf = (...upcasts: readonly Upcast[]): Registry =>
           contactSet: {
             payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
               z.object({
-                address: personal(z.string()).optional(),
+                address: (marked ? personal(z.string()) : notPersonal(z.string())).optional(),
                 floor: notPersonal(z.number()).optional(),
               }),
             evolve: ({ state }: { state: object }) => state,
@@ -42,6 +42,8 @@ const registryOf = (...upcasts: readonly Upcast[]): Registry =>
     },
     readModels: {},
   }) as unknown as Registry;
+
+const registryOf = (...upcasts: readonly Upcast[]): Registry => registryMarking(true, upcasts);
 
 const renamed = registryOf(({ value }) => ({ address: value, floor: 2 }));
 
@@ -495,6 +497,13 @@ describe("sourcesOf", () => {
     expect(
       found(greeted, { name: "Ann", dob: "1990-05-01" }, "greeting", ["name", "dob"]).unread,
     ).toBe(true);
+    // Told though what is left once the name is taken no longer reads the date.
+    const anonymous: Upcast = ({ name, dob }) => ({
+      greeting: name ? `${name} ${(dob as string).slice(0, 4)}` : "anonymous",
+    });
+    expect(
+      found(anonymous, { name: "Ann", dob: "1990-05-01" }, "greeting", ["name", "dob"]),
+    ).toEqual({ fields: ["name"], selectors: [], unread: true, held: true });
     const keyed: Upcast = ({ id, value }) => ({
       address: `Hi ${value}`,
       key: (id as string).trim(),
@@ -549,6 +558,12 @@ describe("sourcesOf", () => {
     expect(
       found(either, { value: "Bilbao", previous: "Getxo" }, "address", ["value"]).fields,
     ).toEqual(["value", "previous"]);
+    const trimmed: Upcast = ({ value, previous }) => ({
+      address: value ?? (previous as string | null)?.trim() ?? null,
+    });
+    expect(
+      found(trimmed, { value: "Bilbao", previous: " Getxo " }, "address", ["value"]).fields,
+    ).toEqual(["value", "previous"]);
     const listed: Upcast = ({ street, city, kind }) => ({
       address:
         kind === null ? null : [street, city].filter((part) => part !== null).join(", ") || null,
@@ -598,6 +613,100 @@ describe("sourcesOf", () => {
         "city",
       ]),
     ).toEqual({ fields: ["street", "city"], selectors: [], unread: false, held: false });
+  });
+
+  it("takes every part a value is joined from, whatever letters, digits or marks each holds", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload)).fields;
+    // A letter or a digit at either end of its range, or none at all.
+    const labelled: Upcast = ({ name, suffix }) => ({ label: `${name} ${suffix}` });
+    for (const suffix of ["a", "z", "A", "Z", "0", "9", "-"]) {
+      expect(sealed(labelled, { name: "Ann", suffix }, "label")).toEqual(["name", "suffix"]);
+    }
+    const tagged: Upcast = ({ name, tags }) => ({
+      label: `${name}: ${(tags as string[] | null)?.join(", ")}`,
+    });
+    expect(sealed(tagged, { name: "Ann", tags: ["a", "b"] }, "label")).toEqual(["name", "tags"]);
+    // Two flags the field holds as they are, alike.
+    const flagged: Upcast = ({ active, verified }) => ({ contact: { active, verified } });
+    expect(sealed(flagged, { active: true, verified: true }, "contact")).toEqual([
+      "active",
+      "verified",
+    ]);
+    const nested: Upcast = ({ contact }) => ({
+      address: (contact as { address?: string } | null)?.address ?? null,
+    });
+    expect(sealed(nested, { contact: { address: "Bilbao", phone: null } }, "address")).toEqual([
+      "contact",
+    ]);
+  });
+
+  it("takes no guard on a mark beside the letters, on a text at all, or a little past its threshold, nor the consent beside a digit read for what it tells", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload)).fields;
+    const mentioned: Upcast = ({ mention, name }) => ({
+      greeting: (mention as string | null)?.startsWith("@") ? `Hi ${name}` : "guest",
+    });
+    expect(sealed(mentioned, { mention: "@ann1", name: "Ann" }, "greeting")).toEqual(["name"]);
+    const answered: Upcast = ({ answer, name }) => ({
+      greeting: (answer as string | null)?.endsWith("!") ? `Hi ${name}` : "guest",
+    });
+    expect(sealed(answered, { answer: "yes!", name: "Ann" }, "greeting")).toEqual(["name"]);
+    const opted: Upcast = ({ optIn, name }) => ({ greeting: optIn ? `Hi ${name}` : "guest" });
+    expect(sealed(opted, { optIn: "yes", name: "Ann" }, "greeting")).toEqual(["name"]);
+    const adult: Upcast = ({ age, name }) => ({
+      label: (age as number) >= 18 ? `${name}, adult` : "a minor",
+    });
+    expect(sealed(adult, { age: 19, name: "Ann" }, "label")).toEqual(["name"]);
+    // The sex a personal number tells by the parity of a digit.
+    const sex: Upcast = ({ consent, number }) => ({
+      sex:
+        consent && number !== null
+          ? Number((number as string).at(-2)) % 2 === 0
+            ? "female"
+            : "male"
+          : null,
+    });
+    expect(sealed(sex, { consent: true, number: "19900501-1234" }, "sex")).toEqual(["number"]);
+  });
+
+  it("takes no flag that only guards the value, whatever the field holds in its place, nor one whose change leaves the field as it is", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload)).fields;
+    const verified: Upcast = ({ consent, verified }) => ({
+      contact: consent ? { verified } : { verified: null },
+    });
+    expect(sealed(verified, { consent: true, verified: true }, "contact")).toEqual(["verified"]);
+    const withheld: Upcast = ({ consent, active }) => ({
+      address: consent === null ? null : consent ? active : "withheld",
+    });
+    expect(sealed(withheld, { consent: true, active: true }, "address")).toEqual(["active"]);
+    const risk: Upcast = ({ consent, smoker }) => ({
+      risk: consent !== null && smoker !== null ? (smoker ? "high" : "low") : null,
+    });
+    expect(sealed(risk, { consent: true, smoker: true }, "risk")).toEqual(["smoker"]);
+  });
+
+  it("takes every stored field what is left of a value comes from, and the kind that moves it elsewhere only once nothing else empties it", () => {
+    const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
+      found(upcast, payload, field, Object.keys(payload));
+    const tier: Upcast = ({ plan, discount }) => ({
+      tier: plan === "pro" ? "premium" : discount ? "discounted" : "basic",
+    });
+    expect(sealed(tier, { plan: "pro", discount: true }, "tier")).toEqual({
+      fields: ["plan", "discount"],
+      selectors: [],
+      unread: false,
+      held: true,
+    });
+    const placed: Upcast = ({ kind, plan }) =>
+      kind === "home" ? { address: plan === "pro" ? "premium" : "basic" } : { note: "elsewhere" };
+    expect(sealed(placed, { kind: "home", plan: "pro" }, "address")).toEqual({
+      fields: ["plan", "kind"],
+      selectors: ["kind"],
+      unread: false,
+      held: false,
+    });
   });
 });
 
@@ -689,6 +798,8 @@ describe("redactionSeals of an event stored in an older shape", () => {
     // The fields each set the store recorded under the former name marks, `null` for one that
     // marks nothing.
     sets: readonly (readonly string[] | null)[] = [],
+    // Whether the current type marks its address.
+    marked = true,
   ) => {
     const storage = await memory().createStorage();
     if (sets.length > 0) {
@@ -722,7 +833,7 @@ describe("redactionSeals of an event stored in an older shape", () => {
       eventStore: storage.eventStore,
       keys: { find: async (_person, fingerprint) => (fingerprint === found ? {} : null) as never },
       aggregates: aggregatesOf(
-        registryOf(...(typeof upcasts === "function" ? [upcasts] : upcasts)),
+        registryMarking(marked, typeof upcasts === "function" ? [upcasts] : upcasts),
       ),
       processes: { byName: {} },
       personId: "c-1",
@@ -753,6 +864,9 @@ describe("redactionSeals of an event stored in an older shape", () => {
     expect(await seals(texting, { value: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
     // In the clear, what the upcasts make of it is what they read.
     expect(await seals(reading, { value: "Bilbao" }, ["address"])).toBe(false);
+    // Named as the stored shape holds it, whose null they cannot read either.
+    expect(await seals(texting, { value: testSealedValue("c-1", "k-1") }, ["value"])).toBe(true);
+    expect(await seals(texting, { value: testSealedValue("c-1", "k-2") }, ["value"])).toBe(false);
   });
 
   it("takes a value held in the clear alone, marked by the marks of now, a set the store recorded or nothing, never the kind beside it that tells where it goes", async () => {
@@ -815,6 +929,14 @@ describe("redactionSeals of an event stored in an older shape", () => {
     // The phone only a shape between holds: no part of the redaction applies, and it waits.
     const dropped: Upcast[] = [split, ({ address }) => ({ address })];
     expect(await seals(dropped, payload, ["phone"])).toBe(true);
+    // Nor once the current type marks nothing, which nothing will write the event in: code that
+    // can apply it whole may come.
+    expect(await seals(split, payload, ["address"], [], false)).toBe(true);
+  });
+
+  it("waits on a sealed stored field whose name the current shape gives a field of its own that taking it changes, whatever key seals it", async () => {
+    const reused: Upcast = ({ floor }) => ({ address: floor, floor: floor === null ? null : 2 });
+    expect(await seals(reused, { floor: testSealedValue("c-1", "k-2") }, ["address"])).toBe(true);
   });
 
   it("seals a personal object sealed for the person, which the upcasts read as one that holds nothing", async () => {
@@ -834,5 +956,109 @@ describe("redactionSeals of an event stored in an older shape", () => {
     expect(
       await seals(({ door }) => ({ address: door, floor: 2 }), { door: "3B" }, ["address"]),
     ).toBe(true);
+  });
+});
+
+describe("checkReachable of an event stored in an older shape", () => {
+  // `customer.ProfileSet`, once `ProfileGiven`: a full name and a nickname, personal, and the
+  // salutation kept in the clear.
+  const profiles = {
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          profileSet: {
+            payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                fullName: personal(z.string()).optional(),
+                salutation: notPersonal(z.string()).nullable().optional(),
+                nickname: personal(z.string()).optional(),
+              }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+        },
+        retired: { customerLeft: { retired: true } },
+        upcasts: {
+          profileSet: {
+            formerly: ["ProfileGiven"],
+            upcasts: [
+              ({ title, name, nickname }: Record<string, unknown>) => ({
+                fullName: `${title} ${name}`,
+                salutation: title,
+                nickname,
+              }),
+            ],
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry;
+  // Resolves to the refusal, `null` for none; the event is held in the clear, and code before
+  // the change of shape still runs.
+  const refusal = async (
+    fields: readonly string[],
+    sets: readonly (readonly string[] | null)[] = [],
+  ): Promise<string | null> => {
+    const storage = await memory().createStorage();
+    if (sets.length > 0) {
+      await storage.eventStore.recordMarks({
+        marks: sets.map((recorded, index) => ({
+          aggregateType: "customer",
+          type: "ProfileGiven",
+          fingerprint: `then-${index}`,
+          marks: recorded === null ? null : { person: null, fields: recorded, categories: {} },
+        })),
+        at: "2026-01-01T00:00:00.000Z",
+      });
+    }
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "ProfileSet",
+          id: "e-1",
+          person: "c-1",
+          payload: { title: "Dr", name: "Ann", nickname: "annie" },
+        }),
+      ],
+    });
+    try {
+      await checkReachable({
+        eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        aggregates: aggregatesOf(profiles),
+        processes: { byName: {} },
+        rewrites: async () => false,
+        personId: "c-1",
+        targets: [
+          { aggregateType: "customer", aggregateId: "c-1", type: "ProfileSet", id: "e-1", fields },
+        ],
+      });
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it("takes a value held in the clear that a set the store recorded marks before one nothing marks, which is only a part of it", async () => {
+    // The name alone: the title beside it, in the clear, is the salutation too.
+    expect(await refusal(["fullName"], [null, ["name"]])).toBeNull();
+    expect(await refusal(["fullName"])).toBe(
+      'redact cannot reach the event e-1: redacting "fullName" would also change "salutation"',
+    );
+  });
+
+  it("takes a value held in the clear that the current shape marks under its own name", async () => {
+    expect(await refusal(["nickname"])).toBeNull();
   });
 });

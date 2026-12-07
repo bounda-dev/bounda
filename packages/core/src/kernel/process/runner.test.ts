@@ -301,6 +301,11 @@ describe("buildProcesses", () => {
       for (const [kept, handlers] of [
         ["on-order-created.ts", { orderImported: handler, orderCreated: handler }],
         ["on-order-placed.ts", { orderPlaced: handler, orderImported: handler }],
+        // Of two, the first.
+        [
+          "on-order-created.ts",
+          { orderImported: handler, orderCreated: handler, orderPlaced: handler },
+        ],
       ] as const) {
         expect(() => merging(startedByPlaced, { order: handlers })).toThrow(
           `aggregates.order.processes.p.handlers.order.orderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a handler named after it would handle every OrderPlaced, not only those stored as OrderImported; fold it into ${kept}, the process's handler of OrderPlaced, and make that tell them apart by the payload`,

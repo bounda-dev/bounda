@@ -357,6 +357,28 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     ]);
   });
 
+  it("prunes the ledger in force past keepFor, whatever a former store holds that it left to apply later", async () => {
+    const inForce = await storeOf();
+    const former = await storeOf({
+      entries: [{ ...entry("c-1", "e-1"), categories: ["profile"] }],
+    });
+    const pruned: string[] = [];
+    const { reconciliation } = await setUp({
+      inForce: {
+        ...inForce.ledger,
+        prune: async ({ before }) => {
+          pruned.push(before);
+          return 0;
+        },
+      },
+      formers: opened([{ ledger: former.ledger, landing: landingAt(1).landing }]),
+      keepForMs: 60_000,
+    });
+    const at = new Date(NOW.getTime() + 10 * 60_000);
+    await reconciliation.sweep(at);
+    expect(pruned).toEqual([new Date(at.getTime() - 60_000).toISOString()]);
+  });
+
   it("prunes no former store without keepFor, nor without what prunes one", async () => {
     const pruning = await storeOf({ entries: [entry("c-1", "e-1")] });
     let asked = 0;
