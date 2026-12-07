@@ -342,6 +342,12 @@ const bracketsOf = (tokens: readonly Token[]): Brackets => {
   return { closers, openers, parents, balanced: balanced && open.length === 0 };
 };
 
+// Whether the reader can read `tokens` whole, their templates' placeholders too: every bracket pairs
+// up, and no `\` outside a literal escapes a name, which may then spell any name.
+const isReadable = (tokens: readonly Token[]): boolean =>
+  bracketsOf(tokens).balanced &&
+  tokens.every((token) => token.text !== "\\" && token.placeholders.every(isReadable));
+
 // The spans of `list` that a scope with a `local` of its own takes, where no `local` is the
 // module's: a function's whose parameters bind one, and a block's that declares one. What the
 // reader cannot tell for sure is no such scope, so that a doubt refuses the literal.
@@ -632,9 +638,8 @@ const changes = (
 // stands at the top level declares or exports.
 export const readExports: ReadExportsFunction = (source) => {
   const tokens = tokenize(source);
-  const { closers, balanced } = bracketsOf(tokens);
-  // A `\` outside a literal is a name's escape, which may spell any name.
-  const readable = balanced && !tokens.some((token) => token.text === "\\");
+  const { closers } = bracketsOf(tokens);
+  const readable = isReadable(tokens);
   const exported: Exported[] = [];
   const locals = new Map<string, (Initializer | null)[]>();
   // Statements whose names stand for no value of the module: imports, export lists and

@@ -420,12 +420,16 @@ describe("readExports", () => {
   });
 
   it("refuses every name of a module whose brackets it cannot pair up, or that spells a name with an escape", () => {
+    const placeholder = ["$", "{"].join("");
     for (const source of [
       "export const handler = () => {\n",
       "export const handler = () => {};\n});\n",
       "export const handler = (event) => [event);\n",
       'export const \\u006fn = ["OrderPaid"];\n',
       'const on = ["OrderPaid"];\nexport { o\\u006e };\n',
+      // In a template's placeholder too.
+      `export const on = ["OrderPaid"];\nexport const note = \`${placeholder}format(on]}\`;\n`,
+      `export const on = ["OrderPaid"];\nexport const note = \`${placeholder}o\\u006e.push("OrderPlaced")}\`;\n`,
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
       expect(exportedLiteralOf(source, "formerly"), source).toEqual(COMPUTED);
