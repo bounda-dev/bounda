@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Table } from "../adapter/storage/table.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { DEFAULT_TENANT } from "../kernel/personal-data/tenant-keys.ts";
 import type { OrderProcessConfigArgs } from "../kernel/test-support.ts";
@@ -6,6 +7,7 @@ import type { CommandPayloadArgs } from "../modules/payload.ts";
 import type { CreateArgs, PortModules } from "../modules/port.ts";
 import type { ProcessAfterFunction, ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
+import type { FieldsArgs } from "../modules/view.ts";
 import { registry } from "../node/fixtures/project/registry.ts";
 import { createTestApp } from "./index.ts";
 
@@ -102,7 +104,7 @@ describe("createTestApp and what the generator read", () => {
     triggers.push("Incremented");
     await expect(createTestApp({ registry: changed })).rejects.toThrow(
       new ConfigurationError(
-        'Invalid registry:\n  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented", "Incremented"] but bounda generate read ["Incremented"]: write it as a literal and run bounda generate again',
+        'Invalid registry:\n  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented", "Incremented"] but bounda generate read ["Incremented"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
       ),
     );
     await expect(
@@ -116,14 +118,129 @@ describe("createTestApp and what the generator read", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  aggregates.counter.upcasts.incremented: exports formerly = ["Bumped", "Raised"] but bounda generate read ["Bumped"]: write it as a literal and run bounda generate again',
-          '  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented"] but bounda generate read none: write it as a literal and run bounda generate again',
+          '  aggregates.counter.upcasts.incremented: exports formerly = ["Bumped", "Raised"] but bounda generate read ["Bumped"]: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
+          '  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented"] but bounda generate read none: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
         ].join("\n"),
       ),
     );
   });
 });
 
+interface Count {
+  readonly count: number;
+}
+
+const counterPayload = ({ z, notPersonal }: CommandPayloadArgs) =>
+  z.object({ counterId: notPersonal(z.string()) });
+
+// A counter whose policy and projection declare `on = ["Incremented"]`, as the generator read and
+// typed them, and a port whose `create`, run while the app starts, after the start compared them,
+// adds `Reset` to the policy's.
+const changedLater = (policyOn: string[], projectionOn: string[], seen: string[]) =>
+  ({
+    aggregates: {
+      counter: {
+        state: { initialState: { count: 0 } satisfies Count },
+        events: {
+          incremented: { evolve: ({ state }: { state: Count }) => ({ count: state.count + 1 }) },
+          reset: { evolve: () => ({ count: 0 }) },
+        },
+        commands: {
+          increment: {
+            module: {
+              payload: counterPayload,
+              handler: ({ events }: { events: { incremented: () => unknown } }) => [
+                events.incremented(),
+              ],
+            },
+          },
+          reset: {
+            module: {
+              payload: counterPayload,
+              handler: ({ events }: { events: { reset: () => unknown } }) => [events.reset()],
+            },
+          },
+        },
+        ports: {
+          clock: {
+            env: {
+              create: () => {
+                policyOn.push("Reset");
+                return {};
+              },
+            },
+          },
+        },
+        policies: {
+          logOnIncremented: {
+            module: {
+              on: policyOn,
+              handler: ({ event }: { event: { type: string } }) => {
+                seen.push(`policy ${event.type}`);
+              },
+            },
+          },
+        },
+        processes: {},
+        literals: { policies: { logOnIncremented: { on: ["Incremented"] } } },
+      },
+    },
+    readModels: {
+      tally: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({ counterId: f.string().primaryKey().notPersonal() }),
+        },
+        projections: {
+          counter: {
+            tallied: {
+              on: projectionOn,
+              project: async ({
+                event,
+                table,
+              }: {
+                event: { type: string; aggregateId: string };
+                table: Table<{ counterId: string }>;
+              }) => {
+                seen.push(`projection ${event.type}`);
+                await table.upsert({ counterId: event.aggregateId });
+              },
+            },
+          },
+        },
+        queries: {},
+        literals: { projections: { counter: { tallied: { on: ["Incremented"] } } } },
+      },
+    },
+  }) satisfies Registry;
+
+describe("createTestApp and what the start compared", () => {
+  it("builds reactions and rebuilds from the on the start compared, whatever changes it after", async () => {
+    const policyOn = ["Incremented"];
+    const projectionOn = ["Incremented"];
+    const seen: string[] = [];
+    const { app } = await createTestApp({
+      registry: changedLater(policyOn, projectionOn, seen),
+      ports: { counter: { clock: "env" } },
+    });
+    expect(policyOn).toEqual(["Incremented", "Reset"]);
+    // As a handler or a timer would, once the app runs.
+    projectionOn.push("Reset");
+    await app.commands.increment({ counterId: "c-1" });
+    await app.commands.reset({ counterId: "c-1" });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("tally");
+    expect(seen.toSorted()).toEqual([
+      "policy Incremented",
+      "projection Incremented",
+      "projection Incremented",
+    ]);
+    await app.stop();
+  });
+});
+
+interface Notifier {
+  send(message: string): void;
+}
 interface Notifier {
   send(message: string): void;
 }

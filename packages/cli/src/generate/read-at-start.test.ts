@@ -114,8 +114,8 @@ describe("a generated registry at the start", () => {
     ).rejects.toThrow(
       [
         "Invalid registry:",
-        '  aggregates.order.upcasts.orderPlaced: exports no merged but bounda generate read ["OrderImported"]: write it as a literal and run bounda generate again',
-        '  aggregates.order.policies.notify: exports on = ["OrderPlaced"] but bounda generate read ["OrderPlaced", "OrderPaid"]: write it as a literal and run bounda generate again',
+        '  aggregates.order.upcasts.orderPlaced: exports no merged but bounda generate read ["OrderImported"]: run bounda generate again if the module changed since it ran; otherwise declare merged alone, as a literal of what the module exports, and change it nowhere',
+        '  aggregates.order.policies.notify: exports on = ["OrderPlaced"] but bounda generate read ["OrderPlaced", "OrderPaid"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
       ].join("\n"),
     );
     await expect(
@@ -123,7 +123,7 @@ describe("a generated registry at the start", () => {
         "app/read/orders/projections/order/settled.ts": "export const project = () => {};\n",
       }),
     ).rejects.toThrow(
-      'readModels.orders.projections.order.settled: exports no on but bounda generate read "OrderPaid": write it as a literal and run bounda generate again',
+      'readModels.orders.projections.order.settled: exports no on but bounda generate read "OrderPaid": run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
     );
   });
 
@@ -131,7 +131,7 @@ describe("a generated registry at the start", () => {
     const declared = 'export const on = ["OrderPlaced"]\n';
     const changed = (change: string) => start({}, { [POLICY]: `${declared}${change}` });
     const refusal =
-      'aggregates.order.policies.notify: exports on = ["OrderPlaced", "OrderPaid"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again';
+      'aggregates.order.policies.notify: exports on = ["OrderPlaced", "OrderPaid"] but bounda generate read ["OrderPlaced"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere';
     for (const change of [
       'const grow = <T,>(xs: T[]): T[] => { xs.push("OrderPaid" as T); return xs }\nexport const size = grow<string>(on).length\n',
       'type Row = { id: string }\n(on as string[]).push("OrderPaid")\n',
@@ -150,7 +150,7 @@ describe("a generated registry at the start", () => {
         },
       ),
     ).rejects.toThrow(
-      'aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderCreated", "OrderOpened"] but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
+      'aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderCreated", "OrderOpened"] but bounda generate read ["OrderCreated"]: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
     );
   });
 });

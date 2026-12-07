@@ -4,6 +4,7 @@ import {
   BOUNDA_EVENTS,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
+import { checkedLiterals } from "./checked-literals.ts";
 import {
   formerNameProblem,
   type LineageExport,
@@ -70,9 +71,11 @@ const requireAsRead = (
           exported.length === read.length &&
           read.every((value, index) => exported[index] === value);
   if (same) return;
+  // The start cannot tell a module changed since the generator ran from one that changes what it
+  // declares, or declares it in a form the generator does not read, so it names both.
   problems.push({
     path,
-    message: `${exported === undefined ? `exports no ${name}` : `exports ${name} = ${shown(exported)}`} but bounda generate read ${read === null ? "none" : shown(read)}: write it as a literal and run bounda generate again`,
+    message: `${exported === undefined ? `exports no ${name}` : `exports ${name} = ${shown(exported)}`} but bounda generate read ${read === null ? "none" : shown(read)}: run bounda generate again if the module changed since it ran; otherwise declare ${name} alone, as a literal of what the module exports, and change it nowhere`,
   });
 };
 
@@ -365,9 +368,11 @@ const validateReadModel = (
 };
 
 export interface ValidateRegistryFunction {
-  (registry: Registry): void;
+  <R extends Registry>(registry: R): R;
 }
 
+// Refuses a registry the app cannot run; returns it with a frozen copy of the `on`, `formerly` and
+// `merged` it compared, which every later build takes.
 export const validateRegistry: ValidateRegistryFunction = (registry) => {
   const problems: Problem[] = [];
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
@@ -384,4 +389,5 @@ export const validateRegistry: ValidateRegistryFunction = (registry) => {
     const details = problems.map((problem) => `  ${problem.path}: ${problem.message}`).join("\n");
     throw new ConfigurationError(`Invalid registry:\n${details}`);
   }
+  return checkedLiterals(registry);
 };

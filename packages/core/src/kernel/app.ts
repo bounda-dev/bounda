@@ -1014,7 +1014,7 @@ export interface AssembleAppFunction {
 }
 
 export const assembleApp: AssembleAppFunction = async <R extends Registry>({
-  registry,
+  registry: givenRegistry,
   config: givenConfig,
   logger: givenLogger,
   ids: givenIds,
@@ -1041,7 +1041,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   const rawLogger = watching === undefined ? givenLogger : watching.logger(givenLogger);
   const appTracer: TracerFunction =
     watching === undefined ? tracer : teedTracer(tracer, watching.tracer);
-  validateRegistry(registry);
+  // Built from what the start compared from here on, whatever the modules hold later.
+  const registry = validateRegistry(givenRegistry);
   const unkeyed = resolveConfig(rawConfig);
   checkConfigNames({ registry, config: unkeyed });
   const { errorText } = unkeyed.runtime.telemetry;

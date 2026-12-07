@@ -552,10 +552,10 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  aggregates.order.upcasts.orderPlaced: exports no formerly but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
-          '  aggregates.order.upcasts.orderPlaced: exports merged = ["OrderImported"] but bounda generate read none: write it as a literal and run bounda generate again',
-          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPlaced", "OrderPlaced"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again',
-          '  readModels.orderSummary.projections.order.orderPlaced: exports on = ["OrderPlaced"] but bounda generate read "OrderPlaced": write it as a literal and run bounda generate again',
+          '  aggregates.order.upcasts.orderPlaced: exports no formerly but bounda generate read ["OrderCreated"]: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
+          '  aggregates.order.upcasts.orderPlaced: exports merged = ["OrderImported"] but bounda generate read none: run bounda generate again if the module changed since it ran; otherwise declare merged alone, as a literal of what the module exports, and change it nowhere',
+          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPlaced", "OrderPlaced"] but bounda generate read ["OrderPlaced"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
+          '  readModels.orderSummary.projections.order.orderPlaced: exports on = ["OrderPlaced"] but bounda generate read "OrderPlaced": run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
         ].join("\n"),
       ),
     );
@@ -570,10 +570,10 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderOpened"] but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
-          '  aggregates.order.upcasts.orderPlaced: exports merged = [] but bounda generate read ["OrderImported"]: write it as a literal and run bounda generate again',
+          '  aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderOpened"] but bounda generate read ["OrderCreated"]: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
+          '  aggregates.order.upcasts.orderPlaced: exports merged = [] but bounda generate read ["OrderImported"]: run bounda generate again if the module changed since it ran; otherwise declare merged alone, as a literal of what the module exports, and change it nowhere',
           '  aggregates.order.upcasts.orderPlaced: export "merged" must be a non-empty array of the event types merged into it',
-          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPaid"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again',
+          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPaid"] but bounda generate read ["OrderPlaced"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
         ].join("\n"),
       ),
     );
@@ -594,7 +594,7 @@ describe("validateRegistry", () => {
       return undefined;
     };
     expect(refusal("OrderPaid")).toBe(
-      '  aggregates.order.policies.notify: exports on = "OrderPaid" but bounda generate read "OrderPlaced": write it as a literal and run bounda generate again',
+      '  aggregates.order.policies.notify: exports on = "OrderPaid" but bounda generate read "OrderPlaced": run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
     );
     expect(refusal(noop)).toContain("exports on = function but");
     expect(refusal(1n)).toContain("exports on = bigint but");
