@@ -255,15 +255,19 @@ interface Rewriting {
   payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
 }
 
-// Why the event the target names cannot be redacted for the person, `null` when it can.
-const unreachable = (
+// What holds the fields of the event the target names, its payload or, for a process's lifecycle
+// event, the state it carries; or why it cannot be redacted for the person.
+const holdingOf = (
   event: StoredEvent | null,
   target: RedactedEvent,
   personId: string,
-): string | null => {
+): Readonly<Record<string, unknown>> | string => {
   if (event === null) return "the store holds no such event";
   if (event.type !== target.type) return `it is a ${event.type}, not a ${target.type}`;
-  return event.person === personId ? null : `it does not name the person ${personId}`;
+  if (event.person !== personId) return `it does not name the person ${personId}`;
+  const holder =
+    processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
+  return isRecord(holder) ? holder : "it holds no fields";
 };
 
 const holdsValue = (value: unknown): boolean => value !== undefined && value !== null;
@@ -369,7 +373,9 @@ const mappedOnto = (
   const onto = new Set<string>();
   for (const field of fields) {
     const at = shapeHolding(shapes.slice(0, upTo + 1), field);
-    const given = at === null ? null : fed(at, field);
+    // Left, as `reachOlder` leaves a field the event does not hold.
+    if (at === null) continue;
+    const given = fed(at, field);
     if (given === null) return null;
     for (const name of given) onto.add(name);
   }
@@ -596,17 +602,15 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
     aggregateId: target.aggregateId,
     eventId: target.id,
   });
-  const why = unreachable(event, targetUnderCurrentName(aggregates, target), personId);
-  if (why !== null && strict) throw refusal(target, why);
-  if (why !== null || event === null) return null;
+  const holder = holdingOf(event, targetUnderCurrentName(aggregates, target), personId);
+  if (typeof holder === "string" && strict) throw refusal(target, holder);
+  if (typeof holder === "string" || event === null) return null;
   // A retired type, which no schema marks, is marked by the sets the store recorded for it.
   const marks =
     redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
       ?.marks ?? eventMarksOf({ aggregates, event });
-  const holder =
-    processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
   // Named by other code, its fields may be any of the event's.
-  const held = () => heldValues(event, isRecord(holder) ? holder : {}, () => true);
+  const held = () => heldValues(event, holder, () => true);
   const upcast = moduleOf(aggregates, event);
   const version = target.schemaVersion;
   const stored = event.metadata.schemaVersion;
@@ -637,20 +641,18 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
     if (strict) throw ahead;
     return { blocked: null, ahead, forGood: false, held: held() };
   }
+  // Never strict: a client names its fields in the version this code reads, which is past no
+  // version stored here.
   if (upcast !== null && version !== undefined && version < stored) {
     const why = `it names its fields as schema version ${version} held them, and is stored in version ${stored} since, which no upcaster reads back`;
-    if (strict) throw refusal(target, why);
     return { blocked: runtimeText(refusal(target, why)), ahead: null, forGood: true, held: held() };
   }
   // A process's lifecycle event is of no aggregate, so never in an older shape.
-  if (isRecord(holder)) {
-    const older = olderShapeOf({ event, aggregates });
-    const named = upcast === null || version === undefined ? null : version - stored;
-    if (older !== null) return reachOlder({ args, event, marks, holder, older, named });
-  }
+  const older = olderShapeOf({ event, aggregates });
+  const named = upcast === null || version === undefined ? null : version - stored;
+  if (older !== null) return reachOlder({ args, event, marks, holder, older, named });
   const fields = asNamed(marks, target.fields);
-  if (strict) checkFields(isRecord(holder) ? holder : {}, fields, target, personId);
-  if (!isRecord(holder)) return null;
+  if (strict) checkFields(holder, fields, target, personId);
   return { event, holder, fields, rewritten: null };
 };
 
