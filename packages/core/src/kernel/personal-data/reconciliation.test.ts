@@ -771,6 +771,23 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.checkpointStore.get(row)).toBe(landed[3]?.landed);
   });
 
+  it("settles once it read the ledger through and left no redaction for being young, though it left a forgetting", async () => {
+    const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
+    const forgetting = await setUp({ entries: [intended("c-1", "e-1", young)], persons: ["c-1"] });
+    expect(await forgetting.reconciliation.settle(NOW)).toBe(true);
+    expect(await forgetting.storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    const redaction = {
+      ...intended("c-1", "d-1", young),
+      redaction: {
+        events: [{ id: "e-1", aggregateType: "c", aggregateId: "c-1", type: "T", fields: ["f"] }],
+      },
+    };
+    const redacting = await setUp({ entries: [redaction], persons: ["c-1"] });
+    expect(await redacting.reconciliation.settle(NOW)).toBe(false);
+    const failing = await setUp({ entries: [], readsBeforeFailing: 0 });
+    expect(await failing.reconciliation.settle(NOW)).toBe(false);
+  });
+
   it("reads every page past the last landing of the one before, whatever the order of the event ids", async () => {
     const { ledger, reads, append } = await landingLedger();
     const persons = ["c-1", "c-2", "c-3", "c-4", "c-5"];
