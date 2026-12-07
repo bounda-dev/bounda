@@ -1345,38 +1345,41 @@ every entry after it; a [keeper](#keeping-the-ledger-short)'s alarm and a ledger
 entries on its own still let it go then. This holds while an instance of the previous code
 reconciles beside it too: that code leaves the entry where it stands, applying none of it, as
 [below](#redactions-across-releases).
-Once that instance has stopped, the reconciliation writes the event in its current shape first and
-seals each field there, when every field the entry names is one of that shape, or, named in an
-earlier shape, as an entry the previous code recorded names it, is given by fields of the current
-shape that no other field of that earlier shape gives too: it seals those. An entry that names a
-field otherwise no code can ever apply, as below.
+Once that instance has stopped, the reconciliation writes the event in its current shape and seals
+it in that same write: the fields the entry names, when every one is of that shape, or, named in an
+earlier shape, as an entry the previous code recorded names them, the fields of the current shape
+they give, those another field gives too included, which it logs as a warning, `a redaction sealed
+fields beside those it names, which this code cannot tell from them ...`: an erasure seals what may
+hold the person's data rather than leave it readable. The backfill never writes such an event in
+its current shape first: once no instance of the previous code runs, a reconciliation runs before
+it writes anything. One whose fields give fields of the current shape this code cannot tell, it can
+never apply, as below.
 
 The backfill writes in its current shape only an event of a type that marks a field now. Of a type
 that marks none, an event stored in an older shape stays there for good, so a redaction applied
 again that would change another field of it, or meets an upcaster that cannot read as `null` what
-a field comes from, can never apply whole with this code. It applies nothing either, and the
+a field comes from, can never apply whole with this code. It applies the entry's other targets, and the
 reconciliation reads it again on every pass, so the prune keeps it as it keeps one that waits,
 until code that can settle it runs: code whose upcasters read that value as `null` and make no
 other field of it applies it, and code that marks a field of the type waits, as above, for its
 backfill to write the event in its current shape. Since nothing it waits for ends by itself, every
-reconciliation logs it as a warning, `a redaction the forget ledger holds applies nothing: this code
-can never apply it whole ...`, with the person, the entry's id and why, `redact cannot reach the
-event <id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and it
-does not hold a [freeze](#freezing-a-tenant).
+reconciliation logs it as a warning, `a redaction the forget ledger holds names a target this code
+can never apply ...`, with the person, the entry's id and why, `redact cannot reach the event
+<id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and it does
+not hold a [freeze](#freezing-a-tenant).
 
-No code ever applies an entry that names its fields in a schema version older than the one its
-event is stored in, as the backfill wrote it before the entry applied: no upcaster reads the event
-back into the shape that names them, `it names its fields as schema version 1 held them, and is
-stored in version 2 since, which no upcaster reads back`. Nor one that names, as an earlier shape
-held it, a field that no field of the current shape is made of alone, as `first` once `full` is
-made of `first` and `last`: the backfill would write the event so, and the reconciliation tells it
-before then, with why, `its upcasts cannot read "first" once what it comes from is gone`. The
-reconciliation applies none of such an entry and logs it as a warning, `a redaction the forget
-ledger holds applies nothing: no code can ever apply it ...`, and `status().forgetLedger.blocked`
-counts it, but it waits for nothing: it holds neither a freeze nor the prune, which lets it go after
-`keepFor` with the entries after it, `bounda forget-ledger stranded` does not list it, and
-`applyAgain` answers `inapplicable`. Redact those fields again by the names the export gives them
-now.
+This code can never apply a target that names its fields in a schema version older than the one
+its event is stored in, as one recorded by older code before the backfill wrote its event and kept
+by a copy restored after: no upcaster reads the event back into the shape that names them, `it
+names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster
+reads back`. Nor one whose fields, named as an earlier shape held them, give fields of the current
+shape it cannot tell, `... and which fields of its current shape that gives cannot be told`. The
+reconciliation applies the entry's other targets and logs it as a warning, `a redaction the forget
+ledger holds names a target this code can never apply ...`; `status().forgetLedger.blocked` counts
+it, and both prunes, the app's and `bounda forget-ledger prune`, keep it, with every entry after
+it, while that target's event holds a value of the person's that a key they hold opens; it holds no
+freeze, and `applyAgain` answers `reconciled`. Redact those fields again by the names the export
+gives them now.
 
 `waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
 before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
@@ -1511,8 +1514,12 @@ its prune keeps it, and `freezeTenant` on it rejects with
 the type up to that version or further reads each field in the shape that version names, through the
 upcasters from there, so a field renamed since, or a name given to another field since, is the one
 the redaction meant: it seals the stored fields that field comes from, or, written in the current
-shape, the fields of it that field gives. Roll forward: once every instance runs the code that
-recorded it, the next reconciliation applies the whole of it. An entry or a `PersonalDataRedacted`
+shape, the fields of it that field gives. A field sealed in the shape its event is stored in is
+named in the current shape too, where the code that sealed it can tell it, as `current`: that
+shape's `schemaVersion` and its fields, which code that reads the type that far reads once the
+event is stored at that version or past it, as once the backfill wrote it so. Roll forward: once
+every instance runs the code that recorded it, the next reconciliation applies every target of it
+that code can apply, and keeps one it can never apply, as above. An entry or a `PersonalDataRedacted`
 written before Bounda recorded the version names none, and its fields are read as before, in
 whichever shape of the event holds them, by any code.
 
@@ -3454,8 +3461,9 @@ and the [host log](#refused-requests) are not the runtime's to hand back: they w
 `tenantExportJsonLines(parts)` writes it as [JSON Lines](https://jsonlines.org/), one part per line,
 each a `{ kind, ... }` as the table names it: a format anything reads a line at a time, documented
 by these types (`TenantExportPart` and those it names). `readTenantExport(body)` reads such a file
-back, a part at a time, and checks it is whole: a header of this format and version first, every
-part in its place, and last an `end` that counts what came before it. It throws at the first thing
+back, a part at a time, and checks it is whole: a header of this format and version first, or of
+version 10, which the release before wrote and which it reads as version 11, every part in its
+place, and last an `end` that counts what came before it. It throws at the first thing
 out of place, so reaching its end without a throw means the file holds the whole export.
 
 The tenant is frozen, so the export is one cut of every store: the stream up to the header's
