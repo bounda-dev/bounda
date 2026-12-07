@@ -165,12 +165,12 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
   let generation: Generation | undefined;
   let generated: Promise<void> | undefined;
   let entryChecked = false;
+  // Every regeneration that has started or waits its turn, run one after another.
   let queue: Promise<void> = Promise.resolve();
   let cancelPending: (() => void) | undefined;
   let server: ViteDevServer | undefined;
-  // The changes waiting for quiet, and those whose regeneration has started or waits its turn.
+  // The changes waiting for quiet.
   let next: Batch | undefined;
-  let running: Batch | undefined;
   // Both sides in Vite's form, so the watcher's separator, `\` on Windows, does not matter.
   const isWatched = (root: string, file: string): boolean => {
     const path = normalizePath(file);
@@ -192,9 +192,7 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
     if (current === undefined || served === undefined) return Promise.resolve();
     const registry = normalizePath(join(current.root, REGISTRY_FILE));
     if (!isWatched(current.root, file)) {
-      return normalizePath(file) === registry && running !== undefined
-        ? running.done
-        : Promise.resolve();
+      return normalizePath(file) === registry ? queue : Promise.resolve();
     }
     cancelPending?.();
     const changes = next ?? batch();
@@ -203,7 +201,6 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
     cancelPending = clock.after(debounceMs, () => {
       cancelPending = undefined;
       next = undefined;
-      running = changes;
       queue = queue
         .then(async () => {
           await regenerate({ ...current, failOnConvention: false });
@@ -214,10 +211,7 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
             `[bounda] ${error instanceof Error ? error.message : String(error)}`,
           );
         })
-        .then(() => {
-          if (running === changes) running = undefined;
-          changes.settle();
-        });
+        .then(() => changes.settle());
     });
     return changes.done;
   };

@@ -634,26 +634,47 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     expect(changed).toBe(false);
     expect(clock.pending()).toBe(1);
     clock.advance(20);
-    // The registry's own change, which the regeneration writes, waits for it too.
-    let rewritten = false;
-    const registryChange = change(registry).then(() => {
-      rewritten = true;
-    });
-    expect(rewritten).toBe(false);
-    await Promise.all([changing, again, registryChange]);
+    // The registry's own change, which the regeneration writes, waits for it too, while a change
+    // the generator reads nothing of goes on at once.
+    const invalidatedBefore = change(registry).then(() => [...invalidated]);
+    await change(join(root, "app/routes/home.tsx"));
+    expect(invalidated).toEqual([]);
+    const both = [policy, registry, policy, registry].map((file) => normalizePath(file));
+    expect(await invalidatedBefore).toEqual(both);
+    await Promise.all([changing, again]);
     expect(await readFile(registry, "utf8")).toContain(
       'auditSettlement: { on: ["OrderPaid", "OrderCancelled", "OrderPlaced"] }',
     );
-    expect(invalidated).toEqual(
-      [policy, registry, policy, registry].map((file) => normalizePath(file)),
-    );
-    // A change the generator reads nothing of goes on at once, and so does one to the registry
-    // when no regeneration runs.
-    await change(join(root, "app/routes/home.tsx"));
+    expect(invalidated).toEqual(both);
+    // So does one to the registry when no regeneration runs.
     await change(registry);
     expect(clock.pending()).toBe(0);
     expect(invalidated).toHaveLength(4);
     expect(recorded.errors).toEqual([]);
+    await close();
+  });
+
+  it("has a change to the registry wait for every regeneration started before it", async () => {
+    const root = await project();
+    const { configure, start, serve, change, invalidated, clock, close } = harness(root, {
+      debounceMs: 20,
+    });
+    configure("serve");
+    await start();
+    serve();
+    const paid = join(root, "app/domain/order/order-paid.ts");
+    const placed = join(root, "app/domain/order/order-placed.ts");
+    const first = change(paid);
+    clock.advance(20);
+    const second = change(placed);
+    clock.advance(20);
+    await first;
+    // The registry the first regeneration wrote changes while the second waits its turn or runs.
+    const invalidatedBefore = change(join(root, ".bounda/registry.ts")).then(() => [
+      ...invalidated,
+    ]);
+    expect(await invalidatedBefore).toHaveLength(8);
+    await second;
     await close();
   });
 
