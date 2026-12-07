@@ -1352,8 +1352,11 @@ they give, those another field gives too included, which it logs as a warning, `
 fields beside those it names, which this code cannot tell from them ...`: an erasure seals what may
 hold the person's data rather than leave it readable. The backfill never writes such an event in
 its current shape first: once no instance of the previous code runs, a reconciliation runs before
-it writes anything. One whose fields give fields of the current shape this code cannot tell, it can
-never apply, as below.
+it writes anything, and while that one leaves a redaction younger than a minute,
+`FORGET_LEDGER_GRACE_MS`, which an instance of the previous code may have recorded just before it
+stopped, the backfill writes nothing and runs another a minute later. Nor does a redaction found
+refused when it was asked, or with nothing of the person's left, hold the backfill back. One whose
+fields give fields of the current shape this code cannot tell, it can never apply, as below.
 
 The backfill writes in its current shape only an event of a type that marks a field now. Of a type
 that marks none, an event stored in an older shape stays there for good, so a redaction applied
@@ -1373,13 +1376,19 @@ its event is stored in, as one recorded by older code before the backfill wrote 
 by a copy restored after: no upcaster reads the event back into the shape that names them, `it
 names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster
 reads back`. Nor one whose fields, named as an earlier shape held them, give fields of the current
-shape it cannot tell, `... and which fields of its current shape that gives cannot be told`. The
-reconciliation applies the entry's other targets and logs it as a warning, `a redaction the forget
-ledger holds names a target this code can never apply ...`; `status().forgetLedger.blocked` counts
-it, and both prunes, the app's and `bounda forget-ledger prune`, keep it, with every entry after
-it, while that target's event holds a value of the person's that a key they hold opens; it holds no
-freeze, and `applyAgain` answers `reconciled`. Redact those fields again by the names the export
-gives them now.
+shape it cannot tell, `... and which fields of its current shape that gives cannot be told`. Nor one
+of a type this code has no module for, as one it retired, named in another schema version than its
+event is stored in, where no marks the store recorded tie a field of the event to the person: such
+a target is sealed wherever the marks tie the person's data, never by name, and where no marks speak
+of any field the event holds, nothing tells which of its values are the person's, so every one
+counts, held in the clear too. The reconciliation applies the entry's other targets and logs it as
+a warning, `a redaction the forget ledger holds names a target this code can never apply ...`;
+`status().forgetLedger.blocked` counts it, and both prunes, the app's and `bounda forget-ledger
+prune`, keep it, with every entry after it, while that target's event holds a value of the person's
+that a key they hold opens, or one counted so; it holds no freeze, and `applyAgain` answers
+`reconciled`. While another target of the entry waits, none of it applies, and it counts in
+`waiting` and holds the freeze until that wait ends. Redact those fields again by the names the
+export gives them now.
 
 `waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
 before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
