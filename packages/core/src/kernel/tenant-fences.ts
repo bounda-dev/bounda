@@ -137,8 +137,9 @@ const lowerLedger = async (
 // the stream feeds them. A freeze cut short is finished by the next one. One whose drain rejects
 // lowers the ledger's fence back while the database's stands open: nothing says the tenant is
 // frozen, so nothing may refuse a forgetting. Another call that changed the database's fence
-// meanwhile, or the key record since the round began, has everything read again: an unfreeze writes
-// the record once it opened the database's fence, so a freeze it opened under records no freeze.
+// meanwhile, or the key record since just before this one raised it, has everything read again: an
+// unfreeze writes the record once it opened the database's fence, so a freeze it opened under
+// records no freeze.
 export const freezeStores: FreezeStoresFunction = async ({
   tenant,
   storage,
@@ -149,7 +150,6 @@ export const freezeStores: FreezeStoresFunction = async ({
   drain,
 }) => {
   for (;;) {
-    const revision = await tenantKeys?.revision();
     const found = await storage.fence.read();
     refuseForgotten(found);
     const since = found.state === "frozen" ? found.since : clock.now().toISOString();
@@ -161,6 +161,7 @@ export const freezeStores: FreezeStoresFunction = async ({
       throw error;
     }
     const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
+    const revision = await tenantKeys?.revision();
     if (!(await replaced(storage.fence, found, fence))) continue;
     if (revision !== undefined && (await tenantKeys?.freeze(since, revision)) === null) continue;
     await follow(storage.fence, fencesOf(readModels), fence);

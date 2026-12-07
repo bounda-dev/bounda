@@ -131,6 +131,29 @@ describe("freezing a tenant's stores", () => {
     ]);
   });
 
+  it("drains once though the key record changed while it drained, as a rotation writes it", async () => {
+    const calls: string[] = [];
+    const stores = storesOf(calls);
+    const frozen = await freezeStores({
+      ...stores,
+      clock: createFixedClock(new Date(AT)),
+      drain: async () => {
+        calls.push("drain");
+        await stores.tenantKeys.unfreeze();
+      },
+    });
+    expect(frozen).toEqual({ tenant: "acme", frozenAt: AT });
+    expect(calls).toEqual([
+      "ledger frozen",
+      "drain",
+      "keys open",
+      "storage frozen",
+      `keys frozen ${AT}`,
+      "orders frozen",
+      "totals frozen",
+    ]);
+  });
+
   it("finishes a freeze cut short with the time it first took", async () => {
     const calls: string[] = [];
     const later = createFixedClock(new Date("2026-04-01T00:00:00.000Z"));
