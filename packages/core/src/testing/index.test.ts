@@ -61,6 +61,69 @@ describe("createTestApp", () => {
   });
 });
 
+describe("createTestApp and what the generator read", () => {
+  const counter = registry.aggregates.counter;
+  // A policy on `Incremented` and an upcast module that renames `Bumped`, as their modules export
+  // them, against what a registry says the generator read of them.
+  const generated = (
+    exported: { readonly on?: readonly string[]; readonly formerly: readonly string[] },
+    read: { readonly on: readonly string[] | null; readonly formerly: readonly string[] | null },
+  ): Registry => ({
+    ...registry,
+    aggregates: {
+      counter: {
+        ...counter,
+        upcasts: { incremented: { formerly: exported.formerly } },
+        policies: { logOnIncremented: { module: { handler: () => undefined, ...exported } } },
+        literals: {
+          upcasts: { incremented: { formerly: read.formerly, merged: null } },
+          policies: { logOnIncremented: { on: read.on } },
+        },
+      },
+    },
+  });
+
+  it("starts while every module exports what the generator read of it", async () => {
+    const asRead = { on: ["Incremented"], formerly: ["Bumped"] };
+    const { app } = await createTestApp({ registry: generated(asRead, asRead) });
+    await app.stop();
+    const { app: without } = await createTestApp({
+      registry: generated({ formerly: ["Bumped"] }, { on: null, formerly: ["Bumped"] }),
+    });
+    await without.stop();
+  });
+
+  it("refuses to start a module changed after its declaration, or since the generator ran", async () => {
+    const triggers = ["Incremented"];
+    const changed = generated(
+      { on: triggers, formerly: ["Bumped"] },
+      { on: ["Incremented"], formerly: ["Bumped"] },
+    );
+    triggers.push("Incremented");
+    await expect(createTestApp({ registry: changed })).rejects.toThrow(
+      new ConfigurationError(
+        'Invalid registry:\n  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented", "Incremented"] but bounda generate read ["Incremented"]: write it as a literal and run bounda generate again',
+      ),
+    );
+    await expect(
+      createTestApp({
+        registry: generated(
+          { on: ["Incremented"], formerly: ["Bumped", "Raised"] },
+          { on: null, formerly: ["Bumped"] },
+        ),
+      }),
+    ).rejects.toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.counter.upcasts.incremented: exports formerly = ["Bumped", "Raised"] but bounda generate read ["Bumped"]: write it as a literal and run bounda generate again',
+          '  aggregates.counter.policies.logOnIncremented: exports on = ["Incremented"] but bounda generate read none: write it as a literal and run bounda generate again',
+        ].join("\n"),
+      ),
+    );
+  });
+});
+
 interface Notifier {
   send(message: string): void;
 }

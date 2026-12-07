@@ -9,9 +9,10 @@ export interface UpcastModel extends ModuleRef {
   // Whether it exports `upcasts`: one that only renames its event, or takes other types in,
   // exports `formerly` or `merged` alone.
   readonly chain: boolean;
-  // The types the event was stored under before, oldest first; empty without `formerly`.
+  // The types the event was stored under before, oldest first; empty without `formerly`, since an
+  // empty one is refused.
   readonly formerly: readonly string[];
-  // The types merged into the event; empty without `merged`.
+  // The types merged into the event; empty without `merged`, as `formerly`.
   readonly merged: readonly string[];
 }
 
@@ -56,6 +57,8 @@ export interface CommandModel extends ModuleRef {
 
 export interface PolicyModel extends ModuleRef {
   readonly key: string;
+  // Its `on` as written, `null` for one that exports none.
+  readonly on: string | readonly string[] | null;
   // The events of the source aggregate it reacts to, by current key: those its `on` names, or the
   // one its file name ends with after `-on-`, a former name standing for the event it became;
   // empty when no event matches, which boot refuses.
@@ -103,6 +106,8 @@ export interface ProjectionModel extends ModuleRef {
   readonly aggregate: string;
   // As the file names it, which may be a former name of the event.
   readonly eventKey: string;
+  // Its `on` as written, `null` for one that exports none.
+  readonly on: string | readonly string[] | null;
   // The events it is handed, by current key: those its `on` names, or the one its file names;
   // empty when no event matches, which boot refuses.
   readonly triggerKeys: readonly string[];

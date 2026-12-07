@@ -4,7 +4,13 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { discoverProject } from "../discover.ts";
 import { fingerprintStates, readStateSources } from "../fingerprint.ts";
-import type { ProjectModel } from "../model.ts";
+import type {
+  AggregateModel,
+  EventModel,
+  PolicyModel,
+  ProjectionModel,
+  ProjectModel,
+} from "../model.ts";
 import { emitProject } from "./index.ts";
 import { importPath } from "./paths.ts";
 import { emitRegister } from "./register.ts";
@@ -70,6 +76,7 @@ const model: ProjectModel = {
       policies: [
         {
           key: "audit",
+          on: null,
           triggerKeys: [],
           source: null,
           path: "/project/app/domain/order/policies/audit.ts",
@@ -140,6 +147,7 @@ const model: ProjectModel = {
         {
           aggregate: "shipment",
           eventKey: "created",
+          on: null,
           triggerKeys: ["created"],
           path: "/project/app/read/shipments/projections/shipment/created.ts",
           relativePath: "app/read/shipments/projections/shipment/created.ts",
@@ -180,6 +188,7 @@ const withPorts: ProjectModel = {
         ...(model.aggregates[0] as ProjectModel["aggregates"][number]).policies,
         {
           key: "notifyOnOrderPlaced",
+          on: null,
           triggerKeys: ["orderPlaced"],
           path: "/project/app/domain/order/policies/notify-on-order-placed.ts",
           relativePath: "app/domain/order/policies/notify-on-order-placed.ts",
@@ -426,6 +435,9 @@ export const registry = {
           handlers: {},
         },
       },
+      literals: {
+        policies: { audit: { on: null } },
+      },
     },
     shipment: {
       events: { created: shipmentCreated },
@@ -445,10 +457,98 @@ export const registry = {
       view: shipmentsView,
       projections: { shipment: { created: shipmentsOnShipmentCreated } },
       queries: {},
+      literals: {
+        projections: { shipment: { created: { on: null } } },
+      },
     },
   },
 } as const satisfies Registry;
 `);
+  });
+});
+
+describe("emitRegistry and what the generator read", () => {
+  const upcast = (key: string, formerly: readonly string[], merged: readonly string[]) => ({
+    path: `/project/app/domain/shipment/${key}.upcast.ts`,
+    relativePath: `app/domain/shipment/${key}.upcast.ts`,
+    chain: false,
+    formerly,
+    merged,
+  });
+
+  it("writes beside the modules each on, formerly and merged it read, and null for one a module does not export", () => {
+    const [order, shipment, ticket] = model.aggregates as [
+      AggregateModel,
+      AggregateModel,
+      AggregateModel,
+    ];
+    const shipments = model.readModels[0] as ProjectModel["readModels"][number];
+    const read: ProjectModel = {
+      ...model,
+      aggregates: [
+        {
+          ...order,
+          policies: [
+            ...order.policies,
+            { ...(order.policies[0] as PolicyModel), key: "settle", on: "OrderPaid" },
+          ],
+        },
+        {
+          ...shipment,
+          events: [
+            {
+              ...(shipment.events[0] as EventModel),
+              upcasts: upcast("created", [], ["Opened", "Raised"]),
+            },
+          ],
+          retired: [
+            {
+              key: "lost",
+              typeName: "Lost",
+              path: "/project/app/domain/shipment/lost.ts",
+              relativePath: "app/domain/shipment/lost.ts",
+              upcasts: upcast("lost", ["Missing"], []),
+            },
+          ],
+        },
+        ticket,
+      ],
+      readModels: [
+        {
+          ...shipments,
+          projections: [
+            {
+              ...(shipments.projections[0] as ProjectionModel),
+              on: ["Created", "Opened"],
+            },
+          ],
+        },
+      ],
+    };
+    const { content } = emitRegistry({ model: read, path: "/project/.bounda/registry.ts" });
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        policies: { audit: { on: null }, settle: { on: "OrderPaid" } },',
+        "      },",
+      ].join("\n"),
+    );
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        upcasts: { created: { formerly: null, merged: ["Opened", "Raised"] }, lost: { formerly: ["Missing"], merged: null } },',
+        "      },",
+      ].join("\n"),
+    );
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        projections: { shipment: { created: { on: ["Created", "Opened"] } } },',
+        "      },",
+      ].join("\n"),
+    );
+    // An aggregate with no upcast module and no policy has nothing to hold its modules to.
+    expect(content.match(/literals: \{/g)).toHaveLength(3);
   });
 });
 
@@ -583,6 +683,7 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
     ) => ({
       aggregate,
       eventKey,
+      on: null,
       triggerKeys,
       path: `/project/app/read/shipments/projections/${aggregate}/${eventKey}.ts`,
       relativePath: `app/read/shipments/projections/${aggregate}/${eventKey}.ts`,
@@ -692,6 +793,7 @@ describe("emitTypes and emitRegister for the read models that project the forget
       {
         aggregate: "bounda",
         eventKey,
+        on: null,
         triggerKeys,
         path: `/project/app/read/${name}/projections/bounda/${eventKey}.ts`,
         relativePath: `app/read/${name}/projections/bounda/${eventKey}.ts`,
@@ -1195,6 +1297,7 @@ describe("emitProject with renamed event types", () => {
             policies: [
               {
                 key: "settle",
+                on: null,
                 triggerKeys: ["orderPaid", "orderPlaced"],
                 source: null,
                 path: "/project/app/domain/order/policies/settle.ts",
@@ -1202,6 +1305,7 @@ describe("emitProject with renamed event types", () => {
               },
               {
                 key: "notifyOnOrderShipped",
+                on: null,
                 triggerKeys: [],
                 source: null,
                 path: "/project/app/domain/order/policies/notify-on-order-shipped.ts",
@@ -1209,6 +1313,7 @@ describe("emitProject with renamed event types", () => {
               },
               {
                 key: "boundaAudit",
+                on: null,
                 triggerKeys: ["personalDataForgotten", "processingRestricted"],
                 source: "bounda",
                 path: "/project/app/domain/order/policies/bounda/audit.ts",
@@ -1239,6 +1344,7 @@ describe("emitProject with renamed event types", () => {
               {
                 aggregate: "order",
                 eventKey: "settled",
+                on: null,
                 triggerKeys: ["orderPaid", "orderPlaced"],
                 path: "/project/app/read/shipments/projections/order/settled.ts",
                 relativePath: "app/read/shipments/projections/order/settled.ts",
@@ -1293,6 +1399,7 @@ describe("emitProject without a file-name trigger", () => {
               {
                 aggregate: "ticket",
                 eventKey: "created",
+                on: null,
                 triggerKeys: ["created"],
                 path: "/project/app/read/shipments/projections/ticket/created.ts",
                 relativePath: "app/read/shipments/projections/ticket/created.ts",
@@ -1320,6 +1427,7 @@ describe("emitProject without a file-name trigger", () => {
             policies: [
               {
                 key: "boundaAuditOnPersonalDataForgotten",
+                on: null,
                 triggerKeys: ["personalDataForgotten"],
                 source: "bounda",
                 path: "/project/app/domain/order/policies/bounda/audit-on-personal-data-forgotten.ts",
@@ -1328,6 +1436,7 @@ describe("emitProject without a file-name trigger", () => {
               },
               {
                 key: "boundaAudit",
+                on: null,
                 triggerKeys: [],
                 source: "bounda",
                 path: "/project/app/domain/order/policies/bounda/audit.ts",
@@ -1344,6 +1453,7 @@ describe("emitProject without a file-name trigger", () => {
               {
                 aggregate: "bounda",
                 eventKey: "personalDataForgotten",
+                on: null,
                 triggerKeys: ["personalDataForgotten"],
                 path: "/project/app/read/shipments/projections/bounda/personal-data-forgotten.ts",
                 relativePath: "app/read/shipments/projections/bounda/personal-data-forgotten.ts",
@@ -1386,6 +1496,7 @@ describe("emitProject without a file-name trigger", () => {
               {
                 ...(order.policies[0] as ProjectModel["aggregates"][number]["policies"][number]),
                 key: "notifyOnOrderShipped",
+                on: null,
                 triggerKeys: [],
                 path: "/project/app/domain/order/policies/notify-on-order-shipped.ts",
                 relativePath: "app/domain/order/policies/notify-on-order-shipped.ts",

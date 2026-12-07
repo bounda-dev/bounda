@@ -103,6 +103,10 @@ export const registry = {
           deadlines: { nextReminder: orderPaymentAtNextReminder, timeout: orderPaymentAtTimeout },
         },
       },
+      literals: {
+        upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderSubmitted"] }, orderNoteAdded: { formerly: ["OrderCommented"], merged: null } },
+        policies: { archiveOnOrderCreated: { on: null }, auditSettlement: { on: ["OrderPaid", "OrderCancelled"] }, boundaAuditOnPersonalDataForgotten: { on: null }, boundaAuditOnProcessingRestrictionLifted: { on: null }, customerGreetOnCustomerRegistered: { on: null }, notifyOnOrderPlaced: { on: null }, sendReceiptOnOrderPaid: { on: null } },
+      },
     },
   },
   readModels: {
@@ -110,6 +114,9 @@ export const registry = {
       view: customerDirectoryView,
       projections: { bounda: { personalDataForgotten: customerDirectoryOnBoundaPersonalDataForgotten }, customer: { customerRegistered: customerDirectoryOnCustomerCustomerRegistered }, order: { orderCreated: customerDirectoryOnOrderOrderCreated, orderSubmitted: customerDirectoryOnOrderOrderSubmitted } },
       queries: { getCustomer },
+      literals: {
+        projections: { bounda: { personalDataForgotten: { on: null } }, customer: { customerRegistered: { on: null } }, order: { orderCreated: { on: null }, orderSubmitted: { on: "OrderPlaced" } } },
+      },
     },
     orderSummary: {
       view: orderSummaryView,
@@ -120,6 +127,9 @@ export const registry = {
       },
       projections: { bounda: { personalDataForgotten: orderSummaryOnBoundaPersonalDataForgotten, processingRestricted: orderSummaryOnBoundaProcessingRestricted }, order: { orderClosed: orderSummaryOnOrderOrderClosed, orderPaid: orderSummaryOnOrderOrderPaid, orderPlaced: orderSummaryOnOrderOrderPlaced } },
       queries: { customerOverview, getOrder, listUnpaidOrders },
+      literals: {
+        projections: { bounda: { personalDataForgotten: { on: null }, processingRestricted: { on: null } }, order: { orderClosed: { on: ["OrderPaid", "OrderCancelled"] }, orderPaid: { on: null }, orderPlaced: { on: null } } },
+      },
     },
   },
   audit,

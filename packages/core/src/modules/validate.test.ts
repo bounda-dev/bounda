@@ -470,6 +470,160 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("refuses a module that exports other than what the generator read of on, formerly or merged", () => {
+    const registry = (
+      exported: {
+        readonly policy?: string | readonly string[];
+        readonly projection?: string | readonly string[];
+        readonly formerly?: readonly string[];
+        readonly merged?: readonly string[];
+      },
+      read: {
+        readonly policy: string | readonly string[] | null;
+        readonly projection: string | readonly string[] | null;
+        readonly formerly: readonly string[] | null;
+        readonly merged: readonly string[] | null;
+      },
+    ): Registry => ({
+      aggregates: {
+        order: {
+          ...order,
+          upcasts: {
+            orderPlaced: {
+              upcasts: [noop],
+              ...(exported.formerly === undefined ? {} : { formerly: exported.formerly }),
+              ...(exported.merged === undefined ? {} : { merged: exported.merged }),
+            },
+          },
+          policies: {
+            notifyOnOrderPlaced: {
+              module: {
+                handler: noop,
+                ...(exported.policy === undefined ? {} : { on: exported.policy }),
+              },
+            },
+          },
+          literals: {
+            upcasts: { orderPlaced: { formerly: read.formerly, merged: read.merged } },
+            policies: { notifyOnOrderPlaced: { on: read.policy } },
+          },
+        },
+      },
+      readModels: {
+        orderSummary: {
+          ...orderSummary,
+          projections: {
+            order: {
+              orderPlaced: {
+                project: noop,
+                ...(exported.projection === undefined ? {} : { on: exported.projection }),
+              },
+            },
+          },
+          literals: { projections: { order: { orderPlaced: { on: read.projection } } } },
+        },
+      },
+    });
+    const asRead = {
+      policy: ["OrderPlaced"],
+      projection: "OrderPlaced",
+      formerly: ["OrderCreated"],
+      merged: ["OrderImported"],
+    } as const;
+    expect(() => validateRegistry(registry(asRead, asRead))).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        registry({}, { policy: null, projection: null, formerly: null, merged: null }),
+      ),
+    ).not.toThrow();
+    // Changed after its declaration, declared since the generator ran, or no longer declared.
+    expect(() =>
+      validateRegistry(
+        registry(
+          {
+            policy: ["OrderPlaced", "OrderPlaced"],
+            projection: ["OrderPlaced"],
+            merged: ["OrderImported"],
+          },
+          { ...asRead, merged: null },
+        ),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: exports no formerly but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
+          '  aggregates.order.upcasts.orderPlaced: exports merged = ["OrderImported"] but bounda generate read none: write it as a literal and run bounda generate again',
+          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPlaced", "OrderPlaced"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again',
+          '  readModels.orderSummary.projections.order.orderPlaced: exports on = ["OrderPlaced"] but bounda generate read "OrderPlaced": write it as a literal and run bounda generate again',
+        ].join("\n"),
+      ),
+    );
+    expect(() =>
+      validateRegistry(
+        registry(
+          { ...asRead, policy: ["OrderPaid"], formerly: ["OrderOpened"], merged: [] },
+          asRead,
+        ),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderOpened"] but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
+          '  aggregates.order.upcasts.orderPlaced: exports merged = [] but bounda generate read ["OrderImported"]: write it as a literal and run bounda generate again',
+          '  aggregates.order.upcasts.orderPlaced: export "merged" must be a non-empty array of the event types merged into it',
+          '  aggregates.order.policies.notifyOnOrderPlaced: exports on = ["OrderPaid"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("shows what a module exports in the refusal, whatever it is", () => {
+    const refusal = (on: unknown) => {
+      try {
+        validateRegistry(
+          withOrder({
+            policies: { notify: { module: { handler: noop, on: on as never } } },
+            literals: { policies: { notify: { on: "OrderPlaced" } } },
+          }),
+        );
+      } catch (error) {
+        return (error as ConfigurationError).message.split("\n")[1];
+      }
+      return undefined;
+    };
+    expect(refusal("OrderPaid")).toBe(
+      '  aggregates.order.policies.notify: exports on = "OrderPaid" but bounda generate read "OrderPlaced": write it as a literal and run bounda generate again',
+    );
+    expect(refusal(noop)).toContain("exports on = function but");
+    expect(refusal(1n)).toContain("exports on = bigint but");
+    expect(refusal(["OrderPlaced"])).toContain('exports on = ["OrderPlaced"] but');
+  });
+
+  it("checks no module a registry records nothing of, nor one without a record, as one written by hand", () => {
+    const changed = { handler: noop, on: ["OrderPlaced", "OrderPaid"] };
+    expect(() =>
+      validateRegistry(withOrder({ policies: { notify: { module: changed } } })),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          policies: { notify: { module: changed }, other: { module: { handler: noop } } },
+          literals: { policies: { other: { on: null } } },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+          literals: { policies: {} },
+        }),
+      ),
+    ).not.toThrow();
+  });
+
   it("takes a state fingerprint only with something in it", () => {
     expect(() =>
       validateRegistry({

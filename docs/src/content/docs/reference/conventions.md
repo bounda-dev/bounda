@@ -170,6 +170,13 @@ category the app does not declare does not compile at its `satisfies Port.Recipi
 Some rules need the modules themselves, so the app checks them when it is created and throws a
 `ConfigurationError`:
 
+- a policy's or a projection's `on`, or an upcast module's `formerly` or `merged`, other than what
+  `bounda generate` read of it, which `.bounda/registry.ts` records beside the module: one written
+  since the generator ran, or that the module changes after declaring it, is refused as
+  `aggregates.order.policies.settle: exports on = ["OrderPaid", "OrderPlaced"] but bounda generate
+  read ["OrderPaid"]: write it as a literal and run bounda generate again`, so the types the
+  generator wrote never disagree with the app that runs. A registry without that record, written
+  by hand, is not checked;
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
   runtime's own `bounda` included, or is a retired one, a name an event had before, saying the
   name it has now, or a merged one, an `on` that names no event or one more than once, and a
@@ -244,7 +251,7 @@ and not failed on:
 
 | Path | Holds |
 | --- | --- |
-| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
+| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, with what the generator read of each `on`, `formerly` and `merged` as `literals`, which the start holds the modules to, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
 | `.bounda/register.d.ts` | Registers the registry type, the type of the `ports` section, the names of the categories of personal data, in use and retired, as `personalCategories` and `retiredPersonalCategories`, and those of the read models that project `PersonalDataForgotten` as `forgettingReadModels`, with `@bounda-dev/core/register`, so `boot()` and `BoundaApp` are typed for the project without a type argument, `defineConfig` checks the implementation names and asks for a forget ledger as the start does, and `personal({ category })` and `forget` check the categories |
 | `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports declare recipients, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `bounda.personal-data.ts` declares in use, `RetiredPersonalCategory`, those it retired, both `never` without the file, its `PersonalDataDeclaration` check, `ForgettingReadModel`, the read models a projection of which is handed `PersonalDataForgotten` by the values of its `on` the generator read, `never` without one, and the contracts the files at the project root import, which have no `+types`: `PersonalData` (`Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`, `OnHostRejection`), each when its file exists |
 | `app/**/+types/<name>.ts` | The argument types each module under `app/` imports; a port's: `Port.ReturnsPersonalData`, and, when it declares a `recipient`, `Port.Recipient` and its handlers' arguments. An implementation has none: it imports its port |

@@ -104,7 +104,9 @@ as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) a
 [`merged`](/guides/changing-events/#merging-event-types) of an upcast module, held to the rules the
 start holds them to, and the `on` of a policy or a projection, which types its handler and must
 name events as they are named now
-([what the generator refuses](/reference/conventions/#what-the-generator-refuses)).
+([what the generator refuses](/reference/conventions/#what-the-generator-refuses)). The registry
+records what it read of each beside the module, and the app refuses to start while a module exports
+anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)).
 
 ```bash
 bounda generate

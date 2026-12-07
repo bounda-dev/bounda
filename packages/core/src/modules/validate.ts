@@ -40,6 +40,42 @@ const optionalFunction = (problems: Problem[], owner: object, path: string, name
   }
 };
 
+const json = (value: unknown): string => {
+  try {
+    return JSON.stringify(value) ?? typeof value;
+  } catch {
+    return typeof value;
+  }
+};
+
+// A value a module exports, as a message shows it: an array as the generator writes one.
+const shown = (value: unknown): string =>
+  Array.isArray(value) ? `[${value.map(json).join(", ")}]` : json(value);
+
+// What the generator typed the app by, and checked, holds only while each module exports what it
+// read: a module changed since, or that changes what it declares, would run as nothing typed it.
+const requireAsRead = (
+  problems: Problem[],
+  path: string,
+  name: string,
+  exported: unknown,
+  read: string | readonly string[] | null,
+): void => {
+  const same =
+    read === null
+      ? exported === undefined
+      : typeof read === "string"
+        ? exported === read
+        : Array.isArray(exported) &&
+          exported.length === read.length &&
+          read.every((value, index) => exported[index] === value);
+  if (same) return;
+  problems.push({
+    path,
+    message: `${exported === undefined ? `exports no ${name}` : `exports ${name} = ${shown(exported)}`} but bounda generate read ${read === null ? "none" : shown(read)}: write it as a literal and run bounda generate again`,
+  });
+};
+
 const requireFolding = (problems: Problem[], event: object, path: string): void => {
   const exported = ["begin", "evolve"].filter((name) => Reflect.get(event, name) !== undefined);
   if (exported.length === 0) {
@@ -121,6 +157,11 @@ const validateAggregate = (
     const merged: unknown = Reflect.get(module, "merged");
     const hasNames = formerly !== undefined || merged !== undefined;
     declared[key] = { formerly, merged };
+    const read = aggregate.literals?.upcasts?.[key];
+    if (read !== undefined) {
+      requireAsRead(problems, path, "formerly", formerly, read.formerly);
+      requireAsRead(problems, path, "merged", merged, read.merged);
+    }
     if (key in (aggregate.retired ?? {})) {
       if (upcasts !== undefined) {
         problems.push({
@@ -170,7 +211,10 @@ const validateAggregate = (
     }
   }
   for (const [key, policy] of Object.entries(aggregate.policies)) {
-    requireFunction(problems, policy.module, `${base}.policies.${key}`, "handler");
+    const path = `${base}.policies.${key}`;
+    const read = aggregate.literals?.policies?.[key];
+    if (read !== undefined) requireAsRead(problems, path, "on", policy.module.on, read.on);
+    requireFunction(problems, policy.module, path, "handler");
   }
   for (const [key, process] of Object.entries(aggregate.processes)) {
     // A reaction's qualified name is its identity in the inbox: sharing it, the policy and the
@@ -247,6 +291,8 @@ const validateReadModel = (
     const named = new Map<string, string>();
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
+      const read = readModel.literals?.projections?.[aggregate]?.[key];
+      if (read !== undefined) requireAsRead(problems, path, "on", projection.on, read.on);
       requireFunction(problems, projection, path, "project");
       if (!known) continue;
       const triggers = projectionTriggers(key, projection);

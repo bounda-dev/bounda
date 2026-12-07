@@ -224,7 +224,8 @@ const discoverPolicyModules = (
     policies.push({
       ...moduleRef(context, path),
       key: foreign ? joinKeys(folder.source, keyOf(name)) : keyOf(name),
-      // Resolved once every aggregate's events are known: see `resolvePolicyTriggers`.
+      // Read and resolved once every aggregate's events are known: see `resolvePolicyTriggers`.
+      on: null,
       triggerKeys: [],
       source: foreign ? folder.source : null,
     });
@@ -1007,7 +1008,9 @@ const discoverProjections = async (
         ...moduleRef(context, path),
         aggregate: keyOf(folder),
         eventKey: keyOf(name),
-        // Resolved once every aggregate's events are known: see `resolveProjectionTriggers`.
+        // Read and resolved once every aggregate's events are known: see
+        // `resolveProjectionTriggers`.
+        on: null,
         triggerKeys: [],
       });
     }
@@ -1400,7 +1403,7 @@ const resolvePolicyTriggers = async (
         if (on !== null) {
           const triggers = triggersOfOn(source, on, "policy");
           addAll(context, policy.path, triggers.problems);
-          return { ...policy, triggerKeys: triggers.keys };
+          return { ...policy, on, triggerKeys: triggers.keys };
         }
         const type = policyTrigger({ key: policy.key, events: [...source.lineage.keys()] });
         if (type === null) {
@@ -1465,7 +1468,7 @@ const resolveProjectionTriggers = async (
         if (on !== null) {
           const triggers = triggersOfOn(source, on, "projection");
           addAll(context, projection.path, triggers.problems);
-          return { ...projection, triggerKeys: triggers.keys };
+          return { ...projection, on, triggerKeys: triggers.keys };
         }
         const event = source.lineage.get(typeNameOf(projection.eventKey));
         if (event === undefined) {

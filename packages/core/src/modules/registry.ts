@@ -22,6 +22,33 @@ import type { RecipientModule } from "./recipient.ts";
 import type { UpcastsModule } from "./upcast.ts";
 import type { ViewModule } from "./view.ts";
 
+/**
+ * What `bounda generate` read of a policy's or a projection's `on`: the string or the strings it
+ * declares, `null` for a module that exports none.
+ */
+export interface OnLiteral {
+  readonly on: string | readonly string[] | null;
+}
+
+/**
+ * What `bounda generate` read of an `<event>.upcast.ts` module's `formerly` and `merged`, `null`
+ * for one it does not export.
+ */
+export interface LineageLiterals {
+  readonly formerly: readonly string[] | null;
+  readonly merged: readonly string[] | null;
+}
+
+export interface AggregateLiterals {
+  readonly upcasts?: Readonly<Record<string, LineageLiterals>>;
+  readonly policies?: Readonly<Record<string, OnLiteral>>;
+}
+
+export interface ReadModelLiterals {
+  // Keyed like `projections`.
+  readonly projections?: Readonly<Record<string, Readonly<Record<string, OnLiteral>>>>;
+}
+
 export interface AggregateEntry {
   readonly state?: StateModule;
   /**
@@ -53,6 +80,14 @@ export interface AggregateEntry {
   readonly commands: Readonly<Record<string, CommandEntry>>;
   readonly policies: Readonly<Record<string, PolicyEntry>>;
   readonly processes: Readonly<Record<string, ProcessEntry>>;
+  /**
+   * Written by the generator: what it read of each upcast module's `formerly` and `merged` and of
+   * each policy's `on`, keyed like `upcasts` and `policies`. The app refuses to start, with
+   * `ConfigurationError`, while a module exports anything else: one changed since the generator
+   * ran, or that declares one of them in a form it did not read as the module runs. A registry
+   * without it, written by hand, is not checked, nor is a module it leaves out.
+   */
+  readonly literals?: AggregateLiterals;
 }
 
 export interface ReadModelEntry {
@@ -63,11 +98,18 @@ export interface ReadModelEntry {
   // By the aggregate whose events they project, then by event: `projections.order.orderPlaced`.
   readonly projections: Readonly<Record<string, Readonly<Record<string, ProjectionModule>>>>;
   readonly queries: Readonly<Record<string, QueryModule>>;
+  /**
+   * Written by the generator: what it read of each projection's `on`, keyed like `projections`,
+   * held to what the modules export as an aggregate's `literals` are.
+   */
+  readonly literals?: ReadModelLiterals;
 }
 
 /**
  * The registry the generator writes to `.bounda/registry.ts`: every module of the app, grouped by
- * folder. `createApp` takes it as the single description of the domain.
+ * folder, with what the generator read of the `on`, `formerly` and `merged` it typed the app by,
+ * which the start holds the modules to. `createApp` takes it as the single description of the
+ * domain.
  */
 export interface Registry {
   readonly aggregates: Readonly<Record<string, AggregateEntry>>;

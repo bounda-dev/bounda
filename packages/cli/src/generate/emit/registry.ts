@@ -228,6 +228,66 @@ const emitUpcasts = (aggregate: AggregateModel, aliases: Aliases, indent: string
   ];
 };
 
+// A string or the strings a module declares, as the generator read them, `null` for none.
+const literal = (value: string | readonly string[] | null): string =>
+  value === null || typeof value === "string"
+    ? JSON.stringify(value)
+    : `[${value.map((item) => JSON.stringify(item)).join(", ")}]`;
+
+const onLiteral = (on: string | readonly string[] | null): string => `{ on: ${literal(on)} }`;
+
+const literalsOf = (parts: readonly string[], indent: string): string[] =>
+  parts.length === 0
+    ? []
+    : [`${indent}literals: {`, ...parts.map((part) => `${indent}  ${part},`), `${indent}},`];
+
+// What the generator read of each upcast module's `formerly` and `merged`, and of each policy's
+// `on`, which the start holds the modules to. An empty `formerly` or `merged` is refused, so one
+// left empty is one the module does not export.
+const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): string[] => {
+  const upcasts = [...aggregate.events, ...aggregate.retired].flatMap(({ key, upcasts }) =>
+    upcasts === null ? [] : [[key, upcasts] as const],
+  );
+  const names = (value: readonly string[]): string => literal(value.length === 0 ? null : value);
+  return literalsOf(
+    [
+      ...(upcasts.length === 0
+        ? []
+        : [
+            `upcasts: ${record(
+              upcasts.map(([key, { formerly, merged }]) => [
+                key,
+                `{ formerly: ${names(formerly)}, merged: ${names(merged)} }`,
+              ]),
+            )}`,
+          ]),
+      ...(aggregate.policies.length === 0
+        ? []
+        : [
+            `policies: ${record(aggregate.policies.map((policy) => [policy.key, onLiteral(policy.on)]))}`,
+          ]),
+    ],
+    indent,
+  );
+};
+
+// What the generator read of each projection's `on`, keyed like `projections`.
+const emitReadModelLiterals = (readModel: ReadModelModel, indent: string): string[] => {
+  if (readModel.projections.length === 0) return [];
+  const byAggregate = new Map<string, (readonly [string, string])[]>();
+  for (const projection of readModel.projections) {
+    const pairs = byAggregate.get(projection.aggregate) ?? [];
+    pairs.push([projection.eventKey, onLiteral(projection.on)]);
+    byAggregate.set(projection.aggregate, pairs);
+  }
+  return literalsOf(
+    [
+      `projections: ${record([...byAggregate.entries()].map(([aggregate, pairs]) => [aggregate, record(pairs)]))}`,
+    ],
+    indent,
+  );
+};
+
 const emitRetired = (aggregate: AggregateModel, aliases: Aliases, indent: string): string[] =>
   aggregate.retired.length === 0
     ? []
@@ -256,6 +316,7 @@ const emitAggregate = (
     `${indent}commands: ${emitEntries(aggregate.commands, aliases)},`,
     `${indent}policies: ${emitEntries(aggregate.policies, aliases)},`,
     `${indent}processes: ${emitProcesses(aggregate, aliases, indent)},`,
+    ...emitAggregateLiterals(aggregate, indent),
     "    },",
   ].join("\n");
 };
@@ -280,6 +341,7 @@ const emitReadModel = (readModel: ReadModelModel, aliases: Aliases): string => {
     ...emitReturns(readModel, aliases, indent),
     `${indent}projections: ${emitProjections(readModel, aliases)},`,
     `${indent}queries: ${record(readModel.queries.map((query) => [query.key, aliases.of(query.path)]))},`,
+    ...emitReadModelLiterals(readModel, indent),
     "    },",
   ].join("\n");
 };
@@ -305,8 +367,8 @@ export interface EmitRegistryFunction {
 
 /**
  * `.bounda/registry.ts`: one namespace import per module, a type import per port, and the
- * structured registry `createApp` consumes, with `bounda.audit.ts` and `bounda.personal-data.ts`
- * when the project has them.
+ * structured registry `createApp` consumes, with what the generator read of each `on`, `formerly`
+ * and `merged`, and `bounda.audit.ts` and `bounda.personal-data.ts` when the project has them.
  */
 export const emitRegistry: EmitRegistryFunction = ({ model, path, fingerprints = {} }) => {
   const aliases = resolveAliases(model, path);

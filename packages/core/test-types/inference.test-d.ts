@@ -482,6 +482,35 @@ describe("ports", () => {
     >();
   });
 
+  it("carries what the generator read of on, formerly and merged beside the modules, as written", () => {
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["upcasts"]["orderPlaced"]
+    >().toEqualTypeOf<{
+      readonly formerly: readonly ["OrderCreated"];
+      readonly merged: readonly ["OrderSubmitted"];
+    }>();
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["upcasts"]["orderNoteAdded"]["merged"]
+    >().toEqualTypeOf<null>();
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["policies"]["auditSettlement"]["on"]
+    >().toEqualTypeOf<readonly ["OrderPaid", "OrderCancelled"]>();
+    expectTypeOf<
+      Registry["readModels"]["customerDirectory"]["literals"]["projections"]["order"]["orderSubmitted"]["on"]
+    >().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<
+      NonNullable<AnyRegistry["aggregates"][string]["literals"]>["policies"]
+    >().toEqualTypeOf<
+      Readonly<Record<string, { readonly on: string | readonly string[] | null }>> | undefined
+    >();
+    expectTypeOf<{ readonly on: 1 }>().not.toExtend<
+      NonNullable<NonNullable<AnyRegistry["aggregates"][string]["literals"]>["policies"]>[string]
+    >();
+    expectTypeOf<{ readonly formerly: "OrderCreated"; readonly merged: null }>().not.toExtend<
+      NonNullable<NonNullable<AnyRegistry["aggregates"][string]["literals"]>["upcasts"]>[string]
+    >();
+  });
+
   it("leave the aggregate's other modules out of the registry and the events", () => {
     expectTypeOf<Registry["aggregates"]["order"]["events"]>().not.toHaveProperty("money");
     expectTypeOf<PlaceOrder.HandlerArgs["events"]>().not.toHaveProperty("money");
