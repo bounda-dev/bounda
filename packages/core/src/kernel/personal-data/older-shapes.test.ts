@@ -1840,6 +1840,14 @@ describe("a redaction of events whose targets name other schema versions than th
       });
     });
 
+    it("holds the walk off no event stored in its current shape, though a target beside one that waits names it", async () => {
+      const { outcome, rows } = await applied([waiting, targetOf("current", ["address"])], true);
+      expect(outcome).toEqual({ waiting: true, blocked: null, ahead: null });
+      expect(rows.map(({ subscriber }) => subscriber)).toEqual([
+        waitsRowOf({ eventId: "r-1", forgottenAt: "2026-01-01T00:00:00.000Z" }, "older"),
+      ]);
+    });
+
     it("rejects, holding the walk off nothing, where no forget ledger keeps it to apply later", async () => {
       expect(await applied([waiting], false)).toEqual({
         outcome: expect.objectContaining({
