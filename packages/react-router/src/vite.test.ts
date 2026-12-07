@@ -605,16 +605,19 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
 
   it("reports a generator failure that is not about conventions and keeps watching", async () => {
     const root = await project();
-    const { configure, start, serve, recorded, clock, close } = harness(root, { debounceMs: 20 });
+    const { configure, start, serve, change, recorded, clock, close } = harness(root, {
+      debounceMs: 20,
+    });
     configure("serve");
     await start();
     const watcher = serve();
 
     await rm(join(root, ".bounda"), { recursive: true });
     await writeFile(join(root, ".bounda"), "not a directory\n");
-    watcher.emit("change", join(root, "app/domain/order/order-paid.ts"));
+    // Vite waits for the change to settle, failed or not.
+    const failing = change(join(root, "app/domain/order/order-paid.ts"));
     clock.advance(20);
-    await until(async () => recorded.errors.length > 0);
+    await failing;
     expect(recorded.errors[0]).toMatch(/^\[bounda\] .*(ENOTDIR|EEXIST|not a directory)/i);
 
     await rm(join(root, ".bounda"));
@@ -911,12 +914,17 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
     const registry = join(root, ".bounda/registry.ts");
     const original = await readFile(policy, "utf8");
+    const rootFiles = ["bounda.personal-data.ts", "bounda.audit.ts"];
+    for (const file of rootFiles) await cp(join(fixtures, "order-app", file), join(root, file));
     configure("serve");
     expect(load(policy, "server")).toBeNull();
     await start();
     serve();
     expect(load(policy, "server")).toBe(original);
     expect(load(registry, "server")).toBe(await readFile(registry, "utf8"));
+    for (const file of rootFiles) {
+      expect(load(join(root, file), "server")).toBe(await readFile(join(root, file), "utf8"));
+    }
     // What Vite reads otherwise, or with a query, comes from the disk.
     expect(load(join(root, "app/routes/home.tsx"), "server")).toBeNull();
     expect(load(`${normalizePath(policy)}?raw`, "server")).toBeNull();
