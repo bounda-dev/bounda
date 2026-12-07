@@ -1922,6 +1922,21 @@ describe("a redaction of events whose targets name other schema versions than th
       expect(isSealed(payload.address)).toBe(true);
     });
 
+    it("reads a target by the names it keeps for the stored shape while its event is stored before the version of those it keeps beside, newer code's included", async () => {
+      const target = {
+        ...targetOf("e-1", ["value"], 1),
+        current: { schemaVersion: 3, fields: ["address"] },
+      } as RedactedEvent;
+      const { done, payload } = await applied(
+        [{ id: "e-1", payload: { value: "Bilbao" } }],
+        [target],
+        registryOf(moved),
+      );
+
+      expect(done).toMatchObject({ payload: { events: [{ id: "e-1" }] }, blocked: null });
+      expect(isSealed(payload.address)).toBe(true);
+    });
+
     it("seals every field of the current shape a field named in the stored one gives, one nothing marks too, where another gives them as well", async () => {
       // The name joined since, and the code of its initial, which nothing marks.
       const joined: Upcast = ({ first, last }) => ({
