@@ -166,6 +166,8 @@ describe("the tenant key store in keeper objects", () => {
       `${prefix}a`,
       `${prefix}b`,
     ]);
+    // A page of no tenant at all is the last.
+    expect(await store.list({ cursor: null, limit: 0 })).toEqual({ tenants: [], cursor: null });
   });
 
   it("is kept where its storage says, and in the keeper it names", async () => {

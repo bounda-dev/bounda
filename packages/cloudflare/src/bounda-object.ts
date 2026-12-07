@@ -298,16 +298,13 @@ export const configForObject: ConfigForObjectFunction = (config, storage, discar
   };
 };
 
-// Only a facade's own members: a name such as `constructor` or `toString` reaches a Function of
-// `Object.prototype` through a plain lookup, and the Worker lets any identifier through.
+// Only a facade's own members, each a function: a name such as `constructor` or `toString` reaches
+// a Function of `Object.prototype` through a plain lookup, and the Worker lets any identifier
+// through.
 const ownFunction = <F extends (...args: never[]) => unknown>(
   target: object,
   name: string,
-): F | undefined => {
-  if (!Object.hasOwn(target, name)) return undefined;
-  const member: unknown = Reflect.get(target, name);
-  return typeof member === "function" ? (member as F) : undefined;
-};
+): F | undefined => (Object.hasOwn(target, name) ? (Reflect.get(target, name) as F) : undefined);
 
 /**
  * Builds the Durable Object class that runs one Bounda store: the app's events, ledgers and read
