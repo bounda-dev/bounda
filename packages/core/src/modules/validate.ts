@@ -315,7 +315,7 @@ const validateReadModel = (
           });
         } else if (projection.on !== undefined) {
           // A file named after a former name projects the current event; "on" names it.
-          const named = {
+          const naming = {
             name: trigger,
             type: of.type,
             aggregate,
@@ -324,7 +324,7 @@ const validateReadModel = (
           } as const;
           problems.push({
             path,
-            message: of.merged ? mergedNameProblem(named) : formerNameProblem(named),
+            message: of.merged ? mergedNameProblem(naming) : formerNameProblem(naming),
           });
         } else if (of.merged) {
           problems.push({

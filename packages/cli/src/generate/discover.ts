@@ -1335,14 +1335,14 @@ const triggersOfOn = (
           : `"${name}" is now "${event.typeName}", a retired event of ${of}, which nothing ${nothing}; take it out of "${ON_EXPORT}"`,
       );
     } else if (event.typeName !== name) {
-      const named = {
+      const naming = {
         name,
         type: event.typeName,
         aggregate: source.name,
         reaction,
         named: names.includes(event.typeName),
       };
-      problems.push(event.merged ? mergedNameProblem(named) : formerNameProblem(named));
+      problems.push(event.merged ? mergedNameProblem(naming) : formerNameProblem(naming));
     } else {
       keys.push(event.key);
     }

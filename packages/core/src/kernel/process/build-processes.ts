@@ -193,7 +193,7 @@ const refusalOf = (
       `${path}: "${name}" is now "${former.now}", a retired event, which nothing reacts to`,
     );
   }
-  const named = {
+  const naming = {
     name: name.slice(former.aggregate.length + 1),
     type: former.type,
     aggregate: former.aggregate,
@@ -201,7 +201,7 @@ const refusalOf = (
     named: names.includes(former.now),
   };
   return new ConfigurationError(
-    `${path}: ${former.merged ? mergedNameProblem(named) : formerNameProblem(named)}`,
+    `${path}: ${former.merged ? mergedNameProblem(naming) : formerNameProblem(naming)}`,
   );
 };
 

@@ -89,7 +89,7 @@ const triggersOf = (
     }
     // A file named after a former name reacts to the current event, keeping its name; "on" names it.
     if (on !== undefined) {
-      const named = {
+      const naming = {
         name: trigger,
         type: of.type,
         aggregate: source,
@@ -97,7 +97,7 @@ const triggersOf = (
         named: on.includes(of.type),
       } as const;
       throw new ConfigurationError(
-        `${path}: ${of.merged ? mergedNameProblem(named) : formerNameProblem(named)}`,
+        `${path}: ${of.merged ? mergedNameProblem(naming) : formerNameProblem(naming)}`,
       );
     }
     if (of.merged) {
