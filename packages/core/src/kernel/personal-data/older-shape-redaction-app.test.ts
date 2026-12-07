@@ -732,6 +732,14 @@ describe("a redaction of an event stored in an older shape, reached by its upcas
     expect(kept).toMatchObject({ metadata: { schemaVersion: 1 } });
     expect(redactedIn(kept, "value")).toBe(true);
     expect(await redactedOf(adapter)).toEqual([[{ type: "AddressSet", fields: ["value"] }]]);
+    // The current shape holds no field asked, so nothing names them as it would.
+    const redactions = (
+      await (await adapter.createStorage()).eventStore.readAll({ afterPosition: 0, limit: 100 })
+    )
+      .filter(({ type }) => type === "PersonalDataRedacted")
+      .flatMap(({ payload }) => (payload as PersonalDataRedactedPayload).events);
+    expect(redactions).toHaveLength(1);
+    expect(redactions[0]).not.toHaveProperty("current");
   });
 
   it("reaches, for code that no longer marks a field, the stored field its value comes from, sealed for the person", async () => {
