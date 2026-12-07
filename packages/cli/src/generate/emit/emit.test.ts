@@ -523,6 +523,17 @@ describe("emitRegistry and what the generator read", () => {
             },
           ],
         },
+        {
+          name: "archive",
+          directory: "/project/app/read/archive",
+          view: {
+            path: "/project/app/read/archive/view.ts",
+            relativePath: "app/read/archive/view.ts",
+          },
+          ports: [],
+          projections: [],
+          queries: [],
+        },
       ],
     };
     const { content } = emitRegistry({ model: read, path: "/project/.bounda/registry.ts" });
@@ -547,7 +558,9 @@ describe("emitRegistry and what the generator read", () => {
         "      },",
       ].join("\n"),
     );
-    // An aggregate with no upcast module and no policy has nothing to hold its modules to.
+    // An aggregate with no upcast module and no policy, or a read model with no projection, has
+    // nothing to hold its modules to.
+    expect(content).toContain("    archive: {\n");
     expect(content.match(/literals: \{/g)).toHaveLength(3);
   });
 });

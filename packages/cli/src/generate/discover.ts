@@ -585,13 +585,13 @@ const UNNAMED_EXPORTS: readonly (readonly [RegExp, string])[] = [
 const runtimeExportsOf = (source: string): readonly string[] => {
   const text = source.replace(BLOCK_COMMENT, "");
   return [
-    ...[...text.matchAll(DECLARED_EXPORT)].map((match) => match[1] ?? ""),
+    ...[...text.matchAll(DECLARED_EXPORT)].map((match) => match[1] as string),
     ...[...text.matchAll(LISTED_EXPORTS)].flatMap((match) =>
-      (match[1] ?? "")
+      (match[1] as string)
         .split(",")
         .map((entry) => entry.trim())
         .filter((entry) => entry !== "" && !entry.startsWith("type "))
-        .map((entry) => entry.split(/\s+as\s+/).at(-1) ?? entry),
+        .map((entry) => entry.split(/\s+as\s+/).at(-1) as string),
     ),
     ...UNNAMED_EXPORTS.filter(([pattern]) => pattern.test(text)).map(([, name]) => name),
   ];
@@ -855,7 +855,7 @@ const discoverAggregate = async (
   );
   for (const [index, module] of rest.entries()) {
     const path = join(directory, `${module}.ts`);
-    const text = texts[index] ?? "";
+    const text = texts[index] as string;
     const exported = runtimeExportsOf(text);
     if (exported.includes(RETIRED_EXPORT)) {
       const besides = exported.filter((name) => name !== RETIRED_EXPORT);
@@ -1064,7 +1064,7 @@ const discoverReadModel = async (
   const modules = new Map(
     listing.modules.map((module, index) => [
       module,
-      { path: join(directory, `${module}.ts`), text: texts[index] ?? "" },
+      { path: join(directory, `${module}.ts`), text: texts[index] as string },
     ]),
   );
   for (const [module, { path, text }] of modules) {

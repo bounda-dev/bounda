@@ -173,6 +173,20 @@ describe("formatStatus", () => {
     );
   });
 
+  it("counts a single entry waiting for other code, and no redaction blocked", () => {
+    const forgetLedger = {
+      reconciled: true,
+      appliedThrough: null,
+      lastRunAt: null,
+      held: null,
+      waiting: 1,
+      blocked: 0,
+    };
+    expect(formatStatus({ status: { ...status, forgetLedger } })).toContain(
+      "forget ledger: reconciled, applied through nothing yet, last run never, 1 entry waiting for other code\n",
+    );
+  });
+
   it("says what is not configured, and a rotation that wrapped every key", () => {
     const bare: AppStatus = {
       ...status,

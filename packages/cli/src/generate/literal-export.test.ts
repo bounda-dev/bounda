@@ -314,8 +314,10 @@ describe("readExports", () => {
     }
   });
 
-  it("reads a / after a non-null assertion, a property named like a keyword or type arguments as a division", () => {
+  it("reads a / after a non-null assertion, a property named like a keyword, type arguments or an operand that ends the line before as a division", () => {
     for (const source of [
+      "const total = 10\nconst half = total\n  / 2 + (total / 3)\n",
+      "export const project = ({ total, count }) => total\n  / (count / 2)\n",
       "export const project = (part: number, total: number) => Math.round(part! / total * 100) / 100;\n",
       "export const project = (parts: number[], total: number) => Math.round(parts[0]!! / total) / 100;\n",
       "export const project = ({ row }) => (row.in / 2) / 3;\n",

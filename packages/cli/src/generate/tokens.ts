@@ -29,6 +29,9 @@ const NUMBER =
 const STRING = /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'?/y;
 const REGEX =
   /\/(?:[^\\/[\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029]|\[(?:[^\\\]\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029])*\])+\/[A-Za-z]*/y;
+// What follows a regular expression that starts a statement: a member access, a `;` or the end of
+// the line, where a division goes on with its divisor.
+const STATEMENT_REGEX_FOLLOWED = /[.;\n\r\u2028\u2029]|$/y;
 // `<` and `>` stand alone, so that `Array<Array<string>>` closes twice and `Map<string>=` assigns.
 const PUNCTUATOR =
   /\.\.\.|\?\.(?!\d)|[=!]==?|=>|\*\*|&&|\|\||\?\?|\+\+|--|[-+*%&|^]=|[{}()[\];,<>~?:.@=!/+\-*%&|^]/y;
@@ -159,11 +162,14 @@ const scan = (source: string, from: number, closing: boolean): Scanned => {
       push("number", number, true);
       continue;
     }
-    // First on its line, a `/` is taken for a regular expression wherever one closes on the line:
-    // after a statement that ends with a type, a block or an import's specifier one starts the next
-    // statement, and a line that goes on with a division rarely holds two.
+    // After an operand a `/` divides; first on its line, though, it may start a statement after a
+    // type, a block or an import, which tokens cannot tell from an expression, and it does when a
+    // regular expression closes on the line followed as one that starts a statement is.
     const regex = operand && !newline ? null : matchEnd(REGEX, source, at);
-    if (regex !== null) {
+    if (
+      regex !== null &&
+      (!operand || matchEnd(STATEMENT_REGEX_FOLLOWED, source, regex) !== null)
+    ) {
       push("regex", regex, true);
       continue;
     }

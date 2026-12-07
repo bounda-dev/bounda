@@ -64,7 +64,7 @@ describe("tokenize", () => {
     }
   });
 
-  it("reads a / after an operand as a division", () => {
+  it("reads a / after an operand as a division, first on its line too", () => {
     for (const operand of [
       "total",
       "1",
@@ -80,12 +80,14 @@ describe("tokenize", () => {
       "a as Cents<2>",
       "a as Array<Array<number>>",
     ]) {
-      expect(read(`${operand} / 2 / 3`).slice(-4), operand).toEqual([
-        "punctuator /",
-        "number 2",
-        "punctuator /",
-        "number 3",
-      ]);
+      for (const source of [`${operand} / 2 / 3`, `${operand}\n  / 2 / 3`]) {
+        expect(read(source).slice(-4), source).toEqual([
+          "punctuator /",
+          "number 2",
+          "punctuator /",
+          "number 3",
+        ]);
+      }
     }
   });
 
@@ -125,7 +127,7 @@ describe("tokenize", () => {
     }
   });
 
-  it("reads a / first on its line as a regular expression wherever one closes on that line", () => {
+  it("reads a / first on its line after an operand as a regular expression only where one would start a statement", () => {
     const pattern = "/[(`'\"]/";
     for (const before of [
       "function log(): void {}",
@@ -136,10 +138,11 @@ describe("tokenize", () => {
       'export * from "./x"',
       "type Row = string",
       "let rows: string[]",
-      "total",
     ]) {
-      const source = `${before}\n${pattern}.test(a)`;
-      expect(read(source), source).toContain(`regex ${pattern}`);
+      for (const after of [".test(a)", ";", "\n", "\r", "\u2028", "\u2029", ""]) {
+        const source = `${before}\n${pattern}${after}`;
+        expect(read(source), JSON.stringify(source)).toContain(`regex ${pattern}`);
+      }
     }
     expect(read("total\n/ count\n/ 2")).toEqual([
       "name total",
@@ -147,6 +150,17 @@ describe("tokenize", () => {
       "name count",
       "punctuator /",
       "number 2",
+    ]);
+    expect(read("total\n  / 2 + (total / 3)")).toEqual([
+      "name total",
+      "punctuator /",
+      "number 2",
+      "punctuator +",
+      "punctuator (",
+      "name total",
+      "punctuator /",
+      "number 3",
+      "punctuator )",
     ]);
   });
 

@@ -1873,6 +1873,21 @@ describe("discoverProject convention problems", () => {
     ]);
   });
 
+  it("finds no event for the reactions to an aggregate refused for its name", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/checkout/index.ts",
+      "app/domain/order/processes/checkout/Payment/on-payment-failed.ts",
+      ["app/domain/order/policies/Payment/refund.ts", 'export const on = "PaymentFailed";\n'],
+      "app/domain/Payment/payment-failed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      "app/domain/Payment: Aggregate names must be kebab-case (lower-case letters, digits and dashes)",
+      'app/domain/order/processes/checkout/Payment/on-payment-failed.ts: "paymentFailed" is not an event of the aggregate "Payment"',
+      'app/domain/order/policies/Payment/refund.ts: "PaymentFailed" is not an event of the aggregate "Payment"',
+    ]);
+  });
+
   it("reads on-timeout.ts as the handler of an aggregate's Timeout event", async () => {
     const root = await project([
       "app/domain/order/timeout.ts",
