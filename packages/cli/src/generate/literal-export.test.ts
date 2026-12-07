@@ -213,6 +213,26 @@ describe("readExports", () => {
     expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
   });
 
+  it("reads a module in time linear in its length however many < go unclosed", () => {
+    const declared = '\nexport const on = ["OrderPaid"]\n';
+    const shapes: Readonly<Record<string, (size: number) => string>> = {
+      comparisons: (size) => `const x = ${"a < ".repeat(size)}b${declared}`,
+      members: (size) =>
+        `const x = ${Array.from({ length: size }, (_, index) => `a${index} < b${index}.c`).join(" . ")}${declared}`,
+      conditionals: (size) => `const x = ${"c ? (a) : b < ".repeat(size)}d${declared}`,
+      clauses: (size) => `const x = ${"x as A < ".repeat(size)}b${declared}`,
+      defaults: (size) => `const x = ${"a < b = c, ".repeat(size)}d${declared}`,
+      calls: (size) => `const x = ${"a < f<T>(b) < ".repeat(size)}c${declared}`,
+      lineDivisions: (size) => `const x = total\n${"  / 2 /\n".repeat(size)}  3${declared}`,
+      nestedTypes: (size) =>
+        `export const on = ["OrderPaid"] satisfies ${"Array<".repeat(size)}string${">".repeat(size)}\n`,
+    };
+    for (const [shape, moduleOf] of Object.entries(shapes)) {
+      expect(exportedLiteralOf(moduleOf(SIZE), "on"), shape).toEqual(literal(["OrderPaid"]));
+      expect(growth(moduleOf), shape).toBeLessThan(LINEAR_GROWTH);
+    }
+  });
+
   it("ends a statement at a line break only where the next line cannot go on with it", () => {
     expect(
       exportedLiteralOf(
@@ -240,13 +260,19 @@ describe("readExports", () => {
         "class Trigger {}",
         "// a note\nfunction helper() {}",
         "/* a note */ run()",
+        // Neither a call, an element access nor a tag applies to an as or satisfies expression.
+        "  [0]",
+        "[1, 2].forEach((n) => n)",
+        "  (other)",
+        "(globalThis as { ready?: boolean }).ready = true",
+        "`OrderPlaced`",
       ]) {
         const source = `export const on = ["OrderPaid"] ${clause}\n${following}\n`;
         expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
         const listed = `const on = ["OrderPaid"] ${clause}\n${following}\nexport { on };\n`;
         expect(exportedLiteralOf(listed, "on"), listed).toEqual(literal(["OrderPaid"]));
       }
-      for (const following of ["  .filter(Boolean)", "  + suffix", "  [0]", "  (other)"]) {
+      for (const following of ["  .filter(Boolean)", "  + suffix", "  ?? []"]) {
         const source = `export const on = ["OrderPaid"] ${clause}\n${following}\n`;
         expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
       }
@@ -392,8 +418,15 @@ describe("readExports", () => {
       "let rows: string[]",
     ]) {
       for (const pattern of ["/`/", "/'/", '/"/']) {
-        const source = `${before}\n${pattern}.test(note); export const on = ["OrderPaid"]\nexport const project = () => {}\n`;
-        expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+        for (const after of [
+          ".test(note);",
+          " .test(note)\n",
+          "[Symbol.match](note)\n",
+          " // a comment\n",
+        ]) {
+          const source = `${before}\n${pattern}${after} export const on = ["OrderPaid"]\nexport const project = () => {}\n`;
+          expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+        }
       }
     }
   });
@@ -561,7 +594,6 @@ describe("readExports", () => {
       'export const on = "OrderPlaced" as string || "OrderPaid";',
       'export const on = "OrderPlaced" as string ?? "OrderPaid";',
       'export const on = "OrderPlaced" as string ? "OrderPaid" : "OrderPlaced";',
-      'export const on = ["OrderPlaced"] as string[]\n  [0];',
       'export const on = "OrderPlaced" satisfies string\n  + "Paid";',
       'export const on = ["OrderPaid"]!;',
       'export const on = "OrderPaid" as any - 1;',
@@ -586,6 +618,9 @@ describe("readExports", () => {
       'export const on = <ReadonlyArray<Event["type"]>>(["OrderPaid"]);',
       'export const on = (<const>["OrderPaid"]) satisfies readonly string[];',
       'const triggers = <const>["OrderPaid"]\nexport { triggers as on }\n',
+      // Nested as deep as no module is, though not past what the stack holds.
+      `export const on = ${"(".repeat(2_000)}["OrderPaid"]${")".repeat(2_000)};`,
+      `export const on = ${"<const>".repeat(2_000)}["OrderPaid"];`,
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(
         literal(source.includes("[") ? ["OrderPaid"] : "OrderPaid"),
@@ -694,6 +729,40 @@ describe("readExports", () => {
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(ABSENT);
       expect(exportedLiteralOf(source, "formerly"), source).toEqual(ABSENT);
+    }
+    // Class fields named like declaration words declare nothing at the top level.
+    expect(
+      exportedLiteralOf(
+        'class Tracker {\n  let\n  on = 1\n}\nexport const on = ["OrderPaid"]\n',
+        "on",
+      ),
+    ).toEqual(literal(["OrderPaid"]));
+  });
+
+  it("counts a destructuring's key or default named like the export only where nothing else declares the name", () => {
+    for (const pattern of [
+      "const { on: handlers } = config",
+      "const { on: { first } } = config",
+      "const [first = on[0]] = rows",
+      "const { first = on } = config",
+      "export const { on: renamed } = config",
+    ]) {
+      for (const source of [
+        `const on = ["OrderPaid"]\nexport { on }\n${pattern}\n`,
+        `${pattern}\nconst on = ["OrderPaid"];\nexport { on };\n`,
+        `export const on = ["OrderPaid"]\n${pattern}\n`,
+        `const triggers = ["OrderPaid"]\nexport { triggers as on }\n${pattern}\n`,
+      ]) {
+        expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+      }
+    }
+    for (const source of [
+      "const { on } = config;\nexport { on };",
+      "const { trigger: on } = config;\nexport { on };",
+      "export const { on } = config;",
+      "export const { on } = config, { on: other } = rest;",
+    ]) {
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
   });
 

@@ -143,7 +143,22 @@ describe("tokenize", () => {
       "type Row = string",
       "let rows: string[]",
     ]) {
-      for (const after of [".test(a)", ";", "\n", "\r", "\u2028", "\u2029", ""]) {
+      for (const after of [
+        ".test(a)",
+        ";",
+        "\n",
+        "\r",
+        "\u2028",
+        "\u2029",
+        "",
+        " .test(a)",
+        "\t;",
+        "[Symbol.match](a)",
+        " [Symbol.match](a)",
+        " // a comment",
+        "/* a comment */",
+        " ",
+      ]) {
         const source = `${before}\n${pattern}${after}`;
         expect(read(source), JSON.stringify(source)).toContain(`regex ${pattern}`);
       }
@@ -182,6 +197,7 @@ describe("tokenize", () => {
       `\`${placeholder}rows.map(({ name }) => \`\\\`${placeholder}name}\\\`\`).join(", ")}\``,
       `\`Price: $${placeholder}amount}\``,
       `\`${placeholder}"\`"}\``,
+      `${"`".concat(placeholder).repeat(2_000)}1${"}`".repeat(2_000)}`,
     ]) {
       expect(read(`${template} + 1`), template).toEqual([
         `template ${template}`,

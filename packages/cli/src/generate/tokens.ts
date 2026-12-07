@@ -29,9 +29,10 @@ const NUMBER =
 const STRING = /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'?/y;
 const REGEX =
   /\/(?:[^\\/[\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029]|\[(?:[^\\\]\n\r\u2028\u2029]|\\[^\n\r\u2028\u2029])*\])+\/[A-Za-z]*/y;
-// What follows a regular expression that starts a statement: a member access, a `;` or the end of
-// the line, where a division goes on with its divisor.
-const STATEMENT_REGEX_FOLLOWED = /[.;\n\r\u2028\u2029]|$/y;
+// What follows a regular expression that starts a statement, past white space on its line: a member
+// access, an element access, a `;`, a comment or the end of the line, where a division goes on with
+// its divisor. A divisor that starts with `[` or `.5` is the rarer case, and read wrong.
+const STATEMENT_REGEX_FOLLOWED = /[^\S\n\r\u2028\u2029]*(?:[.;[\n\r\u2028\u2029]|\/[/*]|$)/y;
 // `<` and `>` stand alone, so that `Array<Array<string>>` closes twice and `Map<string>=` assigns.
 const PUNCTUATOR =
   /\.\.\.|\?\.(?!\d)|[=!]==?|=>|\*\*|&&|\|\||\?\?|\+\+|--|[-+*%&|^]=|[{}()[\];,<>~?:.@=!/+\-*%&|^]/y;

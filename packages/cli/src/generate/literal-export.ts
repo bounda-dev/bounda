@@ -43,6 +43,8 @@ interface Exported {
   // `null` for a name written as a string with an escape, which may be any name.
   readonly name: string | null;
   readonly binding: Binding;
+  // Whether a destructuring pattern holds the name, which may be a key or a default's.
+  readonly pattern: boolean;
 }
 
 const UNREAD: Binding = { value: null };
@@ -50,6 +52,7 @@ const UNREAD: Binding = { value: null };
 interface Declarator {
   // Every name its binding holds, since the reader does not tell a pattern's keys from its bindings.
   readonly names: readonly string[];
+  readonly pattern: boolean;
   readonly value: Initializer | null;
 }
 
@@ -58,6 +61,17 @@ interface Brackets {
   readonly closers: readonly number[];
   // Whether every bracket pairs up, so that the top level is where the reader takes it to be.
   readonly balanced: boolean;
+}
+
+// What a type's `<` leads to: the `>` that closes it, or where the type ends within it, `null` for
+// one that holds no type.
+type TypeAngle = { readonly closes: number } | { readonly ends: number | null };
+
+// A `<` that may open type arguments, after an operand, or type parameters, which may hold a
+// default.
+interface OpenAngle {
+  readonly index: number;
+  readonly call: boolean;
 }
 
 // An entry of an export or import list: what it exports or imports, and as what.
@@ -164,10 +178,6 @@ const TYPE_ARGUMENT_LIST_PUNCTUATORS: ReadonlySet<string> = new Set([
   ",",
   "...",
 ]);
-const TYPE_PARAMETER_LIST_PUNCTUATORS: ReadonlySet<string> = new Set([
-  ...TYPE_ARGUMENT_LIST_PUNCTUATORS,
-  "=",
-]);
 
 const is = (token: Token | undefined, text: string): boolean => token?.text === text;
 
@@ -216,6 +226,11 @@ const continues = (token: Token): boolean => {
   return token.kind === "template";
 };
 
+// Neither a call, an element access nor a tag applies to an `as` or `satisfies` expression, and a
+// type takes no `[` past a line break, so a line that starts with one starts a statement.
+const continuesClause = (token: Token): boolean =>
+  !is(token, "(") && !is(token, "[") && token.kind !== "template" && continues(token);
+
 // Whether a type may end with the token at `index`, after which a `-` subtracts rather than signs a
 // number, and a line break ends it.
 const endsType: CanEndFunction = (list, index) => {
@@ -254,13 +269,21 @@ export const readExports: ReadExportsFunction = (source) => {
   // may then spell any name.
   const readable = balanced && tokens.every((token) => token.text !== "\\");
   const exported: Exported[] = [];
+  // What each name the module declares outside a destructuring pattern stands for: a name a
+  // pattern holds may be a key or a default's, and binds only where nothing else declares it, as
+  // two top-level bindings of one name do not compile.
   const locals = new Map<string, (Initializer | null)[]>();
   let reExportsAll = false;
 
-  const bind = (name: string | null, value: Initializer | null, exports: boolean): void => {
+  const bind = (
+    name: string | null,
+    value: Initializer | null,
+    exports: boolean,
+    pattern = false,
+  ): void => {
     if (name === null) return;
-    locals.set(name, [...(locals.get(name) ?? []), value]);
-    if (exports) exported.push({ name, binding: { value } });
+    if (!pattern) locals.set(name, [...(locals.get(name) ?? []), value]);
+    if (exports) exported.push({ name, binding: { value }, pattern });
   };
 
   const next = (index: number): number =>
@@ -302,34 +325,48 @@ export const readExports: ReadExportsFunction = (source) => {
     return tokens.length;
   };
 
+  // What a type's scan found past each `<` it met: the `>` that closes it, or where a type that
+  // holds it ends, `null` when that type holds none. Within angles a type ends alike wherever it
+  // started, so a later scan takes it from here and no `<` is scanned twice.
+  const typeAngles = new Map<number, TypeAngle>();
+
   // Past the type of an `as` or `satisfies` clause, or of an arrow's return, that starts at `start`:
   // at the first token a type cannot hold, or at `start` itself when it holds a `<` that does not
   // close before its statement ends: that `<` compares, so the clause holds no type.
   const typeEnd = (start: number): number => {
-    let angles = 0;
-    const stop = (index: number): number => (angles === 0 ? index : start);
+    // Every `<` met and not closed yet.
+    const open: number[] = [];
+    const endsWithin = (end: number | null): number => {
+      for (const angle of open) typeAngles.set(angle, { ends: end });
+      return end ?? start;
+    };
+    const stop = (index: number): number => (open.length === 0 ? index : endsWithin(null));
     for (let index = start; index < tokens.length; index = next(index)) {
       const token = tokens[index] as Token;
       const previous = tokens[index - 1] as Token;
       if (index > start && startsDeclaration(index)) return stop(index);
-      if (index > start && angles === 0) {
+      if (index > start && open.length === 0) {
         const goesOn =
           is(token, "|") ||
           is(token, "&") ||
           (TYPE_OPERANDS.has(previous.text) && !isProperty(tokens, index - 1));
         if (token.newline && !goesOn) return index;
       }
-      if (is(token, "<")) angles += 1;
-      else if (is(token, ">")) {
-        if (angles === 0) return index;
-        angles -= 1;
-      } else if (angles === 0 && OPERATOR_WORDS.has(token.text)) {
+      if (is(token, "<")) {
+        const known = typeAngles.get(index);
+        if (known === undefined) open.push(index);
+        else if ("closes" in known) index = known.closes;
+        else return endsWithin(known.ends);
+      } else if (is(token, ">")) {
+        if (open.length === 0) return index;
+        typeAngles.set(open.pop() as number, { closes: index });
+      } else if (open.length === 0 && OPERATOR_WORDS.has(token.text)) {
         return index;
       } else if (is(token, "=>") && !is(previous, ")")) {
         // A type holds a `=>` only after a function type's parameters: this one is an arrow's.
-        return index;
+        return endsWithin(index);
       } else if (token.kind === "punctuator" && !isOpener(token)) {
-        const allowed = angles === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
+        const allowed = open.length === 0 ? TYPE_PUNCTUATORS : TYPE_ARGUMENT_PUNCTUATORS;
         // A type holds a `-` only as a number's sign: after an operand it subtracts.
         const sign = is(token, "-") && (index === start || !endsType(tokens, index - 1));
         if (!allowed.has(token.text) && !sign) return stop(index);
@@ -338,27 +375,46 @@ export const readExports: ReadExportsFunction = (source) => {
     return stop(tokens.length);
   };
 
+  // Where the type arguments or parameters each `<` a scan met end, as `typeArgumentsEnd` gives
+  // it: a scan settles every `<` it meets, so that no `<` is scanned twice and reading stays linear
+  // however many go unclosed.
+  const typeArguments = new Map<number, number | null>();
+
   // Past the type arguments or parameters a `<` opens in an expression, which a call or an arrow's
   // parameters follow: `null` when it compares, as one that does not close before its statement
-  // ends does.
+  // ends does. After an operand they are a call's arguments, which hold no default as parameters
+  // may.
   const typeArgumentsEnd = (start: number): number | null => {
-    // After an operand they are a call's arguments, which hold no default as parameters may.
-    const allowed = canEnd(tokens, start - 1)
-      ? TYPE_ARGUMENT_LIST_PUNCTUATORS
-      : TYPE_PARAMETER_LIST_PUNCTUATORS;
-    let angles = 0;
+    const known = typeArguments.get(start);
+    if (known !== undefined) return known;
+    // Every `<` met and not closed yet, innermost last; those from `defaulted` on have met no `=`.
+    const open: OpenAngle[] = [];
+    let defaulted = 0;
+    const settle = (index: number, end: number | null): void => {
+      if (!typeArguments.has(index)) typeArguments.set(index, end);
+    };
     for (let index = start; index < tokens.length; index = next(index)) {
       const token = tokens[index] as Token;
-      if (startsDeclaration(index)) return null;
-      if (is(token, "<")) angles += 1;
-      else if (is(token, ">")) {
-        angles -= 1;
-        if (angles === 0) return is(tokens[index + 1], "(") ? index + 1 : null;
-      } else if (token.kind === "punctuator" && !isOpener(token) && !allowed.has(token.text)) {
-        return null;
+      if (startsDeclaration(index)) break;
+      if (is(token, "<")) {
+        open.push({ index, call: canEnd(tokens, index - 1) });
+      } else if (is(token, ">")) {
+        const closed = open.pop() as OpenAngle;
+        defaulted = Math.min(defaulted, open.length);
+        settle(closed.index, is(tokens[index + 1], "(") ? index + 1 : null);
+        if (open.length === 0) break;
+      } else if (
+        token.kind === "punctuator" &&
+        !isOpener(token) &&
+        !TYPE_ARGUMENT_LIST_PUNCTUATORS.has(token.text)
+      ) {
+        if (!is(token, "=")) break;
+        for (const angle of open.slice(defaulted)) if (angle.call) settle(angle.index, null);
+        defaulted = open.length;
       }
     }
-    return null;
+    for (const angle of open) settle(angle.index, null);
+    return typeArguments.get(start) ?? null;
   };
 
   // Past an initializer, at the `,` before the next declarator or where its statement ends.
@@ -372,16 +428,19 @@ export const readExports: ReadExportsFunction = (source) => {
       const after = is(token, ":") ? is(tokens[index - 1], ")") : canEnd(tokens, index - 1);
       if (typed && after) {
         let type = index + 1;
+        let clause = !is(token, ":");
         index = typeEnd(type);
         // A clause may follow a type that ends like no operand does: `as const satisfies T`.
         while (is(tokens[index], "as") || is(tokens[index], "satisfies")) {
           type = index + 1;
+          clause = true;
           index = typeEnd(type);
         }
         // A type that ends at a line break ends the statement there unless the next line goes on
         // with it, though it may end like no operand does: `as const`, `satisfies Array<T>`.
         const following = tokens[index];
-        if (index > type && following?.newline && !continues(following)) return index;
+        const goesOn = clause ? continuesClause : continues;
+        if (index > type && following?.newline && !goesOn(following)) return index;
       } else if (is(token, "<")) {
         index = typeArgumentsEnd(index) ?? index + 1;
       } else {
@@ -425,7 +484,7 @@ export const readExports: ReadExportsFunction = (source) => {
         value = pattern ? null : { start: at + 1, end };
         at = end;
       }
-      declarators.push({ names, value });
+      declarators.push({ names, pattern, value });
       if (!is(tokens[at], ",")) break;
       at += 1;
     }
@@ -433,8 +492,8 @@ export const readExports: ReadExportsFunction = (source) => {
     // statement before, going on in a doubt, took its `declare`.
     const ambient = is(tokens[index - 1], "declare") && !isProperty(tokens, index - 1);
     const lone = declarators.length === 1 && is(tokens[index], "const") && !ambient;
-    for (const { names, value } of declarators) {
-      for (const name of names) bind(name, lone ? value : null, exports);
+    for (const { names, pattern, value } of declarators) {
+      for (const name of names) bind(name, lone ? value : null, exports, pattern);
     }
     return at;
   };
@@ -548,7 +607,7 @@ export const readExports: ReadExportsFunction = (source) => {
     const token = tokens[index];
     if (is(token, "*")) {
       if (is(tokens[index + 1], "as")) {
-        exported.push({ name: nameOf(tokens[index + 2]), binding: UNREAD });
+        exported.push({ name: nameOf(tokens[index + 2]), binding: UNREAD, pattern: false });
       } else {
         reExportsAll = true;
       }
@@ -559,12 +618,16 @@ export const readExports: ReadExportsFunction = (source) => {
       for (const { first, last, type } of listEntries(index)) {
         if (type) continue;
         const local = from ? null : nameOf(first);
-        exported.push({ name: nameOf(last), binding: local === null ? UNREAD : { local } });
+        exported.push({
+          name: nameOf(last),
+          binding: local === null ? UNREAD : { local },
+          pattern: false,
+        });
       }
       return statementEnd(start);
     }
     if (is(token, "default")) {
-      exported.push({ name: "default", binding: UNREAD });
+      exported.push({ name: "default", binding: UNREAD, pattern: false });
       return declaration(index + 1, start, false) ?? statementEnd(start);
     }
     if (is(token, "import")) {
@@ -630,7 +693,9 @@ export const readExports: ReadExportsFunction = (source) => {
     names: new Set(exported.flatMap(({ name }) => (name === null ? [] : [name]))),
     literalOf: (name) => {
       if (!readable) return COMPUTED;
-      const named = exported.filter((entry) => entry.name === name || entry.name === null);
+      const all = exported.filter((entry) => entry.name === name || entry.name === null);
+      const declared = all.filter((entry) => !entry.pattern);
+      const named = declared.length > 0 ? declared : all;
       const [only] = named;
       if (only === undefined) return ABSENT;
       if (named.length > 1 || only.name === null) return COMPUTED;
