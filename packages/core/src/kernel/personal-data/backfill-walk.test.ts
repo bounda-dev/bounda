@@ -475,26 +475,59 @@ describe("the backfill's walk", () => {
   });
 
   it.each([
-    ["the scheduled commands", 1],
-    ["the dead letters", 2],
-    ["the remembered answers", 3],
+    ["the scheduled commands", []],
+    ["the dead letters", ["commands"]],
+    ["the remembered answers", ["commands", "letters"]],
   ])(
     "stops going through the stores once the walk is taken at %s, though it takes it back for the next",
-    async (_store, taken) => {
-      const storage = await memory().createStorage();
+    async (_store, before) => {
+      const base = await memory().createStorage();
+      const read: string[] = [];
+      const storage: Storage = {
+        ...base,
+        scheduler: {
+          ...base.scheduler,
+          list: (page) => {
+            read.push("commands");
+            return base.scheduler.list(page);
+          },
+        },
+        deadLetterStore: {
+          ...base.deadLetterStore,
+          list: (page) => {
+            read.push("letters");
+            return base.deadLetterStore.list(page);
+          },
+        },
+        idempotencyStore: {
+          ...base.idempotencyStore,
+          list: (page) => {
+            read.push("answers");
+            return base.idempotencyStore.list(page);
+          },
+        },
+      };
       const { logs, logger } = recording();
-      // Whether each take of the pass keeps the walk: the pass's own, then one for each store's page.
-      const kept = [0, 1, 2, 3].map((take) => take !== taken);
+      // Taken once: at the first take past the pass's own that finds read the stores before it.
+      let takes = 0;
+      let taken = false;
+      const takenNow = (): boolean => {
+        takes += 1;
+        if (taken || takes === 1 || read.length !== before.length) return false;
+        taken = true;
+        return true;
+      };
       const { backfill } = walker({
         storage,
         logger,
         leased: (lease) => ({
           ...lease,
-          take: async (at) => (await lease.take(at)) && kept.shift() !== false,
+          take: async (at) => (await lease.take(at)) && !takenNow(),
         }),
       });
       expect(await backfill.sweep(START)).toBe(0);
-      expect(await rows(storage)).not.toHaveProperty("m1:stores");
+      expect(read).toEqual(before);
+      expect(await rows(base)).not.toHaveProperty("m1:stores");
       expect(logs.filter(([level]) => level === "error")).toEqual([]);
     },
   );
@@ -902,32 +935,20 @@ describe("the backfill's walk", () => {
     expect(Object.keys(await rows(base)).sort()).toEqual(["m1:lease", "m1:started", "m1:stores"]);
   });
 
-  it("reads the rows in a transaction only to record a set not sealed last or to remove stale rows", async () => {
-    const base = await memory().createStorage();
-    const { code, own } = sealingCode();
-    await base.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
-    let read = 0;
-    const storage = transacting(base, (transaction) => ({
-      ...transaction,
-      checkpointStore: {
-        ...transaction.checkpointStore,
-        list: () => {
-          read += 1;
-          return transaction.checkpointStore.list();
-        },
-      },
-    }));
-    const { backfill, clock } = walker({ storage, code });
-    const pass = async () => {
-      await backfill.sweep(clock.now());
-      clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
-      return read;
-    };
-    expect(await pass()).toBe(1);
-    expect(await pass()).toBe(1);
-    await base.checkpointStore.set(`${BACKFILL_PREFIX}old:position`, 9);
-    expect(await pass()).toBe(2);
-    expect(await rows(base)).not.toHaveProperty("old:position");
+  it("walks on from its position when no row tells when its marks started, though other marks did, and takes the pass as their first", async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("customer", "c-1", "CustomerRegistered", { email: "a" }),
+      pending("customer", "c-2", "CustomerRegistered", { email: "b" }),
+    );
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m0:started`, START.getTime() - 1);
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:position`, 1);
+    expect(await walker({ storage }).backfill.sweep(START)).toBe(1);
+    expect(await rows(storage)).toMatchObject({
+      "m1:started": START.getTime(),
+      "m1:position": 2,
+    });
   });
 
   it("keeps when it started from the first pass under its marks", async () => {
@@ -1129,6 +1150,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
       `${BACKFILL_PREFIX}m0:lease`,
       START.getTime() + BACKFILL_LEASE_MS,
     );
+    await later.checkpointStore.set(`${BACKFILL_PREFIX}m1:started`, START.getTime() - 1);
     await later.checkpointStore.set(`${BACKFILL_PREFIX}m1:rewrite`, 2);
     const second = walker({ storage: later, batchSize: 1 });
     await second.backfill.sweep(second.clock.now());
@@ -1217,6 +1239,26 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(await sealed()).toEqual({ own: 1, older: null });
+  });
+
+  it("records its set again while another of its type is recorded sealed as far, which leaves its own the one sealed last", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    const older = { ...own, fingerprint: "older", marks: null };
+    await storage.eventStore.recordMarks({ marks: [own, older], at: START.toISOString() });
+    // Given together, as no walk gives them, both are sealed through the same event.
+    await storage.eventStore.recordSealed({ sets: [own, older], through: 1 });
+    await walker({ storage, code }).backfill.sweep(START);
+    expect(
+      (await storage.eventStore.marksOf()).map(({ fingerprint, sealedThrough }) => [
+        fingerprint === own.fingerprint ? "own" : fingerprint,
+        sealedThrough,
+      ]),
+    ).toEqual([
+      ["own", 1],
+      ["older", null],
+    ]);
   });
 
   it("tells the set of its type sealed furthest by aggregate, type and marks, and records its own again only once it is not", async () => {

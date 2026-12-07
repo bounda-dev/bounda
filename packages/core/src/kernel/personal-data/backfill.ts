@@ -384,11 +384,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // event, as when a deploy goes back to them.
   const startedAt = async (at: number, listed: readonly BackfillRow[]): Promise<number> => {
     const started = await checkpointStore.get(rows.started);
-    if (started !== 0 && !walkedSince(started, listed)) return started;
-    for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
-      await checkpointStore.remove(row);
+    if (started !== 0 && walkedSince(started, listed)) {
+      for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
+        await checkpointStore.remove(row);
+      }
+      caughtUp = false;
     }
-    caughtUp = false;
     await checkpointStore.compareAndSet(rows.started, 0, at);
     return checkpointStore.get(rows.started);
   };

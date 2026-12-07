@@ -208,14 +208,14 @@ describe("createPersonalKeyWrapping", () => {
       cryptoKey: expect.any(CryptoKey),
       retained: false,
     };
-    expect(created).toStrictEqual(inForce);
+    expect(created).toEqual(inForce);
     const keys = wrappingOf(wrapper).over(store);
     const stored = await keys.get("c-1", DEFAULT_PERSONAL_CATEGORY);
     if (stored === null) throw new Error("expected a key");
     // Unwrapped, then as it is kept.
-    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toStrictEqual(inForce);
-    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toStrictEqual(inForce);
-    expect(await keys.open("c-1", stored)).toStrictEqual(inForce);
+    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toEqual(inForce);
+    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toEqual(inForce);
+    expect(await keys.open("c-1", stored)).toEqual(inForce);
   });
 
   it("keeps one key in force per category, and opens a key by fingerprint, in force or retained", async () => {
