@@ -249,8 +249,10 @@ export const openForgetLedgerThrough: OpenForgetLedgerThroughFunction = async ({
   try {
     let opener: ForgetLedger | null = null;
     const openOpener = async (): Promise<ForgetLedger> => {
-      opener ??= await openForgetLedger({ ...args, tenant: through });
-      if (!open.includes(opener)) open.push(opener);
+      if (opener === null) {
+        opener = await openForgetLedger({ ...args, tenant: through });
+        open.push(opener);
+      }
       return opener;
     };
     const store = known ?? physicalStoreOf(await openOpener(), args.source);

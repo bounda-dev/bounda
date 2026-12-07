@@ -351,8 +351,9 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       found.push(entry);
       if (found.length >= limit) return found;
     }
-    if (page.length < pageSize) return found;
-    after = page.at(-1) ?? after;
+    const last = page.at(-1);
+    if (last === undefined || page.length < pageSize) return found;
+    after = last;
   }
 };
 
@@ -493,8 +494,9 @@ const oldestUnapplied = async (
         return { before: entry.forgottenAt };
       }
     }
-    if (page.length < pageSize) return null;
-    after = page.at(-1) ?? after;
+    const last = page.at(-1);
+    if (last === undefined || page.length < pageSize) return null;
+    after = last;
   }
 };
 

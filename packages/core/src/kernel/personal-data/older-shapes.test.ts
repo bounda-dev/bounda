@@ -7,7 +7,11 @@ import {
 } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
-import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  type PersonalDataRedactedPayload,
+  type RedactedEvent,
+} from "../../modules/bounda-events.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -15,7 +19,7 @@ import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { testWrapping } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { changedBy, fedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
-import { checkReachable, redactionSeals, redactWithin } from "./redaction.ts";
+import { checkReachable, currentNamingOf, redactionSeals, redactWithin } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
 
@@ -1701,6 +1705,49 @@ describe("a redaction of events whose targets name other schema versions than th
       expect(await applied(true)).toMatchObject({ held: { id: "r-1" } });
       expect(await parts()).toHaveLength(2);
     });
+
+    it("keeps the redaction for a target still left once a later part applies another", async () => {
+      const storage = await storageOf([
+        ...events,
+        { id: "left", type: "CustomerLeft", payload: { value: "Bilbao" } },
+      ]);
+      const at = "2026-01-01T00:00:00.000Z";
+      // Unmarked, the address it names in a shape older than its event's holds nothing of the
+      // person's; marked, it does, and no upcaster reads it back.
+      const applied = (marked: boolean) =>
+        storage.transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: aggregatesOf(registryMarking(marked, [split])),
+            processes: { byName: {} },
+            ids: { next: () => "id" },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "c-1",
+            targets: [blocked, outdated, targetOf("left", ["value"], undefined, "CustomerLeft")],
+            identity: { id: "r-1", timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: false,
+            kept: true,
+            portOf: (port) => port,
+            rewrites: async () => true,
+          }),
+        );
+
+      expect(await applied(false)).toMatchObject({
+        blocked: { message: why("older", 'redacting "address" would also change "floor"') },
+      });
+      expect(await applied(true)).toMatchObject({
+        payload: { events: [{ id: "older" }] },
+        blocked: {
+          message: why(
+            "current",
+            "it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back",
+          ),
+        },
+      });
+      expect(await storage.checkpointStore.get(blockedRowOf("r-1"))).toBe(Date.parse(at));
+    });
   });
 
   describe("applied in a transaction while code before it runs", () => {
@@ -1783,6 +1830,116 @@ describe("a redaction of events whose targets name other schema versions than th
     });
   });
 
+  describe("applied in a transaction that may write the event in its current shape", () => {
+    const applied = async (
+      events: readonly Held[],
+      targets: readonly RedactedEvent[],
+      registry: Registry,
+    ) => {
+      const storage = await storageOf(events);
+      const at = "2026-01-01T00:00:00.000Z";
+      const done = await storage.transact((transaction) =>
+        redactWithin({
+          transaction,
+          keys: testWrapping().over(transaction.personalKeys),
+          aggregates: aggregatesOf(registry),
+          processes: { byName: {} },
+          ids: { next: () => "id" },
+          clock: { now: () => new Date(at), after: () => () => undefined },
+          personId: "c-1",
+          targets,
+          identity: { id: "r-1", timestamp: at },
+          context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+          strict: false,
+          kept: true,
+          portOf: (port) => port,
+          rewrites: async () => true,
+        }),
+      );
+      const [first] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+      return { done, payload: (first?.payload ?? {}) as Record<string, unknown> };
+    };
+
+    it("reads a target by the names of the current shape it keeps beside, once its event is stored at that version", async () => {
+      const target = {
+        ...targetOf("e-1", ["value"], 1),
+        current: { schemaVersion: 2, fields: ["address"] },
+      } as RedactedEvent;
+      const { done, payload } = await applied(
+        [{ id: "e-1", schemaVersion: 2, payload: { address: "Bilbao", floor: 2 } }],
+        [target],
+        registryOf(moved),
+      );
+
+      expect(done).toMatchObject({
+        payload: { events: [{ id: "e-1", fields: ["address"], schemaVersion: 2 }] },
+        blocked: null,
+      });
+      expect(isSealed(payload.address)).toBe(true);
+    });
+
+    it("seals every field of the current shape a field named in the stored one gives, one nothing marks too, where another gives them as well", async () => {
+      // The name joined since, and the code of its initial, which nothing marks.
+      const joined: Upcast = ({ first, last }) => ({
+        address: `${(first as string).trim()} ${(last as string).trim()}`,
+        floor: (first as string).trim().charCodeAt(0),
+      });
+      const { done, payload } = await applied(
+        [{ id: "e-1", payload: { first: "Ann", last: "Lee" } }],
+        [targetOf("e-1", ["first"], 1) as RedactedEvent],
+        registryOf(joined),
+      );
+
+      expect(done).toMatchObject({
+        payload: { events: [{ id: "e-1", fields: ["address", "floor"], schemaVersion: 2 }] },
+        widened: [{ eventId: "e-1", fields: ["address"] }],
+      });
+      expect([isSealed(payload.address), isSealed(payload.floor)]).toEqual([true, true]);
+    });
+  });
+
+  it("counts nothing of a target a part of the redaction applied already", async () => {
+    const storage = await storageOf([
+      { id: "e-1", schemaVersion: 2, payload: { address: sealed, floor: 2 } },
+    ]);
+    const payload: PersonalDataRedactedPayload = {
+      personId: "c-1",
+      events: [targetOf("e-1", ["address"])],
+      categories: [],
+      cancelledCommands: [],
+      removedDeadLetters: [],
+    };
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          version: 1,
+          type: "PersonalDataRedacted",
+          id: "r-1",
+          person: "c-1",
+          payload,
+        }),
+      ],
+    });
+    const counts = (redaction: string | null) =>
+      redactionSeals({
+        eventStore: storage.eventStore,
+        keys: { find: async () => ({}) as never },
+        aggregates: aggregatesOf(registryOf(moved)),
+        processes: { byName: {} },
+        personId: "c-1",
+        targets: [targetOf("e-1", ["address"])],
+        redaction,
+      });
+
+    expect(await counts(null)).toBe(true);
+    expect(await counts("r-1")).toBe(false);
+  });
+
   describe("of a type this code has no module for, named in another schema version than its event's", () => {
     const gone = (payload: Record<string, unknown>): Held => ({
       id: "e-1",
@@ -1828,5 +1985,26 @@ describe("a redaction of events whose targets name other schema versions than th
         ahead: null,
       });
     });
+  });
+});
+
+describe("currentNamingOf", () => {
+  // The name joined since from two stored fields.
+  const joined = registryOf(({ first, last }) => ({
+    address: `${String(first)} ${String(last)}`,
+    floor: 2,
+  }));
+  const event = stored({ first: "Ann", last: "Lee" });
+  const namingOf = (fields: readonly string[]) =>
+    currentNamingOf({
+      aggregates: aggregatesOf(joined),
+      event,
+      payload: event.payload as Record<string, unknown>,
+      fields,
+    });
+
+  it("names the fields of the current shape stored fields give, only where no other field gives them too", () => {
+    expect(namingOf(["first", "last"])).toEqual({ schemaVersion: 2, fields: ["address"] });
+    expect(namingOf(["first"])).toBeNull();
   });
 });

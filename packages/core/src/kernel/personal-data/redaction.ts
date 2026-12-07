@@ -482,10 +482,11 @@ interface OlderReach {
 type Rewrite = (
   fields: readonly ReachedField[],
   widened: readonly string[],
-) => Promise<ReachedTarget | null>;
+) => Promise<ReachedTarget>;
 
-// Writes the event in its current shape, as the walk writes it, with `fields` of that shape sealed:
-// `null` for a current shape that is no record.
+// Writes the event in its current shape, as the walk writes it, with `fields` of that shape sealed.
+// Run only where the upcasts made that shape a record, of the payload opened as the plan opens it,
+// which sealing keeps one.
 const rewriteWith =
   (
     { target, strict, personId }: Pick<ReachTargetArgs, "target" | "strict" | "personId">,
@@ -494,8 +495,7 @@ const rewriteWith =
     rewriting: Rewriting,
   ): Rewrite =>
   async (fields, widened) => {
-    const payload = await rewriting.payload(plan, event);
-    if (!isRecord(payload)) return null;
+    const payload = (await rewriting.payload(plan, event)) as Readonly<Record<string, unknown>>;
     if (strict) checkFields(payload, fields, target, personId);
     return {
       event,
@@ -558,10 +558,7 @@ const reachOlder = async ({
     plan !== null && rewriting !== null && (await rewriting.allowed())
       ? rewriteWith(args, event, plan, rewriting)
       : null;
-  if (rewrite !== null && naming !== null) {
-    const done = await rewrite(asNamed(marks, naming), []);
-    if (done !== null) return done;
-  }
+  if (rewrite !== null && naming !== null) return rewrite(asNamed(marks, naming), []);
   const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
   // A field of the current shape is personal whatever stored field its value comes from; a stored
   // field the current shape holds unmarked under its own name is not, whatever it feeds, nor one
@@ -587,18 +584,14 @@ const reachOlder = async ({
     const held = heldValues(event, holder, (field) => candidates.includes(field));
     if (rewrite !== null && naming === null) {
       const fed = fedFrom(older, read, shapes, upTo, target.fields);
-      const done =
-        fed === null
-          ? null
-          : await rewrite(
-              fed.fields.map((field) => ({
-                field,
-                asked: field,
-                category: markedCategory(marks, field) ?? DEFAULT_PERSONAL_CATEGORY,
-              })),
-              fed.shared,
-            );
-      if (done !== null) return done;
+      if (fed !== null) {
+        const fields = fed.fields.map((field) => ({
+          field,
+          asked: field,
+          category: markedCategory(marks, field) ?? DEFAULT_PERSONAL_CATEGORY,
+        }));
+        return rewrite(fields, fed.shared);
+      }
       const untold = `${why}, and which fields of its current shape that gives cannot be told`;
       return { blocked: runtimeText(refusal(target, untold)), ahead: null, held };
     }

@@ -38,7 +38,7 @@ import {
   type ForgetIntention,
   type ForgetIntentions,
 } from "./intention.ts";
-import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts";
+import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
@@ -787,8 +787,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       ? null
       : {
           ledger,
-          landing:
-            given ?? landingLedger({ ledger, checkpoints: () => checkpointStore, clock }).landing,
+          landing: given ?? landingOf({ ledger, clock, raises: () => true }),
         };
   let done = false;
   // A restore was found since the last reconciliation that read the ledger through.
@@ -1076,8 +1075,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           wentBack = true;
           reachedPast = Math.max(reachedPast, pageReachedPast);
         }
-        if (page.length < pageSize) return;
-        after = last === undefined ? after : { landed: last.landed, eventId: last.eventId };
+        if (last === undefined || page.length < pageSize) return;
+        after = { landed: last.landed, eventId: last.eventId };
       }
     };
 

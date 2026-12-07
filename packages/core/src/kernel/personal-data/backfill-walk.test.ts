@@ -484,6 +484,50 @@ describe("the backfill's walk", () => {
     expect(await backfill.nextDueAt()).toEqual(new Date(taken));
   });
 
+  it("goes through no store after the one it was listing when another instance took the walk", async () => {
+    const taken = START.getTime() + BACKFILL_LEASE_MS - 1;
+    const handOver = async <Listed>(base: Storage, list: () => Promise<Listed>) => {
+      await base.checkpointStore.set(`${BACKFILL_PREFIX}m1:lease`, taken);
+      return list();
+    };
+    const cases: readonly ((base: Storage) => Storage)[] = [
+      (base) => ({
+        ...base,
+        scheduler: {
+          ...base.scheduler,
+          list: (args) => handOver(base, () => base.scheduler.list(args)),
+        },
+      }),
+      (base) => ({
+        ...base,
+        deadLetterStore: {
+          ...base.deadLetterStore,
+          list: (args) => handOver(base, () => base.deadLetterStore.list(args)),
+        },
+      }),
+    ];
+    for (const handingOver of cases) {
+      const base = await memory().createStorage();
+      let answersListed = 0;
+      const storage = handingOver({
+        ...base,
+        idempotencyStore: {
+          ...base.idempotencyStore,
+          list: (args) => {
+            answersListed += 1;
+            return base.idempotencyStore.list(args);
+          },
+        },
+      });
+      const { backfill } = walker({ storage });
+
+      expect(await backfill.sweep(START)).toBe(0);
+
+      expect(answersListed).toBe(0);
+      expect(await rows(base)).not.toHaveProperty("m1:stores");
+    }
+  });
+
   it("rests a follow interval at the head, then seals what came in the clear and goes through the stores again", async () => {
     const storage = await memory().createStorage();
     const { logs, logger } = recording();
@@ -583,6 +627,38 @@ describe("the backfill's walk", () => {
     expect(await backfill.sweep(START)).toBe(0);
     expect((await rows(storage))["m1:stores"]).toBeUndefined();
     expect(await backfill.nextDueAt()).toEqual(START);
+  });
+
+  it("walks back to an event it left no further once another instance moved the position, keeping it to walk back to", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["stores", earlier],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    const moving: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...storage.checkpointStore,
+        compareAndSet: async (subscriber, expected, position) =>
+          subscriber.endsWith(":position")
+            ? false
+            : storage.checkpointStore.compareAndSet(subscriber, expected, position),
+      },
+    };
+    const { backfill } = walker({ storage: moving });
+
+    expect(await backfill.sweep(START)).toBe(0);
+
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata,
+    ).toMatchObject({ schemaVersion: 1 });
   });
 
   it("holds the walk on a failure for every instance, waiting for another's hold, and clears it once it succeeds", async () => {

@@ -270,6 +270,7 @@ describe("tidyRedactionRows", () => {
       [waiting("1"), 7],
       [waiting("2"), 7],
       ["redaction-waits:not named", 7],
+      ["redaction-waits:[1,2,3]", 7],
     ]);
     const inForce = await ledgerWith([intention("1")]);
 
@@ -278,6 +279,7 @@ describe("tidyRedactionRows", () => {
       blockedRowOf("1"),
       waiting("1"),
       "redaction-waits:not named",
+      "redaction-waits:[1,2,3]",
     ]);
   });
 
