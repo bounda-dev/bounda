@@ -742,9 +742,13 @@ interface DiscoveredUpcast {
   readonly declared: Readonly<Partial<Record<LineageExport, string | readonly string[]>>>;
 }
 
+// The declaration `readExports` reads a literal from.
+const LONE_CONST =
+  "declared alone in a const statement of its own, with nothing after the literal but as or satisfies";
+
 const UNREADABLE: Readonly<Record<LineageExport, string>> = {
-  formerly: `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, declared with const, so bounda generate can read it: export const formerly = ["OrderCreated"]`,
-  merged: `export "${MERGED_EXPORT}" as an array of string literals, declared with const, so bounda generate can read it: export const merged = ["OrderCreated"]`,
+  formerly: `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, ${LONE_CONST}, so bounda generate can read it: export const formerly = ["OrderCreated"]`,
+  merged: `export "${MERGED_EXPORT}" as an array of string literals, ${LONE_CONST}, so bounda generate can read it: export const merged = ["OrderCreated"]`,
 };
 
 // An event's `<event>.upcast.ts`: its schema history, its former names and the types merged into
@@ -1366,7 +1370,7 @@ const declaredOn = (
   if (on.kind === "literal") return on.value;
   context.problems.add(
     path,
-    `export "${ON_EXPORT}" as a string literal or an array of them, declared with const, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]`,
+    `export "${ON_EXPORT}" as a string literal or an array of them, ${LONE_CONST}, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]`,
   );
   return undefined;
 };
