@@ -30,7 +30,7 @@ export interface AppliedParts {
   readonly held: StoredEvent | null;
   // The ids of the events the parts held redacted.
   readonly covered: ReadonlySet<string>;
-  // The id the next part is appended under.
+  // The id the next part is appended under, the intention's own before any.
   readonly next: string;
 }
 

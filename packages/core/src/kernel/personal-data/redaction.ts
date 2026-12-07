@@ -1473,7 +1473,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     payload: await addressed(transaction, { type: PERSONAL_DATA_REDACTED_EVENT, payload }, portOf),
     context,
     person: personId,
-    identity: { id: parts.held === null ? identity.id : parts.next, timestamp: identity.timestamp },
+    identity: { id: parts.next, timestamp: identity.timestamp },
   });
   if (blocked === null) {
     if (inPart) await checkpointStore.remove(blockedRow);
