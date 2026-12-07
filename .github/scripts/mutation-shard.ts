@@ -1,15 +1,16 @@
 // Prepares one shard of a package's mutation run from the plan under `plan/<package>/`:
 // `node .github/scripts/mutation-shard.ts <package> <shard>`, the shard counted from 1. It
-// writes, in the package, the incremental file Stryker starts from (the plan's seed, under
-// `regressions` with its survivors masked; none under `full`), `reports/mutation/files.json`, the
+// writes, in the package, the incremental file Stryker starts from (the plan's seed under the
+// mask of mutation/mask.ts; none under `full`), `reports/mutation/files.json`, the
 // files the shard mutates, and `reports/mutation/stryker.shard.json`, the package's Stryker
 // configuration narrowed to them: `stryker run reports/mutation/stryker.shard.json` runs it.
 //
-// The shard never fails on the score: its report holds masked survivors as killed, or only its
-// own files, so the break threshold is held to the merged report by mutation-report.ts.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The shard never fails on the score: its report holds masked mutants as killed, and only its
+// own files are its to tell, so the break threshold is held to the merged report by
+// mutation-report.ts.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { maskSurvivors } from "./mutation/mask.ts";
+import { maskVerdicts } from "./mutation/mask.ts";
 import { planDirectory, readPlanned } from "./mutation/planned.ts";
 import type { Report } from "./mutation/report.ts";
 
@@ -36,10 +37,10 @@ const seed = join(planDirectory(name), "seed.json");
 rmSync(incremental, { force: true });
 if (mode !== "full" && existsSync(seed)) {
   mkdirSync(dirname(incremental), { recursive: true });
-  if (mode === "regressions") {
-    const report = JSON.parse(readFileSync(seed, "utf8")) as Report;
-    writeFileSync(incremental, JSON.stringify(maskSurvivors(report)));
-  } else copyFileSync(seed, incremental);
+  const report = JSON.parse(readFileSync(seed, "utf8")) as Report;
+  const testSource = (path: string): string | undefined =>
+    existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8") : undefined;
+  writeFileSync(incremental, JSON.stringify(maskVerdicts({ report, testSource, mode })));
 }
 
 const reports = join(directory, "reports", "mutation");
@@ -56,7 +57,7 @@ writeFileSync(
       allowEmpty: true,
       thresholds: { ...config.thresholds, break: null },
       reporters: ["clear-text", "progress", "json"],
-      // The tests, thousands a package, and a score that counts masked survivors as killed
+      // The tests, thousands a package, and a score that counts masked mutants as killed
       // would bury the mutants the run found.
       clearTextReporter: { reportTests: false, reportScoreTable: false },
     },

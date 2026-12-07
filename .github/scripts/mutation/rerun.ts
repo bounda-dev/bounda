@@ -1,6 +1,7 @@
 import { NOT_TESTED_AGAIN } from "./mask.ts";
 import type { Mode } from "./mode.ts";
 import type { MutantResult, Report } from "./report.ts";
+import { unchangedTests } from "./tests.ts";
 
 export interface NeverRunsFunction {
   (mutant: MutantResult): boolean;
@@ -30,13 +31,11 @@ export interface RunsAgainFunction {
 // changed file covers, and a survivor an earlier run left untested against such tests.
 // Under `regressions` a survivor whose code is as it was runs only when no test that covered it
 // is left as it was, since the mask has Stryker reuse it otherwise; under `full` every mutant runs.
+// A new test file is in no report: what it has Stryker test again of the mutants it covers, the
+// survivors under `incremental`, is not counted.
 export const runsAgain: RunsAgainFunction = ({ report, testSource, mode }) => {
-  const unchangedTests = new Set<string>();
-  for (const [path, testFile] of Object.entries(report?.testFiles ?? {})) {
-    if (testFile.source === undefined || testSource(path) !== testFile.source) continue;
-    for (const { id } of testFile.tests) unchangedTests.add(id);
-  }
-  const unchanged = (test: string): boolean => unchangedTests.has(test);
+  const kept = unchangedTests({ report, testSource });
+  const unchanged = (test: string): boolean => kept.has(test);
   return (mutant, changed) => {
     if (mode === "full" || changed) return true;
     const { status, coveredBy = [], killedBy = [] } = mutant;

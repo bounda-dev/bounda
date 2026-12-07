@@ -41,6 +41,14 @@ const SOURCE = `export function add(a: number, b: number): number {
 export function isPositive(n: number): boolean {
   return n > 0;
 }
+
+export function countTo(n: number): number {
+  let count = 0;
+  while (count < n) {
+    count += 1;
+  }
+  return count;
+}
 `;
 
 // `add` edited where its sum is, and a function no test reaches.
@@ -72,6 +80,9 @@ const ADDS_WEAKER = spec("add", "adds", 'expect(add(1, 2)).toBeTypeOf("number");
 // Leaves alive the mutants that take zero for positive.
 const POSITIVE = spec("isPositive", "tells a positive number", "expect(isPositive(1)).toBe(true);");
 const ZERO = spec("isPositive", "tells zero apart", "expect(isPositive(0)).toBe(false);");
+// The mutants that never leave the loop run out of time on it.
+const COUNTS = spec("countTo", "counts up to a number", "expect(countTo(3)).toBe(3);");
+const COUNTS_ONCE = spec("countTo", "counts once", "expect(countTo(1)).toBe(1);");
 
 const SUBTRACTS = "ArithmeticOperator a - b";
 const ALWAYS = "ConditionalExpression true";
@@ -184,6 +195,13 @@ const startingAt = (report: Report | undefined, line: number): readonly MutantRe
     ({ location }) => location?.start.line === line,
   );
 
+// The two mutants of `countTo` that never leave its loop: its body emptied, and its count
+// taken down.
+const endless = (report: Report | undefined): readonly MutantResult[] => [
+  ...startingAt(report, 11).filter(({ mutatorName }) => mutatorName === "BlockStatement"),
+  ...startingAt(report, 12),
+];
+
 const namesOf = (report: Report, tests: readonly string[] = []): readonly string[] => {
   const names = new Map(
     Object.values(report.testFiles ?? {}).flatMap(({ tests: listed }) =>
@@ -199,6 +217,7 @@ beforeAll(async () => {
   write("packages/fixture/src/math.ts", SOURCE);
   write("packages/fixture/test/add.spec.ts", ADDS);
   write("packages/fixture/test/positive.spec.ts", POSITIVE);
+  write("packages/fixture/test/count.spec.ts", COUNTS);
   write(
     "packages/fixture/vitest.config.ts",
     `import { defineConfig } from "vitest/config";
@@ -217,7 +236,8 @@ export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
       incrementalFile: ".stryker-tmp/incremental.json",
       tempDirName: ".stryker-tmp",
       concurrency: 2,
-      thresholds: { high: 90, low: 80, break: 60 },
+      timeoutMS: 3000,
+      thresholds: { high: 90, low: 80, break: 78 },
     }),
   );
 
@@ -226,6 +246,7 @@ export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
 
   write("packages/fixture/test/add.spec.ts", ADDS_WEAKER);
   write("packages/fixture/test/zero.spec.ts", ZERO);
+  write("packages/fixture/test/count-once.spec.ts", COUNTS_ONCE);
   rounds.changed = await round("regressions", "tree-2");
   rounds.exact = await round("incremental", "tree-2");
   rounds.settled = await round("incremental", "tree-2");
@@ -246,18 +267,28 @@ describe("the mutation pipeline, on Stryker", () => {
     const { planned, report, summary, code, tree } = rounds.first ?? ({} as Round);
     expect(planned).toContain("fixture: no earlier report, every mutant is tested");
     expect(
-      Object.fromEntries(
-        Object.entries(mutantsOf(report)).map(([name, { status }]) => [name, status]),
-      ),
-    ).toEqual({
-      "BlockStatement {}": "Killed",
-      [SUBTRACTS]: "Killed",
-      [ALWAYS]: "Survived",
-      "ConditionalExpression false": "Killed",
-      [OR_ZERO]: "Survived",
-      "EqualityOperator n <= 0": "Killed",
-    });
-    expect(summary).toContain("### fixture: 71.43");
+      (report.files["src/math.ts"]?.mutants ?? [])
+        .map(
+          ({ location, mutatorName, replacement, status }) =>
+            `${location?.start.line} ${mutatorName} ${replacement}: ${status}`,
+        )
+        .sort((one, other) => one.localeCompare(other, "en", { numeric: true })),
+    ).toEqual([
+      "1 BlockStatement {}: Killed",
+      `2 ${SUBTRACTS}: Killed`,
+      "5 BlockStatement {}: Killed",
+      "6 ConditionalExpression false: Killed",
+      `6 ${ALWAYS}: Survived`,
+      "6 EqualityOperator n <= 0: Killed",
+      `6 ${OR_ZERO}: Survived`,
+      "9 BlockStatement {}: Killed",
+      "11 BlockStatement {}: Timeout",
+      "11 ConditionalExpression false: Killed",
+      "11 EqualityOperator count <= n: Killed",
+      "11 EqualityOperator count >= n: Killed",
+      "12 AssignmentOperator count -= 1: Timeout",
+    ]);
+    expect(summary).toContain("### fixture: 84.62");
     expect(summary).toContain("2 undetected mutants this run found");
     expect(code).toBe(0);
     expect(tree).toBe("tree-1");
@@ -277,9 +308,30 @@ describe("the mutation pipeline, on Stryker", () => {
     for (const survivor of [ALWAYS, OR_ZERO]) {
       expect(raw[survivor]).toMatchObject({
         status: "Killed",
-        statusReason: expect.stringContaining("bounda:known-survivor:"),
+        statusReason: expect.stringContaining("bounda:masked:"),
       });
       expect(raw[survivor]).not.toHaveProperty("duration");
+    }
+  });
+
+  it("has Stryker reuse a masked timeout a new test covers, and gives it its verdict back", () => {
+    const { raw, report } = rounds.changed ?? ({} as Round);
+    expect(endless(rounds.first?.raw).map(({ status }) => status)).toEqual(["Timeout", "Timeout"]);
+    expect(endless(raw)).toHaveLength(2);
+    for (const masked of endless(raw)) {
+      expect(masked).toMatchObject({
+        status: "Killed",
+        statusReason: expect.stringContaining("bounda:masked:"),
+      });
+      expect(masked).not.toHaveProperty("duration");
+    }
+    expect(endless(report)).toHaveLength(2);
+    for (const timedOut of endless(report)) {
+      expect(timedOut.status).toBe("Timeout");
+      expect(timedOut.statusReason ?? "").not.toContain("bounda:masked:");
+      expect(timedOut.statusReason).not.toBe(NOT_TESTED_AGAIN);
+      expect(timedOut).not.toHaveProperty("killedBy");
+      expect(namesOf(report, timedOut.coveredBy)).toEqual(["counts once", "counts up to a number"]);
     }
   });
 
@@ -306,9 +358,10 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(summary).toContain("1 undetected mutants this run found");
     expect(summary).toContain("src/math.ts:2:10 Survived ArithmeticOperator a - b");
     expect(tree).toBe("tree-2");
-    // Four of seven detected: the score is held to the merged report, not to the shard's.
-    expect(summary).toContain("### fixture: 57.14");
-    expect(summary).toContain("**Under the break threshold of 60.**");
+    // Ten of thirteen detected: the score is held to the merged report, not to the shard's,
+    // which counts the three survivors as killed.
+    expect(summary).toContain("### fixture: 76.92");
+    expect(summary).toContain("**Under the break threshold of 78.**");
     expect(code).toBe(2);
   });
 
@@ -324,7 +377,7 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(mutants[SUBTRACTS]).toMatchObject({ status: "Survived" });
     expect(mutantsOf(raw)[SUBTRACTS]).not.toHaveProperty("duration");
     expect(summary).not.toContain("The score is a floor");
-    expect(summary).toContain("### fixture: 85.71");
+    expect(summary).toContain("### fixture: 92.31");
     expect(code).toBe(0);
   });
 
@@ -340,12 +393,12 @@ describe("the mutation pipeline, on Stryker", () => {
     const reached = [...startingAt(raw, 1), ...startingAt(raw, 2)];
     expect(reached.map(({ status }) => status).sort()).toEqual(["Killed", "Survived"]);
     expect(reached.every(({ duration }) => duration !== undefined)).toBe(true);
-    // `isPositive`, three lines further down than it was, is reused.
+    // `isPositive`, which the change does not reach, is reused.
     const beyond = [...startingAt(raw, 5), ...startingAt(raw, 6)];
     expect(beyond).toHaveLength(5);
     expect(beyond.every(({ status }) => status === "Killed")).toBe(true);
     expect(beyond.some(({ duration }) => duration !== undefined)).toBe(false);
-    const added = [...startingAt(raw, 9), ...startingAt(raw, 10)];
+    const added = [...startingAt(raw, 17), ...startingAt(raw, 18)];
     expect(added.length).toBeGreaterThan(0);
     expect(added.every(({ status }) => status === "NoCoverage")).toBe(true);
     expect(summary).toContain(`${1 + added.length} undetected mutants this run found`);
@@ -359,7 +412,7 @@ describe("the mutation pipeline, on Stryker", () => {
     });
     expect(mutantsOf(raw)[SUBTRACTS_SWAPPED]).toMatchObject({
       status: "Killed",
-      statusReason: expect.stringContaining("bounda:known-survivor:"),
+      statusReason: expect.stringContaining("bounda:masked:"),
     });
     expect(mutantsOf(raw)[SUBTRACTS_SWAPPED]).not.toHaveProperty("duration");
     const survivor = mutantsOf(report)[SUBTRACTS_SWAPPED];

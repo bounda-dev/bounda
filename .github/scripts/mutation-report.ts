@@ -3,7 +3,7 @@
 // and each shard's `mutation.json` and `files.json` under
 // `shards/mutation-<package>-<shard>-of-<shards>/`, and writes:
 // - `mutation/out/<package>.json`, the report of the whole package as one run would write it,
-//   the survivors a `regressions` run masked given back their verdict: the next run's seed;
+//   the mutants the run masked given back their verdict: the next run's seed;
 // - `mutation/out/<package>.tree`, naming the plan's tree as the one the report holds whole, or
 //   no tree when a shard left no report, as its files keep the results the seed had;
 // - `mutation/view/<package>.html` and `mutation/view/<package>.json`, the report without its
@@ -21,7 +21,7 @@ import {
   NOT_TESTED_AGAIN,
   owesSurvivors,
   settleSurvivors,
-  unmaskSurvivors,
+  unmaskVerdicts,
 } from "./mutation/mask.ts";
 import { mergeReports, type ShardReport } from "./mutation/merge.ts";
 import { planDirectory, readPlanned } from "./mutation/planned.ts";
@@ -57,13 +57,9 @@ const shards = Array.from({ length: planned }, (_, index) =>
       ...whole,
       files: Object.fromEntries(Object.entries(whole.files).filter(([path]) => files.has(path))),
     };
-    return {
-      report:
-        mode === "regressions" && seed !== undefined
-          ? unmaskSurvivors({ report, seed })
-          : settleSurvivors(report),
-      files,
-    };
+    const unmasked =
+      mode === "full" || seed === undefined ? report : unmaskVerdicts({ report, seed });
+    return { report: mode === "regressions" ? unmasked : settleSurvivors(unmasked), files };
   });
 
 // Nothing to tell: a run stopped before any shard of a package no earlier run knows had ended.

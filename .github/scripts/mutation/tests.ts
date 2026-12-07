@@ -7,6 +7,26 @@ import {
   testKey,
 } from "./report.ts";
 
+export interface UnchangedTestsArgs {
+  readonly report: Report | undefined;
+  // A test file's current source, undefined once it is gone.
+  readonly testSource: (path: string) => string | undefined;
+}
+
+export interface UnchangedTestsFunction {
+  (args: UnchangedTestsArgs): ReadonlySet<string>;
+}
+
+// The ids, in the report, of the tests whose file is as the report holds it.
+export const unchangedTests: UnchangedTestsFunction = ({ report, testSource }) => {
+  const unchanged = new Set<string>();
+  for (const [path, testFile] of Object.entries(report?.testFiles ?? {})) {
+    if (testFile.source === undefined || testSource(path) !== testFile.source) continue;
+    for (const { id } of testFile.tests) unchanged.add(id);
+  }
+  return unchanged;
+};
+
 export interface NumberTestsArgs {
   // The reports whose tests the merged report lists. Of a test file they hold with different
   // sources, the merged report keeps the first report's.

@@ -1,3 +1,4 @@
+import type { Mode } from "./mode.ts";
 import {
   type FileResult,
   type MutantResult,
@@ -6,6 +7,7 @@ import {
   type TestFile,
   testKey,
 } from "./report.ts";
+import { unchangedTests } from "./tests.ts";
 
 // The reason a survivor carries once tests that cover it have changed and no run has tested it
 // against them. The plan reads it to know what an incremental run still owes, and the report
@@ -15,58 +17,84 @@ export const NOT_TESTED_AGAIN =
 
 // Stryker copies the reason of a result it reuses and writes its own on one it tests, so this
 // one, which no run of Stryker writes, tells the masked results it reused. What follows the
-// prefix names the survivor in the report the mask was laid on.
-const MASKED = "bounda:known-survivor:";
+// prefix names the mutant in the report the mask was laid on.
+const MASKED = "bounda:masked:";
 
-export interface MaskSurvivorsFunction {
-  (report: Report): Report;
+export interface MaskVerdictsArgs {
+  // The report the run starts from.
+  readonly report: Report;
+  // A test file's current source, undefined once it is gone.
+  readonly testSource: (path: string) => string | undefined;
+  readonly mode: Mode;
 }
 
-// Stryker's incremental mode tests a survivor again whenever a test that covers it is new or
-// edited, in case it now kills it. Those runs are the longest a mutant has, every covering test
-// to the end, and their verdict can only improve. Stryker has no option to leave them out, but it
-// reuses a killed mutant while one of its killing tests is unchanged: so each survivor goes in as
-// killed by every test that covered it, and comes out reused unless all of them changed.
-// `unmaskSurvivors` then gives it back its verdict. Whatever else a change invalidates, Stryker
-// still tests.
-export const maskSurvivors: MaskSurvivorsFunction = (report) => ({
-  ...report,
-  files: Object.fromEntries(
-    Object.entries(report.files).map(([path, result]): [string, FileResult] => [
-      path,
-      {
-        ...result,
-        mutants: result.mutants.map((mutant, index): MutantResult => {
-          const { coveredBy = [] } = mutant;
-          if (mutant.status !== "Survived" || coveredBy.length === 0) return mutant;
-          return {
-            ...mutant,
-            status: "Killed",
-            killedBy: coveredBy,
-            statusReason: `${MASKED}${index}:${path}`,
-          };
-        }),
-      },
-    ]),
-  ),
-});
+export interface MaskVerdictsFunction {
+  (args: MaskVerdictsArgs): Report;
+}
 
-export interface UnmaskSurvivorsArgs {
-  // What Stryker reported of a run on `maskSurvivors(seed)`.
+// Stryker's incremental mode tests again a mutant no test killed whenever a test that covers it
+// is new or edited, in case it now kills it. Those runs are the longest a mutant has, a
+// survivor's every covering test to the end and a timeout's whole time limit, and Stryker has no
+// option to leave them out. But it reuses a killed mutant while one of its killing tests is
+// unchanged: so such a mutant goes in as killed by every test that covered it, and
+// `unmaskVerdicts` gives it back its verdict.
+// - A survivor, under `regressions`: its verdict can only improve, and an `incremental` run
+//   tests it against the tests it is owed.
+// - A mutant that timed out, while every test that covered it is as it was: the one that ran
+//   out of time still does, so it stays detected whatever a new test does. Under `incremental`
+//   too: killed or timed out, the score is the same.
+// Whatever else a change invalidates, Stryker still tests.
+export const maskVerdicts: MaskVerdictsFunction = ({ report, testSource, mode }) => {
+  if (mode === "full") return report;
+  const unchanged = unchangedTests({ report, testSource });
+  const stands = ({ status, coveredBy = [] }: MutantResult): boolean =>
+    coveredBy.length > 0 &&
+    ((status === "Survived" && mode === "regressions") ||
+      (status === "Timeout" && coveredBy.every((test) => unchanged.has(test))));
+  return {
+    ...report,
+    files: Object.fromEntries(
+      Object.entries(report.files).map(([path, result]): [string, FileResult] => [
+        path,
+        {
+          ...result,
+          mutants: result.mutants.map((mutant, index): MutantResult => {
+            if (!stands(mutant)) return mutant;
+            const { coveredBy = [] } = mutant;
+            return {
+              ...mutant,
+              status: "Killed",
+              killedBy: coveredBy,
+              statusReason: `${MASKED}${index}:${path}`,
+            };
+          }),
+        },
+      ]),
+    ),
+  };
+};
+
+export interface UnmaskVerdictsArgs {
+  // What Stryker reported of a run on the masked seed.
   readonly report: Report;
   // The report the mask was laid on.
   readonly seed: Report;
 }
 
-export interface UnmaskSurvivorsFunction {
-  (args: UnmaskSurvivorsArgs): Report;
+export interface UnmaskVerdictsFunction {
+  (args: UnmaskVerdictsArgs): Report;
 }
+
+const masks = ({ status, coveredBy = [] }: MutantResult): boolean =>
+  (status === "Survived" || status === "Timeout") && coveredBy.length > 0;
 
 const maskedIn = (seed: Report, reason: string): MutantResult => {
   const [index = "", ...path] = reason.slice(MASKED.length).split(":");
   const mutant = seed.files[path.join(":")]?.mutants[Number(index)];
-  if (mutant?.status !== "Survived") {
-    throw new Error(`The seed holds no survivor for the masked result "${reason}"`);
+  if (mutant === undefined || !masks(mutant)) {
+    throw new Error(
+      `The seed holds neither a survivor nor a timeout for the masked result "${reason}"`,
+    );
   }
   return mutant;
 };
@@ -74,16 +102,16 @@ const maskedIn = (seed: Report, reason: string): MutantResult => {
 const sameSource = (one: TestFile | undefined, other: TestFile | undefined): boolean =>
   one?.source !== undefined && one.source === other?.source;
 
-// Every masked result Stryker reused is a survivor again. Stryker lists on it the tests that
-// cover it now, which would tell the next run that it survived them all. So it keeps only the
-// tests it was in fact run against, those of the seed whose file has not changed, and when
-// others cover it now it says so with NOT_TESTED_AGAIN: an incremental run then finds them new
-// and tests it.
+// Every masked result Stryker reused has its verdict again. On a survivor Stryker lists the
+// tests that cover it now, which would tell the next run that it survived them all. So it keeps
+// only the tests it was in fact run against, those of the seed whose file has not changed, and
+// when others cover it now it says so with NOT_TESTED_AGAIN: an incremental run then finds them
+// new and tests it. A timeout owes nothing, and keeps the tests that cover it now.
 //
-// It throws when a survivor comes back killed with neither the mask's reason nor a duration,
-// which Stryker writes on every mutant it tests: Stryker would have stopped copying the reason,
-// and every masked survivor would count as killed.
-export const unmaskSurvivors: UnmaskSurvivorsFunction = ({ report, seed }) => {
+// It throws when a survivor or a timeout comes back killed with neither the mask's reason nor a
+// duration, which Stryker writes on every mutant it tests: Stryker would have stopped copying
+// the reason, and every masked mutant would count as killed.
+export const unmaskVerdicts: UnmaskVerdictsFunction = ({ report, seed }) => {
   // By key, not by id: tests that share a file, a name and a start, as one test run in two
   // environments does, are one test to a report read as an incremental file.
   const keysNow = new Map(
@@ -112,7 +140,15 @@ export const unmaskSurvivors: UnmaskSurvivorsFunction = ({ report, seed }) => {
     if (mutant.status !== "Killed") {
       throw new Error(`A ${mutant.status} mutant carries the mask's reason "${reason}"`);
     }
-    const ranAgainst = keysOf(keysThen, maskedIn(seed, reason).coveredBy);
+    const masked = maskedIn(seed, reason);
+    if (masked.status === "Timeout") {
+      return {
+        ...rest,
+        status: "Timeout",
+        ...(masked.statusReason === undefined ? {} : { statusReason: masked.statusReason }),
+      };
+    }
+    const ranAgainst = keysOf(keysThen, masked.coveredBy);
     const { coveredBy = [] } = mutant;
     const survived = coveredBy.filter((id) => ranAgainst.has(keysNow.get(id) ?? ""));
     return {
@@ -134,21 +170,17 @@ export const unmaskSurvivors: UnmaskSurvivorsFunction = ({ report, seed }) => {
   for (const [path, result] of Object.entries(seed.files)) {
     const now = report.files[path];
     if (now === undefined || now.source !== result.source) continue;
-    const survivors = new Set(
-      result.mutants
-        .filter(({ status, coveredBy = [] }) => status === "Survived" && coveredBy.length > 0)
-        .map(mutantKey),
-    );
+    const undetected = new Set(result.mutants.filter(masks).map(mutantKey));
     const lost = now.mutants.find(
       (mutant) =>
-        survivors.has(mutantKey(mutant)) &&
+        undetected.has(mutantKey(mutant)) &&
         mutant.status === "Killed" &&
         mutant.duration === undefined &&
         !mutant.statusReason?.startsWith(MASKED),
     );
     if (lost !== undefined) {
       throw new Error(
-        `Stryker reused a masked survivor of ${path} without the mask's reason: it no longer copies the reason of a result it reuses, and unmaskSurvivors cannot tell the survivors from the mutants it killed`,
+        `Stryker reused a masked mutant of ${path} without the mask's reason: it no longer copies the reason of a result it reuses, and unmaskVerdicts cannot tell the survivors and the timeouts from the mutants it killed`,
       );
     }
   }
