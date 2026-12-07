@@ -516,6 +516,11 @@ describe("redact, in detail", () => {
         (event: StoredEvent) => ({ ...event, person: "bo" }),
         "it does not name the person ana",
       ],
+      [
+        "an event that no longer holds fields",
+        (event: StoredEvent) => ({ ...event, payload: "gone" }),
+        "it holds no fields",
+      ],
     ] as const)("%s", async (_, change, why) => {
       seen.clear();
       const source = memory();

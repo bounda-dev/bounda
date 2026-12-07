@@ -2460,6 +2460,61 @@ describe.each([
   },
 );
 
+// The domain of the email, marked since, so the event is written in its current shape once no code
+// before it runs.
+const markedAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    emailGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ domain: personal(z.string()).nullable() }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    emailGiven: {
+      upcasts: [({ email }: { email: string }) => ({ domain: email.split("@")[1] ?? null })],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])(
+  "a redaction naming, by the schema version of the stored shape, a field its upcast cannot read as null, beside code before it, on %s",
+  (_name, storeOf) => {
+    it("waits for that code to stop where this code maps the field onto the current shape, rather than taking it for one no code can ever apply", async () => {
+      const store = storeOf();
+      const first = await start(store, emailedBefore);
+      await send(first.app, "giveEmail", { customerId: "c-1", email: "ann@example.com" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const [stored] = await contactOf(first.adapter);
+      const older = await start(store, emailedBefore);
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.append([
+        intended([
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "EmailGiven",
+            id: stored?.id,
+            fields: ["email"],
+            schemaVersion: 1,
+          },
+        ]),
+      ]);
+      const { app } = await start(store, markedAfter, { beside: older });
+
+      expect((await app.status()).forgetLedger).toMatchObject({ waiting: 1, blocked: 0 });
+    });
+  },
+);
+
 describe("what code before a change of shape writes after a redaction, settled by its scrub", () => {
   // The fields each redaction the forget ledger holds names, event by event.
   const redactedFields = async (store: Store) =>

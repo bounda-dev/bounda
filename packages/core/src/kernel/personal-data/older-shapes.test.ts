@@ -11,8 +11,9 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { changedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
-import { checkReachable, redactionSeals } from "./redaction.ts";
+import { testWrapping } from "../test-support.ts";
+import { changedBy, fedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
+import { checkReachable, redactionSeals, redactWithin } from "./redaction.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
 
@@ -135,6 +136,57 @@ describe("olderShapeOf of an event stored past the first version", () => {
       { address: "Bilbao" },
       { address: "Bilbao", floor: 2 },
     ]);
+  });
+});
+
+describe("currentFrom", () => {
+  it("runs a shape through the upcasts after the one it is read as, and nothing where one throws", () => {
+    const shape = olderShapeOf({
+      event: stored({ value: "Bilbao" }),
+      aggregates: aggregatesOf(
+        registryOf(
+          ({ value }) => ({ address: value }),
+          ({ address }) => ({ address, floor: 2 }),
+        ),
+      ),
+    });
+    expect(shape?.currentFrom(0, { value: "Bilbao" })).toEqual({ address: "Bilbao", floor: 2 });
+    expect(shape?.currentFrom(1, { address: "Getxo" })).toEqual({ address: "Getxo", floor: 2 });
+    expect(shape?.currentFrom(1, null)).toBeNull();
+  });
+});
+
+describe("fedBy", () => {
+  const fed = (upcasts: readonly Upcast[], payload: Record<string, unknown>, field: string) => {
+    const shape = olderShapeOf({
+      event: stored(payload),
+      aggregates: aggregatesOf(registryOf(...upcasts)),
+    });
+    if (shape === null) throw new Error("not older");
+    return fedBy({ shape, payload, at: 0, field });
+  };
+
+  it("names the fields of the current shape that change once the field reads otherwise, its null or another value", () => {
+    const twice: Upcast[] = [
+      ({ value }) => ({ address: value }),
+      ({ address }) => ({ address, floor: 2 }),
+    ];
+    expect(fed(twice, { value: "Bilbao" }, "value")).toEqual(["address"]);
+    // Its null gives the field what it holds, another value does not.
+    const defaulted: Upcast[] = [({ value }) => ({ address: value ?? "Bilbao" })];
+    expect(fed(defaulted, { value: "Bilbao" }, "value")).toEqual(["address"]);
+  });
+
+  it("is nothing where the upcasts read neither the event, nor any other value of the field, as a shape", () => {
+    const trimmed: Upcast[] = [({ value }) => ({ address: (value as string).trim() })];
+    expect(fed(trimmed, { value: 3 }, "value")).toBeNull();
+    const CITIES: Readonly<Record<string, string>> = { BIO: "Bilbao" };
+    const looked: Upcast[] = [
+      ({ code }) => ({ address: (CITIES[code as string] as string).toUpperCase() }),
+    ];
+    expect(fed(looked, { code: "BIO" }, "code")).toBeNull();
+    const unshaped: Upcast[] = [({ value }) => (value === null ? { address: null } : value)];
+    expect(fed(unshaped, { value: "Bilbao" }, "value")).toBeNull();
   });
 });
 
@@ -986,6 +1038,8 @@ describe("redactionSeals of an event stored in an older shape", () => {
     sets: readonly (readonly string[] | null)[] = [],
     // Whether the current type marks its address.
     marked = true,
+    // The schema version of the shape the target names its fields in, where it records one.
+    schemaVersion?: number,
   ) => {
     const storage = await memory().createStorage();
     if (sets.length > 0) {
@@ -1024,7 +1078,14 @@ describe("redactionSeals of an event stored in an older shape", () => {
       processes: { byName: {} },
       personId: "c-1",
       targets: [
-        { aggregateType: "customer", aggregateId: "c-1", type: "ContactSet", id: "e-1", fields },
+        {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "ContactSet",
+          id: "e-1",
+          fields,
+          ...(schemaVersion === undefined ? {} : { schemaVersion }),
+        },
       ],
     });
   };
@@ -1118,6 +1179,39 @@ describe("redactionSeals of an event stored in an older shape", () => {
     // Nor once the current type marks nothing, which nothing will write the event in: code that
     // can apply it whole may come.
     expect(await seals(split, payload, ["address"], [], false)).toBe(true);
+  });
+
+  it("seals any value held in the clear where the upcasts cannot read as null an envelope the value comes from", async () => {
+    const listed: Upcast = ({ value, floor }) => ({
+      address: JSON.stringify(Object.values(value as object)),
+      floor,
+    });
+    expect(
+      await seals(listed, { value: testSealedValue("c-1", "k-2"), floor: 3 }, ["address"]),
+    ).toBe(true);
+  });
+
+  it("counts as waiting a target named in an earlier shape whose stored field feeds another field of that shape too", async () => {
+    const split: Upcast[] = [
+      ({ contact }) => {
+        const held = contact as { street?: string; phone?: string } | null;
+        return { street: held?.street ?? null, phone: held?.phone ?? null };
+      },
+      ({ street, phone }) => ({ address: street, floor: 2, phone }),
+    ];
+    const payload = { contact: { street: "Gran Via", phone: "600" } };
+    expect(await seals(split, payload, ["street"], [], true, 2)).toBe(true);
+  });
+
+  it("counts, of an event that waits, no value held in the clear that the current shape holds unmarked under its own name", async () => {
+    const copied: Upcast = ({ contact, floor }) => ({ address: contact, phone: contact, floor });
+    for (const [key, sealed] of [
+      ["k-1", true],
+      ["k-2", false],
+    ] as const) {
+      const payload = { contact: testSealedValue("c-1", key), floor: 3 };
+      expect(await seals(copied, payload, ["address"])).toBe(sealed);
+    }
   });
 
   it("waits on a sealed stored field whose name the current shape gives a field of its own that taking it changes, while a key the person holds seals it", async () => {
@@ -1247,5 +1341,249 @@ describe("checkReachable of an event stored in an older shape", () => {
 
   it("takes a value held in the clear that the current shape marks under its own name", async () => {
     expect(await refusal(["nickname"])).toBeNull();
+  });
+});
+
+describe("checkReachable of a target that names its fields in a shape between the stored one and the current one", () => {
+  // Resolves to the refusal, `null` for none; the event is held in the clear, in the first of three
+  // shapes, and is written in its current one first.
+  const refusal = async (
+    upcasts: readonly Upcast[],
+    payload: Record<string, unknown>,
+    fields: readonly string[],
+  ): Promise<string | null> => {
+    const storage = await memory().createStorage();
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "ContactSet",
+          id: "e-1",
+          person: "c-1",
+          payload,
+        }),
+      ],
+    });
+    const target = {
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "ContactSet",
+      id: "e-1",
+      fields,
+      schemaVersion: 2,
+    };
+    try {
+      await checkReachable({
+        eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        aggregates: aggregatesOf(registryOf(...upcasts)),
+        processes: { byName: {} },
+        rewrites: async () => true,
+        personId: "c-1",
+        targets: [target],
+      });
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+  const CITIES: Readonly<Record<string, string>> = { BIO: "Bilbao" };
+
+  it("takes the fields of the current shape the fields it names give, beside one that gives nothing", async () => {
+    const moved: Upcast = ({ street }) => ({ address: street, floor: 2 });
+    expect(
+      await refusal([({ value }) => ({ street: value }), moved], { value: "Bilbao" }, ["street"]),
+    ).toBeNull();
+    expect(
+      await refusal(
+        [({ value, note }) => ({ street: value, note }), moved],
+        { value: "Bilbao", note: "ring" },
+        ["street"],
+      ),
+    ).toBeNull();
+  });
+
+  it("reaches the stored fields instead where a field it leaves gives what they give too, or cannot be told, or where it names none that shape holds", async () => {
+    const coded: Upcast[] = [
+      ({ value, code }) => ({ street: value, code }),
+      ({ street, code }) => ({ address: street, floor: (CITIES[code as string] as string).length }),
+    ];
+    expect(await refusal(coded, { value: "Bilbao", code: "BIO" }, ["street"])).toBe(
+      'redact cannot reach the event e-1: it holds "value", which "street" comes from, in the clear',
+    );
+    const moved: Upcast[] = [
+      ({ value }) => ({ street: value }),
+      ({ street }) => ({ address: street, floor: 2 }),
+    ];
+    expect(await refusal(moved, { value: "Bilbao" }, ["phone"])).toBe(
+      'redact cannot reach the event e-1: it holds no "phone"',
+    );
+    // A shape that is no record holds nothing either.
+    const dropped: Upcast[] = [() => null, () => ({ address: "Bilbao", floor: 2 })];
+    expect(await refusal(dropped, { value: "Bilbao" }, ["value"])).toBe(
+      'redact cannot reach the event e-1: it holds "value" in the clear',
+    );
+  });
+});
+
+describe("a redaction of events whose targets name other schema versions than they are stored in", () => {
+  interface Held {
+    readonly id: string;
+    readonly payload: Record<string, unknown>;
+    readonly type?: string;
+    readonly schemaVersion?: number;
+  }
+  const storageOf = async (events: readonly Held[]) => {
+    const storage = await memory().createStorage();
+    // What the retired type marked while it was current.
+    await storage.eventStore.recordMarks({
+      marks: [
+        {
+          aggregateType: "customer",
+          type: "CustomerLeft",
+          fingerprint: "then",
+          marks: { person: null, fields: ["value"], categories: {} },
+        },
+      ],
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    for (const [
+      index,
+      { id, payload, type = "ContactSet", schemaVersion = 1 },
+    ] of events.entries()) {
+      await storage.eventStore.append({
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        expectedVersion: index,
+        events: [
+          {
+            ...pendingEvent({
+              aggregateType: "customer",
+              aggregateId: "c-1",
+              version: index + 1,
+              type,
+              id,
+              person: "c-1",
+              payload,
+            }),
+            metadata: { ...testMetadata, schemaVersion },
+          },
+        ],
+      });
+    }
+    return storage;
+  };
+  const targetOf = (
+    id: string,
+    fields: readonly string[],
+    schemaVersion?: number,
+    type = "ContactSet",
+  ) => ({
+    aggregateType: "customer",
+    aggregateId: "c-1",
+    type,
+    id,
+    fields,
+    ...(schemaVersion === undefined ? {} : { schemaVersion }),
+  });
+  const moved: Upcast = ({ value }) => ({ address: value, floor: 2 });
+  const sealed = testSealedValue("c-1", "k-1");
+  const seals = async (
+    events: readonly Held[],
+    targets: readonly ReturnType<typeof targetOf>[],
+  ) => {
+    const storage = await storageOf(events);
+    return redactionSeals({
+      eventStore: storage.eventStore,
+      keys: {
+        find: async (_person, fingerprint) =>
+          (fingerprint === testPersonalKey("k-1").fingerprint ? {} : null) as never,
+      },
+      aggregates: aggregatesOf(registryOf(moved)),
+      processes: { byName: {} },
+      personId: "c-1",
+      targets,
+    });
+  };
+
+  it("reaches a retired type's fields as stored, whatever schema version a target names them in", async () => {
+    const left = { id: "e-1", type: "CustomerLeft", schemaVersion: 2, payload: { value: sealed } };
+    expect(await seals([left], [targetOf("e-1", ["value"], 1, "CustomerLeft")])).toBe(true);
+  });
+
+  it("seals nothing of a redaction one of whose targets names its fields in a shape older than its event's", async () => {
+    const current = { id: "e-1", schemaVersion: 2, payload: { address: sealed, floor: 2 } };
+    expect(await seals([current], [targetOf("e-1", ["address"])])).toBe(true);
+    expect(
+      await seals([current], [targetOf("e-1", ["address"], 1), targetOf("e-1", ["address"])]),
+    ).toBe(false);
+  });
+
+  describe("applied in a transaction that cannot apply it whole", () => {
+    // Nothing marked, so no walk ever writes an event in its current shape: a contact split since
+    // into its address and its floor.
+    const split: Upcast = ({ contact }) => {
+      const held = contact as { address?: string; floor?: number } | null;
+      return { address: held?.address ?? null, floor: held?.floor ?? null };
+    };
+    const events: readonly Held[] = [
+      { id: "older", payload: { contact: { address: "Bilbao", floor: 3 } } },
+      { id: "current", schemaVersion: 2, payload: { address: "Getxo", floor: 1 } },
+    ];
+    const redacted = async (targets: readonly ReturnType<typeof targetOf>[]) => {
+      const storage = await storageOf(events);
+      const at = "2026-01-01T00:00:00.000Z";
+      return storage.transact((transaction) =>
+        redactWithin({
+          transaction,
+          keys: testWrapping().over(transaction.personalKeys),
+          aggregates: aggregatesOf(registryMarking(false, [split])),
+          processes: { byName: {} },
+          ids: { next: () => "id" },
+          clock: { now: () => new Date(at), after: () => () => undefined },
+          personId: "c-1",
+          targets,
+          identity: { id: "r-1", timestamp: at },
+          context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+          strict: false,
+          refusals: false,
+          portOf: (port) => port,
+          rewrites: async () => false,
+        }),
+      );
+    };
+    // Its address alone, which would take the floor with it.
+    const blocked = targetOf("older", ["address"]);
+    const outdated = targetOf("current", ["address"], 1);
+    const ahead = targetOf("current", ["address"], 3);
+    const why = (id: string, text: string) => `redact cannot reach the event ${id}: ${text}`;
+
+    it("tells first one no code can ever apply, then one this code never can, and the first newer code applies wherever it stands", async () => {
+      expect(await redacted([blocked, outdated])).toMatchObject({
+        waiting: true,
+        forGood: true,
+        blocked: {
+          message: why(
+            "current",
+            "it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back",
+          ),
+        },
+      });
+      expect(await redacted([ahead, blocked])).toMatchObject({
+        waiting: true,
+        forGood: false,
+        blocked: { message: why("older", 'redacting "address" would also change "floor"') },
+        ahead: { code: "SCHEMA_AHEAD", redaction: "r-1", schemaVersion: 3 },
+      });
+      expect(await redacted([blocked, ahead])).toMatchObject({
+        ahead: { code: "SCHEMA_AHEAD", redaction: "r-1", schemaVersion: 3 },
+      });
+    });
   });
 });
