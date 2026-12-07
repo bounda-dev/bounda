@@ -5,6 +5,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
 import {
+  formerNameProblem,
   type LineageExport,
   lineageOf,
   lineageProblems,
@@ -268,16 +269,16 @@ const validateReadModel = (
           });
         } else if (projection.on !== undefined) {
           // A file named after a former name projects the current event; "on" names it.
+          const named = {
+            name: trigger,
+            type: of.type,
+            aggregate,
+            reaction: "projection",
+            named: triggers.includes(of.type),
+          } as const;
           problems.push({
             path,
-            message: of.merged
-              ? mergedNameProblem({
-                  name: trigger,
-                  type: of.type,
-                  aggregate,
-                  reaction: "projection",
-                })
-              : `"${trigger}" is now "${of.type}" in the aggregate "${aggregate}"; name that in "on"`,
+            message: of.merged ? mergedNameProblem(named) : formerNameProblem(named),
           });
         } else if (of.merged) {
           problems.push({

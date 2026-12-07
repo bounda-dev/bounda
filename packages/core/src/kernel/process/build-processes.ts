@@ -3,7 +3,13 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import { lineageOf, mergedNameProblem, mergedReactionProblem } from "../../modules/lineage.ts";
+import {
+  formerNameProblem,
+  lineageOf,
+  mergedNameProblem,
+  mergedReactionProblem,
+  type NamingReaction,
+} from "../../modules/lineage.ts";
 import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
@@ -165,8 +171,15 @@ const retiredEvent = (path: string, qualified: string): ConfigurationError =>
   new ConfigurationError(`${path}: "${qualified}" is a retired event, which nothing reacts to`);
 
 // What a name a config or `correlate` gives is refused for, `null` for a current event: a typed
-// config never names a retired or former one, so it is told what that is now.
-const refusalOf = (path: string, name: string, known: KnownEvents): ConfigurationError | null => {
+// config never names a retired or former one, so it is told what that is now. `names` holds the
+// others its list of the config, or the `correlate`, gives.
+const refusalOf = (
+  path: string,
+  name: string,
+  known: KnownEvents,
+  reaction: Extract<NamingReaction, "process" | "correlate">,
+  names: readonly string[],
+): ConfigurationError | null => {
   if (known.current.has(name)) return null;
   if (known.retired.has(name)) return retiredEvent(path, name);
   const former = known.former.get(name);
@@ -180,15 +193,15 @@ const refusalOf = (path: string, name: string, known: KnownEvents): Configuratio
       `${path}: "${name}" is now "${former.now}", a retired event, which nothing reacts to`,
     );
   }
+  const named = {
+    name: name.slice(former.aggregate.length + 1),
+    type: former.type,
+    aggregate: former.aggregate,
+    reaction,
+    named: names.includes(former.now),
+  };
   return new ConfigurationError(
-    former.merged
-      ? `${path}: ${mergedNameProblem({
-          name: name.slice(former.aggregate.length + 1),
-          type: former.type,
-          aggregate: former.aggregate,
-          reaction: "process",
-        })}`
-      : `${path}: "${name}" is now "${former.now}"; name events.${former.now}`,
+    `${path}: ${former.merged ? mergedNameProblem(named) : formerNameProblem(named)}`,
   );
 };
 
@@ -198,7 +211,7 @@ const knownEvents = (
   known: KnownEvents,
 ): ReadonlySet<string> => {
   for (const name of names) {
-    const refused = refusalOf(path, name, known);
+    const refused = refusalOf(path, name, known, "process", names);
     if (refused !== null) throw refused;
   }
   return new Set(names);
@@ -320,8 +333,9 @@ const compileCorrelate = (
     );
   }
   const correlators: Record<string, Correlator> = {};
+  const correlated = declared.map(({ event }) => event);
   for (const { event, correlate: correlator } of declared) {
-    const refused = refusalOf(`${path}.correlate`, event, known);
+    const refused = refusalOf(`${path}.correlate`, event, known, "correlate", correlated);
     if (refused !== null) throw refused;
     if (correlators[event] !== undefined) {
       throw new ConfigurationError(`${path}.correlate: "${event}" is correlated twice`);

@@ -1069,6 +1069,13 @@ describe("a policy whose event was renamed", () => {
       'aggregates.order.policies.pay: "OrderOpened" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
     );
     expect(() =>
+      policiesOf(
+        withPolicy("pay", { module: { on: ["OrderPlaced", "OrderOpened"], handler: () => {} } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderOpened" is now "OrderPlaced" in the aggregate "order", which "on" names already; take "OrderOpened" out of it',
+    );
+    expect(() =>
       policiesOf(withPolicy("payOnOrderRemarked", { module: { handler: () => {} } })),
     ).toThrow(
       'aggregates.order.policies.payOnOrderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to',
@@ -1121,6 +1128,15 @@ describe("a policy whose event took another type in", () => {
       ),
     ).toThrow(
       'aggregates.order.policies.archive: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so naming "OrderPlaced" in "on" instead would react to every OrderPlaced, not only those stored as OrderImported; fold it into the policy that does the same on OrderPlaced, if there is one, or make it tell them apart by the payload and name "OrderPlaced"',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          archive: { module: { on: ["OrderPlaced", "OrderImported"], handler() {} } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.archive: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", and "on" names "OrderPlaced" already, so the policy reacts to every OrderPlaced, those stored as OrderImported too; take "OrderImported" out of it and make the policy tell them apart by the payload',
     );
   });
 });

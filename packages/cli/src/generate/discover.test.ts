@@ -976,11 +976,18 @@ describe("discoverProject and renamed event types", () => {
         `${formerly('["ContactSet"]')}${merged('["EmailChanged"]')}`,
       ],
       ["app/domain/customer/policies/verify.ts", on('["EmailChanged"]')],
+      ["app/domain/customer/policies/reverify.ts", on('["ContactChanged", "EmailChanged"]')],
       "app/read/contacts/view.ts",
       ["app/read/contacts/projections/customer/emails.ts", on('"EmailChanged"', PROJECT)],
+      [
+        "app/read/contacts/projections/customer/both.ts",
+        on('["EmailChanged", "ContactChanged"]', PROJECT),
+      ],
     ]);
     expect(await problemsOf(root)).toEqual([
+      'app/domain/customer/policies/reverify.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", and "on" names "ContactChanged" already, so the policy reacts to every ContactChanged, those stored as EmailChanged too; take "EmailChanged" out of it and make the policy tell them apart by the payload',
       'app/domain/customer/policies/verify.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would react to every ContactChanged, not only those stored as EmailChanged; fold it into the policy that does the same on ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"',
+      'app/read/contacts/projections/customer/both.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", and "on" names "ContactChanged" already, so the projection projects every ContactChanged, those stored as EmailChanged too; take "EmailChanged" out of it and make the projection tell them apart by the payload',
       `app/read/contacts/projections/customer/emails.ts: "EmailChanged" was merged into "ContactChanged" in the aggregate "customer", so naming "ContactChanged" in "on" instead would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"`,
     ]);
   });
@@ -1086,6 +1093,7 @@ describe("discoverProject and renamed event types", () => {
         on('["OrderPlaced"]', `on.push("OrderNoteAdded");\n${HANDLER}`),
       ],
       ["app/domain/order/policies/forwarded.ts", 'export * from "./shared";\n'],
+      ["app/domain/order/policies/renamed.ts", on('["OrderPlaced", "OrderCreated"]')],
       ["app/domain/order/policies/twice.ts", on('["OrderPlaced", "OrderPlaced", "OrderPlaced"]')],
       [
         "app/domain/order/policies/stale.ts",
@@ -1111,6 +1119,7 @@ describe("discoverProject and renamed event types", () => {
       'app/domain/order/policies/extended.ts: export "on" as a string literal or an array of them, declared with const and only read after, never changed or handed to a function or a variable, so bounda generate can type the handler with the events it names: export const on = ["OrderPlaced"]',
       'app/domain/order/policies/forwarded.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "on" by name',
       'app/domain/order/policies/payment/refund.ts: "OrderPlaced" is not an event of the aggregate "payment"',
+      'app/domain/order/policies/renamed.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order", which "on" names already; take "OrderCreated" out of it',
       'app/domain/order/policies/stale.ts: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
       'app/domain/order/policies/stale.ts: "OrderNoteAdded" is a retired event of the aggregate "order", which nothing reacts to; take it out of "on"',
       'app/domain/order/policies/stale.ts: "OrderCommented" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to; take it out of "on"',

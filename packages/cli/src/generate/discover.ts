@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import {
   BOUNDA_AGGREGATE,
+  formerNameProblem,
   type LineageExport,
   lineageProblems,
   mergedNameProblem,
@@ -1330,12 +1331,15 @@ const triggersOfOn = (
           ? `"${name}" is a retired event of ${of}, which nothing ${nothing}; take it out of "${ON_EXPORT}"`
           : `"${name}" is now "${event.typeName}", a retired event of ${of}, which nothing ${nothing}; take it out of "${ON_EXPORT}"`,
       );
-    } else if (event.merged) {
-      problems.push(
-        mergedNameProblem({ name, type: event.typeName, aggregate: source.name, reaction }),
-      );
     } else if (event.typeName !== name) {
-      problems.push(`"${name}" is now "${event.typeName}" in ${of}; name that in "${ON_EXPORT}"`);
+      const named = {
+        name,
+        type: event.typeName,
+        aggregate: source.name,
+        reaction,
+        named: names.includes(event.typeName),
+      };
+      problems.push(event.merged ? mergedNameProblem(named) : formerNameProblem(named));
     } else {
       keys.push(event.key);
     }

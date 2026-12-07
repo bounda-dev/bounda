@@ -237,6 +237,7 @@ describe("validateRegistry", () => {
             emailChanged: { project: noop },
             phoneChanged: { on: "PhoneChanged", project: noop },
             contactChanged: { project: noop },
+            contacts: { on: ["ContactChanged", "EmailChanged"], project: noop },
           },
         }),
       ),
@@ -246,6 +247,7 @@ describe("validateRegistry", () => {
           "Invalid registry:",
           `  readModels.orderSummary.projections.order.emailChanged: "EmailChanged" was merged into "ContactChanged" in the aggregate "order", so a projection named after it would project every ContactChanged, not only those stored as EmailChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and export "on" naming "ContactChanged"`,
           `  readModels.orderSummary.projections.order.phoneChanged: "PhoneChanged" was merged into "ContactChanged" in the aggregate "order", so naming "ContactChanged" in "on" instead would project every ContactChanged, not only those stored as PhoneChanged; fold it into the read model's projection of ContactChanged, if there is one, or make it tell them apart by the payload and name "ContactChanged"`,
+          `  readModels.orderSummary.projections.order.contacts: "EmailChanged" was merged into "ContactChanged" in the aggregate "order", and "on" names "ContactChanged" already, so the projection projects every ContactChanged, those stored as EmailChanged too; take "EmailChanged" out of it and make the projection tell them apart by the payload`,
         ].join("\n"),
       ),
     );
@@ -284,6 +286,7 @@ describe("validateRegistry", () => {
         registry({
           order: {
             byOn: { on: ["OrderPlaced", "OrderCreated"], project: noop },
+            created: { on: "OrderCreated", project: noop },
             orderRemarked: { project: noop },
             remarks: { on: "OrderRemarked", project: noop },
           },
@@ -293,7 +296,8 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  readModels.orderSummary.projections.order.byOn: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+          '  readModels.orderSummary.projections.order.byOn: "OrderCreated" is now "OrderPlaced" in the aggregate "order", which "on" names already; take "OrderCreated" out of it',
+          '  readModels.orderSummary.projections.order.created: "OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
           '  readModels.orderSummary.projections.order.orderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing projects',
           '  readModels.orderSummary.projections.order.remarks: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing projects',
         ].join("\n"),

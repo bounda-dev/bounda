@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formerlyOf,
+  formerNameProblem,
   lineageOf,
   lineageProblems,
   mergedNameProblem,
@@ -276,7 +277,12 @@ describe("mergedReactionProblem", () => {
 });
 
 describe("mergedNameProblem", () => {
-  const args = { name: "EmailChanged", type: "ContactChanged", aggregate: "customer" };
+  const args = {
+    name: "EmailChanged",
+    type: "ContactChanged",
+    aggregate: "customer",
+    named: false,
+  };
 
   it("says what naming the type a merged name went into would take, never just to name it", () => {
     expect(mergedNameProblem({ ...args, reaction: "policy" })).toBe(
@@ -287,6 +293,62 @@ describe("mergedNameProblem", () => {
     );
     expect(mergedNameProblem({ ...args, reaction: "process" })).toBe(
       '"customer.EmailChanged" was merged into "customer.ContactChanged", so naming events.customer.ContactChanged instead would take every ContactChanged, not only those stored as EmailChanged; make the process tell them apart by the payload and name events.customer.ContactChanged',
+    );
+    expect(mergedNameProblem({ ...args, reaction: "correlate" })).toBe(
+      '"customer.EmailChanged" was merged into "customer.ContactChanged", so correlating from.customer.ContactChanged(…) instead would correlate every ContactChanged, not only those stored as EmailChanged; correlate from.customer.ContactChanged(…), telling them apart by the payload',
+    );
+  });
+
+  it("tells what names the type already to take the merged name out, or a correlate to fold into the type's", () => {
+    const named = { ...args, named: true };
+    expect(mergedNameProblem({ ...named, reaction: "policy" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", and "on" names "ContactChanged" already, so the policy reacts to every ContactChanged, those stored as EmailChanged too; take "EmailChanged" out of it and make the policy tell them apart by the payload',
+    );
+    expect(mergedNameProblem({ ...named, reaction: "projection" })).toBe(
+      '"EmailChanged" was merged into "ContactChanged" in the aggregate "customer", and "on" names "ContactChanged" already, so the projection projects every ContactChanged, those stored as EmailChanged too; take "EmailChanged" out of it and make the projection tell them apart by the payload',
+    );
+    expect(mergedNameProblem({ ...named, reaction: "process" })).toBe(
+      '"customer.EmailChanged" was merged into "customer.ContactChanged", and the same list of the config names events.customer.ContactChanged already, so the process takes every ContactChanged, those stored as EmailChanged too; take events.customer.EmailChanged out of it and make the process tell them apart by the payload',
+    );
+    expect(mergedNameProblem({ ...named, reaction: "correlate" })).toBe(
+      '"customer.EmailChanged" was merged into "customer.ContactChanged", and correlate names from.customer.ContactChanged(…) already, so it correlates every ContactChanged, those stored as EmailChanged too; fold this one into it, telling them apart by the payload',
+    );
+  });
+});
+
+describe("formerNameProblem", () => {
+  const args = {
+    name: "OrderCreated",
+    type: "OrderPlaced",
+    aggregate: "order",
+    named: false,
+  };
+
+  it("says to name the event as it is named now, as each names it", () => {
+    expect(formerNameProblem({ ...args, reaction: "policy" })).toBe(
+      '"OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+    );
+    expect(formerNameProblem({ ...args, reaction: "projection" })).toBe(
+      '"OrderCreated" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+    );
+    expect(formerNameProblem({ ...args, reaction: "process" })).toBe(
+      '"order.OrderCreated" is now "order.OrderPlaced"; name events.order.OrderPlaced',
+    );
+    expect(formerNameProblem({ ...args, reaction: "correlate" })).toBe(
+      '"order.OrderCreated" is now "order.OrderPlaced"; correlate from.order.OrderPlaced(…)',
+    );
+  });
+
+  it("tells what names the event already to take the former name out", () => {
+    const named = { ...args, named: true };
+    expect(formerNameProblem({ ...named, reaction: "policy" })).toBe(
+      '"OrderCreated" is now "OrderPlaced" in the aggregate "order", which "on" names already; take "OrderCreated" out of it',
+    );
+    expect(formerNameProblem({ ...named, reaction: "process" })).toBe(
+      '"order.OrderCreated" is now "order.OrderPlaced", which the same list of the config names already; take events.order.OrderCreated out of it',
+    );
+    expect(formerNameProblem({ ...named, reaction: "correlate" })).toBe(
+      '"order.OrderCreated" is now "order.OrderPlaced", which correlate names already; take from.order.OrderCreated(…) out of it',
     );
   });
 });

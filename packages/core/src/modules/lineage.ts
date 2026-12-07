@@ -212,11 +212,10 @@ export interface MergedReactionProblemFunction {
   (args: MergedReactionProblemArgs): string;
 }
 
-const REACTS: Readonly<Record<NamedReaction | "process", string>> = {
+const REACTS: Readonly<Record<NamedReaction, string>> = {
   policy: "react to",
   projection: "project",
   handler: "handle",
-  process: "take",
 };
 
 // Retargeted to the type a name was merged into, a reaction takes the events of its every name:
@@ -249,40 +248,109 @@ export const mergedReactionProblem: MergedReactionProblemFunction = ({
   }`;
 
 /**
- * What names an event type: the `on` of a policy or of a projection, or a process's `config` or
- * `correlate`.
+ * What names an event type: the `on` of a policy or of a projection, a list of a process's
+ * `config`, or its `correlate`.
  */
-export type NamingReaction = "policy" | "projection" | "process";
+export type NamingReaction = "policy" | "projection" | "process" | "correlate";
 
-export interface MergedNameProblemArgs {
+export interface NameProblemArgs {
   /**
-   * The name in `merged` it names.
+   * The former or merged name it names.
    */
   readonly name: string;
   /**
-   * The type it was merged into.
+   * The type that name is now, or was merged into.
    */
   readonly type: string;
   readonly aggregate: string;
   readonly reaction: NamingReaction;
+  /**
+   * Whether it names `type` too: the same `on`, the same list of the `config`, or the `correlate`.
+   */
+  readonly named: boolean;
 }
 
-export interface MergedNameProblemFunction {
-  (args: MergedNameProblemArgs): string;
+export interface NameProblemFunction {
+  (args: NameProblemArgs): string;
 }
+
+const inOn = (reaction: NamingReaction): reaction is "policy" | "projection" =>
+  reaction === "policy" || reaction === "projection";
+
+// A type as each names it.
+const spelled = (reaction: NamingReaction, aggregate: string, type: string): string =>
+  inOn(reaction)
+    ? `"${type}"`
+    : reaction === "process"
+      ? `events.${aggregate}.${type}`
+      : `from.${aggregate}.${type}(…)`;
+
+// What names the type already, when `named` says so.
+const NAMES_ALREADY: Readonly<Record<NamingReaction, string>> = {
+  policy: '"on"',
+  projection: '"on"',
+  process: "the same list of the config",
+  correlate: "correlate",
+};
+
+// How each naming says where a type went: a process's names are qualified, as its events are.
+const went = ({ name, type, aggregate, reaction }: NameProblemArgs, verb: string): string =>
+  inOn(reaction)
+    ? `"${name}" ${verb} "${type}" in the aggregate "${aggregate}"`
+    : `"${aggregate}.${name}" ${verb} "${aggregate}.${type}"`;
+
+/**
+ * Why an `on`, a process `config` or a `correlate` that names a former name of an event is
+ * refused: to name the event as it is named now, or, where it names that already, to take the
+ * former name out. Boot and `bounda generate` both report it for an `on`, in the same words.
+ */
+export const formerNameProblem: NameProblemFunction = (args) => {
+  const { name, type, aggregate, reaction } = args;
+  const now = went(args, "is now");
+  if (args.named) {
+    return `${now}, which ${NAMES_ALREADY[reaction]} names already; take ${spelled(reaction, aggregate, name)} out of it`;
+  }
+  if (inOn(reaction)) return `${now}; name that in "on"`;
+  return `${now}; ${reaction === "process" ? "name" : "correlate"} ${spelled(reaction, aggregate, type)}`;
+};
+
+// What naming a type would take, and what names it takes, of every event of the type.
+const TAKES: Readonly<Record<NamingReaction, string>> = {
+  policy: "react to",
+  projection: "project",
+  process: "take",
+  correlate: "correlate",
+};
+const TAKES_NOW: Readonly<Record<NamingReaction, string>> = {
+  policy: "the policy reacts to",
+  projection: "the projection projects",
+  process: "the process takes",
+  correlate: "it correlates",
+};
 
 /**
  * Why an `on`, a process `config` or a `correlate` that names a type merged into another is
  * refused: naming the type it was merged into instead, as for a former name, would take every
- * event of that type, those stored under any other name too. Boot and `bounda generate` both
- * report it for an `on`, in the same words.
+ * event of that type, those stored under any other name too, so it is told to fold into what takes
+ * that type, or to tell the events apart by the payload, never just to name it; where it names
+ * that type already, to take the merged name out. Boot and `bounda generate` both report it for an
+ * `on`, in the same words.
  */
-export const mergedNameProblem: MergedNameProblemFunction = ({
-  name,
-  type,
-  aggregate,
-  reaction,
-}) =>
-  reaction === "process"
-    ? `"${aggregate}.${name}" was merged into "${aggregate}.${type}", so naming events.${aggregate}.${type} instead would ${REACTS[reaction]} every ${type}, not only those stored as ${name}; make the process tell them apart by the payload and name events.${aggregate}.${type}`
-    : `"${name}" was merged into "${type}" in the aggregate "${aggregate}", so naming "${type}" in "on" instead would ${REACTS[reaction]} every ${type}, not only those stored as ${name}; ${retargeted(reaction, type, `name "${type}"`)}`;
+export const mergedNameProblem: NameProblemFunction = (args) => {
+  const { name, type, aggregate, reaction } = args;
+  const merged = went(args, "was merged into");
+  const current = spelled(reaction, aggregate, type);
+  if (args.named) {
+    const already = `${merged}, and ${NAMES_ALREADY[reaction]} names ${current} already, so ${TAKES_NOW[reaction]} every ${type}, those stored as ${name} too`;
+    return reaction === "correlate"
+      ? `${already}; fold this one into it, telling them apart by the payload`
+      : `${already}; take ${spelled(reaction, aggregate, name)} out of it and make the ${reaction} tell them apart by the payload`;
+  }
+  const instead = `instead would ${TAKES[reaction]} every ${type}, not only those stored as ${name}`;
+  if (inOn(reaction)) {
+    return `${merged}, so naming ${current} in "on" ${instead}; ${retargeted(reaction, type, `name ${current}`)}`;
+  }
+  return reaction === "process"
+    ? `${merged}, so naming ${current} ${instead}; make the process tell them apart by the payload and name ${current}`
+    : `${merged}, so correlating ${current} ${instead}; correlate ${current}, telling them apart by the payload`;
+};

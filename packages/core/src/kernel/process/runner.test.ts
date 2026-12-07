@@ -314,11 +314,42 @@ describe("buildProcesses", () => {
     });
 
     it("refuses a config or a correlate that names a merged name, saying that naming the event would take its every one", () => {
-      const refusal =
-        '"order.OrderImported" was merged into "order.OrderPlaced", so naming events.order.OrderPlaced instead would take every OrderPlaced, not only those stored as OrderImported; make the process tell them apart by the payload and name events.order.OrderPlaced';
       expect(() => merging({ config: () => ({ startedBy: ["order.OrderImported"] }) })).toThrow(
-        `aggregates.order.processes.p: ${refusal}`,
+        'aggregates.order.processes.p: "order.OrderImported" was merged into "order.OrderPlaced", so naming events.order.OrderPlaced instead would take every OrderPlaced, not only those stored as OrderImported; make the process tell them apart by the payload and name events.order.OrderPlaced',
       );
+      const correlating = (names: readonly string[]) =>
+        merging({
+          ...startedByPlaced,
+          correlate: ({
+            from,
+          }: {
+            from: Record<string, Record<string, (c: unknown) => unknown>>;
+          }) => names.map((name) => from.order?.[name]?.(() => null)),
+        } as never);
+      expect(() => correlating(["OrderImported"])).toThrow(
+        'aggregates.order.processes.p.correlate: "order.OrderImported" was merged into "order.OrderPlaced", so correlating from.order.OrderPlaced(…) instead would correlate every OrderPlaced, not only those stored as OrderImported; correlate from.order.OrderPlaced(…), telling them apart by the payload',
+      );
+    });
+
+    it("tells a config list or a correlate that names the event already to take the merged name out, or to fold into its correlator", () => {
+      expect(() =>
+        merging({
+          config: () => ({
+            startedBy: ["order.OrderPlaced", "order.OrderImported"],
+          }),
+        }),
+      ).toThrow(
+        'aggregates.order.processes.p: "order.OrderImported" was merged into "order.OrderPlaced", and the same list of the config names events.order.OrderPlaced already, so the process takes every OrderPlaced, those stored as OrderImported too; take events.order.OrderImported out of it and make the process tell them apart by the payload',
+      );
+      // Named in the other list, it is not named twice.
+      expect(() =>
+        merging({
+          config: () => ({
+            startedBy: ["order.OrderImported"],
+            completedBy: ["order.OrderPlaced"],
+          }),
+        }),
+      ).toThrow("so naming events.order.OrderPlaced instead would take every OrderPlaced");
       expect(() =>
         merging({
           ...startedByPlaced,
@@ -326,9 +357,11 @@ describe("buildProcesses", () => {
             from,
           }: {
             from: Record<string, Record<string, (c: unknown) => unknown>>;
-          }) => [from.order?.OrderImported?.(() => null)],
+          }) => [from.order?.OrderPlaced?.(() => null), from.order?.OrderImported?.(() => null)],
         } as never),
-      ).toThrow(`aggregates.order.processes.p.correlate: ${refusal}`);
+      ).toThrow(
+        'aggregates.order.processes.p.correlate: "order.OrderImported" was merged into "order.OrderPlaced", and correlate names from.order.OrderPlaced(…) already, so it correlates every OrderPlaced, those stored as OrderImported too; fold this one into it, telling them apart by the payload',
+      );
     });
   });
 
@@ -429,7 +462,40 @@ describe("buildProcesses", () => {
         config,
       ),
     ).toThrow(
-      'aggregates.order.processes.p.correlate: "order.OrderCreated" is now "order.OrderPlaced"; name events.order.OrderPlaced',
+      'aggregates.order.processes.p.correlate: "order.OrderCreated" is now "order.OrderPlaced"; correlate from.order.OrderPlaced(…)',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: ({ events }: { events: Record<string, Record<string, string>> }) => ({
+              startedBy: [events.order?.OrderPlaced, events.order?.OrderCreated],
+            }),
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p: "order.OrderCreated" is now "order.OrderPlaced", which the same list of the config names already; take events.order.OrderCreated out of it',
+    );
+    expect(() =>
+      processesOf(
+        named({
+          module: {
+            config: () => ({ startedBy: ["order.OrderPlaced"] }),
+            correlate: ({
+              from,
+            }: {
+              from: Record<string, Record<string, (c: unknown) => unknown>>;
+            }) => [from.order?.OrderPlaced?.(() => null), from.order?.OrderCreated?.(() => null)],
+          },
+          handlers: {},
+        } as never),
+        config,
+      ),
+    ).toThrow(
+      'aggregates.order.processes.p.correlate: "order.OrderCreated" is now "order.OrderPlaced", which correlate names already; take from.order.OrderCreated(…) out of it',
     );
   });
 

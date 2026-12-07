@@ -1,7 +1,12 @@
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { lineageOf, mergedNameProblem, mergedReactionProblem } from "../../modules/lineage.ts";
+import {
+  formerNameProblem,
+  lineageOf,
+  mergedNameProblem,
+  mergedReactionProblem,
+} from "../../modules/lineage.ts";
 import { policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
@@ -64,7 +69,6 @@ const triggersOf = (
   }
   const known = new Set<string>(eventTypesOf(registry.aggregates, source));
   const lineage = lineageOf(registry.aggregates, source);
-  const declared = module.on !== undefined;
   const on = typeof module.on === "string" ? [module.on] : module.on;
   const [problem] = on === undefined ? [] : onProblems(on);
   if (problem !== undefined) throw new ConfigurationError(`${path}: ${problem}`);
@@ -84,11 +88,16 @@ const triggersOf = (
       );
     }
     // A file named after a former name reacts to the current event, keeping its name; "on" names it.
-    if (declared) {
+    if (on !== undefined) {
+      const named = {
+        name: trigger,
+        type: of.type,
+        aggregate: source,
+        reaction: "policy",
+        named: on.includes(of.type),
+      } as const;
       throw new ConfigurationError(
-        of.merged
-          ? `${path}: ${mergedNameProblem({ name: trigger, type: of.type, aggregate: source, reaction: "policy" })}`
-          : `${path}: "${trigger}" is now "${of.type}" in the aggregate "${source}"; name that in "on"`,
+        `${path}: ${of.merged ? mergedNameProblem(named) : formerNameProblem(named)}`,
       );
     }
     if (of.merged) {
