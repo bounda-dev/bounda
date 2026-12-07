@@ -6,6 +6,7 @@ import { TENANT_CHECK_INTERVAL_MS } from "./personal-data/forgotten-tenant.ts";
 import {
   createFenceWatch,
   createFreezeKeeper,
+  createTenantFreezer,
   fenceAwareLogger,
   freezeStores,
   unfreezeStores,
@@ -207,6 +208,54 @@ describe("freezing a tenant's stores", () => {
       expect(await shared.ledger.fence.read()).toEqual(FROZEN);
       expect(await whollyFrozen(shared)).toBe(frozenAt);
     });
+  });
+
+  it("freezes one at a time on an instance, so the ledger's fence one lowers is never open while the other freezes the database", async () => {
+    const calls: string[] = [];
+    const stores = storesOf(calls);
+    let lowered: () => void = () => undefined;
+    const lowering = new Promise<void>((resolve) => {
+      lowered = resolve;
+    });
+    // The ledger's fence as each raise of the database's found it.
+    const ledgerAtFreeze: string[] = [];
+    const freezer = createTenantFreezer({
+      ...stores,
+      storage: {
+        fence: {
+          read: stores.storage.fence.read,
+          set: async (asked) => {
+            if (asked.state === "frozen") {
+              ledgerAtFreeze.push((await stores.ledger.fence.read()).state);
+            }
+            return stores.storage.fence.set(asked);
+          },
+        },
+      },
+      ledger: {
+        fence: {
+          read: stores.ledger.fence.read,
+          set: async (asked) => {
+            const fence = await stores.ledger.fence.set(asked);
+            if (asked.state === "open") lowered();
+            return fence;
+          },
+        },
+      },
+      clock: createFixedClock(new Date(AT)),
+    });
+    const refused = new Error("an entry waits");
+    const rejected = freezer
+      .freeze(async () => {
+        throw refused;
+      })
+      .catch((error: unknown) => error);
+    // Drained once the other lowered the ledger's fence, as it would beside it.
+    const { frozenAt } = await freezer.freeze(() => lowering);
+
+    expect(await rejected).toBe(refused);
+    expect(ledgerAtFreeze).toEqual(["frozen"]);
+    expect(await whollyFrozen(stores)).toBe(frozenAt);
   });
 
   it("lifts every fence, the key record's first and the ledger's last, and refuses a forgotten tenant", async () => {

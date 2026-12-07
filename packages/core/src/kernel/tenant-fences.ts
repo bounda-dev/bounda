@@ -6,6 +6,7 @@ import { TenantForgottenError, TenantFrozenError } from "../contracts/errors.ts"
 import type { LogFields, Logger } from "../contracts/logger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "./personal-data/forgotten-tenant.ts";
 import type { TenantKeys } from "./personal-data/tenant-keys.ts";
+import { createMutex } from "./shared/mutex.ts";
 
 /**
  * A tenant frozen: since when it takes no write.
@@ -44,8 +45,8 @@ const refuseForgotten = (fence: TenantFence): void => {
 // takes writes; the read models go last, as only the stream feeds them. A freeze cut short is
 // finished by the next one. One whose drain rejects while the database still takes writes lowers
 // the ledger's fence back: nothing says the tenant is frozen, so nothing may refuse a forgetting.
-// Another freeze of the tenant at once, on any instance, may freeze the database meanwhile, so the
-// one that lowered it raises it again when it finds the database frozen after, and the one that
+// Another freeze of the tenant at once, on another instance, may freeze the database meanwhile, so
+// the one that lowered it raises it again when it finds the database frozen after, and the one that
 // froze the database raises it again after: whichever comes last leaves both frozen.
 export const freezeStores: FreezeStoresFunction = async ({
   tenant,
@@ -80,6 +81,23 @@ export const freezeStores: FreezeStoresFunction = async ({
   await tenantKeys?.freeze(fence.since);
   for (const { storage: readModel } of readModels) await readModel.fence.set(fence);
   return { tenant, frozenAt: fence.since };
+};
+
+export interface TenantFreezer {
+  freeze(drain: FreezeStoresArgs["drain"]): Promise<TenantFrozenResult>;
+}
+
+export interface CreateTenantFreezerFunction {
+  (args: Omit<FreezeStoresArgs, "drain">): TenantFreezer;
+}
+
+// `freezeStores` one at a time on this instance. Beside another, a freeze whose drain rejects
+// lowers the ledger's fence while the other, drained, freezes the database: an intention landing
+// in between would be refused its commit. Between instances that window stays, as
+// `freezeStores` tells.
+export const createTenantFreezer: CreateTenantFreezerFunction = (stores) => {
+  const mutex = createMutex();
+  return { freeze: (drain) => mutex.run(() => freezeStores({ ...stores, drain })) };
 };
 
 export interface UnfreezeStoresFunction {

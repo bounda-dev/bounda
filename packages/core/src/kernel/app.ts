@@ -286,9 +286,9 @@ import { tenantIdOf } from "./tenant.ts";
 import {
   createFenceWatch,
   createFreezeKeeper,
+  createTenantFreezer,
   type FencedStores,
   fenceAwareLogger,
-  freezeStores,
   type TenantFrozenResult,
   unfreezeStores,
   whollyFrozen,
@@ -2955,6 +2955,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ledger: forgetLedger?.store ?? null,
       tenantKeys: hierarchy?.tenantKeys ?? null,
     };
+    const freezer = createTenantFreezer({ ...fencedStores, clock });
     const named = (operation: string, name: string): void => {
       if (name === tenantId) return;
       throw runtimeText(
@@ -2971,15 +2972,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         await restartFound(found);
         if (forgetLedger !== null) await settleRestore();
       }
-      const frozen = await freezeStores({
-        ...fencedStores,
-        clock,
-        drain: async () => {
-          const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
-          if (forgotten > 0)
-            logger.warn("committed before the freeze what the forget ledger held", { forgotten });
-          await declareUndone();
-        },
+      const frozen = await freezer.freeze(async () => {
+        const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
+        if (forgotten > 0)
+          logger.warn("committed before the freeze what the forget ledger held", { forgotten });
+        await declareUndone();
       });
       freezeKeeper.recorded(frozen.frozenAt);
       await fences.check({ now: true });

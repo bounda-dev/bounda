@@ -3304,7 +3304,9 @@ status.
    how far each one got.
 
 A copy of the database restored under the app is settled before any of it. Calling it again
-resolves to the same freeze, with the time it first took, and finishes one cut short.
+resolves to the same freeze, with the time it first took, and finishes one cut short; calls on one
+instance run one after the other, so one that rejects never lowers the ledger's fence while another
+freezes the database.
 `app.status().frozenTenant` is `{ frozenAt, whole }`, `whole` `false` while a store is not frozen
 yet, and `bounda status` prints `frozen tenant: since ...`; `null` while the tenant is not frozen.
 
