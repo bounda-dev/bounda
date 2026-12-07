@@ -514,6 +514,31 @@ describe.each([
     });
   });
 
+  describe("that waits for code before to stop, once it has", () => {
+    it("is applied by a reconciliation the walk runs first, before it rewrites anything, at the pass that may rewrite", async () => {
+      const store = storeOf();
+      const first = await start(store, emailedBefore);
+      await send(first.app, "giveEmail", { customerId: "c-1", email: "Ann@Example.com" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const [stored] = await eventsOf(first.adapter);
+      const older = await start(store, emailedBefore);
+      await appendToLedger(store, [intended([targetOf(stored, "EmailGiven", ["email"], 1)])]);
+      const now = await start(store, emailedAfter, { beside: older });
+      expect((await now.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+
+      await older.stop();
+      // Past the walk's wait for code before, short of the periodic reconciliation.
+      now.clock.advance(2 * 60_000);
+      await now.app.runUntilIdle();
+
+      const [sealed] = await eventsOf(now.adapter);
+      expect(sealed?.metadata.schemaVersion).toBe(2);
+      expect(redactedIn(sealed, "email")).toBe(true);
+      expect((await now.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+    });
+  });
+
   describe("that the settling of a redaction records, of what code before wrote after it", () => {
     const settled = async (store: Store, writes: readonly [string, object][]) => {
       const older = await start(store, emailedBefore);
