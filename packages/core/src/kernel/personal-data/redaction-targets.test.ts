@@ -375,6 +375,7 @@ describe("a redaction of an event newer code wrote", () => {
         processes,
         personId: "ana",
         targets,
+        redaction: null,
       }),
     ).toBe(true);
   });

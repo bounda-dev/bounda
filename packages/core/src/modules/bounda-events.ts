@@ -254,6 +254,17 @@ export interface RedactedEvent {
    * fields are read in whichever shape of the event holds them.
    */
   readonly schemaVersion?: number;
+  /**
+   * The same fields named in the current shape of the code that recorded them, beside `fields`
+   * named in the older shape the event was stored in, which code from before the change reads.
+   * Code that reads the type further reads these once the event is stored at `schemaVersion` here
+   * or past it, as once the backfill wrote it in that shape. Absent where `fields` already names
+   * them so, or where that code could not tell them.
+   */
+  readonly current?: {
+    readonly schemaVersion: number;
+    readonly fields: readonly string[];
+  };
 }
 
 export interface PersonalDataRedactedPayload {

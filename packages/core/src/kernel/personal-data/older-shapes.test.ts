@@ -7,13 +7,16 @@ import {
 } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { testWrapping } from "../test-support.ts";
+import { isSealed } from "./crypto.ts";
 import { changedBy, fedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
 import { checkReachable, redactionSeals, redactWithin } from "./redaction.ts";
+import { blockedRowOf } from "./redaction-parts.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
 
@@ -1077,6 +1080,7 @@ describe("redactionSeals of an event stored in an older shape", () => {
       ),
       processes: { byName: {} },
       personId: "c-1",
+      redaction: null,
       targets: [
         {
           aggregateType: "customer",
@@ -1509,6 +1513,7 @@ describe("a redaction of events whose targets name other schema versions than th
       processes: { byName: {} },
       personId: "c-1",
       targets,
+      redaction: null,
     });
   };
 
@@ -1517,12 +1522,72 @@ describe("a redaction of events whose targets name other schema versions than th
     expect(await seals([left], [targetOf("e-1", ["value"], 1, "CustomerLeft")])).toBe(true);
   });
 
-  it("seals nothing of a redaction one of whose targets names its fields in a shape older than its event's", async () => {
+  it("counts, of a target that names its fields in a shape older than its event's, what that event holds sealed for the person, beside what the others seal", async () => {
     const current = { id: "e-1", schemaVersion: 2, payload: { address: sealed, floor: 2 } };
-    expect(await seals([current], [targetOf("e-1", ["address"])])).toBe(true);
-    expect(
-      await seals([current], [targetOf("e-1", ["address"], 1), targetOf("e-1", ["address"])]),
-    ).toBe(false);
+    expect(await seals([current], [targetOf("e-1", ["address"], 1)])).toBe(true);
+    const cleared = { id: "e-1", schemaVersion: 2, payload: { address: null, floor: 2 } };
+    expect(await seals([cleared], [targetOf("e-1", ["address"], 1)])).toBe(false);
+  });
+
+  it("counts, of a target newer code is to apply, only what its event holds of the person: sealed under a key they hold, or in the clear where marks tie it to them", async () => {
+    const theirs = { id: "e-1", schemaVersion: 2, payload: { address: "Bilbao", floor: 2 } };
+    expect(await seals([theirs], [targetOf("e-1", ["address"], 3)])).toBe(true);
+    const gone = { id: "e-1", schemaVersion: 2, payload: { address: null, floor: 2 } };
+    expect(await seals([gone], [targetOf("e-1", ["address"], 3)])).toBe(false);
+    const written = { id: "e-1", schemaVersion: 3, payload: { floor: 2 } };
+    expect(await seals([written], [targetOf("e-1", ["address"])])).toBe(false);
+  });
+
+  it("counts, of a type this code has no module for in another schema version than its event's, only what the marks the store recorded tie to the person", async () => {
+    const left = (payload: Record<string, unknown>) => ({
+      id: "e-1",
+      type: "CustomerLeft",
+      schemaVersion: 2,
+      payload,
+    });
+    const target = targetOf("e-1", ["note"], 1, "CustomerLeft");
+    expect(await seals([left({ value: "Bilbao", note: "ring" })], [target])).toBe(true);
+    expect(await seals([left({ value: null, note: "ring" })], [target])).toBe(false);
+  });
+
+  it("seals, of a type this code has no module for in another schema version than its event's, every field the marks the store recorded tie to the person, whichever it names, and tells them", async () => {
+    const storage = await storageOf([
+      {
+        id: "e-1",
+        type: "CustomerLeft",
+        schemaVersion: 2,
+        payload: { value: "Bilbao", note: "ring" },
+      },
+    ]);
+    const at = "2026-01-01T00:00:00.000Z";
+    const done = await storage.transact((transaction) =>
+      redactWithin({
+        transaction,
+        keys: testWrapping().over(transaction.personalKeys),
+        aggregates: aggregatesOf(registryOf(moved)),
+        processes: { byName: {} },
+        ids: { next: () => "id" },
+        clock: { now: () => new Date(at), after: () => () => undefined },
+        personId: "c-1",
+        targets: [targetOf("e-1", ["note"], 1, "CustomerLeft")],
+        identity: { id: "r-1", timestamp: at },
+        context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+        strict: false,
+        refusals: false,
+        portOf: (port) => port,
+        rewrites: async () => true,
+      }),
+    );
+
+    expect(done).toMatchObject({
+      payload: { events: [{ type: "CustomerLeft", fields: ["value"], schemaVersion: 2 }] },
+      widened: [{ eventId: "e-1", fields: ["value"] }],
+      blocked: null,
+    });
+    const [left] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const { value, note } = (left?.payload ?? {}) as Record<string, unknown>;
+    expect(isSealed(value)).toBe(true);
+    expect(note).toBe("ring");
   });
 
   describe("applied in a transaction that cannot apply it whole", () => {
@@ -1560,30 +1625,80 @@ describe("a redaction of events whose targets name other schema versions than th
     };
     // Its address alone, which would take the floor with it.
     const blocked = targetOf("older", ["address"]);
+    // Named in a shape older than its event's, which holds nothing of the person's sealed or marked.
     const outdated = targetOf("current", ["address"], 1);
     const ahead = targetOf("current", ["address"], 3);
     const why = (id: string, text: string) => `redact cannot reach the event ${id}: ${text}`;
 
-    it("tells first one no code can ever apply, then one this code never can, and the first newer code applies wherever it stands", async () => {
-      expect(await redacted([blocked, outdated])).toMatchObject({
+    it("tells first the one newer code applies wherever it stands, then one this code never can, and passes over one that holds nothing of the person's", async () => {
+      expect(await redacted([outdated, blocked])).toEqual({
         waiting: true,
-        forGood: true,
-        blocked: {
-          message: why(
-            "current",
-            "it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back",
-          ),
-        },
+        blocked: expect.objectContaining({
+          message: why("older", 'redacting "address" would also change "floor"'),
+        }),
+        ahead: null,
       });
+      expect(await redacted([outdated])).toBeNull();
       expect(await redacted([ahead, blocked])).toMatchObject({
         waiting: true,
-        forGood: false,
         blocked: { message: why("older", 'redacting "address" would also change "floor"') },
         ahead: { code: "SCHEMA_AHEAD", redaction: "r-1", schemaVersion: 3 },
       });
       expect(await redacted([blocked, ahead])).toMatchObject({
         ahead: { code: "SCHEMA_AHEAD", redaction: "r-1", schemaVersion: 3 },
       });
+    });
+
+    it("applies every other target, keeps the redaction for that one, applies nothing twice, and completes it in a part of its own once code that can apply that one runs", async () => {
+      const storage = await storageOf([
+        ...events,
+        { id: "left", type: "CustomerLeft", payload: { value: "Bilbao" } },
+      ]);
+      const at = "2026-01-01T00:00:00.000Z";
+      const applied = (marked: boolean) =>
+        storage.transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: aggregatesOf(registryMarking(marked, [split])),
+            processes: { byName: {} },
+            ids: { next: () => "id" },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "c-1",
+            targets: [blocked, targetOf("left", ["value"], undefined, "CustomerLeft")],
+            identity: { id: "r-1", timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: false,
+            refusals: false,
+            portOf: (port) => port,
+            rewrites: async () => true,
+          }),
+        );
+      const parts = async () =>
+        (await storage.eventStore.readAll({ afterPosition: 0, limit: 20 }))
+          .filter(({ type }) => type === "PersonalDataRedacted")
+          .map(({ id, payload }) => [
+            id,
+            (payload as PersonalDataRedactedPayload).events.map(({ id: event }) => event),
+          ]);
+      const blockedRow = async () => storage.checkpointStore.get(blockedRowOf("r-1"));
+
+      expect(await applied(false)).toMatchObject({
+        blocked: { message: why("older", 'redacting "address" would also change "floor"') },
+      });
+      expect(await parts()).toEqual([["r-1", ["left"]]]);
+      expect(await blockedRow()).toBe(Date.parse(at));
+      expect(await applied(false)).toMatchObject({ waiting: true, ahead: null });
+      expect(await parts()).toEqual([["r-1", ["left"]]]);
+
+      expect(await applied(true)).toMatchObject({ blocked: null });
+      expect(await parts()).toEqual([
+        ["r-1", ["left"]],
+        ["r-1:2", ["older"]],
+      ]);
+      expect(await blockedRow()).toBe(0);
+      expect(await applied(true)).toMatchObject({ held: { id: "r-1" } });
+      expect(await parts()).toHaveLength(2);
     });
   });
 });

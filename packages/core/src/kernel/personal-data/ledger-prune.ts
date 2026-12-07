@@ -63,6 +63,7 @@ import {
   standsShortOf,
 } from "./reconciliation.ts";
 import { redactionSeals } from "./redaction.ts";
+import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
 import { appRetentionDue } from "./retention.ts";
@@ -189,7 +190,7 @@ export interface PruneAsAppliedFunction {
 
 export interface HeldEntryFunction {
   (
-    storage: Pick<AppliedStorage, "eventStore" | "recipients">,
+    storage: Pick<AppliedStorage, "eventStore" | "recipients" | "checkpointStore">,
     entry: ForgetLedgerEntry,
     // The key a disclosure's port goes by now.
     portOf: (port: string) => string,
@@ -197,7 +198,8 @@ export interface HeldEntryFunction {
 }
 
 // Whether the database holds what the entry records: its event, or, for a disclosure, which has
-// none, the disclosure.
+// none, the disclosure. Not a redaction applied in part, whose blocked row stays while a target it
+// left holds anything.
 export const heldEntry: HeldEntryFunction = async (storage, entry, portOf) => {
   const { personId, disclosure } = entry;
   if (disclosure !== undefined) {
@@ -208,7 +210,11 @@ export const heldEntry: HeldEntryFunction = async (storage, entry, portOf) => {
     aggregateId: personId,
     eventId: entry.eventId,
   });
-  return held !== null;
+  if (held === null) return false;
+  return (
+    entry.redaction === undefined ||
+    (await storage.checkpointStore.get(blockedRowOf(entry.eventId))) === 0
+  );
 };
 
 export interface AppliesNowFunction {
@@ -243,6 +249,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
       processes: rules.processes,
       personId,
       targets: redaction.events,
+      redaction: entry.eventId,
     });
   }
   if (restriction !== undefined) return restrictionDue(storage, { ...entry, restriction });

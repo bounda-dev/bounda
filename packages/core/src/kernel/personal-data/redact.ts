@@ -31,6 +31,7 @@ import { olderShapeOf } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import {
   checkReachable,
+  currentNamingOf,
   quotingText,
   type Redacted,
   type RedactedValue,
@@ -218,6 +219,12 @@ export const redactIntended: RedactIntendedFunction = async ({
   }
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
+    if (outcome.widened.length > 0) {
+      redactions.logger.warn(
+        "a redaction sealed fields beside those it names, which this code cannot tell from them: an erasure seals what may hold the person's data rather than leave it readable",
+        { personId, eventId: outcome.event.id, events: outcome.widened },
+      );
+    }
     redactions.onRedacted?.(
       personId,
       outcome.values.map(({ value }) => value),
@@ -371,6 +378,8 @@ const openValues = async (
   return opened;
 };
 
+type Naming = Pick<RedactedEvent, "fields" | "schemaVersion" | "current">;
+
 // Of an event an instance not yet upgraded wrote in an older shape, the fields of its current shape
 // that hold an old value: the names a redaction reaches them by as an export gives them, whichever
 // shape it finds the event in, with the schema version of that shape.
@@ -379,7 +388,7 @@ const currentHolding = (
   event: StoredEvent,
   opened: Readonly<Record<string, unknown>>,
   equal: (value: unknown) => boolean,
-): Pick<RedactedEvent, "fields" | "schemaVersion"> => {
+): Naming => {
   const current = olderShapeOf({ event, aggregates })?.shapesOf(opened)?.at(-1);
   const schemaVersion = knownVersionOf({
     aggregates,
@@ -388,6 +397,23 @@ const currentHolding = (
   });
   if (!isRecord(current) || schemaVersion === null) return { fields: [] };
   return { fields: Object.keys(current).filter((field) => equal(current[field])), schemaVersion };
+};
+
+// The stored fields that hold an old value, where no field of the current shape holds it as it is,
+// as an upcast that trims or lowercases it leaves it: named as stored, for code before the change,
+// and as the current shape names what they give beside, for the walk writes the event so.
+const storedHolding = (
+  aggregates: AggregatesRuntime,
+  event: StoredEvent,
+  opened: Readonly<Record<string, unknown>>,
+  fields: readonly string[],
+): Naming => {
+  const current = currentNamingOf({ aggregates, event, payload: opened, fields });
+  return {
+    fields,
+    schemaVersion: event.metadata.schemaVersion,
+    ...(current === null ? {} : { current }),
+  };
 };
 
 // The person's events appended after the redaction whose sealed fields hold an old value: a
@@ -428,9 +454,7 @@ const writtenSince = async (
       }
       const current = currentHolding(aggregates, event, opened, equal);
       const named =
-        current.fields.length > 0
-          ? current
-          : { fields: holding, schemaVersion: event.metadata.schemaVersion };
+        current.fields.length > 0 ? current : storedHolding(aggregates, event, opened, holding);
       if (named.fields.length > 0) {
         found.push({
           id: event.id,

@@ -23,6 +23,7 @@ import {
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
+import { waitsRowOf } from "./redaction-waits.ts";
 import { currentMarkSets, NO_STORED_MARKS } from "./stored-marks.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
@@ -124,6 +125,7 @@ interface WalkerArgs {
   readonly logger?: Logger;
   readonly eventStore?: GuardedEventStore;
   readonly code?: AggregatesRuntime;
+  readonly settle?: () => Promise<boolean>;
 }
 
 const walker = ({
@@ -133,6 +135,7 @@ const walker = ({
   logger = silentLogger,
   eventStore = readingAll(storage.eventStore),
   code = aggregates,
+  settle,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
@@ -151,6 +154,7 @@ const walker = ({
     clock,
     logger,
     errorText: "omit",
+    ...(settle === undefined ? {} : { settle }),
   });
   return { backfill, clock };
 };
@@ -1347,6 +1351,92 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect((await base.eventStore.marksOf()).map(({ sealedThrough }) => sealedThrough)).toEqual([
       1,
     ]);
+  });
+
+  it("leaves an event a waiting redaction holds back in its older shape, writes the rest, and walks back to it once the redaction waits no more", async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("contact", "c-1", "ContactAdded", { mail: "a" }),
+      pending("contact", "c-2", "ContactAdded", { mail: "b" }),
+    );
+    const held = waitsRowOf({ eventId: "r-1", forgottenAt: START.toISOString() }, "e-1");
+    await storage.checkpointStore.set(held, 1);
+    const { backfill, clock } = walker({ storage });
+    const versions = async () =>
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ metadata }) => metadata.schemaVersion,
+      );
+
+    expect(await backfill.sweep(clock.now())).toBe(2);
+    expect(await versions()).toEqual([1, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:rewrite": 1 });
+    expect(await backfill.status()).toMatchObject({ caughtUp: false });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await versions()).toEqual([1, 2]);
+
+    await storage.checkpointStore.remove(held);
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await versions()).toEqual([2, 2]);
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
+  });
+
+  it("runs the reconciliation it is given before it writes any event in its current shape once an instance on other marks stopped, and writes none while that fails", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      START.getTime() + BACKFILL_LEASE_MS,
+    );
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m0:started`, START.getTime() - 1);
+    const version = async () =>
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata
+        .schemaVersion;
+    const settled: (number | undefined)[] = [];
+    let reads = false;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled.push(await version());
+        return reads;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([]);
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(settled).toEqual([1]);
+    expect(await version()).toBe(1);
+
+    reads = true;
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1]);
+    expect(await version()).toBe(2);
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1]);
+  });
+
+  it("runs no reconciliation where nothing was left in an older shape for one", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+
+    expect(settled).toBe(0);
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
   });
 
   it("is not caught up while a rewrite is left, and goes through the stores again after walking back", async () => {

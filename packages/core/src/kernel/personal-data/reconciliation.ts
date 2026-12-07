@@ -42,7 +42,7 @@ import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts"
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
-import { isWithdrawal, tidyRefusalRows, withdrawn } from "./redaction-withdrawal.ts";
+import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -402,14 +402,17 @@ const waitingRedaction = (eventId: string): ValidationError =>
     [{ path: [], message: "Expected no redaction waiting to apply" }],
   );
 
+const BLOCKED_REDACTION =
+  "a redaction the forget ledger holds names a target this code can never apply, as the error says, and applies every other one; it is read again on every reconciliation, and the prune keeps it while that target's event holds the person's data";
+
 // A redaction left to apply later, and what `drain` rejects with for it.
 export interface WaitingEntry {
   readonly waits: BoundaError;
 }
 
-// A redaction that applies nothing, logged: `blocked` for one this code can never apply whole, and
-// `outdated` for one no code can, as `WaitingRedaction.forGood` tells.
-export type UnappliedRedaction = "blocked" | "outdated";
+// A redaction this code can never apply whole, logged: it applied nothing, or every target but
+// those, and the entry is kept for code that can.
+export type UnappliedRedaction = "blocked";
 
 export interface ApplyEntryAgainFunction {
   (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null>;
@@ -419,7 +422,8 @@ export interface ApplyEntryAgainFunction {
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
 // applied nothing, `WaitingEntry` for a redaction that applies nothing until it can apply whole,
 // or until newer code applies it, as `WaitingRedaction` tells, and `UnappliedRedaction` for one
-// that never will. What the reconciliation applies and what is applied again by hand.
+// this code can never apply whole. What the reconciliation applies and what is applied again by
+// hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,
@@ -451,6 +455,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         processes: redactions.processes,
         personId,
         targets,
+        redaction: eventId,
       }))
     ) {
       return null;
@@ -466,23 +471,15 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     });
     if (redacted === null || "held" in redacted) return null;
     if ("waiting" in redacted) {
-      if (redacted.forGood) {
-        logger.warn(
-          "a redaction the forget ledger holds applies nothing: no code can ever apply it, as the error says; the prune lets it go, so redact its fields again by the names the export gives them",
-          { personId, eventId, error: redacted.blocked },
-        );
-        return "outdated";
-      }
       if (redacted.ahead !== null) return { waits: redacted.ahead };
       if (redacted.blocked === null) return { waits: waitingRedaction(eventId) };
-      logger.warn(
-        "a redaction the forget ledger holds applies nothing: this code can never apply it whole, as the error says; it is read again on every reconciliation, and the prune keeps it",
-        { personId, eventId, error: redacted.blocked },
-      );
+      logger.warn(BLOCKED_REDACTION, { personId, eventId, error: redacted.blocked });
       return "blocked";
     }
     logger.info("redaction committed again from the forget ledger", { personId, eventId });
-    return "redaction";
+    if (redacted.blocked === null) return "redaction";
+    logger.warn(BLOCKED_REDACTION, { personId, eventId, error: redacted.blocked });
+    return "blocked";
   }
   if (entry.disclosure !== undefined) {
     const portOf = currentPort(recipients);
@@ -587,21 +584,24 @@ export interface ForgetLedgerReconciliationStatus {
   /**
    * How many entries the last reconciliation this instance ran left to apply later, though not
    * for being young, and read again on every one after, the prune keeping them: a redaction that
-   * waits for every instance of the previous code to stop or for the backfill to write an event in
-   * its current shape, one that names an event's fields in a schema version only newer code reads,
-   * and an entry naming a category this code neither declares nor retires, which newer code wrote.
+   * waits for every instance of the previous code to stop, which then applies it as it writes the
+   * event in its current shape, one that names an event's fields in a schema version only newer
+   * code reads, and an entry naming a category this code neither declares nor retires, which newer
+   * code wrote.
    * `null` before its first, as on a frozen tenant, where none runs: another instance may count
    * otherwise.
    */
   readonly waiting: number | null;
   /**
    * How many redactions the same reconciliation read that this code can never apply whole, each
-   * logged as a warning: a field one names, of an event stored in an older shape whose type marks
-   * nothing now, so the backfill never writes it in its current shape, comes from stored fields its
-   * upcasters cannot read as `null`, or that give another field too; read again on every
-   * reconciliation, the prune keeping it. One that names its fields in a schema version older than
-   * the one its event is stored in, or that will be once the backfill writes the event, no code can
-   * ever apply: the reconciliation reads past it, and the prune lets it go. `null` as `waiting`.
+   * logged as a warning, though it applied every other target of it: a target whose fields it
+   * names in a schema version older than the one its event is stored in; of a type this code has
+   * no module for, in another version than its event's, where no marks tie a field to the person;
+   * whose fields give fields of the current shape this code cannot tell; or a field it names, of an
+   * event stored in an older shape whose type marks nothing now, so nothing writes it in its current
+   * shape, that comes from stored fields its upcasters cannot read as `null`, or that give another
+   * field too. Read again on every reconciliation, the prune keeping it while such a target's event
+   * holds the person's data. `null` as `waiting`.
    */
   readonly blocked: number | null;
 }
@@ -1019,7 +1019,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
           const kind = await appliedAgain(entry, store);
           // Left where the row stays, as a young one is, so a later read applies it. One this code
-          // can never apply holds no freeze, which nothing it waits for would end.
+          // can never apply whole holds no freeze, which nothing it waits for would end.
           if (kind !== null && typeof kind === "object") {
             leave(entry);
             waiting += 1;
@@ -1028,11 +1028,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
           if (kind === "blocked") {
             leave(entry);
-            blocked += 1;
-            continue;
-          }
-          // Left where the row stays, it would hold the prune, and every entry after it, for good.
-          if (kind === "outdated") {
             blocked += 1;
             continue;
           }
@@ -1289,8 +1284,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       const result = await reconcile(now);
       if (typeof result === "number") {
         await prune(at);
-        // After the prune, or a ledger's own expiry, the refusal rows whose intention is gone.
-        await tidyRefusalRows({ checkpoints: checkpointStore, inForce: ledger, formers, logger });
+        // After the prune, or a ledger's own expiry, the rows of redactions whose intention is gone.
+        await tidyRedactionRows({ checkpoints: checkpointStore, inForce: ledger, formers, logger });
       }
       return forgottenBy(result);
     },

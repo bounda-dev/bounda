@@ -2108,7 +2108,34 @@ describe.each([
       expect((await contactData(app)).map(({ data }) => data)).toEqual([{ greeting: "Hi " }]);
     });
 
-    it("applies nothing of an entry naming a field as the stored shape holds it, which its upcast cannot read as null, and keeps it due once code before it stops: the prune keeps it, and nothing is stranded", async () => {
+    it("names what it sealed in the stored shape both as stored, for code before it, and as the current shape names it", async () => {
+      const store = storeOf();
+      const { app, adapter, stored } = await writtenThen(
+        store,
+        greetedBefore,
+        greetedAfter,
+        (then) => send(then, "giveName", { customerId: "c-1", optIn: "yes", name: "Ann" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "NameGiven", ["greeting"])] } as never);
+
+      const storage = await adapter.createStorage();
+      const redactions = (await storage.eventStore.readAll({ afterPosition: 0, limit: 100 }))
+        .filter(({ type }) => type === "PersonalDataRedacted")
+        .map(({ payload }) => (payload as PersonalDataRedactedPayload).events);
+      expect(redactions).toEqual([
+        [
+          expect.objectContaining({
+            type: "NameGiven",
+            fields: ["name"],
+            schemaVersion: 1,
+            current: { schemaVersion: 2, fields: ["greeting"] },
+          }),
+        ],
+      ]);
+    });
+
+    it("applies nothing of an entry naming a field as the stored shape holds it, which its upcast cannot read as null, while code before it runs, and all of it once that code stops, sealing the field of the current shape it gives", async () => {
       const store = storeOf();
       const first = await start(store, before);
       await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
@@ -2127,13 +2154,19 @@ describe.each([
       expect(await app.applyAgain([intended(targets)])).toEqual([
         expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
       ]);
+      expect(await redactedOf(adapter)).toEqual([]);
       await older.stop();
       const later = await start(store, shouting(true));
 
-      expect(await redactedOf(later.adapter)).toEqual([]);
-      expect((await contactOf(later.adapter)).map((event) => redactedIn(event, "value"))).toEqual([
-        false,
-        false,
+      expect(await redactedOf(later.adapter)).toEqual([
+        [
+          { type: "AddressSet", fields: ["address"] },
+          { type: "PhoneSet", fields: ["value"] },
+        ],
+      ]);
+      expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+        { address: null },
+        { phone: null },
       ]);
       await later.stop();
       const registry = shouting(true);
@@ -2149,12 +2182,9 @@ describe.each([
       const now = new Date(START.getTime() + 40 * 24 * 60 * 60_000);
       expect(
         await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now }),
-      ).toMatchObject({ unapplied: true });
+      ).toMatchObject({ unapplied: false });
       expect((await listStrandedForgetLedgerEntries({ config, registry, now })).entries).toEqual(
         [],
-      );
-      expect((await ledgerOf(store)).map(({ redaction }) => redaction?.events)).toContainEqual(
-        targets,
       );
     });
 
@@ -2354,7 +2384,7 @@ const unmarkedAfter = (upcast: (payload: { email: string }) => object) =>
   });
 
 const BLOCKED =
-  "a redaction the forget ledger holds applies nothing: this code can never apply it whole, as the error says; it is read again on every reconciliation, and the prune keeps it";
+  "a redaction the forget ledger holds names a target this code can never apply, as the error says, and applies every other one; it is read again on every reconciliation, and the prune keeps it while that target's event holds the person's data";
 
 describe.each([
   ["memory", inMemory],
@@ -2864,9 +2894,6 @@ describe("a redaction recorded before a rename that gives the name of a field to
   );
 });
 
-const OUTDATED =
-  "a redaction the forget ledger holds applies nothing: no code can ever apply it, as the error says; the prune lets it go, so redact its fields again by the names the export gives them";
-
 // A day past `keepFor`, as the ledger the prune runs on keeps it.
 const KEEP_FOR = "30d";
 const PAST_KEEP_FOR_MS = 31 * 24 * 60 * 60_000;
@@ -2898,7 +2925,7 @@ describe("a redaction that names its fields in a shape older than the one its ev
     return { walking, walked, entry };
   };
 
-  it("applies none of it, warns of it as one no code can ever apply, counts it blocked, and lets the app's prune remove it and every entry after it", async () => {
+  it("applies none of it, warns of it as one this code can never apply, counts it blocked, and keeps it in the app's prune until its event holds nothing of the person's", async () => {
     const store = inMemory();
     const { walking, walked, entry } = await walkedWithEntry(store);
     await walking.stop();
@@ -2913,7 +2940,7 @@ describe("a redaction that names its fields in a shape older than the one its ev
 
     expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
     expect(
-      recording.entries.find(({ level, message }) => level === "warn" && message === OUTDATED)
+      recording.entries.find(({ level, message }) => level === "warn" && message === BLOCKED)
         ?.fields,
     ).toMatchObject({
       eventId: "by-hand",
@@ -2924,28 +2951,35 @@ describe("a redaction that names its fields in a shape older than the one its ev
     ]);
     clock.advance(PAST_KEEP_FOR_MS);
     await app.runUntilIdle();
-    expect(await ledgerOf(store)).toEqual([]);
+    expect((await ledgerOf(store)).map(({ eventId }) => eventId)).toEqual(["by-hand", "later"]);
+
+    // Redacted again by the name the export gives it, it holds nothing the entry is kept for.
+    await app.redact("c-1", { events: [address(walked)] } as never);
+    clock.advance(PAST_KEEP_FOR_MS);
+    await app.runUntilIdle();
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+    expect((await ledgerOf(store)).map(({ eventId }) => eventId)).not.toContain("by-hand");
   });
 
-  it("is applied by hand as one that applies nothing, and the prune of a stopped app removes it", async () => {
+  it("is applied by hand as one left to the reconciliation, and the prune of a stopped app keeps it", async () => {
     const store = inMemory();
     const { walking, entry } = await walkedWithEntry(store);
 
     expect(await walking.app.applyAgain([entry])).toEqual([
-      expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
     ]);
     await walking.stop();
-    const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
-    await ledger.append([entry]);
     expect(
       await pruneTenantForgetLedger({
         logger: silentLogger,
         registry: after,
         config: { storage: store.open(), runtime: { personalData: keptFor(store) } },
-        now: new Date(START.getTime() + PAST_KEEP_FOR_MS),
+        now: new Date(walking.startedAt.getTime() + PAST_KEEP_FOR_MS),
       }),
-    ).toMatchObject({ unapplied: false });
-    expect(await ledgerOf(store)).toEqual([]);
+    ).toMatchObject({ unapplied: true });
+    expect(
+      (await ledgerOf(store)).map(({ eventId, appliedAgain }) => appliedAgain?.eventId ?? eventId),
+    ).toEqual(["by-hand"]);
   });
 });
 
@@ -3011,7 +3045,7 @@ const cityNamedAfter = registryOf({
 });
 
 describe("a redaction that names a field of an earlier shape this code cannot map onto the current one", () => {
-  it.each([
+  const cases = [
     {
       name: "a field joined with another since",
       before: namedBefore,
@@ -3028,35 +3062,87 @@ describe("a redaction that names a field of an earlier shape this code cannot ma
       type: "CitySet",
       field: "code",
     },
-  ] as const)(
-    "is told as one no code can ever apply while the walk has yet to write its event, and holds no freeze: $name",
-    async ({ before: then, after: now, write: [type, payload], type: eventType, field }) => {
-      const store = inMemory();
-      const first = await start(store, then);
-      await send(first.app, type, payload);
-      await first.app.runUntilIdle();
-      await first.stop();
-      const older = await start(store, then);
-      const [stored] = await contactOf((await start(store, now, { beside: older })).adapter);
-      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
-      // As code before recorded it, in the schema version of its type then.
-      await ledger.append([intended([targetOf(stored, eventType, [field], 1)])]);
-      const recording = createRecordingLogger();
-      const beside = await start(store, now, { beside: older, logger: recording.logger });
+  ] as const;
+  // As code before recorded it, in the schema version of its type then, while that code runs.
+  const recordedBeside = async ({ before: then, after: now, write, type, field }: Case) => {
+    const store = inMemory();
+    const first = await start(store, then);
+    await send(first.app, write[0], write[1]);
+    await first.app.runUntilIdle();
+    await first.stop();
+    const older = await start(store, then);
+    const [stored] = await contactOf((await start(store, now, { beside: older })).adapter);
+    const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    await ledger.append([intended([targetOf(stored, type, [field], 1)])]);
+    return { store, older, stored };
+  };
+  type Case = (typeof cases)[number];
 
-      expect((await beside.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
-      expect(
-        recording.entries.find(({ level, message }) => level === "warn" && message === OUTDATED)
-          ?.fields,
-      ).toMatchObject({
-        eventId: "by-hand",
-        errorMessage: `redact cannot reach the event ${stored?.id}: its upcasts cannot read "${field}" once what it comes from is gone`,
+  it.each(cases)(
+    "waits for code before it while that code runs, which may apply it, and holds every freeze: $name",
+    async (named) => {
+      const { store, older } = await recordedBeside(named);
+      const beside = await start(store, named.after, { beside: older });
+
+      expect((await beside.app.status()).forgetLedger).toMatchObject({ waiting: 1, blocked: 0 });
+      await expect(beside.app.freezeTenant(DEFAULT_TENANT)).rejects.toMatchObject({
+        name: "ValidationError",
+        issues: [{ path: [], message: "Expected no redaction waiting to apply" }],
       });
-      const { frozenAt } = await beside.app.freezeTenant(DEFAULT_TENANT);
-      expect((await beside.app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
       expect(await contactOf(beside.adapter)).toEqual([
         expect.objectContaining({ metadata: expect.objectContaining({ schemaVersion: 1 }) }),
       ]);
     },
   );
+
+  it("seals, once code before it stops, every field of the current shape the field gives, one another gives too included, and warns of that one", async () => {
+    const named = cases[0];
+    const { store, older, stored } = await recordedBeside(named);
+    await older.stop();
+    const recording = createRecordingLogger();
+    const { app, adapter } = await start(store, named.after, { logger: recording.logger });
+
+    expect(await redactedOf(adapter)).toEqual([[{ type: "CustomerNamed", fields: ["fullName"] }]]);
+    expect((await contactData(app)).map(({ data }) => data)).toEqual([{ fullName: null }]);
+    expect(await contactOf(adapter)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ schemaVersion: 2 }) }),
+    ]);
+    expect(
+      recording.entries.find(
+        ({ level, message }) =>
+          level === "warn" && message.startsWith("a redaction sealed fields beside those it names"),
+      )?.fields,
+    ).toMatchObject({ personId: "c-1", events: [{ eventId: stored?.id, fields: ["fullName"] }] });
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("keeps as one this code can never apply, once code before it stops, one whose field it cannot tell what of the current shape it gives, and holds no freeze", async () => {
+    const named = cases[1];
+    const { store, older, stored } = await recordedBeside(named);
+    await older.stop();
+    const recording = createRecordingLogger();
+    const { app } = await start(store, named.after, {
+      logger: recording.logger,
+      personalData: keptFor(store),
+    });
+
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
+    expect(
+      recording.entries.find(({ level, message }) => level === "warn" && message === BLOCKED)
+        ?.fields,
+    ).toMatchObject({
+      eventId: "by-hand",
+      errorMessage: `redact cannot reach the event ${stored?.id}: its upcasts cannot read "code" once what it comes from is gone, and which fields of its current shape that gives cannot be told`,
+    });
+    const { frozenAt } = await app.freezeTenant(DEFAULT_TENANT);
+    expect((await app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: named.after,
+        config: { storage: store.open(), runtime: { personalData: keptFor(store) } },
+        now: new Date(Date.parse(frozenAt) + PAST_KEEP_FOR_MS),
+      }),
+    ).toMatchObject({ unapplied: true });
+  });
 });

@@ -1,4 +1,4 @@
-import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import {
   byCodeUnit,
   type ForgetLedger,
@@ -8,6 +8,8 @@ import {
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { blockedIntentionOf } from "./redaction-parts.ts";
+import { waitingIntentionOf } from "./redaction-waits.ts";
 
 const WITHDRAWN = ":refused";
 const REFUSED_ROW = "redaction-refused:";
@@ -65,7 +67,7 @@ const holds = async (
   }
 };
 
-export interface TidyRefusalRowsArgs {
+export interface TidyRedactionRowsArgs {
   readonly checkpoints: Pick<CheckpointStore, "list" | "remove">;
   // The ledger in force, `null` without one.
   readonly inForce: Pick<ForgetLedger, "read"> | null;
@@ -80,14 +82,32 @@ export interface TidyRefusalRowsArgs {
   readonly logger: Pick<Logger, "error">;
 }
 
-export interface TidyRefusalRowsFunction {
-  (args: TidyRefusalRowsArgs): Promise<number>;
+export interface TidyRedactionRowsFunction {
+  (args: TidyRedactionRowsArgs): Promise<number>;
 }
 
-// Removes the refusal rows whose intention no ledger the database reads holds any more, pruned or
-// expired, which nothing can apply then, and resolves to how many. A row whose time is none, which
-// the runtime never wrote, is kept.
-export const tidyRefusalRows: TidyRefusalRowsFunction = async ({
+// The intention a row a redaction keeps is of: a refused one's, one applied in part, whose row
+// holds its time, or one that waits, whose row names it; `null` for any other row, or one whose
+// time is none, which the runtime never wrote.
+const intentionOfRow = ({
+  subscriber,
+  position,
+}: Checkpoint): Pick<ForgetLedgerEntry, "eventId" | "forgottenAt"> | null => {
+  const waiting = waitingIntentionOf(subscriber);
+  if (waiting !== null) return waiting;
+  const eventId = subscriber.startsWith(REFUSED_ROW)
+    ? subscriber.slice(REFUSED_ROW.length)
+    : blockedIntentionOf(subscriber);
+  const at = new Date(position);
+  return eventId === null || Number.isNaN(at.getTime())
+    ? null
+    : { eventId, forgottenAt: at.toISOString() };
+};
+
+// Removes the rows redactions keep whose intention no ledger the database reads holds any more,
+// pruned or expired, which nothing applies then, and resolves to how many: a refused one's, one
+// applied in part, and one that waits.
+export const tidyRedactionRows: TidyRedactionRowsFunction = async ({
   checkpoints,
   inForce,
   formers,
@@ -101,21 +121,17 @@ export const tidyRefusalRows: TidyRefusalRowsFunction = async ({
       ...(inForce === null ? [] : [inForce]),
       ...opened.ledgers.map(({ ledger }) => ledger),
     ];
-    for (const { subscriber, position } of await checkpoints.list()) {
-      const at = new Date(position);
-      if (!subscriber.startsWith(REFUSED_ROW) || Number.isNaN(at.getTime())) continue;
-      const intention = {
-        eventId: subscriber.slice(REFUSED_ROW.length),
-        forgottenAt: at.toISOString(),
-      };
+    for (const row of await checkpoints.list()) {
+      const intention = intentionOfRow(row);
+      if (intention === null) continue;
       let held = false;
       for (const ledger of ledgers) held ||= await holds(ledger, intention);
       if (held) continue;
-      await checkpoints.remove(subscriber);
+      await checkpoints.remove(row.subscriber);
       removed += 1;
     }
   } catch (error) {
-    logger.error("refused redactions' rows could not be tidied", { error });
+    logger.error("rows of redactions could not be tidied", { error });
   }
   return removed;
 };

@@ -749,6 +749,10 @@ describe("defineConfig", () => {
       readonly type: string;
       readonly fields: readonly string[];
       readonly schemaVersion?: number;
+      readonly current?: {
+        readonly schemaVersion: number;
+        readonly fields: readonly string[];
+      };
     }>();
     expectTypeOf<LedgerRestriction["type"]>().toEqualTypeOf<
       "ProcessingRestricted" | "ProcessingRestrictionLiftAnnounced" | "ProcessingRestrictionLifted"

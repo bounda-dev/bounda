@@ -18,6 +18,7 @@ import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { createPause, holdAfter } from "./hold.ts";
+import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
   createResealBatches,
@@ -157,6 +158,12 @@ export interface CreatePersonalDataBackfillArgs {
   readonly logger: Logger;
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
+  // Runs a reconciliation, once an instance on other marks no longer runs, before the walk writes
+  // any event in its current shape: one a redaction that waited for that instance names in an older
+  // shape is written so by the redaction itself, sealed, and one whose redaction this code has yet
+  // to read is not written past it. Resolves whether it read the ledger through; the walk rewrites
+  // nothing until one has. Without it, the walk leaves only the events `heldBackPositions` names.
+  readonly settle?: () => Promise<boolean>;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -276,10 +283,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   logger,
   errorText,
   tracer,
+  settle,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
   const pause = createPause();
+  // Whether a reconciliation ran since this instance last saw one on other marks running, or since
+  // it started, where something was left in an older shape for one.
+  let settled = false;
+  let othersSeen = false;
   let restUntil = Number.NEGATIVE_INFINITY;
   // The end of the hold this instance last met: it passes before then only to renew the lease.
   let holdEnd = Number.NEGATIVE_INFINITY;
@@ -357,9 +369,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     await checkpointStore.remove(rows.heldUntil);
   };
 
-  // The backfill's rows of every set of marks, read once a pass.
-  const listRows = async (): Promise<readonly BackfillRow[]> =>
-    backfillRowsOf(await checkpointStore.list());
+  // The backfill's rows of every set of marks, and the positions waiting redactions hold it off,
+  // read once a pass.
+  const listRows = async (): Promise<{
+    readonly listed: readonly BackfillRow[];
+    readonly heldBack: ReadonlySet<number>;
+  }> => {
+    const all = await checkpointStore.list();
+    return { listed: backfillRowsOf(all), heldBack: heldBackPositions(all) };
+  };
 
   const othersLeases = (listed: readonly BackfillRow[]): string =>
     JSON.stringify(
@@ -439,12 +457,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   };
 
   // Resolves to how many events it walked past, `moved` when another instance moved the position
-  // first. An event left in an older shape, since `rewrite` is off, is noted to walk again from.
-  // An event newer code wrote is never rewritten: the walk stops before it and rejects, so it never
-  // catches up past it.
+  // first. An event left in an older shape, since `rewrite` is off or a waiting redaction holds it
+  // back, is noted to walk again from. An event newer code wrote is never rewritten: the walk stops
+  // before it and rejects, so it never catches up past it.
   const walk = async (
     position: number,
     rewrite: boolean,
+    heldBack: ReadonlySet<number>,
     fresh: AggregatesRuntime,
   ): Promise<number | "moved"> => {
     const { events, unreadable } = await storage.eventStore.readReadable({
@@ -456,15 +475,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       if (unreadable !== undefined) throw unreadable.error;
       return 0;
     }
-    const left = rewrite
-      ? undefined
-      : events.find((event) => needsUpcastRewrite({ event, aggregates }));
+    const kept = rewrite ? events.filter((event) => heldBack.has(event.position)) : events;
+    const left = kept.find((event) => needsUpcastRewrite({ event, aggregates }));
     if (left !== undefined) {
       const noted = await checkpointStore.get(rows.rewrite);
       if (noted === 0 || left.position < noted) {
         await checkpointStore.set(rows.rewrite, left.position);
       }
     }
+    const rewritten = rewrite ? events.filter((event) => !heldBack.has(event.position)) : [];
     const sealed = await traced({
       tracer,
       errorText,
@@ -473,7 +492,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         [ATTRIBUTES.afterPosition]: position,
         [ATTRIBUTES.eventCount]: events.length,
       },
-      run: () => reseal.events(events, rewrite, fresh.storedMarks),
+      run: async () =>
+        addSealed(
+          rewritten.length === 0
+            ? NOTHING_SEALED
+            : await reseal.events(rewritten, true, fresh.storedMarks),
+          kept.length === 0 ? NOTHING_SEALED : await reseal.events(kept, false, fresh.storedMarks),
+        ),
     });
     // An event another wrote again since this pass read it is read again from here next pass.
     if (sealed.left > 0) return "moved";
@@ -584,10 +609,14 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   };
 
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
-  // older shape; rewriting it takes the stores back to not caught up, as any event resealed does.
-  const rewind = async (position: number): Promise<number | "moved"> => {
+  // older shape, unless a waiting redaction still holds it back; rewriting it takes the stores back
+  // to not caught up, as any event resealed does.
+  const rewind = async (
+    position: number,
+    heldBack: ReadonlySet<number>,
+  ): Promise<number | "moved"> => {
     const from = await checkpointStore.get(rows.rewrite);
-    if (from === 0) return position;
+    if (from === 0 || heldBack.has(from)) return position;
     const back = Math.min(position, from - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return "moved";
     await checkpointStore.remove(rows.rewrite);
@@ -607,7 +636,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // What a retired type's values are sealed as follows the set a walk last sealed every value
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
-    const listed = await listRows();
+    let { listed, heldBack } = await listRows();
     let started = await checkpointStore.get(rows.started);
     if (started !== 0 && walkedSince(started, listed)) {
       for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
@@ -621,11 +650,25 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       started = await checkpointStore.get(rows.started);
     }
     const others = othersRunning(at, listed);
+    if (others) {
+      othersSeen = true;
+      settled = false;
+    } else if (!settled) {
+      const left = othersSeen || heldBack.size > 0 || (await checkpointStore.get(rows.rewrite)) > 0;
+      if (left && settle !== undefined) {
+        if (!(await settle())) {
+          restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
+          return 0;
+        }
+        ({ listed, heldBack } = await listRows());
+      }
+      settled = true;
+    }
     const position = others
       ? await checkpointStore.get(rows.position)
-      : await rewind(await checkpointStore.get(rows.position));
+      : await rewind(await checkpointStore.get(rows.position), heldBack);
     if (position === "moved") return 0;
-    const walked = await walk(position, !others, fresh);
+    const walked = await walk(position, !others, heldBack, fresh);
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
     let stored = 0;
@@ -681,6 +724,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     release: lease.release,
     restored: async (first) => {
       caughtUp = false;
+      settled = false;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();

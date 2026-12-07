@@ -106,7 +106,7 @@ describe("applying entries again", () => {
     ]);
   });
 
-  it("tells each person it forgot, and leaves to the reconciliation, as intentions, the redactions that wait or that this code can never apply whole, and one no code can as applying nothing", async () => {
+  it("tells each person it forgot, and leaves to the reconciliation, as intentions, the redactions that wait or that this code can never apply whole", async () => {
     const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
     const clock = createFixedClock(new Date(CURSOR));
     const ids = createSequentialIdGenerator({ prefix: "w" });
@@ -122,7 +122,6 @@ describe("applying entries again", () => {
       "w-redacted": "redaction",
       "w-waiting": { waits: new Error("it waits") },
       "w-blocked": "blocked",
-      "w-outdated": "outdated",
     } as const;
     for (const [id, outcome] of Object.entries(outcomes)) {
       recording.add(id);
@@ -147,7 +146,6 @@ describe("applying entries again", () => {
         redaction("w-redacted"),
         redaction("w-waiting"),
         redaction("w-blocked"),
-        redaction("w-outdated"),
       ],
       actor: undefined,
       forgotten: (personId: string) => forgotten.push(personId),
@@ -157,7 +155,6 @@ describe("applying entries again", () => {
       ["w-redacted", "redaction", "applied"],
       ["w-waiting", "redaction", "reconciled"],
       ["w-blocked", "redaction", "reconciled"],
-      ["w-outdated", "redaction", "inapplicable"],
     ]);
     expect(forgotten).toEqual(["p-w-forgot"]);
     expect(
@@ -170,7 +167,6 @@ describe("applying entries again", () => {
       ["w-redacted", true],
       ["w-waiting", false],
       ["w-blocked", false],
-      ["w-outdated", false],
     ]);
   });
 
