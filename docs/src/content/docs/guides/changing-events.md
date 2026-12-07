@@ -231,7 +231,8 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   `order.OrderCreated was written in schema version 3, past the 1 OrderPlaced, the event it is now,
   reads`, saying to carry them over.
 - **A former name is no other type.** `bounda generate` reads `formerly` without running the
-  module, so it is an array of string literals, `as const` or not. Each one is the name of an event
+  module, so it is an array of string literals, `as const` or not, and the start refuses a module
+  whose `formerly` or `merged` is no longer what the generator read. Each one is the name of an event
   type, listed once, that no event or retired event of the aggregate has now, that neither the
   event's `merged` nor another event of it lists, and none is `ScheduledCommandFailed`: a name a
   new event takes back is refused. The generator and the start refuse the same, in the same words.

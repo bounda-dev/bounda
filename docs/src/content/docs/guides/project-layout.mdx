@@ -352,7 +352,8 @@ types](/guides/changing-events/#merging-event-types)). A policy whose name ends 
 exports `on` with the event type names it reacts to, a string or an array of strings written as
 literals, `export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads to
 type its `event` with each event it names; it refuses an `on` it cannot read, and one that names an
-event the aggregate does not have, has retired, renamed or merged into another. It warns about a
+event the aggregate does not have, has retired, renamed or merged into another, and the start
+refuses a policy whose `on` is no longer what the generator read. It warns about a
 policy that has `-on-` but names no event and exports no `on`, a misspelling most likely.
 
 ```ts
