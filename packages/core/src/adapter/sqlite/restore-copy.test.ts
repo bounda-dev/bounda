@@ -192,6 +192,15 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     await forgotten.adapter.restore?.({ copy: open });
     expect(fence(forgotten.db)).toEqual([{ tenant: "acme", state: "forgotten", since }]);
     expect(rowsOf(forgotten.db, "SELECT count(*) AS n FROM notes")).toEqual([{ n: 3 }]);
+    // Open under the token an unfreeze left, which the copy's open fence lacks.
+    const reopened = await seeded(fresh("reopened"), 1);
+    reopened.db.exec(
+      `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since", "token") VALUES ('app', '', 'open', '', 'unfrozen')`,
+    );
+    await reopened.adapter.restore?.({ copy: open });
+    expect(rowsOf(reopened.db, 'SELECT "state", "token" FROM bounda_tenant_fence')).toEqual([
+      { state: "open", token: "unfrozen" },
+    ]);
     const frozen = await seeded(fresh("frozen"), 4);
     frozen.db.exec(
       `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since") VALUES ('app', 'acme', 'frozen', '${since}')`,
