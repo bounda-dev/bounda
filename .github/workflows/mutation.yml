@@ -84,66 +84,6 @@ jobs:
           path: mutation/pr
           key: mutation-pr-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mutation-pr-
-      # Until main has left its first reports under the key above, the incremental files it
-      # saved for each package before this workflow serve as its reports.
-      - if: hashFiles('mutation/main/core.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/core/.stryker-tmp/incremental.json
-          key: stryker-core-${{ github.sha }}
-          restore-keys: stryker-core-
-      - if: hashFiles('mutation/main/sqlite.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/sqlite/.stryker-tmp/incremental.json
-          key: stryker-sqlite-${{ github.sha }}
-          restore-keys: stryker-sqlite-
-      - if: hashFiles('mutation/main/postgresql.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/postgresql/.stryker-tmp/incremental.json
-          key: stryker-postgresql-${{ github.sha }}
-          restore-keys: stryker-postgresql-
-      - if: hashFiles('mutation/main/cli.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/cli/.stryker-tmp/incremental.json
-          key: stryker-cli-${{ github.sha }}
-          restore-keys: stryker-cli-
-      - if: hashFiles('mutation/main/react-router.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/react-router/.stryker-tmp/incremental.json
-          key: stryker-react-router-${{ github.sha }}
-          restore-keys: stryker-react-router-
-      - if: hashFiles('mutation/main/create-bounda.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/create-bounda/.stryker-tmp/incremental.json
-          key: stryker-create-bounda-${{ github.sha }}
-          restore-keys: stryker-create-bounda-
-      - if: hashFiles('mutation/main/cloudflare.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/cloudflare/.stryker-tmp/incremental.json
-          key: stryker-cloudflare-${{ github.sha }}
-          restore-keys: stryker-cloudflare-
-      - if: hashFiles('mutation/main/test-containers.json') == ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: packages/test-containers/.stryker-tmp/incremental.json
-          key: stryker-test-containers-${{ github.sha }}
-          restore-keys: stryker-test-containers-
-      - shell: bash
-        run: |
-          mkdir -p mutation/main
-          for package in $(jq -r '.[]' <<<"$PACKAGES"); do
-            legacy="packages/$package/.stryker-tmp/incremental.json"
-            if [ ! -f "mutation/main/$package.json" ] && [ -f "$legacy" ]; then
-              mv "$legacy" "mutation/main/$package.json"
-              echo "$package starts from the incremental file main saved before this workflow"
-            fi
-          done
       # A push to main is a pull request merged, whose last run tested these very changes. Its
       # reports usually name the tree main now has, and the plan then takes no shard. A pull
       # request from a fork is left out: its run is not the repository's word. Best effort: with
@@ -233,7 +173,7 @@ jobs:
           retention-days: 1
 
   # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
-  # no threshold: its report counts the survivors the mask hid as killed, and only its own files
+  # no threshold: its report counts the mutants the mask hid as killed, and only its own files
   # are its to tell, so the report job holds the score. The timeout fits a shard of a run that
   # tests every mutant. It starts alongside ci.yml's `check` rather than after it: mutation is
   # the longest job, and waiting would add `check`'s whole run to every pull request's.
