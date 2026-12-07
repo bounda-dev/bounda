@@ -260,6 +260,21 @@ describe("readExports", () => {
     }
   });
 
+  it("reads a type clause on past a line break after a token that leaves its type unfinished", () => {
+    for (const clause of [
+      "as Trigger |",
+      "satisfies Triggers &",
+      "as Events.",
+      "as () =>",
+      "as readonly",
+      "satisfies keyof",
+    ]) {
+      const source = `export const on = ["OrderPaid"] ${clause}\n  Other, other = 1;\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+      expect([...readExports(source).names], source).toEqual(["on", "other"]);
+    }
+  });
+
   it("takes a function or a class after a void or a ! that starts an expression for an expression, which declares nothing", () => {
     for (const source of [
       'const on = ["OrderPaid"]\nvoid function on() {}\nexport { on }\n',
@@ -284,6 +299,15 @@ describe("readExports", () => {
         expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPlaced"]));
       }
       const source = `export const picked = ${after}\nrun, on = ["OrderPaid"]\n`;
+      expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+  });
+
+  it("reads a module or a namespace that names nothing after it as an expression statement, as any other", () => {
+    // A line break after a `void` that may end a type ends a statement, so the function after it
+    // binds `on` again.
+    for (const statement of ["module.exports", "namespace.handler", "handlers.paid"]) {
+      const source = `const on = ["OrderPaid"]\n${statement} = () => void\nfunction on() {}\nexport { on }\n`;
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
     }
   });
@@ -521,6 +545,7 @@ describe("readExports", () => {
       'export const on = "OrderPaid" satisfies string | -1;',
       'export const on = "OrderPaid" as unknown as -1;',
       'export const on = "OrderPaid" as Offset<-1>;',
+      'export const on = "OrderPaid" as Offset<Cents extends -1 ? 0 : 1>;',
       'export const on = ["OrderPaid"] as const as readonly Extract<Event["type"], string>[];',
       'export const on = ["OrderPaid"] satisfies\n  readonly string[];',
       'export const on = ["OrderPaid"] satisfies ReadonlyArray<\n  Event["type"]\n>;',

@@ -64,7 +64,7 @@ describe("tokenize", () => {
     }
   });
 
-  it("reads a / after an operand as a division, first on its line too", () => {
+  it("reads a / after an operand as a division, first or last on its line too", () => {
     for (const operand of [
       "total",
       "1",
@@ -80,7 +80,11 @@ describe("tokenize", () => {
       "a as Cents<2>",
       "a as Array<Array<number>>",
     ]) {
-      for (const source of [`${operand} / 2 / 3`, `${operand}\n  / 2 / 3`]) {
+      for (const source of [
+        `${operand} / 2 / 3`,
+        `${operand}\n  / 2 / 3`,
+        `${operand} / 2 /\n  3`,
+      ]) {
         expect(read(source).slice(-4), source).toEqual([
           "punctuator /",
           "number 2",
