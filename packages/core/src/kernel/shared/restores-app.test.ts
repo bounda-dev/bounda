@@ -1434,6 +1434,28 @@ describe("a copy restored by hand under a frozen tenant", () => {
     await expect(register(app, "c-2")).rejects.toMatchObject({ code: "TENANT_FROZEN", frozenAt });
   });
 
+  it("has the forget ledger's fence raised again with it, when a copy of the ledger was restored by hand too", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-ledger-"));
+    const { adapter, db } = createNodeSqliteAdapter();
+    const ledger = createNodeSqliteAdapter(join(directory, "ledger.db"));
+    const logger = recordingLogger();
+    const { app } = await start({
+      adapter,
+      logger,
+      runtime: { personalData: { forgetLedger: { store: ledger.adapter } } },
+    });
+    await register(app, "c-1");
+    await app.runUntilIdle();
+    const [copy, ledgerCopy] = [copyOf(db), copyOf(ledger.db)];
+    const { frozenAt } = await app.freezeTenant("default");
+    expect((await app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
+    restore(db, copy);
+    restore(ledger.db, ledgerCopy);
+    await app.runUntilIdle();
+    expect(raised(logger)).toHaveLength(1);
+    expect((await app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
+  });
+
   it("has its fence raised again by an instance that runs no worker, at its next look", async () => {
     const directory = mkdtempSync(join(tmpdir(), "bounda-web-"));
     const store = createNodeSqliteAdapter(join(directory, "store.db"));

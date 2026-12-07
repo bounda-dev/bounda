@@ -2007,4 +2007,26 @@ describe("currentNamingOf", () => {
     expect(namingOf(["first", "last"])).toEqual({ schemaVersion: 2, fields: ["address"] });
     expect(namingOf(["first"])).toBeNull();
   });
+
+  it("names none where the upcasts cannot read the event, or where it is stored in its current shape", () => {
+    const throwing = registryOf(({ first }) => ({ address: (first as string).toUpperCase() }));
+    const unread = stored({ first: null });
+    expect(
+      currentNamingOf({
+        aggregates: aggregatesOf(throwing),
+        event: unread,
+        payload: unread.payload as Record<string, unknown>,
+        fields: ["first"],
+      }),
+    ).toBeNull();
+    const current = stored({ address: "Bilbao" }, { schemaVersion: 2 });
+    expect(
+      currentNamingOf({
+        aggregates: aggregatesOf(joined),
+        event: current,
+        payload: current.payload as Record<string, unknown>,
+        fields: ["address"],
+      }),
+    ).toBeNull();
+  });
 });
