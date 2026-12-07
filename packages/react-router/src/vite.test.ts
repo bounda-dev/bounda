@@ -186,7 +186,8 @@ const harness = (root: string, options?: Parameters<typeof bounda>[0]): Harness 
     },
     load: (id, consumer) => {
       const load = hookOf(plugin, "load") as (this: unknown, id: string) => unknown;
-      return load.call({ environment: { config: { consumer } } }, id);
+      // Vite hands a hook a file's id with `/`, on Windows too.
+      return load.call({ environment: { config: { consumer } } }, normalizePath(id));
     },
     resolve: (id) => {
       const resolveId = hookOf(plugin, "resolveId") as (this: unknown, id: string) => unknown;
