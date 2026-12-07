@@ -1,6 +1,11 @@
 import type { ReadModelStorage, Storage } from "../adapter/adapter.ts";
 import type { ForgetLedger } from "../adapter/storage/forget-ledger.ts";
-import { isFenceError, type TenantFence } from "../adapter/storage/tenant-fence.ts";
+import {
+  isFenceError,
+  sameFence,
+  type TenantFence,
+  type TenantFenceStore,
+} from "../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../contracts/clock.ts";
 import { TenantForgottenError, TenantFrozenError } from "../contracts/errors.ts";
 import type { LogFields, Logger } from "../contracts/logger.ts";
@@ -40,14 +45,66 @@ const refuseForgotten = (fence: TenantFence): void => {
   if (fence.state === "forgotten") throw new TenantForgottenError(fence.tenant, fence.since);
 };
 
-// Every fence with the time the first raise took. The ledger goes first, so no intention lands
-// that the database would then refuse; what it recorded is committed while the database still
-// takes writes; the read models go last, as only the stream feeds them. A freeze cut short is
-// finished by the next one. One whose drain rejects while the database still takes writes lowers
-// the ledger's fence back: nothing says the tenant is frozen, so nothing may refuse a forgetting.
-// Another freeze of the tenant at once, on another instance, may freeze the database meanwhile, so
-// the one that lowered it raises it again when it finds the database frozen after, and the one that
-// froze the database raises it again after: whichever comes last leaves both frozen.
+const freshToken = (): string => crypto.randomUUID();
+
+// Sets `fence` over `found` in one compare-and-set, and resolves whether it stands: `false` once
+// another call changed the fence after `found` was read.
+const replaced = async (
+  store: TenantFenceStore,
+  found: TenantFence,
+  fence: TenantFence,
+): Promise<boolean> => sameFence(await store.set(fence, { expected: found }), fence);
+
+// The database's fence is never raised while the ledger's is open, whatever runs beside on any
+// instance and whatever stops or stalls between two steps. Each fence changes only by a
+// compare-and-set to a token of the call's own, and:
+// - a raise of the database's goes over the fence the call read before it raised the ledger's;
+// - a lowering of the ledger's goes from the fence the call held before it set the database's
+//   open, under a token of its own.
+// A raise that read the database's fence before that set then fails; one that read it after raised
+// the ledger's after it too, so the lowering fails.
+
+// Raises the ledger's fence under a token of its own, over whatever it held, keeping the time it
+// was first raised.
+const raiseLedger = async (
+  ledger: TenantFenceStore,
+  tenant: string,
+  since: string,
+): Promise<TenantFence> => {
+  for (;;) {
+    const found = await ledger.read();
+    refuseForgotten(found);
+    const raised: TenantFence = {
+      state: "frozen",
+      tenant,
+      since: found.state === "frozen" ? found.since : since,
+      token: freshToken(),
+    };
+    if (await replaced(ledger, found, raised)) return raised;
+  }
+};
+
+// Lowers the ledger's fence from `raised`, once the database's stands open under a token of its
+// own; leaves it as it is while the database's is not open.
+const lowerLedger = async (
+  storage: TenantFenceStore,
+  ledger: TenantFenceStore,
+  raised: TenantFence,
+): Promise<void> => {
+  for (;;) {
+    const found = await storage.read();
+    if (found.state !== "open") return;
+    if (await replaced(storage, found, { state: "open", token: freshToken() })) break;
+  }
+  await ledger.set({ state: "open" }, { expected: raised });
+};
+
+// The ledger's fence goes first, so no intention lands that the database would then refuse; what
+// it recorded is committed while the database still takes writes; the read models go last, as only
+// the stream feeds them. A freeze cut short is finished by the next one. One whose drain rejects
+// lowers the ledger's fence back while the database's stands open: nothing says the tenant is
+// frozen, so nothing may refuse a forgetting. Another call that changed the database's fence
+// meanwhile has everything read again.
 export const freezeStores: FreezeStoresFunction = async ({
   tenant,
   storage,
@@ -57,47 +114,44 @@ export const freezeStores: FreezeStoresFunction = async ({
   clock,
   drain,
 }) => {
-  const current = await storage.fence.read();
-  refuseForgotten(current);
-  const fence: TenantFence =
-    current.state === "frozen"
-      ? current
-      : { state: "frozen", tenant, since: clock.now().toISOString() };
-  if (ledger !== null) {
-    refuseForgotten(await ledger.fence.set(fence));
-  }
-  try {
-    await drain();
-  } catch (error) {
-    if (ledger !== null && (await storage.fence.read()).state === "open") {
-      await ledger.fence.set({ state: "open" });
-      const after = await storage.fence.read();
-      if (after.state === "frozen") await ledger.fence.set(after);
+  for (;;) {
+    const found = await storage.fence.read();
+    refuseForgotten(found);
+    const since = found.state === "frozen" ? found.since : clock.now().toISOString();
+    const raised = ledger === null ? null : await raiseLedger(ledger.fence, tenant, since);
+    try {
+      await drain();
+    } catch (error) {
+      if (ledger !== null && raised !== null) {
+        await lowerLedger(storage.fence, ledger.fence, raised);
+      }
+      throw error;
     }
-    throw error;
+    const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
+    if (!(await replaced(storage.fence, found, fence))) continue;
+    await tenantKeys?.freeze(since);
+    for (const { storage: readModel } of readModels) await readModel.fence.set(fence);
+    return { tenant, frozenAt: since };
   }
-  refuseForgotten(await storage.fence.set(fence));
-  if (ledger !== null) refuseForgotten(await ledger.fence.set(fence));
-  await tenantKeys?.freeze(fence.since);
-  for (const { storage: readModel } of readModels) await readModel.fence.set(fence);
-  return { tenant, frozenAt: fence.since };
 };
 
 export interface TenantFreezer {
   freeze(drain: FreezeStoresArgs["drain"]): Promise<TenantFrozenResult>;
+  unfreeze(): Promise<void>;
 }
 
 export interface CreateTenantFreezerFunction {
   (args: Omit<FreezeStoresArgs, "drain">): TenantFreezer;
 }
 
-// `freezeStores` one at a time on this instance. Beside another, a freeze whose drain rejects
-// lowers the ledger's fence while the other, drained, freezes the database: an intention landing
-// in between would be refused its commit. Between instances it still may, until the one that
-// lowered the fence raises it again.
+// `freezeStores` and `unfreezeStores` one at a time on this instance, so they take turns rather
+// than have each other read again.
 export const createTenantFreezer: CreateTenantFreezerFunction = (stores) => {
   const mutex = createMutex();
-  return { freeze: (drain) => mutex.run(() => freezeStores({ ...stores, drain })) };
+  return {
+    freeze: (drain) => mutex.run(() => freezeStores({ ...stores, drain })),
+    unfreeze: () => mutex.run(() => unfreezeStores(stores)),
+  };
 };
 
 export interface UnfreezeStoresFunction {
@@ -107,19 +161,26 @@ export interface UnfreezeStoresFunction {
 // The key record goes first, so a record that says frozen means the database was, unless a copy
 // restored by hand lowered it (see `createFreezeKeeper`). The ledger's fence goes last: an
 // intention it took while the database still refused its commit would be committed by a
-// reconciliation after the caller was told it was refused.
+// reconciliation after the caller was told it was refused. A freeze that raised the ledger's fence
+// since it was read, open or not, has it lowered once more, from what it holds then.
 export const unfreezeStores: UnfreezeStoresFunction = async ({
   storage,
   readModels,
   ledger,
   tenantKeys,
 }) => {
-  const open: TenantFence = { state: "open" };
   refuseForgotten(await storage.fence.read());
   await tenantKeys?.unfreeze();
-  refuseForgotten(await storage.fence.set(open));
-  for (const { storage: readModel } of readModels) await readModel.fence.set(open);
-  if (ledger !== null) refuseForgotten(await ledger.fence.set(open));
+  for (;;) {
+    const held = ledger === null ? null : await ledger.fence.read();
+    if (held !== null) refuseForgotten(held);
+    const found = await storage.fence.read();
+    refuseForgotten(found);
+    if (!(await replaced(storage.fence, found, { state: "open", token: freshToken() }))) continue;
+    for (const { storage: readModel } of readModels) await readModel.fence.set({ state: "open" });
+    if (ledger === null || held === null) return;
+    if (await replaced(ledger.fence, held, { state: "open" })) return;
+  }
 };
 
 export interface WhollyFrozenFunction {
@@ -217,8 +278,10 @@ export const fenceAwareLogger: FenceAwareLoggerFunction = (logger, refused) => (
 
 export interface CreateFreezeKeeperArgs {
   readonly tenant: string;
-  // The fence of each database of the tenant: the storage's, and each read model's.
-  readonly stores: () => readonly Pick<Storage, "fence">[];
+  readonly storage: Pick<Storage, "fence">;
+  // Those built so far.
+  readonly readModels: () => readonly Pick<ReadModelStorage, "fence">[];
+  readonly ledger: Pick<ForgetLedger, "fence"> | null;
   // Since when the tenant key record, read now, says the tenant is frozen; `null` while it is not.
   readonly record: () => Promise<string | null>;
   readonly clock: Clock;
@@ -239,11 +302,14 @@ export interface CreateFreezeKeeperFunction {
 
 // A copy restored by hand brings back the fence it held, and the record, in a store apart, is what
 // says the tenant is frozen. The record is read again at most once every
-// `TENANT_CHECK_INTERVAL_MS`, and the fences only while it says frozen; a raise the record no
-// longer backs once read again, as a thaw that lowered it meanwhile, is lowered back.
+// `TENANT_CHECK_INTERVAL_MS`, and the fences only while it says frozen. They are raised as a freeze
+// raises them, the ledger's first; a raise the record no longer backs once read again, as a thaw
+// that lowered it meanwhile, is lowered back, the ledger's last.
 export const createFreezeKeeper: CreateFreezeKeeperFunction = ({
   tenant,
-  stores,
+  storage,
+  readModels,
+  ledger,
   record,
   clock,
   logger,
@@ -268,24 +334,36 @@ export const createFreezeKeeper: CreateFreezeKeeperFunction = ({
         if (fresh !== undefined) known = fresh;
       }
       if (known === null) return false;
-      const open: Pick<Storage, "fence">[] = [];
-      for (const store of stores()) {
-        if ((await store.fence.read()).state === "open") open.push(store);
+      const open: { readonly store: Pick<Storage, "fence">; readonly found: TenantFence }[] = [];
+      for (const store of [storage, ...readModels()]) {
+        const found = await store.fence.read();
+        if (found.state === "open") open.push({ store, found });
       }
       if (open.length === 0) return false;
       const since = await read();
       if (since === undefined) return false;
       known = since;
       if (since === null) return false;
-      for (const store of open) await store.fence.set({ state: "frozen", tenant, since });
+      const ledgerRaised = ledger === null ? null : await raiseLedger(ledger.fence, tenant, since);
+      const raised: { readonly store: Pick<Storage, "fence">; readonly fence: TenantFence }[] = [];
+      for (const { store, found } of open) {
+        const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
+        if (await replaced(store.fence, found, fence)) raised.push({ store, fence });
+      }
       if ((await read()) === null) {
         known = null;
-        for (const store of open) await store.fence.set({ state: "open" });
+        for (const { store, fence } of raised) {
+          await replaced(store.fence, fence, { state: "open", token: freshToken() });
+        }
+        if (ledger !== null && ledgerRaised !== null) {
+          await lowerLedger(storage.fence, ledger.fence, ledgerRaised);
+        }
         return false;
       }
+      if (raised.length === 0) return false;
       logger.warn(
         "the tenant is frozen and a database's fence was open, as a copy restored by hand leaves it: raised again",
-        { tenant, frozenAt: since, databases: open.length },
+        { tenant, frozenAt: since, databases: raised.length },
       );
       return true;
     },

@@ -290,7 +290,6 @@ import {
   type FencedStores,
   fenceAwareLogger,
   type TenantFrozenResult,
-  unfreezeStores,
   whollyFrozen,
 } from "./tenant-fences.ts";
 import { type AppWitness, type Witness, witnessedConfig, witnessHooksOf } from "./witness.ts";
@@ -518,19 +517,24 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * and the tenant key store each refuse it with `TenantFrozenError` and keep nothing of it, and
    * the background work waits. Reads go on. What the forget ledger recorded and the database did
    * not hold yet is committed first, so the stores agree. Resolves once every store is frozen, to
-   * since when; calling it again resolves to the same freeze, finishing one cut short. Rejects
+   * since when; calling it again resolves to the same freeze, finishing one cut short. Beside
+   * another freeze or an unfreeze of the tenant, on this instance or another, and whatever stops or
+   * stalls between two of their steps, the database's fence is never raised while the ledger's is
+   * open: a freeze that resolves leaves both raised, unless an unfreeze lowered them after. Rejects
    * with `TenantForgottenError` for a forgotten tenant, and with `ValidationError` when `tenant`
-   * is not the app's. Rejects too, every fence left as it found it, while the ledger holds an
-   * entry this code cannot commit yet: `ValidationError` for a redaction that waits to apply whole
-   * to an event stored in an older shape, `SchemaAheadError` for one that names an event's fields
-   * in a schema version newer code reads, `CategoryAheadError` for a category newer code declared.
-   * Every other entry the ledger held is committed to the database by then, and stays so.
+   * is not the app's. Rejects too while the ledger holds an entry this code cannot commit yet,
+   * raising no fence of the database's and lowering the ledger's it raised once the database's
+   * stands open: `ValidationError` for a redaction that waits to apply whole to an event stored in
+   * an older shape, `SchemaAheadError` for one that names an event's fields in a schema version
+   * newer code reads, `CategoryAheadError` for a category newer code declared. Every other entry
+   * the ledger held is committed to the database by then, and stays so.
    */
   freezeTenant(tenant: string): Promise<TenantFrozenResult>;
   /**
    * Lifts `freezeTenant`: every store takes the tenant's writes again, and the background work
-   * goes on, here at once and on another instance within `TENANT_CHECK_INTERVAL_MS`. Resolves at
-   * once for a tenant not frozen. Rejects as `freezeTenant` does.
+   * goes on, here at once and on another instance within `TENANT_CHECK_INTERVAL_MS`. Resolves
+   * once every fence is lowered, the ledger's last, unless a freeze raised them after; at once for
+   * a tenant not frozen. Rejects as `freezeTenant` does.
    */
   unfreezeTenant(tenant: string): Promise<void>;
   /**
@@ -1402,7 +1406,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const fencedDatabases: Pick<Storage, "fence">[] = [adapted];
     const freezeKeeper = createFreezeKeeper({
       tenant: tenantId,
-      stores: () => fencedDatabases,
+      storage: adapted,
+      readModels: () => fencedDatabases.slice(1),
+      ledger: forgetLedger?.store ?? null,
       record: async () => {
         if (hierarchy === null) return null;
         await hierarchy.tenantKeys.refresh();
@@ -2989,7 +2995,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     };
     const unfreezeThisTenant = async (name: string): Promise<void> => {
       named("unfreezeTenant", name);
-      await unfreezeStores(fencedStores);
+      await freezer.unfreeze();
       freezeKeeper.recorded(null);
       await fences.check({ now: true });
       // The thaw writes what the starts the freeze held declared, before it resolves.

@@ -1140,7 +1140,11 @@ describe("a Durable Object whose keys and ledger the keeper holds", () => {
       env,
       tenant,
     });
-    expect(await ledger.fence.read()).toEqual({ state: "frozen", tenant, since: frozen.frozenAt });
+    expect(await ledger.fence.read()).toMatchObject({
+      state: "frozen",
+      tenant,
+      since: frozen.frozenAt,
+    });
     await expect(
       ledger.append([
         {

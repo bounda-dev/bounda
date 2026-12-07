@@ -3295,18 +3295,36 @@ status.
    the rest, then rejects, with `ValidationError` for the first redaction, `The forget ledger holds
    a redaction, <id>, that waits to apply to an event stored in an older shape, ...`, naming the
    entry it applies where it was applied again by hand, `SchemaAheadError` for the second, and
-   `CategoryAheadError` for the category, freezing nothing: it lowers the ledger's fence again, so the ledger takes every
-   forgetting, restriction and redaction again, as the database does. Call it again once the deploy
-   has finished. A redaction this code can [never apply whole](#correcting-a-persons-data), which no
-   deploy that finishes would let apply, is left in the ledger, warned of, and the freeze goes on.
+   `CategoryAheadError` for the category, freezing nothing: once the database's fence stands open,
+   it lowers the ledger's fence it raised, so the ledger takes every forgetting, restriction and
+   redaction again, as the database does. Call it again once the deploy has finished. A redaction
+   with a target this code can [never apply](#correcting-a-persons-data) is kept in the ledger,
+   warned of, and the freeze goes on, its other targets applied; one that waits for the previous
+   code rejects it, as above, until that code has stopped.
 3. The database's, and the tenant key store's record.
 4. Each read model's. A projection that had not caught up stays where it was, and the export says
    how far each one got.
 
 A copy of the database restored under the app is settled before any of it. Calling it again
-resolves to the same freeze, with the time it first took, and finishes one cut short; calls on one
-instance run one after the other, so one that rejects never lowers the ledger's fence while another
-freezes the database.
+resolves to the same freeze, with the time it first took, and finishes one cut short.
+
+On one instance, freezes and unfreezes run one after the other. Beside another instance, as
+`bounda freeze-tenant` beside an admin route, or a call tried again on another node, each sets the
+ledger's fence and the database's by a compare-and-set, under a token of its own: a freeze raises
+the database's fence only over the one it read before it raised the ledger's, and a freeze or an
+unfreeze lowers the ledger's fence only from the one it read before it set the database's open. A
+call whose compare-and-set finds a fence changed meanwhile reads both again before it goes on. So
+the database is never frozen while the ledger is open, whatever runs beside, and whatever stops or
+stalls between two steps:
+
+- A second freeze freezes over the first's fences, and both resolve to the same freeze.
+- Of two freezes whose drains differ, as in a deploy where an entry waits for one release and not
+  the other, the one that rejects leaves the ledger frozen once the other froze the database.
+- A freeze beside an unfreeze ends with both stores frozen or both open, as whichever of the two
+  set the database's fence last left them.
+- A call that stops between two steps leaves at most the ledger's fence raised with the database's
+  open, a freeze cut short, which the next freeze or unfreeze finishes.
+
 `app.status().frozenTenant` is `{ frozenAt, whole }`, `whole` `false` while a store is not frozen
 yet, and `bounda status` prints `frozen tenant: since ...`; `null` while the tenant is not frozen.
 
@@ -3345,7 +3363,8 @@ declaration, or to the next pass of any instance.
 The record is the freeze's own account, kept apart from the database, so a copy restored by hand,
 which brings back the fence it held, does not lift it: while the record says the tenant is frozen,
 a start, each pass of an instance that runs a worker and each look of one that does not raise
-again the fence of any database of the tenant that shows it open, and log it. A forgotten tenant's
+again the fence of any database of the tenant that shows it open, the ledger's first, as a freeze
+raises them, and log it. A forgotten tenant's
 database is settled again the same way, from its fence. See
 [Limitations](/reference/limitations/) for the moments before.
 
