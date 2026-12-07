@@ -325,9 +325,12 @@ right after.
 
 - `react-router dev` boots the app on the first request. A change under `app/domain` or
   `app/read` regenerates the types, and the next request boots an app from the new modules; so
-  does a change to `bounda.config.ts`. Nothing to restart, no second generator process; a layout
-  that breaks a convention is reported in the terminal and the last good registry keeps serving.
-  `react-router build` fails on it.
+  does a change to `bounda.config.ts`. Vite reloads a changed module only once the regeneration
+  has rewritten `.bounda/registry.ts`, and both together, so an edit to an `on`, a `formerly` or a
+  `merged` never meets the start's comparison with what the generator read half done: until
+  then, requests are served by the app as it was. Nothing to restart, no second generator
+  process; a layout that breaks a convention is reported in the terminal and the last good
+  registry keeps serving. `react-router build` fails on it.
   Closing the dev server waits for a regeneration already running and drops one still waiting
   for its quiet time, so nothing writes to the project after the server has gone.
 - `react-router typegen && tsc` still needs the generated files first, so keep
@@ -503,7 +506,7 @@ processes and scheduled commands run in the object's alarm, as
 | Option | Default | What it does |
 |---|---|---|
 | `consistency` | `"read-your-writes"` | `"read-your-writes"` reads its own writes; `"eventual"` serves the app as booted. |
-| `debounceMs` | `100` | Quiet time after a change before regenerating. |
+| `debounceMs` | `100` | Quiet time after a change before regenerating, which Vite waits for before it reloads the changed module. |
 | `tenantApps` | `{ max: 100, idleMs: 900000 }` | With a `tenant` on Node: how many tenants' apps run at once, and for how long one is kept without a request. |
 
 ## Without the plugin

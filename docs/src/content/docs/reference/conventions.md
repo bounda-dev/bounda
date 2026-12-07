@@ -8,15 +8,18 @@ sidebar:
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
 `bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
 imports no module. The text it reads is what a module exports, and three values written as
-literals in a top-level `const` of the module, `export const on = ["OrderPaid"]` or one that
-`export { triggers as on }` lists, in parentheses or after a type assertion such as `<const>` too:
-the `formerly` and `merged` of an upcast module and the `on` of a policy or a projection. A
-declaration of one of them whose value is not such a literal, such as a destructuring, a `let`, a
+literals: the `formerly` and `merged` of an upcast module and the `on` of a policy or a projection.
+Each stands alone in a top-level `const` statement that declares nothing else, its value a string
+literal or an array of them, in parentheses or after a type assertion such as `<const>` too, with
+nothing after it but `as` and `satisfies` clauses: `export const on = ["OrderPaid"]`, or
+`const triggers = ["OrderPaid"]` that `export { triggers as on }` lists. A declaration of one of
+them in any other form, such as a second declarator in the statement, a destructuring, a `let`, a
 re-export `from` another module or an expression after `as` or `satisfies`, is refused. What the
 module does with the literal after declaring it is not read: `.bounda/registry.ts` records what
-the generator read, and the app refuses to start while a module exports anything else, because it
+the generator read, the app refuses to start while a module exports anything else, because it
 changes the literal after declaring it or was edited since the generator ran
-([what boot refuses](#what-boot-refuses)). This page is the contract in one place.
+([what boot refuses](#what-boot-refuses)), and from then on it runs on what it compared, whatever
+the module holds later. This page is the contract in one place.
 [Project layout](/guides/project-layout/) and [Read models](/guides/read-models/) explain each kind
 of module with an example, and [Names](/guides/project-layout/#names) how a file name becomes the
 key and the type your code sees.
@@ -168,9 +171,16 @@ Some rules need the modules themselves, so the app checks them when it is create
   `bounda generate` read of it, which `.bounda/registry.ts` records beside the module: one written
   since the generator ran, or that the module changes after declaring it, is refused as
   `aggregates.order.policies.settle: exports on = ["OrderPaid", "OrderPlaced"] but bounda generate
-  read ["OrderPaid"]: write it as a literal and run bounda generate again`, so the types the
-  generator wrote never disagree with the app that runs. A registry without that record, written
-  by hand, is not checked;
+  read ["OrderPaid"]: run bounda generate again if the module changed since it ran; otherwise
+  declare on alone, as a literal of what the module exports, and change it nowhere`, so the types
+  the generator wrote never disagree with the app that runs. While `bounda generate --watch` or
+  the `bounda()` Vite plugin catches up with an edit, see [the CLI](/reference/cli/#bounda-generate);
+- a registry that an older `bounda generate` wrote, without that record on every aggregate and
+  read model, is refused by `boot()`, the CLI and the hosts of
+  [React Router](/guides/react-router/) and [Cloudflare](/adapters/cloudflare/) as
+  `.bounda/ was written by an older bounda generate: run bounda generate`. `createApp` and
+  `createTestApp` also take a registry built by hand, which they hold to the record it carries,
+  if any;
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
   runtime's own `bounda` included, or is a retired one, a name an event had before, saying the
   name it has now, or a merged one, an `on` that names no event or one more than once, and a
@@ -245,7 +255,7 @@ and not failed on:
 
 | Path | Holds |
 | --- | --- |
-| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, with what the generator read of each `on`, `formerly` and `merged` as `literals`, which the start holds the modules to, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
+| `.bounda/registry.ts` | Every module, grouped as the runtime needs it, with what the generator read of each `on`, `formerly` and `merged` as `literals` on every aggregate and read model, `{}` where there is nothing to record, which the start holds the modules to, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
 | `.bounda/register.d.ts` | Registers the registry type, the type of the `ports` section, the names of the categories of personal data, in use and retired, as `personalCategories` and `retiredPersonalCategories`, and those of the read models that project `PersonalDataForgotten` as `forgettingReadModels`, with `@bounda-dev/core/register`, so `boot()` and `BoundaApp` are typed for the project without a type argument, `defineConfig` checks the implementation names and asks for a forget ledger as the start does, and `personal({ category })` and `forget` check the categories |
 | `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports declare recipients, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `bounda.personal-data.ts` declares in use, `RetiredPersonalCategory`, those it retired, both `never` without the file, its `PersonalDataDeclaration` check, `ForgettingReadModel`, the read models a projection of which is handed `PersonalDataForgotten` by the values of its `on` the generator read, `never` without one, and the contracts the files at the project root import, which have no `+types`: `PersonalData` (`Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`, `OnHostRejection`), each when its file exists |
 | `app/**/+types/<name>.ts` | The argument types each module under `app/` imports; a port's: `Port.ReturnsPersonalData`, and, when it declares a `recipient`, `Port.Recipient` and its handlers' arguments. An implementation has none: it imports its port |

@@ -104,9 +104,12 @@ as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) a
 [`merged`](/guides/changing-events/#merging-event-types) of an upcast module, held to the rules the
 start holds them to, and the `on` of a policy or a projection, which types its handler and must
 name events as they are named now
-([what the generator refuses](/reference/conventions/#what-the-generator-refuses)). The registry
-records what it read of each beside the module, and the app refuses to start while a module exports
-anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)).
+([what the generator refuses](/reference/conventions/#what-the-generator-refuses)), each declared
+alone in a `const` statement of its own, as a literal. The registry records what it read of each
+beside the module, on every aggregate and read model, and the app refuses to start while a module
+exports anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)). `boot()`,
+the other commands of the CLI and the hosts refuse a registry an older `bounda generate` wrote,
+without that record: run `bounda generate` again after upgrading.
 
 ```bash
 bounda generate
@@ -163,6 +166,13 @@ start listening a moment after it is asked to, and miss what changes before. Whe
 it after 20 tries, a second, it prints a warning that watching may miss changes, removes the file
 and goes on. A run that fails prints its problems and watching goes on; a first run that fails
 outright, such as a file where `.bounda/` should be, ends it. `Ctrl-C` ends it too.
+
+Beside `node --watch`, an edit to an `on`, a `formerly` or a `merged` may restart the app before
+the regeneration has rewritten `.bounda/registry.ts`, and that start refuses the module as one
+`bounda generate` did not read. It needs nothing from you: the app imported the registry, so
+`node --watch` starts it again once the regeneration rewrites it, and that start succeeds. The
+[`bounda()` Vite plugin](/guides/react-router/) regenerates before Vite reloads a changed module,
+so its dev server never starts the app between the two.
 
 ### How state is inferred
 

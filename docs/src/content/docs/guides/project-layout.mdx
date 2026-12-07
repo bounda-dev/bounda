@@ -350,10 +350,12 @@ it became, while one named after a name in its `merged` is refused, since it wou
 event of the type it was merged into ([merging event
 types](/guides/changing-events/#merging-event-types)). A policy whose name ends with no event
 exports `on` with the event type names it reacts to, a string or an array of strings written as
-literals, `export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads to
-type its `event` with each event it names; it refuses an `on` it cannot read, and one that names an
-event the aggregate does not have, has retired, renamed or merged into another, and the start
-refuses a policy whose `on` is no longer what the generator read. It warns about a
+literals and declared alone in a `const` statement of its own,
+`export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads to type its
+`event` with each event it names; it refuses an `on` it cannot read, and one that names an event
+the aggregate does not have, has retired, renamed or merged into another, and the start refuses a
+policy whose `on` is no longer what the generator read
+([conventions](/reference/conventions/#what-boot-refuses)). It warns about a
 policy that has `-on-` but names no event and exports no `on`, a misspelling most likely.
 
 ```ts
