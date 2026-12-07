@@ -302,9 +302,9 @@ export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (opt
           await retain();
           return unwrap(own.readLedgerFence(tenant));
         },
-        set: async (fence) => {
+        set: async (fence, options) => {
           await retain();
-          return unwrap(own.fenceLedger(tenant, fence));
+          return unwrap(own.fenceLedger(tenant, fence, options));
         },
       },
     };

@@ -16,15 +16,28 @@ export interface TenantFenceTableStatementFunction {
 }
 
 /**
- * The fence's table, `table` already quoted: no row while the database is open.
+ * The fence's table, `table` already quoted: no row while the database is open and no set gave it
+ * a token.
  */
 export const tenantFenceTableStatement: TenantFenceTableStatementFunction = (table) =>
   `CREATE TABLE IF NOT EXISTS ${table} (
     "scope" TEXT NOT NULL PRIMARY KEY,
     "tenant" TEXT NOT NULL,
     "state" TEXT NOT NULL,
-    "since" TEXT NOT NULL
+    "since" TEXT NOT NULL,
+    "token" TEXT
   )`;
+
+export interface TenantFenceTokenStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * Adds to the fence's table, `table` already quoted, the token of the set that wrote each fence,
+ * which a fence raised before holds none of.
+ */
+export const tenantFenceTokenStatement: TenantFenceTokenStatementFunction = (table, { name }) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"token" TEXT`;
 
 /**
  * The fence of one SQL database, and what puts its writes behind it.
@@ -85,14 +98,17 @@ export const createSqlTenantFence: CreateSqlTenantFenceFunction = ({
   const p = dialect.placeholder;
   const read = async (executor: SqlExecutor): Promise<TenantFence> => {
     const [row] = await executor.all(
-      `SELECT "tenant", "state", "since" FROM ${table} WHERE "scope" = ${p(1)}`,
+      `SELECT "tenant", "state", "since", "token" FROM ${table} WHERE "scope" = ${p(1)}`,
       [scope],
     );
     if (row === undefined) return { state: "open" };
+    const token = row.token === null || row.token === undefined ? {} : { token: String(row.token) };
+    if (row.state === "open") return { state: "open", ...token };
     return {
       state: row.state === "forgotten" ? "forgotten" : "frozen",
       tenant: String(row.tenant),
       since: String(row.since),
+      ...token,
     };
   };
   const check = async (tx: SqlExecutor, pass?: "forgotten"): Promise<void> => {
@@ -106,20 +122,22 @@ export const createSqlTenantFence: CreateSqlTenantFenceFunction = ({
     check,
     store: (db) => ({
       read: () => read(db),
-      set: (asked) =>
+      set: (asked, options) =>
         db.write(async (tx) => {
           if (lock !== undefined) {
             await tx.run("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [...lock]);
           }
           const current = await read(tx);
-          const next = nextFence(current, asked);
+          const next = nextFence(current, asked, options);
           if (next === current) return current;
-          if (next.state === "open") {
+          if (next.state === "open" && next.token === undefined) {
             await tx.run(`DELETE FROM ${table} WHERE "scope" = ${p(1)}`, [scope]);
           } else {
+            // An open fence with a token is a row too, with no tenant and no time.
+            const [tenant, since] = next.state === "open" ? ["", ""] : [next.tenant, next.since];
             await tx.run(
-              `INSERT INTO ${table} ("scope", "tenant", "state", "since") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since"`,
-              [scope, next.tenant, next.state, next.since],
+              `INSERT INTO ${table} ("scope", "tenant", "state", "since", "token") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since", "token" = excluded."token"`,
+              [scope, tenant, next.state, since, next.token ?? null],
             );
           }
           return next;

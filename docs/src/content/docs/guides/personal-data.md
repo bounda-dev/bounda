@@ -3762,7 +3762,10 @@ recipient told, and resolves `false` when it removed part only, so the runtime c
 its next pass, and leaves its fence as it is; its `fence`, a `TenantFenceStore`, is the tenant's
 [freeze](#freezing-a-tenant) or forgetting there: once raised, `append` and `raiseMark` reject
 with its error, which `fenceError` makes, and write nothing, and `set` resolves once the writes
-under way ended, `nextFence` saying what it leaves (`forgotten` is final). A ledger several
+under way ended, `nextFence` saying what it leaves (`forgotten` is final): given `{ expected }`,
+the fence asked for, its `token` kept, only while the fence stands as expected, token included,
+compared and set in one atomic step, which [freezes on several instances](#freezing-a-tenant) rest
+on. A ledger several
 instances write checks the fence in the same atomic step as the write, a transaction or a compare;
 one only the tenant's own writer writes may check it in that writer.
 `forgetLedgerContract` from `@bounda-dev/core/adapter/testing` is the test it has to pass, a write

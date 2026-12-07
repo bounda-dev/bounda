@@ -344,7 +344,7 @@ export const boundForgetLedger: BoundForgetLedgerFunction = ({ ledger, timeoutMs
     clear: () => bound("clear", () => ledger.clear()),
     fence: {
       read: () => bound("fence.read", () => ledger.fence.read()),
-      set: (fence) => bound("fence.set", () => ledger.fence.set(fence)),
+      set: (fence, options) => bound("fence.set", () => ledger.fence.set(fence, options)),
     },
     ...(ledger.storeId === undefined ? {} : { storeId: ledger.storeId }),
     readLanded: (args) => bound("readLanded", () => readLanded.call(ledger, args)),

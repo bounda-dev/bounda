@@ -73,6 +73,7 @@ describe("migrateSqlite", () => {
       { scope: "checkpoints", version: 3 },
       { scope: "checkpoints", version: 4 },
       { scope: "checkpoints", version: 5 },
+      { scope: "checkpoints", version: 6 },
     ]);
   });
 
@@ -256,7 +257,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
   });
 
   it("takes the forget ledger's committed column as there already, from a migration that stopped before recording its version", async () => {
@@ -278,7 +279,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
   });
 
   it("takes the forget ledger's reached column as there already, from a migration that stopped before recording its version", async () => {
@@ -300,7 +301,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
   });
 
   it("takes the forget ledger's landed column and the marks' new table as there already, from a migration that stopped before recording its version", async () => {
@@ -325,7 +326,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
     expect(
       db
         .prepare(`SELECT "value", "raised_at" FROM "app_forget_ledger_marks" ORDER BY "raised_at"`)
@@ -355,7 +356,58 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
+  });
+
+  it("takes the token column of the database's fence and the ledger's as there already, from a migration that stopped before recording its version", async () => {
+    const { database, db } = onNodeSqlite();
+    const migrate = () =>
+      migrateSqlite({
+        db: database,
+        prefix: "app_",
+        scopes: [
+          sqliteCheckpointsScope(storageTablesFor("app_")),
+          sqliteForgetLedgerScope(`"app_forget_ledger"`),
+        ],
+      });
+    await migrate();
+    db.prepare(
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE ("scope" = 'checkpoints' AND "version" = 6) OR ("scope" = 'forget-ledger' AND "version" = 16)`,
+    ).run();
+    await migrate();
+    expect(
+      db
+        .prepare(
+          `SELECT "scope", max("version") AS "version" FROM ${schemaMigrationsTableFor("app_")} GROUP BY "scope" ORDER BY "scope"`,
+        )
+        .all(),
+    ).toEqual([
+      { scope: "checkpoints", version: 6 },
+      { scope: "forget-ledger", version: 16 },
+    ]);
+  });
+
+  it("adds the token column to a fence's table raised before, holding none for the fence raised", async () => {
+    const { database, db } = onNodeSqlite();
+    const scopes = [sqliteCheckpointsScope(storageTablesFor("app_"))];
+    await migrateSqlite({ db: database, prefix: "app_", scopes });
+    db.exec(`ALTER TABLE "app_tenant_fence" DROP COLUMN "token"`);
+    db.exec(
+      `INSERT INTO "app_tenant_fence" VALUES ('app', 'acme', 'frozen', '2026-03-01T00:00:00.000Z')`,
+    );
+    db.prepare(
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'checkpoints' AND "version" = 6`,
+    ).run();
+    await migrateSqlite({ db: database, prefix: "app_", scopes });
+    expect(db.prepare(`SELECT * FROM "app_tenant_fence"`).all()).toEqual([
+      {
+        scope: "app",
+        tenant: "acme",
+        state: "frozen",
+        since: "2026-03-01T00:00:00.000Z",
+        token: null,
+      },
+    ]);
   });
 
   it("takes the forget ledger marks' time column as there already, from a migration that stopped before recording its version", async () => {
@@ -377,6 +429,6 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 15 });
+    ).toEqual({ version: 16 });
   });
 });

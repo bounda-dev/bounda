@@ -103,7 +103,13 @@ describe("the memory adapter's fence", () => {
     await raising;
     expect(raised).toBe(true);
     expect(fence.rows()).toEqual([
-      { scope: "app", tenant: "acme", state: "frozen", since: "2026-03-01T00:00:00.000Z" },
+      {
+        scope: "app",
+        tenant: "acme",
+        state: "frozen",
+        since: "2026-03-01T00:00:00.000Z",
+        token: null,
+      },
     ]);
     await fence.store.set({ state: "open" });
     expect(fence.rows()).toEqual([]);

@@ -188,9 +188,9 @@ export const restoreSqliteCopy: RestoreSqliteCopyFunction = ({ copy, live, prefi
       prefix,
       scopes: scopes.filter(({ scope }) => held.some((version) => version.scope === scope)),
     });
+    // The live fence as it stood, its token included, over whatever the copy brought.
     if (held.some(({ scope }) => scope === "checkpoints")) {
-      await fence.set({ state: "open" });
-      await fence.set(fenced);
+      await fence.set(fenced, { expected: await fence.read() });
     }
     // Counted here, past what the copy and the database held, for the first instance that finds it
     // to take: a running one by the count it read, a stopped one when it starts, ledger or not.

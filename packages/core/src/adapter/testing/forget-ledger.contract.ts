@@ -761,6 +761,27 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await highest(ledger, "restore:generation")).toBe(5);
     });
 
+    it("sets its fence with `expected` only while it stands as expected, token included, each tenant's apart", async () => {
+      const other = await ledgerFor("tenant-b");
+      const raised: TenantFence = { ...FROZEN, token: "raised" };
+      const opened: TenantFence = { state: "open", token: "opened" };
+      expect(await ledger.fence.set(raised, { expected: { state: "open" } })).toEqual(raised);
+      // Reopened, as another instance opens it.
+      const again = await ledgerFor("tenant-a");
+      expect(await again.fence.read()).toEqual(raised);
+      expect(await again.fence.set({ state: "open" }, { expected: FROZEN })).toEqual(raised);
+      expect(await other.fence.set(opened, { expected: raised })).toEqual({ state: "open" });
+      expect(await again.fence.set(opened, { expected: raised })).toEqual(opened);
+      // Open under a token, it takes appends.
+      await ledger.append([entry("c-1", "e-1", 1)]);
+      expect(await ledger.fence.set({ state: "open" }, { expected: opened })).toEqual({
+        state: "open",
+      });
+      // Expected as it stood before, it is left as it stands.
+      expect(await ledger.fence.set(raised, { expected: opened })).toEqual({ state: "open" });
+      expect(await other.fence.read()).toEqual({ state: "open" });
+    });
+
     // The store under test as the configuration hands it over: the walk closes what it opens.
     const unclosed = (tenant: string) => async (): Promise<ForgetLedger> => {
       const { close: _, ...opened } = await ledgerFor(tenant);

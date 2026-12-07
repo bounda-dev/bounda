@@ -47,11 +47,11 @@ describe("the SQL tenant fence", () => {
     expect(statements).toEqual([
       ['SELECT "x" FROM "t"', [], false],
       ["  pragma table_info(t)", [], false],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ['INSERT INTO "t" ("x") VALUES (?)', [1], true],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ['DELETE FROM "t" RETURNING "x"', [], true],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ["WITH x AS (SELECT 1) DELETE FROM t", [], true],
     ]);
   });
@@ -71,15 +71,15 @@ describe("the SQL tenant fence", () => {
         "SELECT pg_advisory_xact_lock_shared(hashtext($1), hashtext($2))",
         ["bounda:s.checkpoints", "bounda:tenant-fence"],
       ],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = $1', ["t-1"]],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = $1', ["t-1"]],
       [
         "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
         ["bounda:s.checkpoints", "bounda:tenant-fence"],
       ],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = $1', ["t-1"]],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = $1', ["t-1"]],
       [
-        'INSERT INTO "fence" ("scope", "tenant", "state", "since") VALUES ($1, $2, $3, $4) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since"',
-        ["t-1", "acme", "frozen", FROZEN.since],
+        'INSERT INTO "fence" ("scope", "tenant", "state", "since", "token") VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since", "token" = excluded."token"',
+        ["t-1", "acme", "frozen", FROZEN.since, null],
       ],
     ]);
   });

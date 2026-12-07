@@ -208,8 +208,13 @@ export type {
   CreateSqlTenantFenceFunction,
   SqlTenantFence,
   TenantFenceTableStatementFunction,
+  TenantFenceTokenStatementFunction,
 } from "./tenant-fence.ts";
-export { createSqlTenantFence, tenantFenceTableStatement } from "./tenant-fence.ts";
+export {
+  createSqlTenantFence,
+  tenantFenceTableStatement,
+  tenantFenceTokenStatement,
+} from "./tenant-fence.ts";
 export type {
   CreateSqlTenantKeyStoreArgs,
   CreateSqlTenantKeyStoreFunction,

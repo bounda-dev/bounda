@@ -13,6 +13,7 @@ import {
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
+  forgetLedgerFenceTableFor,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
@@ -45,6 +46,7 @@ import {
   supersededKeysTableStatements,
   tenancyTableStatement,
   tenantFenceTableStatement,
+  tenantFenceTokenStatement,
   tenantKeysTableStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
@@ -601,6 +603,11 @@ export const postgresqlCheckpointsScope: PostgresqlCheckpointsScopeFunction = (t
           [],
         ),
     },
+    // Each fence keeps the token of the set that wrote it.
+    {
+      version: 6,
+      migrate: (tx) => tx.run(tenantFenceTokenStatement(tables.tenantFence, postgresqlDialect), []),
+    },
   ],
 });
 
@@ -680,6 +687,11 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 15,
       migrate: (tx) => tx.run(forgetLedgerAppliedAgainStatement(table, postgresqlDialect), []),
+    },
+    {
+      version: 16,
+      migrate: (tx) =>
+        tx.run(tenantFenceTokenStatement(forgetLedgerFenceTableFor(table), postgresqlDialect), []),
     },
   ],
 });

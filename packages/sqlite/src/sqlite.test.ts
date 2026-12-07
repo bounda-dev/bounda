@@ -434,6 +434,7 @@ describe("sqlite adapter on a file", () => {
       ["checkpoints", 3],
       ["checkpoints", 4],
       ["checkpoints", 5],
+      ["checkpoints", 6],
       ["storage", 1],
       ["storage", 2],
       ["storage", 3],

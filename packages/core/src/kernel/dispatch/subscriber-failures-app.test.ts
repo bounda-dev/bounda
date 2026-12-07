@@ -448,7 +448,7 @@ describe("the status of the app", () => {
     const { app } = await start(adapter);
     expect((await app.status()).schema).toEqual([
       { database: "storage", scope: "storage", version: 16, latest: 16 },
-      { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
+      { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
     ]);
     const inMemory = await start(memory());
     expect(await inMemory.app.status()).toMatchObject({
@@ -504,9 +504,9 @@ describe("the status of the app", () => {
     const status = await app.status();
     expect(status.schema).toEqual([
       { database: "storage", scope: "storage", version: 16, latest: 16 },
-      { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
-      { database: "readModels.customers", scope: "checkpoints", version: 5, latest: 5 },
-      { database: "forgetLedger", scope: "forget-ledger", version: 15, latest: 15 },
+      { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
+      { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
+      { database: "forgetLedger", scope: "forget-ledger", version: 16, latest: 16 },
       { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(status).toMatchObject({

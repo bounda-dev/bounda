@@ -689,9 +689,9 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
         await prepared();
         return fenceStore.read();
       },
-      set: async (asked) => {
+      set: async (asked, options) => {
         await prepared();
-        return fenceStore.set(asked);
+        return fenceStore.set(asked, options);
       },
     },
     close,

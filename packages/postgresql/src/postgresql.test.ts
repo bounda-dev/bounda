@@ -528,6 +528,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       { scope: "checkpoints", version: 3 },
       { scope: "checkpoints", version: 4 },
       { scope: "checkpoints", version: 5 },
+      { scope: "checkpoints", version: 6 },
     ]);
   });
 
