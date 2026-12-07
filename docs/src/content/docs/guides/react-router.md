@@ -325,12 +325,13 @@ right after.
 
 - `react-router dev` boots the app on the first request. A change under `app/domain` or
   `app/read` regenerates the types, and the next request boots an app from the new modules; so
-  does a change to `bounda.config.ts`. Vite reloads a changed module only once the regeneration
-  has rewritten `.bounda/registry.ts`, and both together, so an edit to an `on`, a `formerly` or a
-  `merged` never meets the start's comparison with what the generator read half done: until
-  then, requests are served by the app as it was. Nothing to restart, no second generator
-  process; a layout that breaks a convention is reported in the terminal and the last good
-  registry keeps serving. `react-router build` fails on it.
+  does a change to `bounda.config.ts`. Vite reads those modules and `.bounda/registry.ts` as the
+  last regeneration read and wrote them, so an edit to an `on`, a `formerly` or a `merged` never
+  meets the start's comparison with what the generator read half done, even one saved while the
+  generator runs: until the regeneration for it has run, requests are served by the app as it
+  was. Nothing to restart, no second generator process; a layout that breaks a convention is
+  reported in the terminal, and the app keeps the modules and the registry of the last
+  regeneration that succeeded. `react-router build` fails on it.
   Closing the dev server waits for a regeneration already running and drops one still waiting
   for its quiet time, so nothing writes to the project after the server has gone.
 - `react-router typegen && tsc` still needs the generated files first, so keep

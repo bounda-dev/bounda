@@ -172,8 +172,8 @@ Beside `node --watch`, an edit to an `on`, a `formerly` or a `merged` may restar
 the regeneration has rewritten `.bounda/registry.ts`, and that start refuses the module as one
 `bounda generate` did not read. It needs nothing from you: the app imported the registry, so
 `node --watch` starts it again once the regeneration rewrites it, and that start succeeds. The
-[`bounda()` Vite plugin](/guides/react-router/) regenerates before Vite reloads a changed module,
-so its dev server never starts the app between the two.
+[`bounda()` Vite plugin](/guides/react-router/) has Vite read the modules and the registry as the
+last regeneration read and wrote them, so its dev server never starts the app between the two.
 
 ### How state is inferred
 

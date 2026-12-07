@@ -11,9 +11,43 @@ import {
   type ResolvedConfig,
   type ViteDevServer,
 } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bounda } from "./vite.ts";
 import { createBoundaPlugin } from "./vite-plugin.ts";
+
+// What the next generation does: it starts once `before` resolves, and once it has written the
+// project, calls `written` and returns once `after` resolves, as a generation inferring state takes
+// seconds to.
+interface Step {
+  readonly before?: Promise<void>;
+  readonly written?: () => void;
+  readonly after?: Promise<void>;
+}
+
+const { steps } = vi.hoisted(() => ({ steps: [] as Step[] }));
+
+vi.mock("@bounda-dev/cli", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@bounda-dev/cli")>();
+  return {
+    ...actual,
+    generate: async (args: Parameters<typeof actual.generate>[0]) => {
+      const step = steps.shift();
+      await step?.before;
+      const report = await actual.generate(args);
+      step?.written?.();
+      await step?.after;
+      return report;
+    },
+  };
+});
+
+const gate = () => {
+  let open = (): void => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+};
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixtures = join(repoRoot, "packages/core/test-types/fixtures");
@@ -35,6 +69,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all(temporary.map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+afterEach(() => {
+  steps.length = 0;
 });
 
 const project = async (fixture = "order-app"): Promise<string> => {
@@ -656,25 +694,26 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
 
   it("has a change to the registry wait for every regeneration started before it", async () => {
     const root = await project();
-    const { configure, start, serve, change, invalidated, clock, close } = harness(root, {
-      debounceMs: 20,
-    });
+    const { configure, start, serve, change, clock, close } = harness(root, { debounceMs: 20 });
     configure("serve");
     await start();
     serve();
-    const paid = join(root, "app/domain/order/order-paid.ts");
-    const placed = join(root, "app/domain/order/order-placed.ts");
-    const first = change(paid);
+    const held = gate();
+    steps.push({}, { after: held.opened });
+    const first = change(join(root, "app/domain/order/order-paid.ts"));
     clock.advance(20);
-    const second = change(placed);
+    const second = change(join(root, "app/domain/order/order-placed.ts"));
     clock.advance(20);
     await first;
     // The registry the first regeneration wrote changes while the second waits its turn or runs.
-    const invalidatedBefore = change(join(root, ".bounda/registry.ts")).then(() => [
-      ...invalidated,
-    ]);
-    expect(await invalidatedBefore).toHaveLength(8);
-    await second;
+    let changed = false;
+    const registryChanged = change(join(root, ".bounda/registry.ts")).then(() => {
+      changed = true;
+    });
+    await settle(50);
+    expect(changed).toBe(false);
+    held.open();
+    await Promise.all([registryChanged, second]);
     await close();
   });
 
@@ -729,6 +768,188 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("never has a dev server read a module saved again while the generator ran beside the registry written for the save before", async () => {
+    const root = await project();
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [bounda({ debounceMs: 20 })],
+      resolve: { alias: { "@bounda-dev/core": join(repoRoot, "packages/core/dist/index.js") } },
+      server: { middlewareMode: true, ws: false },
+      appType: "custom",
+    });
+    try {
+      await server.pluginContainer.buildStart({});
+      const registry = join(root, ".bounda/registry.ts");
+      const read = async () => {
+        const loaded = (await server.ssrLoadModule(registry)) as { readonly registry: Registry };
+        const order = loaded.registry.aggregates.order;
+        return [
+          JSON.stringify(order?.policies.auditSettlement?.module.on),
+          JSON.stringify(order?.literals?.policies?.auditSettlement?.on),
+        ];
+      };
+      expect(await read()).toEqual([
+        '["OrderPaid","OrderCancelled"]',
+        '["OrderPaid","OrderCancelled"]',
+      ]);
+      const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+      const text = await readFile(policy, "utf8");
+      const written = gate();
+      const first = gate();
+      const second = gate();
+      steps.push({ written: written.open, after: first.opened }, { before: second.opened });
+      await writeFile(
+        policy,
+        text.replace(
+          '["OrderPaid", "OrderCancelled"]',
+          '["OrderPaid", "OrderCancelled", "OrderPlaced"]',
+        ),
+      );
+      await written.opened;
+      // Saved again while the generation for the first save still runs.
+      await writeFile(policy, text.replace('["OrderPaid", "OrderCancelled"]', '["OrderPaid"]'));
+      await settle(200);
+      first.open();
+      const apart: (string | undefined)[][] = [];
+      // Read as requests would while the generation for the second save waits, and after it.
+      for (const deadline = Date.now() + 500; Date.now() < deadline; await settle(5)) {
+        const [exported, generated] = await read();
+        if (exported !== generated) apart.push([exported, generated]);
+      }
+      second.open();
+      let after = 0;
+      for (const deadline = Date.now() + 10_000; Date.now() < deadline && after < 50; ) {
+        const [exported, generated] = await read();
+        if (exported !== generated) apart.push([exported, generated]);
+        if (exported === '["OrderPaid"]' && generated === '["OrderPaid"]') after += 1;
+        await settle(5);
+      }
+      expect(after).toBe(50);
+      expect(apart).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("regenerates again for a file saved while the generator ran, and has Vite read it only then", async () => {
+    const root = await project();
+    const { configure, start, serve, change, invalidated, load, clock, close } = harness(root, {
+      debounceMs: 20,
+    });
+    configure("serve");
+    await start();
+    serve();
+    const paid = join(root, "app/domain/order/order-paid.ts");
+    const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+    const registry = join(root, ".bounda/registry.ts");
+    const original = await readFile(policy, "utf8");
+    const written = gate();
+    const held = gate();
+    steps.push({ written: written.open, after: held.opened });
+    let changed = false;
+    const changing = change(paid).then(() => {
+      changed = true;
+    });
+    clock.advance(20);
+    await written.opened;
+    // Saved once the generator has read it, before the watcher tells of it, if it ever does.
+    const edited = original.replace('["OrderPaid", "OrderCancelled"]', '["OrderPaid"]');
+    await writeFile(policy, edited);
+    held.open();
+    await until(async () => clock.pending() === 1);
+    expect(invalidated).toEqual([]);
+    expect(changed).toBe(false);
+    expect(load(policy, "server")).toBe(original);
+    clock.advance(20);
+    await changing;
+    expect(load(policy, "server")).toBe(edited);
+    expect(load(registry, "server")).toContain('auditSettlement: { on: ["OrderPaid"] }');
+    const both = [policy, registry].map((file) => normalizePath(file));
+    expect(invalidated).toEqual([...both, ...both]);
+    await close();
+  });
+
+  it("regenerates again for a file saved while the dev server's first generation ran", async () => {
+    const root = await project();
+    const { configure, start, serve, change, load, clock, close } = harness(root, {
+      debounceMs: 20,
+    });
+    const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+    configure("serve");
+    serve();
+    const written = gate();
+    const held = gate();
+    steps.push({ written: written.open, after: held.opened });
+    const starting = start();
+    await written.opened;
+    const edited = (await readFile(policy, "utf8")).replace(
+      '["OrderPaid", "OrderCancelled"]',
+      '["OrderPaid"]',
+    );
+    await writeFile(policy, edited);
+    held.open();
+    await starting;
+    expect(load(policy, "server")).toBeNull();
+    expect(clock.pending()).toBe(1);
+    const changing = change(policy);
+    clock.advance(20);
+    await changing;
+    expect(load(policy, "server")).toBe(edited);
+    await close();
+  });
+
+  it("has Vite read the files the generator reads as the last generation that wrote the project read them", async () => {
+    const root = await project();
+    const { configure, start, serve, change, invalidated, load, recorded, clock, close } = harness(
+      root,
+      { debounceMs: 20 },
+    );
+    const policy = join(root, "app/domain/order/policies/audit-settlement.ts");
+    const registry = join(root, ".bounda/registry.ts");
+    const original = await readFile(policy, "utf8");
+    configure("serve");
+    expect(load(policy, "server")).toBeNull();
+    await start();
+    serve();
+    expect(load(policy, "server")).toBe(original);
+    expect(load(registry, "server")).toBe(await readFile(registry, "utf8"));
+    // What Vite reads otherwise, or with a query, comes from the disk.
+    expect(load(join(root, "app/routes/home.tsx"), "server")).toBeNull();
+    expect(load(`${normalizePath(policy)}?raw`, "server")).toBeNull();
+    expect(load(join(root, "app/domain/order/+types/order-paid.ts"), "server")).toBeNull();
+    // Saved with no word from the watcher: what the next generation reads with the rest.
+    const edited = original.replace('["OrderPaid", "OrderCancelled"]', '["OrderPaid"]');
+    await writeFile(policy, edited);
+    expect(load(policy, "server")).toBe(original);
+    const changing = change(join(root, "app/domain/order/order-paid.ts"));
+    clock.advance(20);
+    await changing;
+    expect(load(policy, "server")).toBe(edited);
+    const both = [policy, registry].map((file) => normalizePath(file));
+    expect(invalidated).toEqual([...both, ...both]);
+    // A layout that breaks a convention leaves the app on what the last generation read.
+    const loose = join(root, "app/domain/order/Loose.ts");
+    await writeFile(loose, "export const evolve = () => ({});\n");
+    await writeFile(policy, original);
+    const breaking = change(loose);
+    clock.advance(20);
+    await breaking;
+    expect(recorded.errors.join("\n")).toContain("Loose.ts");
+    expect(load(policy, "server")).toBe(edited);
+    expect(invalidated).toHaveLength(4);
+    await rm(loose);
+    const fixing = change(loose);
+    clock.advance(20);
+    await fixing;
+    expect(load(policy, "server")).toBe(original);
+    expect(load(registry, "server")).toContain(
+      'auditSettlement: { on: ["OrderPaid", "OrderCancelled"] }',
+    );
+    await close();
   });
 
   it("lets every change it holds go on when the server closes", async () => {
