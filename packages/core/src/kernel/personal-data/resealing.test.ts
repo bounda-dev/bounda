@@ -104,6 +104,13 @@ describe("walkFingerprint", () => {
     expect(walkFingerprint(versioned(2))).not.toEqual(walkFingerprint(versioned(1)));
     expect(marksFingerprint(versioned(2))).toEqual(marksFingerprint(versioned(1)));
     expect(walkFingerprint(runtimes({ events: { CustomerRegistered: null } }))).toBeNull();
+    expect(walkFingerprint(versioned(3))).not.toEqual(walkFingerprint(versioned(2)));
+  });
+
+  it("names an event at its first schema version by its marks alone, as a store that recorded it holds it", () => {
+    expect(walkFingerprint(runtimes({ events: { CustomerRegistered: byAggregate } }))).toBe(
+      "24cc3ab8d2deedf2",
+    );
   });
 });
 
@@ -405,6 +412,33 @@ describe("planPayloadReseal", () => {
       planPayloadReseal({ marks: byField, payload: { address: "Bilbao" }, aggregateId: "o-1" }),
     ).toBe("unsealable");
   });
+
+  it("moves to its field's category only a value sealed for the person it names, and has nothing to write when no key opens it", async () => {
+    const key = await openedKey(await newStoredKey());
+    const marks: PersonalMarks = {
+      person: null,
+      fields: ["nickname"],
+      categories: { nickname: "profile" },
+    };
+    const sealedFor = (person: string) => seal({ key, person, category: "default", value: "Ada" });
+    expect(
+      planPayloadReseal({
+        marks,
+        payload: { nickname: await sealedFor("c-2") },
+        aggregateId: "c-1",
+      }),
+    ).toBeNull();
+    const nickname = await sealedFor("c-1");
+    const payload = planPayloadReseal({ marks, payload: { nickname }, aggregateId: "c-1" });
+    if (payload === null || payload === "unsealable") throw new Error("no plan");
+    expect(await payload.opened(async () => null)).toBeNull();
+    const named = planEventReseal({
+      event: event({ payload: { nickname }, person: "c-1" }),
+      ...runtimes({ events: { CustomerRegistered: marks } }),
+    });
+    if (named === null || named === "unsealable") throw new Error("no plan");
+    expect(await named.opened(async () => null)).toBeNull();
+  });
 });
 
 describe("createResealKeys", () => {
@@ -496,9 +530,31 @@ describe("createResealKeys", () => {
     expect(reads).toEqual(["get kept", "list kept"]);
   });
 
+  it("creates a key only for a person who holds none, and reads it from the store no more", async () => {
+    const { storage, kept } = await setup();
+    const calls: string[] = [];
+    const counted = keysOver({
+      ...storage.personalKeys,
+      get: (person: string, category: string) => {
+        calls.push(`get ${person}`);
+        return storage.personalKeys.get(person, category);
+      },
+      add: (person, category, key) => {
+        calls.push(`add ${person}`);
+        return storage.personalKeys.add(person, category, key);
+      },
+    });
+    const keys = createResealKeys({ transaction: storage, keys: counted });
+    expect((await keys.event("kept", "default", 1)).key.fingerprint).toBe(kept.fingerprint);
+    const fresh = await keys.event("new", "default", 1);
+    expect((await keys.event("new", "default", 2)).key).toBe(fresh.key);
+    expect(calls).toEqual(["get kept", "get new", "add new"]);
+  });
+
   it("discards a key for what an event held of a person forgotten after it, and creates one otherwise", async () => {
     const { storage, keys, back } = await setup();
     expect(await keys.event("gone", "default", 3)).toMatchObject({ discarded: true });
+    expect(await keys.event("gone", "default", 4)).toMatchObject({ discarded: true });
     expect(await storage.personalKeys.list("gone")).toEqual([]);
     const again = await keys.event("gone", "default", 3);
     expect(again.key).toBe((await keys.event("gone", "default", 1)).key);
@@ -574,11 +630,23 @@ describe("createResealKeys", () => {
       expectedVersion: 0,
       events: [forgotten("bo", 1, retained)],
     });
+    await storage.personalKeys.add("bo", "invoices", await newStoredKey());
+    // Whatever order the store lists the keys in, the one in force first or last.
+    for (const order of [1, -1]) {
+      const listed = keysOver({
+        ...storage.personalKeys,
+        list: async (person: string) =>
+          [...(await storage.personalKeys.list(person))].sort(
+            (a, b) => order * ((a.retainedSince ?? "") < (b.retainedSince ?? "") ? -1 : 1),
+          ),
+      });
+      const ordered = createResealKeys({ transaction: storage, keys: listed });
+      expect(await ordered.event("bo", "invoices", 3)).toMatchObject({
+        discarded: false,
+        key: { fingerprint: latest.fingerprint, retained: true },
+      });
+    }
     const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    expect(await keys.event("bo", "invoices", 3)).toMatchObject({
-      discarded: false,
-      key: { fingerprint: latest.fingerprint, retained: true },
-    });
     await storage.eventStore.append({
       aggregateType: BOUNDA_AGGREGATE,
       aggregateId: "cy",
@@ -604,11 +672,27 @@ describe("createResealKeys", () => {
         forgotten("di", 2, { whole: false, categories: [], retained: ["invoices"], expired: [] }),
       ],
     });
+    // The other way round: kept first, then forgotten, with the key it had kept still there.
+    const once = await storage.personalKeys.add("ed", "invoices", await newStoredKey());
+    await storage.personalKeys.retain("ed", once.fingerprint, {
+      since: "2026-01-02T00:00:00.000Z",
+      lastActiveAt: "2026-01-01T00:00:00.000Z",
+    });
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "ed",
+      expectedVersion: 0,
+      events: [
+        forgotten("ed", 1, { whole: false, categories: [], retained: ["invoices"], expired: [] }),
+        forgotten("ed", 2, { whole: false, categories: ["invoices"], retained: [], expired: [] }),
+      ],
+    });
     const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
     expect(await keys.event("di", "invoices", 3)).toMatchObject({
       discarded: false,
       key: { fingerprint: held.fingerprint },
     });
+    expect(await keys.event("ed", "invoices", 3)).toMatchObject({ discarded: true });
   });
 
   it("discards a key for what an event held of a category declared after the person was forgotten as a whole", async () => {
@@ -671,6 +755,47 @@ describe("createResealKeys", () => {
       keys: [{ category: "default" }],
     });
     expect(await storage.personalKeys.list("new")).toEqual([]);
+  });
+
+  it("takes a forgetting recorded with no payload as one of every category", async () => {
+    const { storage } = await setup();
+    await storage.personalKeys.add("old", "default", await newStoredKey());
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "old",
+      expectedVersion: 0,
+      events: [{ ...forgotten("old", 1), payload: null }],
+    });
+    const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
+    expect(await keys.event("old", "profile", 3)).toMatchObject({ discarded: true });
+    expect(await keys.errorText("old", "2026-01-01T00:00:00.000Z")).toMatchObject({
+      discarded: true,
+    });
+  });
+
+  it("seals the text of an error filed before a forgetting that forgot or kept a category under a key nobody keeps", async () => {
+    const { storage } = await setup();
+    for (const [person, payload] of [
+      ["eve", { whole: false, categories: ["profile"], retained: [], expired: [] }],
+      ["fay", { whole: false, categories: [], retained: ["invoices"], expired: [] }],
+    ] as const) {
+      await storage.personalKeys.add(person, "default", await newStoredKey());
+      await storage.eventStore.append({
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: person,
+        expectedVersion: 0,
+        events: [forgotten(person, 1, payload)],
+      });
+    }
+    const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
+    for (const person of ["eve", "fay"]) {
+      expect(await keys.errorText(person, "2026-01-01T00:00:00.000Z")).toMatchObject({
+        discarded: true,
+      });
+      expect(await keys.errorText(person, "2026-01-03T00:00:00.000Z")).toMatchObject({
+        discarded: false,
+      });
+    }
   });
 
   it("seals the text of an error under the keys of every category in order, past a forgetting that only ended a retention", async () => {
@@ -1115,5 +1240,31 @@ describe("planUpcastReseal", () => {
     );
     expect(unshaped.opened.categories).toEqual([]);
     expect(unshaped.rewritten).toBeNull();
+    expect(
+      plan(
+        reshaping(() => null, marked),
+        { payload: { mail: "ana@example.com" } },
+      ),
+    ).toEqual({
+      bare: null,
+      schemaVersion: 2,
+    });
+  });
+
+  it("goes by the stored payload when the upcasts make no object of an envelope where they expected a value", async () => {
+    const { key, stored, rewritten } = await rewrittenBy(
+      (payload) =>
+        isSealed(payload.mail)
+          ? null
+          : { customerId: payload.customerId, email: payload.mail, note: payload.note, hint: 7 },
+      async (sealed) => ({
+        customerId: "c-1",
+        mail: await sealed("ana@example.com"),
+        note: await sealed("call after 5"),
+      }),
+    );
+    expect(rewritten.note).toEqual(stored.note);
+    expect(await unseal({ key, sealed: rewritten.hint as never })).toBe(7);
+    expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
   });
 });
