@@ -532,6 +532,32 @@ describe("withUpcasting", () => {
     });
   });
 
+  it("hands out as read, never a copy, an event in its current shape and name, of the app or of the runtime", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    const events: readonly StoredEvent[] = [
+      { ...stored({ type: "OrderPaid", payload: { method: "card" } }), position: 1 },
+      {
+        ...stored({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          type: PERSONAL_DATA_FORGOTTEN_EVENT,
+          payload: { personId: "c-1" },
+          system: true,
+        }),
+        position: 2,
+      },
+    ];
+    for (const event of events) {
+      const store = withUpcasting({
+        eventStore: { ...raw, readOne: async () => event },
+        aggregates,
+        stored: storedTypesOf([]),
+      });
+      const { aggregateType, aggregateId, id } = event;
+      expect(await store.readOne({ aggregateType, aggregateId, eventId: id })).toBe(event);
+    }
+  });
+
   it("reads the runtime's own events, and a scheduled command's failure, in the runtime's version", async () => {
     const { raw, start } = await opened();
     const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
