@@ -208,6 +208,25 @@ describe("readExports", () => {
     expect([
       ...readExports("export const pick = <A = string, B = A>(a: A, b: B): B => b;\n").names,
     ]).toEqual(["pick"]);
+    // A number's sign in a literal type, and a default in an async arrow's type parameters.
+    for (const declared of [
+      "export const pick = <T extends -1, on = T>(x: T): on => x as never;",
+      "export const pick = <T extends 1 | -1n, on = T>(x: T): on => x as never;",
+      "export const pick = f<-1, on>(x);",
+      "export const pick = async <T, on = T>(x: T): Promise<on> => x as never;",
+      "export const pick = async <T, on = T>(x: T) => x;",
+    ]) {
+      const source = `${declared}\nconst on = ["OrderPaid"];\nexport { on };\n`;
+      expect([...readExports(source).names].sort(), source).toEqual(["on", "pick"]);
+      expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
+    }
+    // After an operand a `-` subtracts, so a `<` before it compares.
+    expect([...readExports("export const a = x < -1, w = b > (c);\n").names]).toEqual(["a", "w"]);
+    // A `<` after a function named `async` compares unless an arrow follows.
+    expect([...readExports("export const a = async < b, w = c > (d);\n").names]).toEqual([
+      "a",
+      "w",
+    ]);
     // After an operand a `<` that meets a `=` compares, though a `>` closed another before it.
     expect([
       ...readExports("export const a = x < y < z, b = y > x < z, c = z > (x);\n").names,

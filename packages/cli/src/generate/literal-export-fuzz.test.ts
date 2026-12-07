@@ -217,7 +217,8 @@ const CHANGES: readonly string[] = [
 
 // Statements that make where one ends hard to tell: a `/` first on a line after an operand,
 // statements that start with `module`, types left unfinished at a line break, keyword-named
-// properties, multi-line declarations.
+// properties, multi-line declarations, a `<` that opens type parameters or arguments or compares,
+// type parameters named `on`, clauses that end a line before what may go on with them.
 const AMBIGUOUS_STATEMENTS: readonly string[] = [
   "const ratio4 = total\n  / count",
   "const ratio5 = total\n  / 2 / 3",
@@ -258,6 +259,49 @@ const AMBIGUOUS_STATEMENTS: readonly string[] = [
   "const reEsc = /\\/'/",
   "if (x) /'/.test('a')",
   "while (false) /`/.test('a')",
+  "const neg1 = <T extends -1, U = T>(x: T): U => x as never",
+  "const neg2 = <T extends -1n>(x: T) => x",
+  "const neg3 = <T extends 1 | -1, U extends -2 = -2>(x: T, y: U) => [x, y]",
+  "const neg4 = <\n  T extends -1,\n  U = T,\n>(x: T): U => x as never",
+  "const cond1 = <T, U = T extends string ? 1 : 2>(x: T): U => x as never",
+  "const cond2 = f<string extends number ? 1 : 2, 3>(x)",
+  "const cond3 = f<-1, 2>(x)",
+  "const asyncGen = async <T, U = T>(x: T): Promise<U> => x as never",
+  "const asyncGen2 = async <T,>(x: T) => x",
+  "const asyncGen3 = async <T, U = T>(x: T) => x",
+  "const asyncCmp = async < b, w5 = c > (d)",
+  "const asyncCall = async < b > (d), w6 = 1",
+  "const lt1 = n < -1",
+  "const lt2 = a < b, gt2 = c > (d)",
+  "const lt3 = (a < -b) > (c)",
+  "const lt4 = a < -1 > (c)",
+  "const ann: Map<-1, string> = new Map()",
+  "const sat = [1] satisfies Array<-1 | 1>",
+  "const asNeg = 1 as -1 | 1",
+  "const asCall = x as Fn\n;(globalThis as any).y = 1",
+  "const total4 = sum\n/ count / [1][0]",
+  "const total5 = sum\n/ count / // per item\n2",
+  "const total6 = sum\n/ count /* note */ / 2",
+  "type R5 = string\n/`/ .test('x')",
+  "type R6 = string\n/`/[Symbol.match]('x')",
+  "type R7 = string\n/`/ // a comment",
+  'import y5 from "./y"\n/\'/ .test("a")',
+  "void {}\n/'/ .test('x')",
+  "const [firstOn = 1] = []",
+  "const { a5 = on5 } = { a5: 1 }",
+  "const on5 = 1",
+  "export const { x5 } = { x5: 1 }",
+  "const tagged5 = String.raw`a`\n`b`.length",
+  "const arr5 = [1] as const\n[2].forEach((n) => n)",
+  "const arr6 = [1] as const\n(globalThis as any).z = 1",
+  "const arr7 = [1] satisfies number[]\n`t`.length",
+  "const arr8 = [1] as const\n+1",
+  "const arr9 = [1] as const\n- 1",
+  "const typeOn1 = <T extends -1, on = T>(x: T): on => x as never",
+  "export const typeOn2 = <T extends -1, on = T>(x: T): on => x as never",
+  "const typeOn3 = async <T, on = T>(x: T): Promise<on> => x as never",
+  "const typeOn4 = f<-1, on>(x)",
+  "export const typeOn5 = <\n  T extends -1,\n  on = T,\n>(x: T): on => x as never",
 ];
 
 // What `on` is declared as.
@@ -279,6 +323,14 @@ const LITERALS: readonly string[] = [
   '"OrderPaid" as const',
   '["Pedido€", "注文"]',
   '["OrderPaid"] as const satisfies readonly Trigger[] // trailing comment',
+  '["OrderPaid"] as Array<-1 | string>',
+  '["OrderPaid"] satisfies Record<number, string> | Array<-1 | string>',
+  // Ends a line before what may or may not go on with it.
+  '["OrderPaid"] as const\n[1, 2].forEach((n) => n)',
+  '["OrderPaid"] satisfies string[]\n(globalThis as any).x = 1',
+  '["OrderPaid"] as const\n`x`.length',
+  '["OrderPaid"] as const // c\n[1].map((n) => n)',
+  '["OrderPaid"] as readonly string[]\n+1',
 ];
 
 // How the module declares `on`.

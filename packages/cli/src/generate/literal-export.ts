@@ -72,6 +72,8 @@ type TypeAngle = { readonly closes: number } | { readonly ends: number | null };
 interface OpenAngle {
   readonly index: number;
   readonly call: boolean;
+  // After `async`, which a call's type arguments or an async arrow's type parameters may follow.
+  readonly async: boolean;
 }
 
 // An entry of an export or import list: what it exports or imports, and as what.
@@ -390,6 +392,14 @@ export const readExports: ReadExportsFunction = (source) => {
     // Every `<` met and not closed yet, innermost last; those from `defaulted` on have met no `=`.
     const open: OpenAngle[] = [];
     let defaulted = 0;
+    // Each `<` after `async` that met a `=`: an async arrow's type parameters if an arrow follows.
+    const defaultedAsync = new Set<number>();
+    const arrowAfter = (parameters: number): boolean => {
+      const after = next(parameters);
+      return (
+        is(tokens[after], "=>") || (is(tokens[after], ":") && is(tokens[typeEnd(after + 1)], "=>"))
+      );
+    };
     const settle = (index: number, end: number | null): void => {
       if (!typeArguments.has(index)) typeArguments.set(index, end);
     };
@@ -397,19 +407,28 @@ export const readExports: ReadExportsFunction = (source) => {
       const token = tokens[index] as Token;
       if (startsDeclaration(index)) break;
       if (is(token, "<")) {
-        open.push({ index, call: canEnd(tokens, index - 1) });
+        const call = canEnd(tokens, index - 1);
+        open.push({ index, call, async: call && is(tokens[index - 1], "async") });
       } else if (is(token, ">")) {
         const closed = open.pop() as OpenAngle;
         defaulted = Math.min(defaulted, open.length);
-        settle(closed.index, is(tokens[index + 1], "(") ? index + 1 : null);
+        const leads =
+          is(tokens[index + 1], "(") &&
+          (!defaultedAsync.has(closed.index) || arrowAfter(index + 1));
+        settle(closed.index, leads ? index + 1 : null);
         if (open.length === 0) break;
       } else if (
         token.kind === "punctuator" &&
         !isOpener(token) &&
-        !TYPE_ARGUMENT_LIST_PUNCTUATORS.has(token.text)
+        !TYPE_ARGUMENT_LIST_PUNCTUATORS.has(token.text) &&
+        // A number's sign, as in a literal type: `<T extends -1>`, as `typeEnd` tells it.
+        !(is(token, "-") && !endsType(tokens, index - 1))
       ) {
         if (!is(token, "=")) break;
-        for (const angle of open.slice(defaulted)) if (angle.call) settle(angle.index, null);
+        for (const angle of open.slice(defaulted)) {
+          if (angle.async) defaultedAsync.add(angle.index);
+          else if (angle.call) settle(angle.index, null);
+        }
         defaulted = open.length;
       }
     }
