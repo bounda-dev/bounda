@@ -1,50 +1,16 @@
-import type { ObservableResult } from "@opentelemetry/api";
-import { type Adapter, isAdapter, type Storage } from "../adapter/adapter.ts";
-import type { Checkpoint, CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
-import type { DeadLetterKind } from "../adapter/storage/dead-letter-store.ts";
+import { isAdapter, type Storage } from "../adapter/adapter.ts";
+import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
-import type { DeclaredRecipient } from "../adapter/storage/recipient-store.ts";
-import { fenceError } from "../adapter/storage/tenant-fence.ts";
-import type {
-  PendingRecipientDeclaration,
-  TenantForgetting,
-} from "../adapter/storage/tenant-key-store.ts";
-import {
-  DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
-  DEFAULT_FORGET_LEDGER_TIMEOUT_MS,
-} from "../config/defaults.ts";
 import { checkConfigNames } from "../config/names.ts";
 import { resolveConfig } from "../config/schema.ts";
-import type {
-  Config,
-  ResolvedConfig,
-  ResolvedForgetLedgerConfig,
-  RuntimeRole,
-} from "../config/types.ts";
+import type { Config, ResolvedConfig, RuntimeRole } from "../config/types.ts";
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
-import {
-  CategoryAheadError,
-  ConfigurationError,
-  ForgetLedgerUnavailableError,
-  ForgetLedgerUnreconciledError,
-  RebuildSupersededError,
-  RestoreUnreconciledError,
-  TenantForgottenError,
-  TenantFrozenError,
-  ValidationError,
-} from "../contracts/errors.ts";
+import { ConfigurationError, TenantForgottenError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { type IdGenerator, uuidV7IdGenerator } from "../contracts/ids.ts";
 import { type Logger, silentLogger } from "../contracts/logger.ts";
-import { checkActor } from "../contracts/metadata.ts";
-import type {
-  CallOutcome,
-  ExportOutcome,
-  OnHostRejection,
-  OnPersonalDataAccess,
-  RetireTenantKeysAccess,
-} from "../modules/audit.ts";
+import type { OnHostRejection, OnPersonalDataAccess } from "../modules/audit.ts";
 import type {
   ForgetOptions,
   RestrictOptions,
@@ -56,21 +22,42 @@ import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registr
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
-import {
-  dispatchUnderCurrentNames,
-  failureUnderCurrentName,
-  qualifiedUnderCurrentName,
-} from "./aggregate/lineage.ts";
+import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
-import { checkRetiredMarks, checkStoredTypes } from "./aggregate/stored-types.ts";
-import { withReadGuard } from "./aggregate/upcasting.ts";
-import { createCommandsFacade } from "./command/facade.ts";
-import { createCommandPipeline } from "./command/pipeline.ts";
-import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
+import { checkStoredTypes } from "./aggregate/stored-types.ts";
+import { takeBackfillLease } from "./app/backfill-lease.ts";
+import { createClient } from "./app/client.ts";
+import { checkDeclaredPersonalData } from "./app/declared-personal-data.ts";
+import { createDueTimes } from "./app/due.ts";
+import { createExports } from "./app/exports.ts";
+import {
+  formerLedgersOf,
+  openLedgerInForce,
+  restoreMarksOf,
+  unreadCategoriesAtStart,
+} from "./app/forget-ledgers.ts";
+import { createForgettingRecord } from "./app/forgetting-record.ts";
+import { createKeyCopies } from "./app/key-copies.ts";
+import { createLag } from "./app/lag.ts";
+import { createLifecycle } from "./app/lifecycle.ts";
+import { createOperations } from "./app/operations.ts";
+import { createPasses } from "./app/passes.ts";
+import { createPendingWriters, declareRecipients } from "./app/recipient-declarations.ts";
+import { createRedactionScrubs } from "./app/redaction-scrubs.ts";
+import { createRestoreLookout } from "./app/restore-lookout.ts";
+import { createRestoreSettlement } from "./app/restore-settlement.ts";
+import { createRunners } from "./app/runners.ts";
+import { reconcileAtStart } from "./app/start-reconciliation.ts";
+import { subscribersOf } from "./app/subscribers.ts";
+import { createTenantForgetting } from "./app/tenant-forgetting.ts";
+import { createTenantLiveness } from "./app/tenant-liveness.ts";
+import { createTenantOperations } from "./app/tenant-operations.ts";
+import { createThaw } from "./app/thaw.ts";
+import { createUpkeep } from "./app/upkeep.ts";
+import { watchedApp } from "./app/witnessed.ts";
+import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
-import { createDeadLetterRetention } from "./dead-letters/retention.ts";
-import { createDeadLetterRetry } from "./dead-letters/retry.ts";
 import {
   createDispatcher,
   type DispatcherLag,
@@ -80,147 +67,58 @@ import {
 import { createSubscriberFailureRetention } from "./dispatch/failure-retention.ts";
 import { createLastFailures } from "./dispatch/last-failures.ts";
 import { alignReactiveCheckpoints } from "./dispatch/reactive-checkpoints.ts";
-import {
-  createSubscriberFailures,
-  type SubscriberFailures,
-} from "./dispatch/subscriber-failures.ts";
+import type { SubscriberFailures } from "./dispatch/subscriber-failures.ts";
 import { appStorage } from "./events/app-event-store.ts";
 import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts";
 import { withEventGuard } from "./events/guarded-storage.ts";
-import { createForgottenRunner, type ForgottenRunner, forgottenApp } from "./forgotten-app.ts";
-import { createHostLog, recordedRejections } from "./host-log.ts";
-import {
-  type ChangeReport,
-  checked,
-  createAccessLog,
-  ledgerClearRecorder,
-  ledgerPruneRecorder,
-  type RecordAccessArgs,
-  recorded,
-  recordedChange,
-} from "./personal-data/access.ts";
-import {
-  type AppliedAgain,
-  type ApplyAgainOptions,
-  applyEntriesAgain,
-  forgetEntriesAgain,
-} from "./personal-data/applied-again.ts";
-import { appliedTally } from "./personal-data/applied-tally.ts";
-import {
-  createBackfillLease,
-  createPersonalDataBackfill,
-  othersRunningIn,
-} from "./personal-data/backfill.ts";
+import { forgottenApp } from "./forgotten-app.ts";
+import { createHostLog } from "./host-log.ts";
+import { createAccessLog } from "./personal-data/access.ts";
+import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
-import {
-  buildPersonalCategories,
-  checkAppliedCategories,
-  checkMarkedCategories,
-  checkRecordedCategories,
-} from "./personal-data/categories.ts";
 import { checkClassification } from "./personal-data/classification.ts";
 import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
-import { createEarlierAnswers } from "./personal-data/earlier-answers.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
-import {
-  collectPersonalDataExport,
-  NO_EXPORTED_RECORDS,
-  type PersonalDataExport,
-  type PersonalDataExportOptions,
-  type PersonalDataExportPart,
+import type {
+  PersonalDataExport,
+  PersonalDataExportOptions,
+  PersonalDataExportPart,
 } from "./personal-data/export.ts";
-import { recordedExport, streamPersonalData } from "./personal-data/export-stream.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
-import { forgetPersonalData } from "./personal-data/forget.ts";
-import {
-  type BoundedForgetLedger,
-  boundForgetLedger,
-  type ForgetLedgerSource,
-  openForgetLedger,
-  physicalStoreOf,
-} from "./personal-data/forget-ledger.ts";
-import { createForgottenLedger } from "./personal-data/forgotten-ledger.ts";
-import {
-  type ForgetTenantOptions,
-  settleTenantForgetting,
-  TENANT_CHECK_INTERVAL_MS,
-  type TenantForgottenResult,
+import type { ForgetLedgerSource } from "./personal-data/forget-ledger.ts";
+import type {
+  ForgetTenantOptions,
+  TenantForgottenResult,
 } from "./personal-data/forgotten-tenant.ts";
-import { createFormerLedgers } from "./personal-data/former-ledgers.ts";
-import { HOLD_MS } from "./personal-data/hold.ts";
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
-import { type Landing, landingLedger } from "./personal-data/landing.ts";
-import { unreadLedgerCategories } from "./personal-data/ledger-categories.ts";
-import { expiringLedger } from "./personal-data/ledger-expiry.ts";
 import {
   declaresPersonalData,
   RECORDED_PERSONAL_DATA,
   withForgetLedgerInForce,
 } from "./personal-data/ledger-in-force.ts";
-import { createLedgerOutbox } from "./personal-data/ledger-outbox.ts";
-import { pruneAsApplied } from "./personal-data/ledger-prune.ts";
-import { clearLedgersLeft, reachLedgersLeft } from "./personal-data/ledgers-left.ts";
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
-import {
-  createForgetLedgerReconciliation,
-  FORGET_LEDGER_RESTORED,
-  type ForgetAgainEntry,
-  type ForgetLedgerReconciliation,
-} from "./personal-data/reconciliation.ts";
-import { type Redactions, redactPersonalData, settleRedaction } from "./personal-data/redact.ts";
-import { scrubWaits } from "./personal-data/redaction.ts";
+import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
-import { createPersonalDataReseal } from "./personal-data/reseal.ts";
-import { marksFingerprint, walkFingerprint } from "./personal-data/resealing.ts";
-import {
-  createRestrictedPersonsSubscriber,
-  restrictedPersonsHosts,
-} from "./personal-data/restricted-persons.ts";
-import { restrictProcessing, unrestrictProcessing } from "./personal-data/restriction.ts";
-import {
-  appRetentionDue,
-  createRetentionSubscriber,
-  createRetentionSweep,
-  retains,
-} from "./personal-data/retention.ts";
-import { createKeyRotation } from "./personal-data/rotation.ts";
-import { currentMarkSets, withStoredMarks } from "./personal-data/stored-marks.ts";
-import {
-  NO_TENANT_EXPORT_RECORDS,
-  type TenantExportCounts,
-  type TenantExportPart,
-} from "./personal-data/tenant-export.ts";
-import { recordedTenantExport, streamTenantExport } from "./personal-data/tenant-export-stream.ts";
-import { guardClient } from "./personal-data/tenant-guard.ts";
+import { walkFingerprint } from "./personal-data/resealing.ts";
+import { restrictedPersonsHosts } from "./personal-data/restricted-persons.ts";
+import { withStoredMarks } from "./personal-data/stored-marks.ts";
+import type { TenantExportPart } from "./personal-data/tenant-export.ts";
 import {
   type AppProject,
   moveFormerTenantKey,
   type RemovedStaleTenantKeys,
-  removeKeyCopiesOf,
 } from "./personal-data/tenant-key-stores.ts";
 import type { TenantKeys } from "./personal-data/tenant-keys.ts";
-import { checkPersonId, isPersonId } from "./personal-data/transact.ts";
 import { storeTransfers } from "./personal-data/transfers.ts";
 import { witnessedWrapping } from "./personal-data/witness.ts";
-import {
-  keylessWrapping,
-  type PersonalKeys,
-  UNWRAPPED_KEY_TTL_MS,
-} from "./personal-data/wrapped-keys.ts";
-import { buildPolicies } from "./policy/build-policies.ts";
+import { keylessWrapping, type PersonalKeys } from "./personal-data/wrapped-keys.ts";
 import { createDelayedPolicies } from "./policy/delayed.ts";
-import { createPolicyExecutor } from "./policy/executor.ts";
-import { createPolicySubscriber } from "./policy/runner.ts";
 import { createPorts, type TestChoice } from "./ports/ports.ts";
 import { buildPortReturns, portsByCategory } from "./ports/returns.ts";
 import { buildProcesses } from "./process/build-processes.ts";
-import { createProcessRunner } from "./process/runner.ts";
-import { createProjectionSubscriber, projectionSubscriberName } from "./projection/runner.ts";
-import { buildQueries } from "./query/build-queries.ts";
-import { createQueryRunner } from "./query/runner.ts";
 import {
   adapterForReadModel,
   buildReadModels,
@@ -230,69 +128,40 @@ import {
   readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
-import {
-  pendingRebuilds,
-  REDACTION_REBUILD_BATCHES,
-  type RebuildReadModelResult,
-  rebuildReadModelWith,
-  rebuildsPassed,
-  rebuiltMark,
-} from "./read-model/rebuild.ts";
-import { createResealReadModels } from "./read-model/reseal-read-models.ts";
+import { type RebuildReadModelResult, rebuildReadModelWith } from "./read-model/rebuild.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { buildRecipients, currentPort } from "./recipients/build.ts";
-import { createDisclosures, PersonalDataChangedError } from "./recipients/gate.ts";
-import { recipientsOf as listRecipientsOf, recipientStatuses } from "./recipients/listing.ts";
+import { recipientStatuses } from "./recipients/listing.ts";
 import {
-  checkCatchUpsNamed,
   createRecipientCatchUp,
   createRecipientDelivery,
   createRecipientNotices,
-  createRecipientSubscriber,
 } from "./recipients/notices.ts";
 import {
   localPendingRecipients,
   type PendingRecipients,
-  pendingCategories,
-  pendingRecipientsStore,
   recordedPendingRecipients,
-  refuseUnheldDeclaration,
-  unwritten,
   withPendingDeclarations,
-  writeDeclaration,
-  writePendingRecipients,
 } from "./recipients/pending.ts";
-import { createScheduledCommandWorker } from "./scheduler/worker.ts";
-import { startedBy } from "./shared/causation.ts";
+import { createScheduledCommandWorker, type ScheduledCommandWorker } from "./scheduler/worker.ts";
 import { withCommittedEvents } from "./shared/committed-events.ts";
 import { guardedLogger } from "./shared/guarded-logger.ts";
-import { LEASE_MS } from "./shared/lease.ts";
 import { ignoredRetries, type PendingRetries } from "./shared/pending-retries.ts";
-import { createRestoreWatch, GENERATION_INTERVAL_MS, type Restored } from "./shared/restores.ts";
+import { createRestoreWatch } from "./shared/restores.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
-import { runtimeText } from "./shared/runtime-text.ts";
-import { createSnapshotSubscriber, takesSnapshots } from "./snapshot/subscriber.ts";
 import { teedTracer } from "./span-recorder.ts";
 import { type AppStatus, readAppStatus } from "./status.ts";
-import {
-  ATTRIBUTES,
-  METRICS,
-  meter,
-  type TracerFunction,
-  tracedOperation,
-  tracer,
-} from "./telemetry.ts";
+import { type TracerFunction, tracer } from "./telemetry.ts";
 import { tenantIdOf } from "./tenant.ts";
 import {
   createFenceWatch,
   createFreezeKeeper,
-  createTenantFreezer,
   type FencedStores,
   fenceAwareLogger,
   type TenantFrozenResult,
   whollyFrozen,
 } from "./tenant-fences.ts";
-import { type AppWitness, type Witness, witnessedConfig, witnessHooksOf } from "./witness.ts";
+import { type Witness, witnessedConfig, witnessHooksOf } from "./witness.ts";
 
 /**
  * What `catchUpReadModels` waits for: every read model when empty, or only what one dispatch
@@ -983,38 +852,6 @@ export interface AssembleAppArgs<R extends Registry> {
   readonly testForgetLedger?: ForgetLedgerSource | undefined;
 }
 
-// The calls that change one person's data, each recorded with the event it appended.
-type ChangeOperation = "forget" | "restrict" | "unrestrict" | "redact";
-
-const watchedClient = <R extends Registry>(
-  client: BoundaClient<R>,
-  witness: AppWitness,
-): BoundaClient<R> => ({
-  ...client,
-  as: (actor) => {
-    const next = watchedClient(client.as(actor), witness);
-    witness.watch(next);
-    return next;
-  },
-});
-
-const watchedApp = <R extends Registry>(
-  app: BoundaApp<R>,
-  witness: AppWitness,
-  adapters: readonly Adapter[],
-): BoundaApp<R> => {
-  const watched: BoundaApp<R> = {
-    ...app,
-    as: watchedClient(app, witness).as,
-    stop: () => {
-      witness.onStopped();
-      return app.stop();
-    },
-  };
-  witness.onApp(watched, adapters);
-  return watched;
-};
-
 export interface AssembleAppFunction {
   <R extends Registry>(args: AssembleAppArgs<R>): Promise<BoundaApp<R>>;
 }
@@ -1143,24 +980,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const storedTypes = await adapted.eventStore.types();
     const markedBefore = withStoredMarks(registered, await adapted.eventStore.marksOf());
     const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore });
-    // The walk's lease is taken first, on a tenant open to writes, so a walk of other code that
-    // read none running records no set sealed after the marks below are read: what this start
-    // checks a retired type against holds while the lease does.
     const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
-    const backfillLease =
-      walked === null
-        ? null
-        : createBackfillLease({ storage: adapted, marks: walked, clock, logger });
-    if (backfillLease !== null && (await adapted.fence.read()).state === "open") {
-      // A take that lost its race, as to a walk of other marks removing the lease as stale, takes
-      // it again: the start goes on once it holds it, or another instance of these marks does.
-      for (;;) {
-        if (await backfillLease.take(clock.now().getTime())) break;
-        if (backfillLease.heldElsewhereUntil() !== Number.NEGATIVE_INFINITY) break;
-      }
-      // A start refused after it gives it back, before the storage closes.
-      opened.unshift(() => backfillLease.release());
-    }
+    // What a start that fails closes before what it opened earlier.
+    const closing = (close: () => Promise<void>): void => {
+      opened.unshift(close);
+    };
+    const backfillLease = await takeBackfillLease({
+      opened: adapted,
+      walked,
+      closing,
+      clock,
+      logger,
+    });
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
@@ -1186,49 +1017,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             watching,
             [config.storage, ...Object.values(config.readModels)].filter(isAdapter),
           );
-    const ledgerConfig = config.runtime.personalData.forgetLedger;
-    const keepForMs = ledgerConfig?.keepForMs ?? null;
-    let forgetLedger: {
-      readonly config: ResolvedForgetLedgerConfig;
-      readonly store: BoundedForgetLedger;
-      readonly landing: Landing;
-    } | null = null;
-    if (ledgerConfig !== null) {
-      const ledger = await openForgetLedger({
-        source: ledgerConfig.store,
-        storage: config.storage,
-        env,
-        tenant: tenantId,
-        keepForMs: keepForMs ?? undefined,
-      });
-      watching?.onForgetLedger(ledger);
-      if (ledger.close !== undefined) opened.unshift(ledger.close.bind(ledger));
-      // Read when a write is appended, by then the checkpoints below exist.
-      const landed = landingLedger({
-        // A ledger that erases its entries on its own is recorded as it takes them.
-        ledger:
-          keepForMs === null || ledger.prune !== undefined
-            ? ledger
-            : expiringLedger({
-                ledger,
-                keepForMs,
-                clock,
-                recordAccess: (args) => recordAccess(args),
-              }),
-        checkpoints: () => watchedCheckpoints(),
-        clock,
-        raises: () => !tenantForgotten(),
-      });
-      forgetLedger = {
-        config: ledgerConfig,
-        store: boundForgetLedger({
-          ledger: landed.ledger,
-          timeoutMs: ledgerConfig.timeoutMs,
-          clock,
-        }),
-        landing: landed.landing,
-      };
-    }
+    const forgetLedger = await openLedgerInForce({
+      config,
+      storage: config.storage,
+      env,
+      tenant: tenantId,
+      // Read when a write lands, by then the checkpoints below exist.
+      watchedCheckpoints: () => watchedCheckpoints(),
+      tenantForgotten: () => tenantForgotten(),
+      watching,
+      closing,
+      recordAccess,
+      clock,
+    });
+    const keepForMs = forgetLedger?.config.keepForMs ?? null;
     const intentions = createForgetIntentions({
       ledger: forgetLedger?.store ?? null,
       categories: adapted.personalKeys,
@@ -1246,67 +1048,24 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const forgottenCheckpoints = adapted.forgotten().checkpointStore;
     const watchedCheckpoints = (): CheckpointStore =>
       tenantForgotten() ? forgottenCheckpoints : adapted.checkpointStore;
-    // The stores the tenant's entries were kept in before, which its reconciliation reads after the
-    // ledger in force: opened when it first reads them, not before the start, so one that cannot be
-    // opened fails the reconciliation, held and tried again, as a ledger that cannot be read does.
-    // Of the ledger in force, which every former store's calls take too.
-    const ledgerTimeoutMs = ledgerConfig?.timeoutMs ?? DEFAULT_FORGET_LEDGER_TIMEOUT_MS;
-    const formerLedgers =
-      config.runtime.personalData.formerForgetLedgers.length === 0
-        ? null
-        : createFormerLedgers({
-            sources: config.runtime.personalData.formerForgetLedgers,
-            named:
-              forgetLedger === null
-                ? null
-                : physicalStoreOf(forgetLedger.store, forgetLedger.config.store),
-            open: (source) =>
-              openForgetLedger({
-                source,
-                storage: config.storage,
-                env,
-                tenant: tenantId,
-                // As every walk opens it: a keeper keeps what it is opened with.
-                keepForMs: keepForMs ?? undefined,
-              }),
-            former: (store) => {
-              watching?.onForgetLedger(store);
-              const ledger = boundForgetLedger({
-                ledger: store,
-                timeoutMs: ledgerTimeoutMs,
-                clock,
-              });
-              const { landing } = landingLedger({
-                ledger,
-                checkpoints: () => watchedCheckpoints(),
-                clock,
-                raises: () => !tenantForgotten(),
-              });
-              return { ledger, landing };
-            },
-          });
-    if (formerLedgers !== null) opened.unshift(() => formerLedgers.close());
-    // Read as the start's reconciliation reads them, and failing the start as it does.
-    const unreadLedgerCategoriesAtStart = async (): Promise<readonly string[]> => {
-      const formers = (await formerLedgers?.opened()) ?? { ledgers: [], failure: null };
-      if (formers.failure !== null) {
-        const { error } = formers.failure;
-        throw error instanceof ConfigurationError
-          ? error
-          : new ForgetLedgerUnreconciledError(error);
-      }
-      try {
-        return await unreadLedgerCategories({
-          ledgers: [
-            ...(forgetLedger === null ? [] : [forgetLedger.store]),
-            ...formers.ledgers.map(({ ledger }) => ledger),
-          ],
-          checkpoints: adapted.checkpointStore,
-        });
-      } catch (error) {
-        throw new ForgetLedgerUnreconciledError(error);
-      }
-    };
+    const formerLedgers = formerLedgersOf({
+      config,
+      storage: config.storage,
+      env,
+      tenant: tenantId,
+      watchedCheckpoints,
+      tenantForgotten,
+      watching,
+      closing,
+      forgetLedger,
+      keepForMs,
+      clock,
+    });
+    const unreadLedgerCategoriesAtStart = unreadCategoriesAtStart({
+      forgetLedger,
+      formerLedgers,
+      checkpoints: adapted.checkpointStore,
+    });
     const restores = createRestoreWatch({
       checkpoints: {
         get: (name) => watchedCheckpoints().get(name),
@@ -1314,24 +1073,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           watchedCheckpoints().compareAndSet(name, expected, position),
       },
       events: adapted.eventStore,
-      // A forgotten tenant's start settles its database whatever copy it is, so its ledger keeps no
-      // mark: one raised after the ledger was cleared would outlive it.
-      marks:
-        ledgerStore === undefined
-          ? null
-          : {
-              readMark: async (name) => (tenantForgotten() ? [] : ledgerStore.readMark(name)),
-              raiseMark: async (name, mark) => {
-                if (!tenantForgotten()) await ledgerStore.raiseMark(name, mark);
-              },
-              ...(ledgerStore.pruneMarks === undefined
-                ? {}
-                : {
-                    pruneMarks: async (name: string, before: string) => {
-                      if (!tenantForgotten()) await ledgerStore.pruneMarks?.(name, before);
-                    },
-                  }),
-            },
+      marks: restoreMarksOf({ ledgerStore, tenantForgotten }),
       clock,
       logger,
     });
@@ -1390,20 +1132,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (hierarchy !== null) opened.push(hierarchy.close);
     tenantKeysOpened = hierarchy?.tenantKeys ?? null;
     if (hierarchy !== null) pendingDeclarations = recordedPendingRecipients(hierarchy.tenantKeys);
-    // Writes what the record holds, `wait`ing for one another instance writes, as `storage` writes.
-    const writePending = (storage: Storage, wait: boolean): Promise<boolean> =>
-      writePendingRecipients({ storage, pending: pendingDeclarations, clock, wait });
-    // On every pass of a tenant not frozen, whichever instance's start left them; one another
-    // instance writes is left to the next.
-    const settlePending = async (): Promise<void> => {
-      try {
-        await writePending(adapted, false);
-      } catch (error) {
-        logger.error("the declarations of recipients the freeze held could not be written yet", {
-          error,
-        });
-      }
-    };
+    const pendingWriters = createPendingWriters({
+      pendingDeclarations,
+      opened: adapted,
+      clock,
+      logger,
+    });
     // The fence each database of the tenant holds, the read models' once they are built.
     const fencedDatabases: Pick<Storage, "fence">[] = [adapted];
     const freezeKeeper = createFreezeKeeper({
@@ -1426,26 +1160,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const frozenAtStart = fenceAtStart === "frozen";
     const fences = createFenceWatch({ storage: adapted, clock, logger, frozen: frozenAtStart });
     fenceRefused = fences.refused;
-    const deferred: (() => Promise<void>)[] = [];
-    const unlessFrozen = async (step: () => Promise<void>): Promise<void> => {
-      if (frozenAtStart) deferred.push(step);
-      else await step();
-    };
-    // Each in turn, kept until it went through: one that fails is logged and tried again on the
-    // next pass, which goes on meanwhile.
-    const settleDeferred = async (): Promise<void> => {
-      for (let step = deferred[0]; step !== undefined; step = deferred[0]) {
-        try {
-          await step();
-        } catch (error) {
-          logger.error("what the start left for the tenant to thaw could not be done yet", {
-            error,
-          });
-          return;
-        }
-        deferred.shift();
-      }
-    };
+    const thaw = createThaw({ frozenAtStart, logger });
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
     const wrapping = watching === undefined ? keyed : witnessedWrapping(keyed, watching);
     // Opened at once, never inside a transaction: none of a forgotten tenant, whose key is gone.
@@ -1476,62 +1191,22 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     await freezeKeeper.keep();
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
-    // What a frozen tenant's pending declarations name counts as recorded, as the thaw records it
-    // when it writes them. The record is read first: a thaw between the two reads moves them into
-    // the store's catalogue, which the second read finds.
-    await pendingDeclarations.refresh();
-    const pendingNamed = pendingCategories(pendingDeclarations.held());
-    // Before anything forgets: a category recorded since is one only newer code declares.
-    const recordedCategories = await adapted.personalKeys.recordedCategories();
-    const catalogued = [...new Set([...recordedCategories, ...pendingNamed])];
-    const personalCategories = buildPersonalCategories({
-      module: registry.personalData,
-      retention: config.runtime.personalData.retention,
-      recorded: catalogued,
-    });
-    checkMarkedCategories({
-      categories: personalCategories,
-      aggregates,
-      processes: processDefinitions,
-      readModels: readModels.byName,
-    });
-    // What every type of this code marks, so a type retired later is sealed as it was marked, once
-    // no mark names a category the app does not mark in; a forgotten tenant's start writes nothing,
-    // nor does it seal its events again.
-    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      checkRetiredMarks({ types: storedTypes, aggregates });
-    }
-    // Before anything forgets: what a dropped category recorded would go at once. A reconciliation
-    // records what the ledgers' entries it applies name, so those it has yet to read count too. A
-    // ledger that cannot be read here fails the start's reconciliation, which keeps its hold, or is
-    // checked again once that reads it; a frozen tenant's, before the thaw's reconciliation.
-    const unread =
-      fenceAtStart === "forgotten" || tenantForgotten()
-        ? []
-        : await unreadLedgerCategoriesAtStart().catch(() => null);
-    checkRecordedCategories({
-      categories: personalCategories,
-      recorded: catalogued,
-      unread: unread ?? [],
-    });
-    // What the catalogue held passed the check above, and no reconciliation records a category this
-    // code does not know: the unread entries alone are read again.
-    const checkUnreadAgain = async (): Promise<void> => {
-      if (unread !== null) return;
-      checkRecordedCategories({
-        categories: personalCategories,
-        recorded: catalogued,
-        unread: await unreadLedgerCategoriesAtStart(),
+    const { personalCategories, recordedCategories, checkUnreadAgain } =
+      await checkDeclaredPersonalData({
+        registry,
+        config,
+        aggregates,
+        processes: processDefinitions,
+        readModels,
+        opened: adapted,
+        storedTypes,
+        pendingDeclarations,
+        fenceAtStart,
+        tenantForgotten,
+        unreadLedgerCategoriesAtStart,
+        thaw,
+        clock,
       });
-    };
-    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      await unlessFrozen(() =>
-        adapted.eventStore.recordMarks({
-          marks: currentMarkSets(aggregates),
-          at: clock.now().toISOString(),
-        }),
-      );
-    }
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
     const recordRejection = createHostLog({
@@ -1566,348 +1241,66 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingRetries,
       logger,
     });
-    const { concurrencyRetries } = config.runtime.commands;
     const forgottenError = (): TenantForgottenError =>
       new TenantForgottenError(
         tenantId,
         hierarchy?.tenantKeys.forgotten()?.at ?? clock.now().toISOString(),
       );
-    // Each with whether its rows may keep something derived from personal data, as its view says.
-    const everyReadModel = Object.values(readModels.byName).map(({ name, storage: own }) => ({
-      name,
-      storage: own,
-      personal: registry.readModels[name]?.view.holdsPersonalData !== false,
-    }));
-    // The declarations of recipients the starts on a frozen tenant left are among its recipients
-    // when it is forgotten, and written with the forgetting, whose fence lets them through.
-    const settleTenantForgettingWith: typeof settleTenantForgetting = async (args) => {
-      await pendingDeclarations.refresh();
-      await settleTenantForgetting(args);
-      await writePending(adapted.forgotten(), true);
-    };
-    const { formerForgetLedgers } = unkeyed.runtime.personalData;
-    // The stores but the named one that may hold the tenant's entries, as a move of its ledger
-    // leaves them: those the project reaches, as `removeKeyCopies` reaches tenant key stores, or
-    // its own former ones.
-    const ledgersLeft =
-      project === undefined && formerForgetLedgers.length === 0
-        ? null
-        : () =>
-            reachLedgersLeft({
-              project,
-              config: unkeyed,
-              env,
-              tenant: tenantId,
-              named:
-                forgetLedger === null
-                  ? null
-                  : physicalStoreOf(forgetLedger.store, forgetLedger.config.store),
-            });
-    const settleForgotten = (
-      forgetting: NonNullable<ReturnType<NonNullable<typeof hierarchy>["tenantKeys"]["forgotten"]>>,
-      {
-        actor,
-        mayBeCopy = true,
-      }: { readonly actor?: string | undefined; readonly mayBeCopy?: boolean } = {},
-    ): Promise<void> =>
-      settleTenantForgettingWith({
-        storage: writtenForgotten,
-        readModels: everyReadModel,
-        tenant: tenantId,
-        forgetting,
-        ledger: forgetLedger?.store ?? null,
-        left: ledgersLeft,
-        mayBeCopy,
-        ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
-        portOf: currentPort(recipients),
-        ids,
-        clock,
-        logger,
-        concurrencyRetries,
-        context: startedBy(ids.next(), actor),
-      });
-    const forgottenLedger =
-      forgetLedger === null
-        ? null
-        : createForgottenLedger({
-            ledger: forgetLedger.store,
-            keepForMs,
-            reconcileEveryMs: forgetLedger.config.reconcileEveryMs,
-            tenant: tenantId,
-            logger,
-            recordPrune: ledgerPruneRecorder(recordAccess),
-            recordClear: ledgerClearRecorder(recordAccess),
-          });
-    // Each cleared once by this instance: a fence keeps it so, and a restore leaves it alone.
-    let namedLedgerCleared = false;
-    let ledgersLeftCleared = false;
-    const forgottenRunnerOf = (
-      keys: NonNullable<typeof hierarchy>,
-      recordAt: Date | null,
-    ): ForgottenRunner => {
-      const told = {
-        ...appStorage({
-          storage: writtenForgottenRaw,
-          aggregates,
-          processes: processDefinitions,
-          stored,
-          wrapping,
-          fenced,
-          atRest: null,
-        }),
-        // Its events as stored: the notices read no personal field, and a copy restored under the
-        // app holds keys whose tenant's key is gone, which opening would refuse.
-        eventStore: withReadGuard({
-          eventStore: writtenForgottenRaw.eventStore,
-          aggregates,
-          stored,
-        }),
-      };
-      const toldNotices = createRecipientNotices({
-        tracer: appTracer,
-        recipients,
-        aggregates,
-        storage: told,
-        config,
-        clock,
-        recordAccess,
-        returns,
-      });
-      return createForgottenRunner({
-        tracer: appTracer,
-        storage: told,
-        aggregates,
-        config,
-        notices: toldNotices,
-        delivery: createRecipientDelivery({
-          recipients,
-          notices: toldNotices,
-          storage: told,
-          config,
-          clock,
-          pendingRetries,
-          logger,
-        }),
-        recordAccess,
-        restores,
-        tenantKeys: keys.tenantKeys,
-        forgotten: forgottenError,
-        resettle: async () => {
-          const forgetting = keys.tenantKeys.forgotten();
-          if (forgetting !== null) await settleForgotten(forgetting);
-        },
-        lowered: async () => {
-          for (const store of fencedDatabases) {
-            if ((await store.fence.read()).state !== "forgotten") return true;
-          }
-          return false;
-        },
-        discharge: async () => {
-          if (await keys.tenantKeys.releaseFiles()) {
-            logger.warn(
-              "tenant forgotten: its recipients are told, and its database files' keys destroyed",
-              { tenant: tenantId },
-            );
-          }
-          const forgetting = keys.tenantKeys.forgotten();
-          // Before the storage is emptied, which a later discharge would find gone.
-          if (forgottenLedger !== null && forgetting !== null && !namedLedgerCleared) {
-            const again = await forgottenLedger.clear(forgetting, clock.now());
-            if (again !== null) return again;
-            namedLedgerCleared = true;
-          }
-          if (ledgersLeft !== null && forgetting !== null && !ledgersLeftCleared) {
-            const again = await clearLedgersLeft({
-              left: ledgersLeft,
-              tenant: tenantId,
-              forgetting,
-              now: clock.now(),
-              recordClear: ledgerClearRecorder(recordAccess),
-              logger,
-            });
-            if (again !== null) return again;
-            ledgersLeftCleared = true;
-          }
-          // Only a database that holds more than the forgetting's own event: one emptied already
-          // holds that alone, appended again when it opened.
-          if (adapted.discard === undefined) return null;
-          const held = await adapted.eventStore.readAll({ afterPosition: 0, limit: 2 });
-          if (held.some(({ id }) => id !== forgetting?.eventId)) {
-            await adapted.discard();
-            logger.warn("tenant forgotten: its recipients are told, and its storage emptied", {
-              tenant: tenantId,
-            });
-          }
-          return null;
-        },
-        retain: async (now) => {
-          await forgottenLedger?.retain(now);
-        },
-        recordForgetting: (now) => takeOverForgettingRecord(keys, now),
-        recordAt,
-        ledgerCleared: async () => {
-          if (forgottenLedger === null && formerForgetLedgers.length === 0) return null;
-          return (
-            (ledgersLeft === null || ledgersLeftCleared) &&
-            (forgottenLedger === null || (await forgottenLedger.cleared()))
-          );
-        },
-        // Read again, as another instance may have destroyed them.
-        fileKeysDestroyed: async () => (await keys.tenantKeys.refresh())?.files === undefined,
-        pendingRetries,
-        ids,
-        clock,
-        logger,
-        errorText,
-      });
-    };
-    // The tenant's app is the one writer of its record wherever a copy of it is: one removal at a
-    // time.
-    let removing: Promise<unknown> = Promise.resolve();
-    // Recorded copy by copy, unless a forgetting counts them in its own record.
-    const copiesRemoved = (
-      recorded: boolean,
-      despiteForgetting?: boolean,
-    ): Promise<RemovedStaleTenantKeys> => {
-      const removal = removing.then(async () => {
-        const keyCopies = await removeKeyCopiesOf({
-          project,
-          config: unkeyed,
-          env,
-          tenant: tenantId,
-          recordAccess: recorded ? recordAccess : null,
-          despiteForgetting,
-        });
-        if (keyCopies.refused.length + keyCopies.unreached.length > 0) {
-          logger.error("copies of the tenant's key left", {
-            tenant: tenantId,
-            refused: keyCopies.refused.length,
-            unreached: keyCopies.unreached.length,
-          });
-        }
-        return keyCopies;
-      });
-      // Never rejects: what fails is in the result, and the logger swallows its own failures.
-      removing = removal;
-      return removal;
-    };
-    const removeKeyCopies = (options?: RemoveKeyCopiesOptions): Promise<RemovedStaleTenantKeys> =>
-      copiesRemoved(true, options?.despiteForgetting === true);
-    // Who claims the record of a forgetting for the access log: this instance, by an id of its own,
-    // which takes none of the app's ids.
-    const recordClaimant = crypto.randomUUID();
-    // The forgettings whose calls run here, which record them: never taken over here meanwhile.
-    const ownRecords = new Set<string>();
-    const claimRecord = (keys: NonNullable<typeof hierarchy>, eventId: string, now: Date) =>
-      keys.tenantKeys.claimForgettingRecord({
-        eventId,
-        by: recordClaimant,
-        now,
-        until: new Date(now.getTime() + LEASE_MS),
-      });
-    // Once the log took it: a record still marked untaken is taken again by another instance.
-    const recordTaken = (keys: NonNullable<typeof hierarchy>): Promise<void> =>
-      keys.tenantKeys.settleForgettingRecord(recordClaimant, true).catch((error: unknown) => {
-        logger.error(
-          "the tenant's forgetting is recorded, but the tenant key store could not say so: another instance records it again",
-          { tenant: tenantId, error },
-        );
-      });
-    // The record of the call that wrote the forgetting `eventId`, taken as long as no other instance
-    // took it, as one does once the claim runs out: one record of the forgetting whatever dies.
-    const ownForgettingRecord = async (
-      eventId: string,
-      record: () => Promise<void>,
-    ): Promise<void> => {
-      // Written only by a call that had the keys.
-      const keys = hierarchy as NonNullable<typeof hierarchy>;
-      try {
-        await ownRecordOf(keys, eventId, record);
-      } finally {
-        ownRecords.delete(eventId);
-      }
-    };
-    const ownRecordOf = async (
-      keys: NonNullable<typeof hierarchy>,
-      eventId: string,
-      record: () => Promise<void>,
-    ): Promise<void> => {
-      // A store that does not answer leaves the call recorded all the same.
-      const claimed = await claimRecord(keys, eventId, clock.now()).catch(() => undefined);
-      if (claimed !== undefined && "heldUntil" in claimed) {
-        // Held or taken by another instance, which records it, or never written.
-        if (keys.tenantKeys.forgotten()?.eventId === eventId) return;
-        return record();
-      }
-      try {
-        await record();
-      } catch (error) {
-        await keys.tenantKeys.settleForgettingRecord(recordClaimant, false).catch(() => undefined);
-        throw error;
-      }
-      await recordTaken(keys);
-      forgottenRunner?.forgettingRecorded();
-    };
-    // Records the forgetting a call made and recorded nothing of, as one whose process died after
-    // it destroyed the key, once the call no longer holds it: resolves `null` once nothing is left
-    // to record, or to when to try again. Never rejects.
-    const takeOverForgettingRecord = async (
-      keys: NonNullable<typeof hierarchy>,
-      now: Date,
-    ): Promise<Date | null> => {
-      try {
-        const forgetting = await keys.tenantKeys.refresh().catch((error: unknown) => {
-          // A record the store no longer holds, or cannot read, is not read again: said once.
-          if (!(error instanceof ConfigurationError)) throw error;
-          logger.error("the tenant's forgetting could not be recorded: its record cannot be read", {
-            tenant: tenantId,
-            error,
-          });
-          return null;
-        });
-        if (forgetting?.unrecorded === undefined) return null;
-        // Its call, running here, records it; asked again once it did.
-        if (ownRecords.has(forgetting.eventId)) return new Date(now.getTime() + HOLD_MS);
-        const claimed = await claimRecord(keys, forgetting.eventId, now);
-        if (!("claimed" in claimed)) return claimed.heldUntil;
-        const keyCopies = await copiesRemoved(false);
-        try {
-          await recordAccess({
-            operation: "forgetTenant",
-            detail: {
-              eventId: forgetting.eventId,
-              takenOver: true,
-              keyCopies: {
-                removed: keyCopies.removed.length,
-                refused: keyCopies.refused.length,
-                unreached: keyCopies.unreached.length,
-              },
-            },
-            actor: claimed.claimed.actor ?? undefined,
-            persons: [],
-            personCount: 0,
-            outcome: "ok",
-            error: undefined,
-          });
-        } catch {
-          await keys.tenantKeys
-            .settleForgettingRecord(recordClaimant, false)
-            .catch(() => undefined);
-          return new Date(now.getTime() + HOLD_MS);
-        }
-        await recordTaken(keys);
-        return null;
-      } catch (error) {
-        logger.error("the tenant's forgetting could not be recorded; it is tried again", {
-          tenant: tenantId,
-          error,
-        });
-        return new Date(now.getTime() + HOLD_MS);
-      }
-    };
+    const keyCopies = createKeyCopies({
+      project,
+      config: unkeyed,
+      env,
+      tenant: tenantId,
+      recordAccess,
+      logger,
+    });
+    const forgettingRecord = createForgettingRecord({
+      hierarchy,
+      tenant: tenantId,
+      keyCopies,
+      // The lifecycle is built further down; a record is taken only once the app is assembled.
+      forgottenRunner: () => lifecycle.forgottenRunner(),
+      recordAccess,
+      clock,
+      logger,
+    });
+    const tenantForgetting = createTenantForgetting({
+      registry,
+      project,
+      unkeyed,
+      config,
+      env,
+      tenant: tenantId,
+      opened: adapted,
+      writtenForgotten,
+      writtenForgottenRaw,
+      fencedDatabases,
+      readModels,
+      aggregates,
+      processes: processDefinitions,
+      stored,
+      wrapping,
+      fenced,
+      recipients,
+      returns,
+      pendingDeclarations,
+      pendingWriters,
+      forgetLedger,
+      keepForMs,
+      restores,
+      forgettingRecord,
+      forgottenError,
+      pendingRetries,
+      recordAccess,
+      ids,
+      clock,
+      logger,
+      errorText,
+      tracer: appTracer,
+    });
     const forgottenAtStart = hierarchy?.tenantKeys.forgotten() ?? null;
     if (hierarchy !== null && forgottenAtStart !== null) {
-      await settleForgotten(forgottenAtStart);
+      await tenantForgetting.settle(forgottenAtStart);
       logger.warn("tenant forgotten: the app serves nothing but the notices to its recipients", {
         tenant: tenantId,
         forgottenAt: forgottenAtStart.at,
@@ -1916,15 +1309,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         forgottenApp<R>({
           config,
           role: config.runtime.role,
-          runner: forgottenRunnerOf(
+          runner: tenantForgetting.runnerOf(
             hierarchy,
-            await takeOverForgettingRecord(hierarchy, clock.now()),
+            await forgettingRecord.takeOver(hierarchy, clock.now()),
           ),
           forgotten: forgottenError,
           forgetting: forgottenAtStart,
           tenant: tenantId,
-          removeKeyCopies,
-          copiesOfForgetting: () => copiesRemoved(false),
+          removeKeyCopies: keyCopies.removeKeyCopies,
+          copiesOfForgetting: () => keyCopies.copiesRemoved(false),
           recordAccess,
           recordRejection,
           close: async () => {
@@ -1945,391 +1338,129 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseKey,
       scheduler: written.scheduler,
     });
-    await unlessFrozen(() =>
+    await thaw.unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
-    // What was disclosed under a port's former key is the renamed port's, presumption included.
-    const declaration: Omit<PendingRecipientDeclaration, "id"> = {
-      renames: recipients.all.flatMap(({ port, formerly }) =>
-        formerly.map((from) => ({ from, to: port })),
-      ),
-      ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
-      position: await written.eventStore.lastPosition(),
-      at: clock.now().toISOString(),
-    };
-    // A frozen tenant's wait in the record, read as written by every instance until the thaw
-    // writes them; one forgotten meanwhile has no recipient to declare any more. Those left by
-    // earlier starts are written before this one's, so none overwrites a later declaration.
-    // A port behind that this code no longer names would never catch up: refused before this
-    // start's declaration is written or waits anywhere, so the code before it still starts.
-    let declaredRecipients: readonly DeclaredRecipient[];
-    if (frozenAtStart) {
-      checkCatchUpsNamed({ declared: await written.recipients.declared(), recipients });
-      // With no tenant key record, the declaration would wait in this instance alone, which no
-      // other instance or later start reads: one that changes what the database holds waits for
-      // the thaw instead.
-      if (hierarchy === null) {
-        await refuseUnheldDeclaration({
-          tenant: tenantId,
-          recipients: adapted.recipients,
-          recorded: recordedCategories,
-          declaration,
-        });
-      }
-      await pendingDeclarations.add({ id: ids.next(), ...declaration }).catch((error: unknown) => {
-        if (!(error instanceof TenantForgottenError)) throw error;
-      });
-      // A thaw that lowered the fence meanwhile writes no declaration added after it.
-      if ((await adapted.fence.read()).state === "open") await writePending(adapted, true);
-      declaredRecipients = await written.recipients.declared();
-    } else {
-      await writePending(adapted, true);
-      // In the transaction that writes the declaration, which a refusal rolls back.
-      declaredRecipients = await written.transact(async (transaction) => {
-        checkCatchUpsNamed({ declared: await transaction.recipients.declared(), recipients });
-        return writeDeclaration(transaction, declaration);
-      });
-    }
-    for (const { port, persons } of await written.recipients.summary()) {
-      if (recipients.byPort[port] === undefined) {
-        logger.warn(
-          "a recipient holds personal data and its port is not declared: what it is told of goes to dead letters",
-          { recipient: port, persons },
-        );
-      }
-    }
-    const disclosures =
-      recipients.all.length === 0
-        ? undefined
-        : createDisclosures({ recipients, storage, intentions, recordAccess, clock });
-    const marks = marksFingerprint({ aggregates, processes: processDefinitions });
-    const earlierAnswers = createEarlierAnswers({ storage, atRest: storage.atRest, clock });
-    const pipeline = createCommandPipeline({
-      tracer: appTracer,
-      aggregates,
-      loader,
-      storage,
-      config,
+    const declaredRecipients = await declareRecipients({
+      recipients,
+      written,
+      opened: adapted,
+      hierarchy,
+      pendingDeclarations,
+      pendingWriters,
+      recordedCategories,
+      frozenAtStart,
+      tenant: tenantId,
       ids,
       clock,
       logger,
-      recordAccess,
-      disclosures,
-      returns,
+    });
+    const {
       marks,
       earlierAnswers,
-      onRejection: (rejection) => {
-        for (const observed of observers) observed.push(rejection);
-      },
-    });
-    const queryRunner = createQueryRunner({
-      tracer: appTracer,
-      queries: buildQueries({ readModels }),
+      pipeline,
+      queryRunner,
+      processes,
+      policies,
+      policyExecutor,
+      following,
+      retries,
+    } = createRunners({
+      registry,
+      aggregates,
+      processes: processDefinitions,
       readModels,
+      readModelPorts: ports.byReadModel,
+      loader,
+      storage,
       sealing,
-      ports: ports.byReadModel,
-      recordAccess,
-      errorText,
-      disclosures,
+      categories: personalCategories,
+      recipients,
+      declaredRecipients,
       returns,
-      persons: storage.persons,
+      notices,
+      delivery,
+      intentions,
       // The dispatcher is built further down; a query only asks once the app is assembled.
       standing: (subscriber) => dispatcher.positionOf(subscriber),
       vouch: {
-        before: (readModel) => vouchBefore(readModel),
-        after: (readModel) => vouchAfter(readModel),
+        before: (readModel) => restoring.vouch.before(readModel),
+        after: (readModel) => restoring.vouch.after(readModel),
       },
-    });
-    const processes = createProcessRunner({
-      tracer: appTracer,
-      processes: processDefinitions,
-      aggregates,
-      pipeline,
-      storage,
-      config,
-      personalCategories,
-      recipients,
-      ids,
-      clock,
+      observers,
       pendingRetries,
-      logger,
-      intentions,
       recordAccess,
-      disclosures,
-      returns,
-    });
-    const policies = buildPolicies({ registry, aggregates });
-    const policyExecutor = createPolicyExecutor({
+      config,
+      ids,
+      clock,
+      logger,
+      errorText,
       tracer: appTracer,
-      aggregates,
-      pipeline,
-      config,
-      personalCategories,
-      recipients,
-      ids,
-      clock,
-      logger,
-      intentions,
-      keys: storage.personalKeys,
-      recordAccess,
-      disclosures,
-      returns,
-    });
-    const reactive = [
-      {
-        subscriber: createPolicySubscriber({
-          policies,
-          aggregates,
-          executor: policyExecutor,
-          storage,
-          config,
-          clock,
-          pendingRetries,
-          logger,
-        }),
-        following: policies.all.length > 0,
-      },
-      { subscriber: processes, following: processDefinitions.all.length > 0 },
-      // Kept while the store remembers any recipient, declared or not: what a port removed is told
-      // of still reaches its dead letters.
-      {
-        subscriber: createRecipientSubscriber({ recipients, delivery, storage }),
-        following: declaredRecipients.length > 0,
-      },
-    ];
-    const following = reactive.filter((entry) => entry.following).map((entry) => entry.subscriber);
-    const retries = createDeadLetterRetry({
-      storage,
-      pipeline,
-      aggregates,
-      policies,
-      policyExecutor,
-      processes,
-      notices,
-      config,
-      ids,
-      clock,
     });
     // Read now: a frozen tenant's head stays where it is until the thaw, whose writes come after.
     const head = await storage.eventStore.lastPosition();
-    await unlessFrozen(() =>
+    await thaw.unlessFrozen(() =>
       alignReactiveCheckpoints({
         head,
         checkpointStore: storage.checkpointStore,
         following: following.map((subscriber) => subscriber.name),
       }),
     );
-    // Without a retention the sweep still ends what a forgetting kept that no erasure exemption
-    // keeps any more, which only an app that marks personal fields can hold.
-    const recordsActivity = retains(personalCategories);
-    const retention =
-      recordsActivity || marksPersonalFields({ aggregates, processes: processDefinitions })
-        ? createRetentionSweep({
-            storage: written,
-            intentions,
-            categories: personalCategories,
-            recipients,
-            ids,
-            clock,
-            logger,
-            concurrencyRetries: config.runtime.commands.concurrencyRetries,
-            batchSize: config.runtime.dispatcher.batchSize,
-            forgotten: wrapping.drop,
-            recordAccess,
-          })
-        : undefined;
-    const handlersOf: Readonly<Record<DeadLetterKind, Readonly<Record<string, unknown>>>> = {
-      policy: policies.byName,
-      process: processDefinitions.byName,
-      scheduled: aggregates.commandsByType,
-      recipient: recipients.byPort,
-    };
-    const letterRetention = createDeadLetterRetention({
-      store: written.deadLetterStore,
-      checkpoints: written.checkpointStore,
-      persons: storage.persons,
-      keys: storage.personalKeys,
-      // A kind no release writes, cast by a store, has no handler.
-      handles: (kind, handler) => handlersOf[kind]?.[handler] !== undefined,
-      retentionMs: config.runtime.deadLetters.retentionMs,
-      clock,
-      logger,
-      recordAccess,
-    });
-    // Code of other marks running, as in a rolling deploy, as the backfill's walk tells it.
-    const othersRunningOf = (checkpoints: readonly Checkpoint[]): boolean =>
-      othersRunningIn({ checkpoints, marks: walked, at: clock.now().getTime() });
-    const redactions: Redactions = {
-      storage: written,
-      wrapping,
-      intentions,
+    const rebuild = (
+      name: string,
+      options: RebuildReadModelOptions & { readonly actor?: string } = {},
+    ) =>
+      rebuildReadModelWith({
+        tracer: appTracer,
+        registry,
+        config: keyedConfig,
+        name,
+        logger,
+        wrapping,
+        stored,
+        ...options,
+      });
+    const {
+      retention,
+      letterRetention,
+      redactions,
+      retentionDue,
+      reconciliation,
+      reseal,
+      rotation,
+      backfill,
+      recordsActivity,
+      othersRunning,
+    } = createUpkeep({
       aggregates,
       processes: processDefinitions,
+      policies,
+      readModels,
+      storage,
+      written,
+      categories: personalCategories,
+      recipients,
+      intentions,
+      wrapping,
+      hierarchy,
+      databaseKey,
+      forgetLedger,
+      formerLedgers,
+      keepForMs,
+      tenantForgotten,
+      rebuild,
+      walked,
+      backfillLease,
+      marks,
+      onRedacted: watching?.onRedacted,
+      recordAccess,
+      config,
       ids,
       clock,
       logger,
-      concurrencyRetries,
-      portOf: currentPort(recipients),
-      ledgered: forgetLedger !== null,
-      rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
-      onRedacted: watching?.onRedacted,
-    };
-    const retentionDue = appRetentionDue({
-      categories: personalCategories,
-      batchSize: config.runtime.dispatcher.batchSize,
-      checkpoints: written.checkpointStore,
+      errorText,
+      tracer: appTracer,
     });
-    // A configuration that names former stores alone reconciles them as one with a ledger in force
-    // does, with the defaults of one.
-    const reconciling =
-      forgetLedger === null && formerLedgers === null
-        ? null
-        : {
-            reconciliation: createForgetLedgerReconciliation({
-              ledger: forgetLedger?.store ?? null,
-              ...(forgetLedger === null ? {} : { landing: forgetLedger.landing }),
-              ...(formerLedgers === null
-                ? {}
-                : {
-                    formers: () => formerLedgers.opened(),
-                    // As `bounda forget-ledger prune --all-tenants` prunes a store the configuration
-                    // no longer names as its ledger: an entry goes once the database holds what it
-                    // records or nothing applies it, whatever the row says, so one landed below
-                    // the row stays for `stranded` to list.
-                    pruneFormer: (former, now, formerKeepForMs) =>
-                      pruneAsApplied({
-                        ledger: former,
-                        forgotten: async () => tenantForgotten(),
-                        withStorage: (work) => work(written),
-                        rules: () => ({
-                          categories: personalCategories,
-                          aggregates,
-                          processes: processDefinitions,
-                          batchSize: config.runtime.dispatcher.batchSize,
-                          portOf: currentPort(recipients),
-                        }),
-                        keepForMs: formerKeepForMs,
-                        now,
-                        followed: false,
-                      }),
-                  }),
-              intentions,
-              retentionDue,
-              storage: written,
-              ids,
-              clock,
-              logger,
-              concurrencyRetries,
-              categories: personalCategories,
-              recipients,
-              batchSize: config.runtime.dispatcher.batchSize,
-              reconcileEveryMs:
-                forgetLedger?.config.reconcileEveryMs ?? DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
-              keepForMs,
-              forgotten: wrapping.drop,
-              redactions,
-              recordAccess,
-            }),
-          };
-    const reconciliation = reconciling?.reconciliation;
-    const reseal =
-      hierarchy === null
-        ? undefined
-        : createPersonalDataReseal({
-            storage: written,
-            wrapping,
-            tenantKeys: hierarchy.tenantKeys,
-            databaseKey,
-            readModels: createResealReadModels({
-              readModels: Object.values(readModels.byName),
-              rebuild: (name, options) => rebuild(name, options),
-              maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
-            }),
-            batchSize: config.runtime.dispatcher.batchSize,
-            clock,
-            logger,
-            recordAccess,
-          });
-    const rotation =
-      hierarchy === null
-        ? undefined
-        : createKeyRotation({
-            keys: written.personalKeys,
-            indexKeys: written.indexKeys,
-            checkpoints: written.checkpointStore,
-            tenantKeys: hierarchy.tenantKeys,
-            master: hierarchy.master,
-            wrapping,
-            reseal,
-            clock,
-            logger,
-          });
-    const backfill =
-      walked === null || marks === null || backfillLease === null
-        ? undefined
-        : createPersonalDataBackfill({
-            tracer: appTracer,
-            storage: written,
-            reading: storage.eventStore,
-            atRest: storage.atRest,
-            aggregates,
-            processes: processDefinitions,
-            wrapping,
-            marks: walked,
-            lease: backfillLease,
-            answerMarks: marks,
-            batchSize: config.runtime.dispatcher.batchSize,
-            recordsActivity,
-            clock,
-            logger,
-            errorText,
-            ...(reconciliation === undefined
-              ? {}
-              : {
-                  settle: (after) => reconciliation.settle(clock.now(), after),
-                }),
-          });
-    // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled
-    // at once, unless this instance's worker handled it already. Resolves how many it forgot. It
-    // reads the worker, built after the dispatcher, only when called: no pass runs before.
-    const restartFound = async (found: Restored): Promise<number> => {
-      if (!(await worker.restored(found))) return 0;
-      // Without a ledger, the disclosures the copy lost are gone: every recipient may hold what
-      // existed up to now, and is told as such.
-      if (forgetLedger === null) {
-        await written.recipients.presumeThrough(await written.eventStore.lastPosition());
-      }
-      const forgotten = await reconciliation?.reconcile(clock.now());
-      await restores.settled();
-      return typeof forgotten === "number" ? forgotten : 0;
-    };
-    // Committed entries the ledger holds and the database lost, which a reconciliation applied
-    // again while no restore was known: the database went back unseen, a restore counted once.
-    // An intention whose commit never came is applied again as asked, and is no restore.
-    const declareUndone = async (): Promise<void> => {
-      if (reconciliation === undefined) return;
-      const undone = reconciliation.undone();
-      if (undone === 0) return;
-      await worker.restored(
-        await restores.declare({ reconciled: true, past: reconciliation.past() }),
-        { reconciled: true },
-      );
-      reconciliation.declared(undone);
-      await restores.settled();
-    };
-    // What the reconciliation applies of the ledger, and the restore that tells, comes before what
-    // is applied by hand, which would leave it nothing to apply: a look as a pass makes.
-    const reconcileFirst = async (): Promise<void> => {
-      if (reconciliation === undefined) return;
-      await copies?.retry();
-      const found = await restores.check(clock.now());
-      if (found !== null) await restartFound(found);
-      const result = await reconciliation.reconcile(clock.now());
-      if (typeof result !== "number") {
-        throw new ForgetLedgerUnavailableError(result.failed, "by hand");
-      }
-      await declareUndone();
-    };
     // The databases that hold read models and not the stream, each restored apart from it.
     const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
     const ownDatabase = (name: string): boolean => readModelAdapter(name) !== config.storage;
@@ -2349,85 +1480,60 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reached: written.checkpointStore,
       logger,
     });
-    // A restore this instance found, until the forget ledger is reconciled with it: an app with a
-    // ledger hands out nothing it reads meanwhile.
-    let unreconciled: { readonly cause?: unknown } | null = null;
-    let settling: Promise<unknown> | null = null;
-    // What a read hands out is vouched for: a read model of a database not back where it stood is
-    // refused, and an app with a ledger checks after every read, the newest event seen included,
-    // that the database did not go back meanwhile and that the ledger is reconciled with any
-    // restore found.
-    const vouchBefore = async (...names: readonly string[]): Promise<void> => {
-      for (const name of names) await readModelDatabases.vouch(name);
-    };
-    const readModelNames = Object.keys(readModels.byName);
-    // A restore is settled once the ledger is reconciled with it and the read models projected
-    // what that committed again; what was read before then is refused.
-    const settleRestore = async (): Promise<void> => {
-      // Called only in an app with a ledger.
-      const result = await (reconciliation as ForgetLedgerReconciliation).reconcile(clock.now());
-      if (typeof result === "number") {
-        await dispatcher.catchUp("projection");
-        unreconciled = null;
-      } else unreconciled = { cause: result.failed };
-    };
-    const vouchAfter = async (...names: readonly string[]): Promise<void> => {
-      if (forgetLedger === null) return;
-      const found = await restores.check(clock.now());
-      // Finding it marks it unreconciled, as every restore this instance learns of.
-      if (found !== null) await restartFound(found);
-      if (unreconciled !== null) {
-        settling ??= settleRestore().finally(() => {
-          settling = null;
-        });
-        await settling;
-        throw new RestoreUnreconciledError(unreconciled?.cause);
-      }
-      for (const name of names) await readModelDatabases.vouch(name, { fresh: true });
-    };
+    const ledger = ledgerStore ?? null;
+    // The worker and the dispatcher are built further down; no pass runs before.
+    const restarted: ScheduledCommandWorker["restored"] = (found, options) =>
+      worker.restored(found, options);
+    const projected = (): Promise<void> => dispatcher.catchUp("projection");
+    const restoring = createRestoreSettlement({
+      restores,
+      reconciliation,
+      copies,
+      written,
+      ledger,
+      readModelDatabases,
+      restarted,
+      projected,
+      clock,
+    });
     // A pass checks first whether the tenant was forgotten elsewhere, once the check exists.
     let tenantCheck: () => Promise<void> = async () => undefined;
-    const subscribers = [
-      ...Object.values(readModels.byName).map((readModel) =>
-        createProjectionSubscriber({
-          tracer: appTracer,
-          readModel,
-          sealing,
-          logger,
-          errorText,
-          budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
-          marked: ownDatabase(readModel.name),
-        }),
-      ),
-      ...hosts.map((readModel) =>
-        createRestrictedPersonsSubscriber({
-          tracer: appTracer,
-          readModel,
-          logger,
-          errorText,
-          marked: ownDatabase(readModel.name),
-        }),
-      ),
-      ...following,
-      ...Object.values(aggregates.byName)
-        .filter(takesSnapshots)
-        .map((aggregate) =>
-          createSnapshotSubscriber({
-            aggregate,
-            eventStore: storage.eventStore,
-            snapshotStore: storage.snapshotStore,
-            loader,
-            logger,
-            ...(test === undefined ? {} : { strict: { onError: test.onSnapshotError } }),
-          }),
-        ),
-      ...(recordsActivity
-        ? [createRetentionSubscriber({ persons: storage.persons, keys: storage.personalKeys })]
-        : []),
-      ...(forgetLedger === null
-        ? []
-        : [createLedgerOutbox({ ledger: forgetLedger.store, keepForMs, clock })]),
-    ];
+    const subscribers = subscribersOf({
+      readModels,
+      hosts,
+      ownDatabase,
+      following,
+      aggregates,
+      storage,
+      sealing,
+      loader,
+      recordsActivity,
+      ledger,
+      keepForMs,
+      test,
+      config,
+      clock,
+      logger,
+      errorText,
+      tracer: appTracer,
+    });
+    const passes = createPasses({
+      tenantCheck: () => tenantCheck(),
+      freezeKeeper,
+      fences,
+      thaw,
+      pendingWriters,
+      fileEncryptions,
+      copies,
+      restores,
+      restoring,
+      reconciliation,
+      readModelDatabases,
+      written,
+      subscribers,
+      positionOf: (subscriber) => dispatcher.positionOf(subscriber),
+      clock,
+    });
     const failureRetention = createSubscriberFailureRetention({
       store: written.subscriberFailures,
       persons: storage.persons,
@@ -2455,36 +1561,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         keys: storage.personalKeys,
         logger,
       }),
-      // Nothing is delivered on a restored database before whom it brought back is forgotten again:
-      // the pass then delivers that forgetting to the read models.
-      beforePass: async () => {
-        await tenantCheck();
-        await freezeKeeper.keep();
-        await fences.check();
-        if (fences.frozen()) return;
-        await settleDeferred();
-        await settlePending();
-        await fileEncryptions.settle();
-        await copies?.retry();
-        const found = await restores.check(clock.now());
-        if (found !== null) await restartFound(found);
-        // A read model's database restored apart from the stream is projected back before it serves.
-        await readModelDatabases.check();
-      },
-      // A restore settles once the ledger is reconciled with it, and read through, and every read
-      // model delivered what that committed.
-      afterPass: async () => {
-        if (unreconciled === null || reconciliation === undefined) return;
-        // Due again until it read the ledger through after the restore, an entry it left for being
-        // young included.
-        if (reconciliation.nextDueAt() !== null) return;
-        const head = await written.eventStore.lastPosition();
-        for (const { name, kind } of subscribers) {
-          // One backing off, or behind what was committed since the pass began, has not.
-          if (kind === "projection" && (await dispatcher.positionOf(name)) < head) return;
-        }
-        unreconciled = null;
-      },
+      beforePass: passes.beforePass,
+      afterPass: passes.afterPass,
       paused: fences.frozen,
       refused: fences.refused,
       clock,
@@ -2522,69 +1600,23 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         storage: written,
         batchSize: config.runtime.dispatcher.batchSize,
       }),
-      redactionScrubs: {
-        advance: async ({ position, types: reached }) => {
-          if (
-            await scrubWaits({
-              aggregates,
-              types: reached,
-              heldAtStart: (aggregateType, type) =>
-                storedTypes.some(
-                  (kind) => kind.aggregateType === aggregateType && kind.type === type,
-                ),
-              othersRunning: async () => othersRunningOf(await written.checkpointStore.list()),
-            })
-          ) {
-            return "waiting";
-          }
-          // A scrub scheduled before a rename names its types as they were stored.
-          const types = reached.map((type) => qualifiedUnderCurrentName(aggregates, type));
-          for (const { name, storage: own, layout, projectionsByEvent } of Object.values(
-            readModels.byName,
-          )) {
-            // A read model whose view states it holds no personal data is taken at its word.
-            if (registry.readModels[name]?.view.holdsPersonalData === false) continue;
-            const personal = layout.personal.length > 0;
-            const derives = types.some((type) => (projectionsByEvent[type]?.length ?? 0) > 0);
-            if (!personal && !derives) continue;
-            const checkpoints = await own.checkpointStore.list();
-            const at = (subscriber: string): number =>
-              checkpoints.find((checkpoint) => checkpoint.subscriber === subscriber)?.position ??
-              -1;
-            // The live table hides the person's values once it projected the redaction.
-            if (personal && at(projectionSubscriberName(name)) < position) return "waiting";
-            if (!derives) {
-              if (!rebuildsPassed({ checkpoints, name, position })) return "waiting";
-              continue;
-            }
-            if (at(rebuiltMark(name)) >= position) continue;
-            // A rebuild under way that started before the redaction hides the person's values in its
-            // shadow as it projects it, and another one follows it.
-            try {
-              await rebuild(name, {
-                maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
-              });
-            } catch (error) {
-              // Another instance's slice, or a rebuild run by hand, took over and goes on.
-              if (!(error instanceof RebuildSupersededError)) throw error;
-            }
-            return "progressed";
-          }
-          return "ready";
-        },
-        settle: (entry) =>
-          settleRedaction({
-            redactions,
-            entry,
-            batchSize: config.runtime.dispatcher.batchSize,
-          }),
-      },
+      redactionScrubs: createRedactionScrubs({
+        registry,
+        readModels,
+        aggregates,
+        heldAtStart: (aggregateType, type) =>
+          storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
+        othersRunning,
+        redactions,
+        rebuild,
+        config,
+      }),
       restores,
       onRestored: async () => {
         dispatcher.restored();
         earlierAnswers.reset();
         readModelDatabases.restored();
-        unreconciled = {};
+        restoring.restored();
         // A copy from before a reseal holds the database's keys of then, not those this instance
         // read since.
         await databaseKey?.refresh().catch((error: unknown) => {
@@ -2598,52 +1630,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const lag = meter().createObservableGauge(METRICS.lag, {
-      description: "Events each subscriber is behind the head of the stream",
-      unit: "{event}",
-    });
-    const observeLag = async (observer: ObservableResult): Promise<void> => {
-      // A subscriber whose checkpoint cannot be read is logged and left out, not the others.
-      const current = await dispatcher.standings();
-      for (const subscriber of current.subscribers) {
-        if ("unreadable" in subscriber) continue;
-        observer.observe(subscriber.lag, { [ATTRIBUTES.subscriber]: subscriber.subscriber });
-      }
-    };
-    lag.addCallback(observeLag);
+    const lag = createLag({ dispatcher, worker, reconciliation, backfill, fences, logger });
     const role = config.runtime.role;
-    const scheduledDueAt = (): Promise<Date | null> =>
-      storage.scheduler.nextDueAt({ leaseMs: worker.leaseMs });
-    // A test app's `runUntilIdle` moves its clock to what `scheduledDueAt` says, never to a
-    // retention deadline: that would forget every person the test created.
-    const nextDueAt = async (): Promise<Date | null> => {
-      const due = await Promise.all([
-        scheduledDueAt(),
-        retention?.nextDueAt() ?? null,
-        letterRetention.nextDueAt(),
-        failureRetention.nextDueAt(),
-        rotation?.nextDueAt() ?? null,
-        reseal?.nextDueAt() ?? null,
-        reconciliation?.nextDueAt() ?? null,
-        backfill?.nextDueAt() ?? null,
-      ]);
-      return due.reduce<Date | null>(
-        (earliest, at) =>
-          at === null || (earliest !== null && earliest.getTime() <= at.getTime()) ? earliest : at,
-        null,
-      );
-    };
-    // A scheduled command that failed waits for its retry with its attempts counted; scheduling it
-    // anew counts them from zero, so a retry that no longer waits is not taken for one.
-    const nextRetryAt = async (): Promise<Date | null> => {
-      const now = clock.now().getTime();
-      const times = (await storage.scheduler.list())
-        .filter((entry) => entry.attempts > 0)
-        .map((entry) => Date.parse(entry.executeAt))
-        .filter((at) => at > now);
-      return times.length === 0 ? null : new Date(Math.min(...times));
-    };
-    let stopping: Promise<void> | undefined;
+    const due = createDueTimes({
+      storage,
+      worker,
+      retention,
+      letterRetention,
+      failureRetention,
+      rotation,
+      reseal,
+      reconciliation,
+      backfill,
+      clock,
+    });
 
     logger.info("bounda app created", {
       role,
@@ -2652,33 +1652,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
 
     const events = createGlobalStream({ eventStore: writtenRaw.eventStore });
-    // What this instance knows of its own, beside what the dispatcher reads.
-    const known = (): Pick<AppLag, "waitingDeadlines" | "forgetLedger"> => ({
-      waitingDeadlines: worker.waitingDeadlines(),
-      forgetLedger:
-        reconciliation === undefined ? null : { reconciled: reconciliation.reconciled() },
-    });
-    const backfilled = async (): Promise<AppLag["personalDataBackfill"]> => {
-      if (backfill === undefined) return null;
-      try {
-        return await backfill.status();
-      } catch (error) {
-        logger.error("the personal data backfill could not be read", { error });
-        return { unreadable: true };
-      }
-    };
-    const getLag = async (): Promise<AppLag> => {
-      const [standings, personalDataBackfill] = await Promise.all([
-        dispatcher.standings(),
-        backfilled(),
-      ]);
-      return { ...standings, ...known(), personalDataBackfill, frozen: fences.frozen() };
+    const fencedStores: FencedStores = {
+      tenant: tenantId,
+      storage: adapted,
+      readModels: Object.values(readModels.byName),
+      ledger: forgetLedger?.store ?? null,
+      tenantKeys: hierarchy?.tenantKeys ?? null,
     };
     const status = (): Promise<AppStatus> =>
       readAppStatus({
         config,
         logger,
-        lag: async () => ({ ...(await dispatcher.standings()), ...known() }),
+        lag: async () => ({ ...(await dispatcher.standings()), ...lag.known() }),
         backfill: backfill === undefined ? undefined : () => backfill.status(),
         failures: written.subscriberFailures,
         failureUnderCurrentName: failureNames,
@@ -2701,1126 +1686,180 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           return { frozenAt: fence.since, whole: (await whollyFrozen(fencedStores)) !== null };
         },
       });
-    // A copy restored while the app was stopped holds less than the forget ledger's mark: the
-    // holds it brought back are cleared before anything runs, and the reconciliation below forgets
-    // again whom it brought back.
-    let foundAtStart = false;
-    const startRestores = async (): Promise<void> => {
-      const found = await restores.start();
-      foundAtStart = found !== null;
-      if (found !== null) await worker.restored(found);
-    };
-    // A frozen tenant compares its database with the ledger once it thaws, as a start does.
-    if (frozenAtStart) {
-      // Run before a pass of the dispatcher, which then projects what it committed again.
-      deferred.push(async () => {
-        await checkUnreadAgain();
-        await startRestores();
-        const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
-        if (unsettled && !foundAtStart) await reconciliation?.restored(false);
-        const thawed = await reconciliation?.reconcile(clock.now());
-        if (unsettled && typeof thawed === "number") {
-          await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
-        }
-        await restores.settled();
-        // A step of its own, right after this one, so a declaration that fails is made again
-        // alone.
-        deferred.splice(1, 0, declareUndone);
-      });
-    } else await startRestores();
-    // An instance that runs no worker still watches for a restore, and reconciles the ledger at
-    // once when it finds one, since no pass of its own would.
-    const watchForRestores = (): (() => void) => {
-      let cancel: () => void = () => undefined;
-      // A look under way when the watch stops arms no other.
-      let stopped = false;
-      const next = (): void => {
-        if (stopped) return;
-        cancel = clock.after(GENERATION_INTERVAL_MS, async () => {
-          try {
-            // It waits while the tenant is frozen, as a worker does, and once it thaws does first
-            // what the start left for then.
-            await freezeKeeper.keep();
-            await fences.check();
-            if (!fences.frozen()) {
-              await settleDeferred();
-              await settlePending();
-              await copies?.retry();
-              const found = await restores.check(clock.now());
-              // Caught up whatever it committed, so the pass that ends it settles the restore.
-              if (found !== null) {
-                await restartFound(found);
-                await dispatcher.catchUp("projection");
-              }
-              await readModelDatabases.check();
-            }
-          } catch (error) {
-            logger.error("the watch for a restore failed; it looks again later", { error });
-          } finally {
-            next();
-          }
-        });
-      };
-      next();
-      return () => {
-        stopped = true;
-        cancel();
-      };
-    };
-    let unwatch: (() => void) | undefined;
-    // Before the app serves anything: a backup restored brings back persons forgotten since, and
-    // the read models that show them hear of it by the time the start resolves. The start waits
-    // for the ledger however long it takes, and fails with it.
-    if (reconciling !== null && !frozenAtStart) {
-      const { reconciliation: atStart } = reconciling;
-      const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
-      if (unsettled && !foundAtStart) await atStart.restored(false);
-      const forgotten = await atStart.reconcile(clock.now());
-      if (typeof forgotten !== "number") {
-        // A restore the start counted is taken as found, so the next start, which learns of it
-        // from the row alone, reconciles it again without counting it twice.
-        if (foundAtStart) {
-          await written.checkpointStore.set(FORGET_LEDGER_RESTORED, 1).catch((error: unknown) => {
-            logger.error("the restore the start found could not be kept for the next start", {
-              error,
-            });
-          });
-        }
-        await restores.settled();
-        // A store the configuration cannot open as it stands, which no retry opens.
-        if (forgotten.failed instanceof ConfigurationError) throw forgotten.failed;
-        throw new ForgetLedgerUnreconciledError(forgotten.failed);
-      }
-      if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
-      await checkUnreadAgain();
-      // The ledger held a committed entry the database lacks, or one written where the database
-      // had gone further than it stands: a restore, whatever the mark said.
-      await declareUndone();
-      if (forgotten > 0) await dispatcher.catchUp("projection");
-      unreconciled = null;
-    }
-    // Nor before a read model whose database of its own was restored apart from the stream is back
-    // where it stood, or projected again from the start when it holds what another stream wrote.
-    // A frozen tenant's are compared all the same, and one not back serves nothing until the
-    // tenant thaws and the passes, which check before each, catch it up.
-    const served = await readModelDatabases.check();
-    if (!frozenAtStart) {
-      if (!served) {
-        await dispatcher.catchUp("projection");
-        await readModelDatabases.check();
-      }
-      await restores.settled();
-    }
-    const rebuild = (
-      name: string,
-      options: RebuildReadModelOptions & { readonly actor?: string } = {},
-    ) =>
-      rebuildReadModelWith({
-        tracer: appTracer,
-        registry,
-        config: keyedConfig,
-        name,
-        logger,
-        wrapping,
-        stored,
-        ...options,
-      });
-    const keysFor = (operation: string): NonNullable<typeof hierarchy> => {
-      if (hierarchy === null) {
-        throw new ConfigurationError(
-          `${operation} needs keys: set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys`,
-        );
-      }
-      return hierarchy;
-    };
-    // What this instance runs once it knows the tenant is forgotten, built once.
-    let forgottenRunner: ForgottenRunner | null = null;
-    let entering: Promise<ForgottenRunner> | null = null;
-    let started = false;
-    // A failure is logged and forgotten, so the next call that finds the tenant forgotten tries
-    // again; `settled` when the caller settled the forgetting itself.
-    const enterForgotten = (
-      keys: NonNullable<typeof hierarchy>,
-      { settled = false } = {},
-    ): Promise<ForgottenRunner> => {
-      if (entering !== null) return entering;
-      const entered: Promise<ForgottenRunner> = (async () => {
-        unwatch?.();
-        unwatch = undefined;
-        await Promise.all([dispatcher.stop(), worker.stop()]);
-        if (!settled) {
-          const forgetting = keys.tenantKeys.forgotten() ?? (await keys.tenantKeys.refresh());
-          if (forgetting !== null) await settleForgotten(forgetting);
-        }
-        wrapping.close();
-        const runner = forgottenRunnerOf(keys, await takeOverForgettingRecord(keys, clock.now()));
-        forgottenRunner = runner;
-        if (started && stopping === undefined) runner.start();
-        return runner;
-      })().catch((error: unknown) => {
-        if (entering === entered) entering = null;
-        logger.error("the tenant's forgetting could not be settled", { tenant: tenantId, error });
-        throw error;
-      });
-      entering = entered;
-      return entered;
-    };
-    const enterQuietly = (keys: NonNullable<typeof hierarchy>): void => {
-      enterForgotten(keys).catch(() => undefined);
-    };
-    // Whether the tenant was forgotten, read from the database's binding at most once every
-    // `TENANT_CHECK_INTERVAL_MS`: another instance's forgetting is seen within that time.
-    let checkedAt = Number.NEGATIVE_INFINITY;
-    const ensureLive = async (): Promise<void> => {
-      if (hierarchy === null) return;
-      if (entering !== null) throw forgottenError();
-      const now = clock.now().getTime();
-      if (now >= checkedAt && now - checkedAt < TENANT_CHECK_INTERVAL_MS) return;
-      checkedAt = now;
-      const binding = await written.tenancy.get();
-      if (hierarchy.tenantKeys.forgotten() !== null || binding?.forgottenAt != null) {
-        // Read again, so the error names when the tenant was forgotten, not now.
-        if (hierarchy.tenantKeys.forgotten() === null) {
-          await hierarchy.tenantKeys.refresh().catch(() => null);
-        }
-        enterQuietly(hierarchy);
-        throw forgottenError();
-      }
-    };
-    tenantCheck = ensureLive;
-    // What a call that ran into the tenant's forgetting does, as another instance's makes a key
-    // operation throw: enters it here too.
-    const onTenantForgotten = (): void => {
-      if (hierarchy !== null) enterQuietly(hierarchy);
-    };
-    const guarded: <T>(value: T) => T =
-      hierarchy === null
-        ? (value) => value
-        : guardClient({ ensureLive, onForgotten: onTenantForgotten });
-    const forgetThisTenant = async (
-      name: string,
-      { despiteLegalObligations = false }: ForgetTenantOptions,
-      actor: string | undefined,
-      changing: () => void,
-      writes: (eventId: string | null) => void,
-    ): Promise<TenantForgottenResult> => {
-      const keys = keysFor("forgetTenant");
-      if (name !== tenantId) {
-        throw runtimeText(
-          new ValidationError(`forgetTenant names tenant ${name}, and the app serves another`, [
-            { path: ["tenant"], message: "Expected the tenant the app serves" },
-          ]),
-        );
-      }
-      const earlier = keys.tenantKeys.forgotten();
-      if (earlier === null) {
-        const categories = await written.personalKeys.categories();
-        // Newer code declares it, and may keep its keys whatever this call says.
-        const ahead = categories.find((category) => personalCategories.ahead(category));
-        if (ahead !== undefined) throw runtimeText(new CategoryAheadError(ahead));
-        const held = categories.filter(
-          (category) => personalCategories.of(category)?.basis === "legal-obligation",
-        );
-        if (held.length > 0 && !despiteLegalObligations) {
-          throw runtimeText(
-            new ValidationError(
-              `Tenant ${tenantId}'s persons hold keys a legal obligation keeps (${held.join(", ")}): hand the data back first, then forget the tenant with despiteLegalObligations`,
-              [{ path: ["despiteLegalObligations"], message: "Expected true to destroy them too" }],
-            ),
-          );
-        }
-      }
-      if (earlier === null) await fileEncryptions.refuseClear();
-      changing();
-      // Its record, which this call takes, or another instance once the claim runs out. A call that
-      // finds the tenant forgotten by another first is recorded as one more call.
-      const forgetNow = (): Promise<TenantForgetting> => {
-        const now = clock.now();
-        const eventId = ids.next();
-        ownRecords.add(eventId);
-        writes(eventId);
-        return keys.tenantKeys.forget({
-          at: now.toISOString(),
-          eventId,
-          unrecorded: {
-            actor: actor ?? null,
-            claimedBy: recordClaimant,
-            claimedUntil: new Date(now.getTime() + LEASE_MS).toISOString(),
-          },
-        });
-      };
-      const forgetting = earlier ?? (await forgetNow());
-      await settleForgotten(forgetting, { actor, mayBeCopy: earlier !== null });
-      if (earlier === null) {
-        logger.warn("tenant forgotten", { tenant: tenantId, eventId: forgetting.eventId });
-      }
-      await enterForgotten(keys, { settled: true });
-      return {
-        tenant: tenantId,
-        forgottenAt: forgetting.at,
-        eventId: forgetting.eventId,
-        keyCopies: await copiesRemoved(false),
-      };
-    };
-    const fencedStores: FencedStores = {
+    await reconcileAtStart({
+      frozenAtStart,
+      thaw,
+      restores,
+      restoring,
+      reconciliation,
+      checkUnreadAgain,
+      written,
+      readModelDatabases,
+      restarted,
+      projected,
+      clock,
+      logger,
+    });
+    const lifecycle = createLifecycle({
+      role,
       tenant: tenantId,
-      storage: adapted,
-      readModels: Object.values(readModels.byName),
-      ledger: forgetLedger?.store ?? null,
-      tenantKeys: hierarchy?.tenantKeys ?? null,
-    };
-    const freezer = createTenantFreezer({ ...fencedStores, clock });
-    const named = (operation: string, name: string): void => {
-      if (name === tenantId) return;
-      throw runtimeText(
-        new ValidationError(`${operation} names tenant ${name}, and the app serves another`, [
-          { path: ["tenant"], message: "Expected the tenant the app serves" },
-        ]),
-      );
-    };
-    const freezeThisTenant = async (name: string): Promise<TenantFrozenResult> => {
-      named("freezeTenant", name);
-      // A copy restored under the app is settled while the tenant still takes what settles it.
-      const found = await restores.check(clock.now());
-      if (found !== null) {
-        await restartFound(found);
-        if (forgetLedger !== null) await settleRestore();
-      }
-      const frozen = await freezer.freeze(async () => {
-        const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
-        if (forgotten > 0)
-          logger.warn("committed before the freeze what the forget ledger held", { forgotten });
-        await declareUndone();
-      });
-      freezeKeeper.recorded(frozen.frozenAt);
-      await fences.check({ now: true });
-      logger.warn("tenant frozen: it takes no write until unfrozen", {
-        tenant: tenantId,
-        frozenAt: frozen.frozenAt,
-      });
-      return frozen;
-    };
-    const unfreezeThisTenant = async (name: string): Promise<void> => {
-      named("unfreezeTenant", name);
-      await freezer.unfreeze();
-      freezeKeeper.recorded(null);
-      await fences.check({ now: true });
-      // The thaw writes what the starts the freeze held declared, before it resolves.
-      await pendingDeclarations.refresh();
-      await writePending(adapted, true);
-    };
-    const rotateTenantKey = async ({
-      reseal: resealing = false,
-    }: RotateTenantKeyOptions = {}): Promise<TenantKeyVersions> => {
-      const { tenantKeys } = keysFor("rotateTenantKey");
-      // A rotation would rewrap the keys a reseal still replaces; another reseal waits for the
-      // previous one to end altogether.
-      if (resealing && reseal !== undefined && (await reseal.active())) {
-        throw runtimeText(
-          new ValidationError(
-            "A reseal of the tenant's personal data is under way: another one can start once it is complete",
-            [{ path: ["reseal"], message: "Expected no reseal under way" }],
-          ),
-        );
-      }
-      if (reseal !== undefined && (await reseal.holdsSuperseded())) {
-        throw runtimeText(
-          new ValidationError(
-            "A reseal keeps the persons' keys it replaced: the tenant's key rotates again once it destroys them",
-            [{ path: [], message: "Expected no reseal keeping keys" }],
-          ),
-        );
-      }
-      // Begun before the rotation, so the worker never rewraps a key the reseal replaces.
-      if (resealing) await reseal?.begin();
-      await tenantKeys.rotate();
-      // Each file has a new key too, which the worker moves it under once it can.
-      await fileEncryptions.refresh();
-      if (resealing) await reseal?.switchDatabaseKey();
-      const versions = await tenantKeys.kids();
-      logger.info(
-        resealing
-          ? "tenant key rotated; every key that seals personal data is replaced in the background"
-          : "tenant key rotated",
-        {
-          tenant: tenantId,
-          ...versions,
-        },
-      );
-      return versions;
-    };
-    const retireTenantKeys = async (
-      report: ChangeReport<NonNullable<RetireTenantKeysAccess["detail"]>>,
-    ): Promise<readonly string[]> => {
-      const { tenantKeys } = keysFor("retireTenantKeys");
-      const { previous, since } = await tenantKeys.kids();
-      if (previous.length === 0) {
-        report.changed({ versions: 0, files: 0 });
-        return [];
-      }
-      if (reseal !== undefined && (await reseal.holdsSuperseded())) {
-        throw runtimeText(
-          new ValidationError(
-            "A reseal keeps the persons' keys it replaced, wrapped under an older version of the tenant's key: wait for it to destroy them",
-            [{ path: [], message: "Expected no reseal keeping keys" }],
-          ),
-        );
-      }
-      // An instance that read the tenant's record before the rotation wraps new keys under the
-      // older version until it reads it again, which it does within the key cache's time.
-      if (clock.now().getTime() - Date.parse(since) < 2 * UNWRAPPED_KEY_TTL_MS) {
-        throw runtimeText(
-          new ValidationError(
-            `The version of the tenant's key in force was created at ${since}: older versions can be retired once every instance wraps under it, twice the key cache's time after`,
-            [{ path: [], message: "Expected the version in force to be older" }],
-          ),
-        );
-      }
-      if (rotation !== undefined && !(await rotation.settled())) {
-        throw runtimeText(
-          new ValidationError(
-            "Keys are still wrapped under an older version of the tenant's key: wait for the rotation to finish",
-            [{ path: [], message: "Expected no key under an older version" }],
-          ),
-        );
-      }
-      // Read again, so a forgetting or a freeze refuses the call before it changes anything.
-      if ((await tenantKeys.refresh()) !== null) throw forgottenError();
-      const frozenAt = tenantKeys.frozenAt();
-      if (frozenAt !== null) throw new TenantFrozenError(tenantId, frozenAt);
-      report.changing();
-      const retired = await tenantKeys.retire();
-      report.changed({ versions: retired.versions.length, files: retired.files });
-      logger.info("older versions of the tenant key retired", {
-        tenant: tenantId,
-        retired: retired.versions,
-      });
-      return retired.versions;
-    };
-    const clientAs = (
-      actor: string | undefined,
-    ): BoundaClient<R> & { readonly deadLetters: DeadLetters } => {
-      // The record of a call that changes one person's data, naming no one.
-      const recordChange =
-        <Op extends ChangeOperation>(operation: Op) =>
-        (outcome: CallOutcome, error: unknown, detail: RecordAccessArgs<Op>["detail"] | null) =>
-          recordAccess<Op>({
-            operation,
-            detail: detail as RecordAccessArgs<Op>["detail"],
-            actor,
-            persons: [],
-            personCount:
-              ((detail as { readonly eventId: string | null } | null)?.eventId ?? null) === null
-                ? 0
-                : 1,
-            outcome,
-            error,
-          });
-      const streamAs = async (
-        personId: string,
-        options: PersonalDataExportOptions = {},
-      ): Promise<AsyncIterable<PersonalDataExportPart>> => {
-        const includeWithheld = options.includeWithheld === true;
-        const exportId = ids.next();
-        let others: () => readonly string[] = () => [];
-        const record = (outcome: ExportOutcome, error: unknown, counts = NO_EXPORTED_RECORDS) =>
-          recordAccess({
-            operation: "exportPersonalData",
-            detail: { exportId, ...counts, includeWithheld },
-            actor,
-            persons: isPersonId(personId) ? [personId, ...others()] : [],
-            outcome,
-            error,
-          });
-        // A person id that is none, or a read model not served, refuses the export before it reads.
-        await checked(record, async () => {
-          checkPersonId(personId, "exportPersonalData");
-          await vouchBefore(...readModelNames);
-        });
-        const streamed = await recorded(
-          // Only a failure is recorded here: what resolves is recorded as it starts and ends.
-          async (outcome, error) => {
-            if (outcome === "failed") await record(outcome, error);
-          },
-          async () => {
-            await pendingDeclarations.refresh();
-            return streamPersonalData({
-              storage,
-              readModels,
-              aggregates,
-              failureUnderCurrentName: failureNames,
-              processes: processDefinitions,
-              sealing,
-              clock,
-              batchSize: config.runtime.dispatcher.batchSize,
-              categories: personalCategories,
-              recipients,
-              transfers,
-              personId,
-              includeWithheld,
-              // The header and each page, vouched for before they are handed out.
-              onPage: () => vouchAfter(...readModelNames),
-            });
-          },
-        );
-        others = streamed.others;
-        return recordedExport({
-          streamed,
-          record,
-          onError: (error) => {
-            if (error instanceof TenantForgottenError) onTenantForgotten();
-          },
-        });
-      };
-      const exportTenantAs = async (name: string): Promise<AsyncIterable<TenantExportPart>> => {
-        const exportId = ids.next();
-        const record = (
-          outcome: ExportOutcome,
-          error: unknown,
-          counts: TenantExportCounts = NO_TENANT_EXPORT_RECORDS,
-          persons: readonly string[] = [],
-        ) =>
-          recordAccess({
-            operation: "exportTenant",
-            detail: { exportId, ...counts },
-            actor,
-            persons,
-            personCount: counts.persons,
-            outcome,
-            error,
-          });
-        // Another tenant, one not frozen, or a read model not served, refuses the export before it
-        // reads.
-        const frozenAt = await checked(record, async () => {
-          named("exportTenant", name);
-          const since = await whollyFrozen(fencedStores);
-          if (since === null) {
-            throw runtimeText(
-              new ValidationError(
-                `Tenant ${tenantId} is not frozen in every store: freeze it with freezeTenant, then export it`,
-                [{ path: ["tenant"], message: "Expected a frozen tenant" }],
-              ),
-            );
-          }
-          await vouchBefore(...readModelNames);
-          return since;
-        });
-        // Read once, as the freeze holds them: one a start adds meanwhile comes after the cut.
-        await pendingDeclarations.refresh();
-        const pinned = await unwritten(adapted.inboxLedger, pendingDeclarations.held());
-        const streamed = await recorded(
-          // Only a failure is recorded here: what resolves is recorded as it starts and ends.
-          async (outcome, error) => {
-            if (outcome === "failed") await record(outcome, error);
-          },
-          () =>
-            streamTenantExport({
-              storage: {
-                ...storage,
-                recipients: pendingRecipientsStore(adapted.recipients, async () => pinned),
-              },
-              readModels,
-              aggregates,
-              failureUnderCurrentName: failureNames,
-              processes: processDefinitions,
-              sealing,
-              clock,
-              batchSize: config.runtime.dispatcher.batchSize,
-              categories: personalCategories,
-              recipients,
-              ports: returningPorts,
-              transfers,
-              tenant: tenantId,
-              exportId,
-              ledger: forgetLedger?.store ?? null,
-              frozenAt,
-              // The header and each page, vouched for before they are handed out, and read under
-              // the same freeze: one lifted meanwhile may have let writes into what was read.
-              onPage: async () => {
-                await vouchAfter(...readModelNames);
-                const fence = await adapted.fence.read();
-                if (fence.state === "forgotten") throw fenceError(fence);
-                if (fence.state !== "frozen" || fence.since !== frozenAt) {
-                  throw runtimeText(
-                    new ValidationError(
-                      `Tenant ${tenantId}'s freeze of ${frozenAt} was lifted while it was exported: freeze it again, then export it`,
-                      [
-                        {
-                          path: ["tenant"],
-                          message: "Expected the tenant frozen until the export ends",
-                        },
-                      ],
-                    ),
-                  );
-                }
-              },
-            }),
-        );
-        return recordedTenantExport({
-          streamed,
-          record,
-          onError: (error) => {
-            if (error instanceof TenantForgottenError) onTenantForgotten();
-          },
-        });
-      };
-      const failures = createSubscriberFailures({
-        tracer: appTracer,
-        store: written.subscriberFailures,
-        underCurrentName: failureNames,
-        keys: storage.personalKeys,
-        persons: storage.persons,
-        actor,
-        recordAccess,
-        errorText,
-        vouch: () => vouchAfter(),
-      });
-      const letters = createDeadLetters({
-        tracer: appTracer,
-        storage,
-        aggregates,
-        retries,
-        processes,
+      dispatcher,
+      aggregates,
+      worker,
+      watchForRestores: createRestoreLookout({
+        freezeKeeper,
+        fences,
+        thaw,
+        pendingWriters,
+        copies,
+        restores,
+        restoring,
+        projected,
+        readModelDatabases,
         clock,
         logger,
-        errorText,
-        actor,
-        recordAccess,
-        vouch: () => vouchAfter(),
-      });
-      return {
-        commands: createCommandsFacade({
-          aggregates,
-          dispatch: (command) => pipeline.dispatch({ ...command, actor }),
-        }) as CommandsFacade<R>,
-        queries: queryRunner.facade(actor) as QueriesFacade<R>,
-        getLag,
-        status: () =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "status",
-            actor,
-            run: status,
-          }),
-        subscriberFailures: failures,
-        events,
-        deadLetters: letters,
-        rebuildReadModel: (name) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "rebuildReadModel",
-            actor,
-            run: () => rebuild(name, actor === undefined ? {} : { actor }),
-          }),
-        forget: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "forget",
-            actor,
-            run: () =>
-              recordedChange(recordChange("forget"), (report) =>
-                forgetPersonalData({
-                  storage,
-                  intentions,
-                  ids,
-                  clock,
-                  logger,
-                  concurrencyRetries,
-                  categories: personalCategories,
-                  recipients,
-                  batchSize: config.runtime.dispatcher.batchSize,
-                  personId,
-                  options,
-                  actor,
-                  report,
-                }),
-              ),
-          }),
-        recipientsOf: (personId) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "recipientsOf",
-            actor,
-            run: async () => {
-              let listed: readonly PersonRecipient[] | undefined;
-              const record = (outcome: CallOutcome, error: unknown) =>
-                recordAccess({
-                  operation: "recipientsOf",
-                  detail: listed === undefined ? null : { recipients: listed.length },
-                  actor,
-                  persons: isPersonId(personId) ? [personId] : [],
-                  outcome,
-                  error,
-                });
-              await checked(record, () => checkPersonId(personId, "recipientsOf"));
-              return recorded(record, async () => {
-                // Another instance's start may have declared some since this one read them.
-                await pendingDeclarations.refresh();
-                listed = await listRecipientsOf({
-                  storage,
-                  recipients,
-                  categories: personalCategories,
-                  personId,
-                });
-                return listed;
-              });
-            },
-          }),
-        exportPersonalData: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "exportPersonalData",
-            actor,
-            run: async () => {
-              // Nothing is handed out before the whole is read: an export the person's changes
-              // overtook reads them again, as a command does.
-              for (let attempt = 0; ; attempt += 1) {
-                try {
-                  return await collectPersonalDataExport(await streamAs(personId, options));
-                } catch (error) {
-                  const again =
-                    error instanceof PersonalDataChangedError && attempt < concurrencyRetries;
-                  if (!again) throw error;
-                }
-              }
-            },
-          }),
-        streamPersonalData: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "streamPersonalData",
-            actor,
-            run: () => streamAs(personId, options),
-          }),
-        restrict: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "restrict",
-            actor,
-            run: () =>
-              recordedChange(recordChange("restrict"), (report) =>
-                restrictProcessing({
-                  storage,
-                  ids,
-                  clock,
-                  logger,
-                  concurrencyRetries,
-                  personId,
-                  actor,
-                  categories: personalCategories,
-                  intentions,
-                  portOf: currentPort(recipients),
-                  options,
-                  report,
-                }),
-              ),
-          }),
-        unrestrict: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "unrestrict",
-            actor,
-            run: () =>
-              recordedChange(recordChange("unrestrict"), (report) =>
-                unrestrictProcessing({
-                  storage,
-                  ids,
-                  clock,
-                  logger,
-                  concurrencyRetries,
-                  personId,
-                  actor,
-                  categories: personalCategories,
-                  intentions,
-                  portOf: currentPort(recipients),
-                  options,
-                  report,
-                }),
-              ),
-          }),
-        redact: (personId, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "redact",
-            actor,
-            run: () =>
-              recordedChange(recordChange("redact"), (report) =>
-                redactPersonalData({ redactions, personId, options, actor, report }),
-              ),
-          }),
-        forgetTenant: (name, options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "forgetTenant",
-            actor,
-            run: () => {
-              // The forgetting this call writes, whose record it takes as any instance would.
-              let written: string | null = null;
-              return recordedChange(
-                (outcome, error, detail: RecordAccessArgs<"forgetTenant">["detail"]) => {
-                  const record = (): Promise<void> =>
-                    recordAccess({
-                      operation: "forgetTenant",
-                      detail,
-                      actor,
-                      persons: [],
-                      personCount: 0,
-                      outcome,
-                      error,
-                    });
-                  return written === null ? record() : ownForgettingRecord(written, record);
-                },
-                async (report) => {
-                  const forgotten = await forgetThisTenant(
-                    name,
-                    options ?? {},
-                    actor,
-                    report.changing,
-                    (eventId) => {
-                      written = eventId;
-                    },
-                  );
-                  const copies = forgotten.keyCopies;
-                  report.changed({
-                    eventId: forgotten.eventId,
-                    takenOver: false,
-                    keyCopies: {
-                      removed: copies.removed.length,
-                      refused: copies.refused.length,
-                      unreached: copies.unreached.length,
-                    },
-                  });
-                  return forgotten;
-                },
-              );
-            },
-          }),
-        exportTenant: (name) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "exportTenant",
-            actor,
-            run: () => exportTenantAs(name),
-          }),
-        freezeTenant: (name) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "freezeTenant",
-            actor,
-            run: () => freezeThisTenant(name),
-          }),
-        unfreezeTenant: (name) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "unfreezeTenant",
-            actor,
-            run: () => unfreezeThisTenant(name),
-          }),
-        rotateTenantKey: (options) =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "rotateTenantKey",
-            actor,
-            run: () => rotateTenantKey(options),
-          }),
-        retireTenantKeys: () =>
-          tracedOperation({
-            tracer: appTracer,
-            errorText,
-            operation: "retireTenantKeys",
-            actor,
-            run: () =>
-              recordedChange(
-                (outcome, error, detail: NonNullable<RetireTenantKeysAccess["detail"]> | null) =>
-                  recordAccess({
-                    operation: "retireTenantKeys",
-                    detail,
-                    actor,
-                    persons: [],
-                    personCount: 0,
-                    outcome,
-                    error,
-                  }),
-                (report) => retireTenantKeys(report),
-              ),
-          }),
-        as: (next) => {
-          checkActor(next);
-          return clientAs(next);
-        },
-      };
-    };
-
-    const clientOf = (
-      actor: string | undefined,
-    ): BoundaClient<R> & { readonly deadLetters: DeadLetters } => {
-      const live = clientAs(actor);
-      const gate = guarded(live);
-      // Each call goes to what serves it then: the live app's letters, or, once the tenant is
-      // forgotten, those of the notices to its recipients.
-      const letters = (): DeadLetters => forgottenRunner?.deadLetters(actor) ?? gate.deadLetters;
-      const client: BoundaClient<R> & { readonly deadLetters: DeadLetters } = {
-        commands: gate.commands,
-        queries: gate.queries,
-        getLag: () => forgottenRunner?.getLag() ?? gate.getLag(),
-        status: () => forgottenRunner?.status() ?? gate.status(),
-        subscriberFailures: gate.subscriberFailures,
-        events: gate.events,
-        deadLetters: {
-          list: (args, options) => letters().list(args, options),
-          count: (args) => letters().count(args),
-          get: (id, options) => letters().get(id, options),
-          retry: (id) => letters().retry(id),
-          discard: (id) => letters().discard(id),
-        },
-        rebuildReadModel: (name) => gate.rebuildReadModel(name),
-        forget: (personId, options) => gate.forget(personId, options),
-        exportPersonalData: (personId, options) => gate.exportPersonalData(personId, options),
-        streamPersonalData: (personId, options) => gate.streamPersonalData(personId, options),
-        recipientsOf: (personId) => gate.recipientsOf(personId),
-        restrict: (personId, options) => gate.restrict(personId, options),
-        unrestrict: (personId, options) => gate.unrestrict(personId, options),
-        redact: (personId, options) => gate.redact(personId, options),
-        forgetTenant: (name, options) => live.forgetTenant(name, options),
-        exportTenant: (name) => gate.exportTenant(name),
-        freezeTenant: (name) => gate.freezeTenant(name),
-        unfreezeTenant: (name) => gate.unfreezeTenant(name),
-        rotateTenantKey: (options) => gate.rotateTenantKey(options),
-        retireTenantKeys: () => gate.retireTenantKeys(),
-        as: (next) => {
-          live.as(next);
-          return clientOf(next);
-        },
-      };
-      return recordedRejections({ client, record: recordRejection, tenant: tenantId, actor });
-    };
-    const operations = guarded({
-      rebuildReadModel: rebuild,
-      forgetAgain: async (
-        entries: readonly ForgetAgainEntry[],
-        { actor }: ForgetAgainOptions = {},
-      ): Promise<readonly string[]> => {
-        const forgotten: string[] = [];
-        // An actor `as` would refuse is named nowhere, as what it refuses may be an email.
-        let by: string | undefined;
-        const record = (outcome: CallOutcome, error: unknown) =>
-          recordAccess({
-            operation: "forgetAgain",
-            detail: { entries: entries.length, forgotten: forgotten.length },
-            actor: by,
-            persons: [],
-            personCount: forgotten.length,
-            outcome,
-            error,
-          });
-        // What the reconciliation applies first, it records itself: nothing is applied by hand
-        // while the ledger cannot be reconciled.
-        await checked(record, async () => {
-          if (actor !== undefined) checkActor(actor);
-          by = actor;
-          for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
-          await reconcileFirst();
-        });
-        return recorded(record, () =>
-          forgetEntriesAgain({
-            storage: written,
-            ledger: forgetLedger?.store ?? null,
-            intentions,
-            ids,
-            clock,
-            logger,
-            concurrencyRetries,
-            categories: personalCategories,
-            recipients,
-            batchSize: config.runtime.dispatcher.batchSize,
-            retentionDue,
-            entries,
-            actor,
-            forgotten: (personId) => {
-              wrapping.drop(personId);
-              forgotten.push(personId);
-            },
-          }),
-        );
-      },
-      applyAgain: async (
-        entries: readonly ForgetLedgerEntry[],
-        { actor }: ApplyAgainOptions = {},
-      ): Promise<readonly AppliedAgain[]> => {
-        const tally = appliedTally();
-        const left = { held: 0, reconciled: 0, inapplicable: 0 };
-        let by: string | undefined;
-        const record = (outcome: CallOutcome, error: unknown) =>
-          recordAccess({
-            operation: "applyAgain",
-            detail: { entries: entries.length, ...tally.counts, ...left },
-            actor: by,
-            persons: [],
-            personCount: tally.persons.size,
-            outcome,
-            error,
-          });
-        // What the reconciliation applies first, it records itself: nothing is applied by hand
-        // while the ledger cannot be reconciled.
-        await checked(record, async () => {
-          if (actor !== undefined) checkActor(actor);
-          by = actor;
-          for (const { personId } of entries) checkPersonId(personId, "applyAgain");
-          // What it applies, it records first: a category this code would not know at its next start.
-          checkAppliedCategories({ categories: personalCategories, entries });
-          await reconcileFirst();
-        });
-        return recorded(record, () =>
-          applyEntriesAgain({
-            storage: written,
-            ledger: forgetLedger?.store ?? null,
-            // Every one opened: the reconciliation first read them all, or `applyAgain` failed.
-            formers: async () =>
-              ((await formerLedgers?.opened())?.ledgers ?? []).map(({ ledger }) => ledger),
-            intentions,
-            ids,
-            clock,
-            logger,
-            concurrencyRetries,
-            categories: personalCategories,
-            recipients,
-            batchSize: config.runtime.dispatcher.batchSize,
-            retentionDue,
-            redactions,
-            entries,
-            actor,
-            forgotten: wrapping.drop,
-            each: (entry, applied) => {
-              if (applied.outcome === "applied") tally.add(entry, applied.kind);
-              else left[applied.outcome] += 1;
-            },
-          }),
-        );
-      },
-      restored: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
-        const declared = await restores.declare({ again });
-        // Counted nothing: the restore it would declare was handled already.
-        if (declared.counted) {
-          await restartFound(declared);
-          // Settled before it resolves, as no read is under way that the restore could have fed.
-          if (forgetLedger !== null) await settleRestore();
-        }
-        return { counted: declared.counted };
-      },
+      }),
+      lag,
+      fences,
+      due,
+      pendingRetries,
+      observers,
+      tenantForgetting,
+      forgettingRecord,
+      wrapping,
+      copies,
+      restores,
+      readModelDatabases,
+      readModels,
+      storage,
+      hierarchy,
+      ledger,
+      formerLedgers,
+      ports,
+      clock,
+      logger,
     });
-    const lifecycle: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
+    const liveness = createTenantLiveness({ hierarchy, written, lifecycle, forgottenError, clock });
+    tenantCheck = liveness.ensureLive;
+    const tenantOperations = createTenantOperations({
+      tenant: tenantId,
+      hierarchy,
+      written,
+      opened: adapted,
+      categories: personalCategories,
+      fileEncryptions,
+      forgettingRecord,
+      tenantForgetting,
+      lifecycle,
+      keyCopies,
+      forgottenError,
+      fencedStores,
+      freezeKeeper,
+      fences,
+      pendingDeclarations,
+      pendingWriters,
+      ledger,
+      restores,
+      restoring,
+      reconciliation,
+      reseal,
+      rotation,
+      ids,
+      clock,
+      logger,
+    });
+    const clientOf = createClient<R>({
+      aggregates,
+      pipeline,
+      queryRunner,
+      lag,
+      status,
+      events,
+      rebuild,
+      storage,
+      written,
+      failureUnderCurrentName: failureNames,
+      retries,
+      processes,
+      intentions,
+      redactions,
+      categories: personalCategories,
+      recipients,
+      pendingDeclarations,
+      exportsAs: createExports({
+        storage,
+        opened: adapted,
+        readModels,
+        aggregates,
+        processes: processDefinitions,
+        sealing,
+        failureUnderCurrentName: failureNames,
+        categories: personalCategories,
+        recipients,
+        returningPorts,
+        transfers,
+        pendingDeclarations,
+        ledger,
+        fencedStores,
+        tenant: tenantId,
+        tenantOperations,
+        vouch: restoring.vouch,
+        liveness,
+        recordAccess,
+        config,
+        ids,
+        clock,
+      }),
+      tenantOperations,
+      forgettingRecord,
+      vouch: restoring.vouch,
+      liveness,
+      lifecycle,
+      recordAccess,
+      recordRejection,
+      tenant: tenantId,
+      config,
+      ids,
+      clock,
+      logger,
+      errorText,
+      tracer: appTracer,
+    });
+    const operations = liveness.guarded(
+      createOperations({
+        rebuild,
+        written,
+        ledger,
+        formerLedgers,
+        intentions,
+        redactions,
+        retentionDue,
+        categories: personalCategories,
+        recipients,
+        wrapping,
+        restores,
+        restoring,
+        recordAccess,
+        config,
+        ids,
+        clock,
+        logger,
+      }),
+    );
+    const appMembers: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
       config,
       role,
       tenant: tenantId,
-      start: () => {
-        if (stopping !== undefined) return;
-        started = true;
-        if (entering !== null) {
-          entering.then((runner) => runner.start()).catch(() => undefined);
-          return;
-        }
-        if (role === "web") {
-          unwatch ??= watchForRestores();
-          return;
-        }
-        dispatcher.start();
-        worker.start();
-      },
-      stop: () => {
-        stopping ??= (async () => {
-          try {
-            lag.removeCallback(observeLag);
-            unwatch?.();
-            // Stopped at once, before anything awaited: their timers go with the call.
-            const background = Promise.all([dispatcher.stop(), worker.stop()]);
-            const runner = await entering?.catch(() => null);
-            await Promise.all([background, runner?.stop()]);
-            await copies?.retry();
-            await restores.flush();
-            await readModelDatabases.flush();
-            try {
-              await readModels.close();
-            } finally {
-              try {
-                await storage.close();
-              } finally {
-                await hierarchy?.close();
-                try {
-                  await forgetLedger?.store.close?.();
-                } finally {
-                  await formerLedgers?.close();
-                }
-              }
-            }
-          } finally {
-            await ports.dispose();
-          }
-        })();
-        return stopping;
-      },
-      runUntilIdle: async ({ maxPasses = Number.POSITIVE_INFINITY } = {}) => {
-        if (entering !== null) {
-          return { idle: await (await entering).runUntilIdle(maxPasses), rejections: [] };
-        }
-        const rejections: CommandRejection[] = [];
-        observers.add(rejections);
-        try {
-          for (let round = 0; round < maxPasses; round += 1) {
-            pendingRetries.startRound();
-            const advanced = await dispatcher.processOnce();
-            const ran = await worker.runOnce();
-            if (advanced || ran > 0) continue;
-            if (!(await pendingRetries.skipToNext(scheduledDueAt, nextRetryAt))) {
-              return { idle: true, rejections };
-            }
-          }
-          return { idle: false, rejections };
-        } finally {
-          observers.delete(rejections);
-        }
-      },
-      // Nothing is due while the tenant is frozen: lifting the freeze is what wakes a host again.
-      nextDueAt: async () => {
-        if (entering !== null) return (await entering).nextDueAt();
-        return fences.frozen() ? null : nextDueAt();
-      },
-      catchUpReadModels: async ({ through } = {}) => {
-        if (entering !== null) return;
-        if (through === undefined) return dispatcher.catchUp("projection");
-        if (through.scheduled) return;
-        await dispatcher.catchUpThrough(dispatchUnderCurrentNames(aggregates, through));
-      },
+      ...lifecycle.running,
       rebuildReadModel: (name, options) => operations.rebuildReadModel(name, options),
       forgetAgain: (entries, options) => operations.forgetAgain(entries, options),
       applyAgain: (entries, options) => operations.applyAgain(entries, options),
       restored: (options) => operations.restored(options),
-      removeKeyCopies,
-      pendingRebuilds: async () => {
-        if (entering !== null) return [];
-        const paused = await Promise.all(
-          Object.values(readModels.byName).map(async ({ name, storage }) =>
-            (await pendingRebuilds(storage.checkpointStore)).includes(name) ? [name] : [],
-          ),
-        );
-        return paused.flat();
-      },
+      removeKeyCopies: keyCopies.removeKeyCopies,
+      pendingRebuilds: lifecycle.pendingRebuilds,
     };
     // The app's own `rebuildReadModel` takes the place of the client's.
-    return watched({ ...clientOf(undefined), ...lifecycle } as BoundaApp<R>);
+    return watched({ ...clientOf(undefined), ...appMembers } as BoundaApp<R>);
   } catch (error) {
     for (const close of opened) await close().catch(() => undefined);
     await ports.dispose();
