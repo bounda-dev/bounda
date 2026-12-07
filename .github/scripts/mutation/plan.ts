@@ -24,8 +24,6 @@ export interface PlanFewestShardsArgs extends Omit<PlanShardsArgs, "shards"> {
   readonly maxShards: number;
   // The most minutes a shard should take, which maxShards shards may not be enough for.
   readonly targetMinutes: number;
-  // The most minutes a shard may be predicted to take and still finish within its job's timeout.
-  readonly limitMinutes: number;
 }
 
 export interface PlanFewestShardsFunction {
@@ -158,14 +156,24 @@ const costsOf = ({
   const msPerMutant =
     counts.run === 0 ? DEFAULT_MUTANT_MS + MUTANT_OVERHEAD_MS : counts.ms / counts.run;
 
-  const costOf = ({ path, source }: SourceFile): Cost => {
-    const result = report?.files[path];
-    if (result === undefined) {
-      const mutants = source.length * mutantsPerCharacter;
-      return { path, ms: mutants * msPerMutant, mutants };
+  // What a change took out of the report's files, those it leaves shorter and those it removes:
+  // the characters, and the time of the mutants it reaches in them.
+  const taken = { characters: 0, time: emptyMean() };
+  const current = new Set(files.map(({ path }) => path));
+  for (const [path, result] of Object.entries(report?.files ?? {})) {
+    if (current.has(path)) continue;
+    taken.characters += result.source.length;
+    const timeOf = runTime(result);
+    for (const mutant of result.mutants) {
+      if (!neverRuns(mutant)) add(taken.time, timeOf(mutant));
     }
+  }
+
+  const heldCost = ({ path, source }: SourceFile, result: FileResult): Cost => {
     // Stryker reuses the mutants of a changed file whose code the change does not reach.
     const changes = result.source === source ? undefined : changesBetween(result.source, source);
+    const shorter = changes !== undefined && changes.removed > 0;
+    if (shorter) taken.characters += changes.removed;
     const reached = ({ location }: MutantResult): boolean =>
       changes !== undefined &&
       (location === undefined || changes.reaches(location.start.line, location.end.line));
@@ -175,9 +183,12 @@ const costsOf = ({
     let mutants = 0;
     for (const mutant of result.mutants) {
       if (neverRuns(mutant)) continue;
-      add(whole, timeOf(mutant));
-      if (runs(mutant, reached(mutant))) {
-        ms += timeOf(mutant);
+      const time = timeOf(mutant);
+      const within = reached(mutant);
+      add(whole, time);
+      if (shorter && within) add(taken.time, time);
+      if (runs(mutant, within)) {
+        ms += time;
         mutants += 1;
       } else {
         ms += REUSED_MUTANT_MS;
@@ -193,7 +204,25 @@ const costsOf = ({
     };
   };
 
-  return files.map(costOf).sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : 1));
+  const held = files.flatMap((file) => {
+    const result = report?.files[file.path];
+    return result === undefined ? [] : [heldCost(file, result)];
+  });
+  const lacked = files.filter(({ path }) => report?.files[path] === undefined);
+  // A file the report lacks holds new code, at the report's pace, or code a change took out of
+  // other files, whose mutants keep the tests they had and so their pace: as much of it as those
+  // files lost.
+  const lackedCharacters = lacked.reduce((sum, { source }) => sum + source.length, 0);
+  const moved = lackedCharacters === 0 ? 0 : Math.min(1, taken.characters / lackedCharacters);
+  const msPerLackedMutant = moved * (meanOf(taken.time) ?? msPerMutant) + (1 - moved) * msPerMutant;
+
+  return [
+    ...held,
+    ...lacked.map(({ path, source }) => {
+      const mutants = source.length * mutantsPerCharacter;
+      return { path, ms: mutants * msPerLackedMutant, mutants };
+    }),
+  ].sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : 1));
 };
 
 // The files go to the shards heaviest first, each to the lightest shard, so a pull request's work
@@ -216,21 +245,26 @@ const pack = (costs: readonly Cost[], shards: number): readonly Shard[] => {
 export const planShards: PlanShardsFunction = ({ shards, ...args }) => pack(costsOf(args), shards);
 
 // Every shard is a runner held, with its own setup, out of the few a repository runs at once: a
-// pull request takes as many as bring its slowest shard under the target, so a small change
-// leaves the rest to the jobs of other pull requests. No shard beats the heaviest file alone,
-// so a file over the target takes no more shards than it needs to stand alone, but the others
-// never follow one predicted past the limit.
+// pull request takes as many as bring its shards under the target, so a small change leaves the
+// rest to the jobs of other pull requests. A file is the least a shard takes, so one over the
+// target stands alone and asks for no more. The shards beside it keep to the target all the same:
+// a prediction may be off several times over, which a shard at the target absorbs and one filled
+// as far as the slowest takes past its job's timeout.
 export const planFewestShards: PlanFewestShardsFunction = ({
   maxShards,
   targetMinutes,
-  limitMinutes,
   ...args
 }) => {
   const costs = costsOf(args);
-  const reachable = Math.max(targetMinutes, Math.min(limitMinutes, minutesOf(costs[0]?.ms ?? 0)));
+  const running = new Set(costs.filter(({ mutants }) => mutants > 0).map(({ path }) => path));
+  const alone = ({ files }: Shard): boolean =>
+    files.filter((path) => running.has(path)).length <= 1;
   for (let shards = 1; ; shards += 1) {
     const plan = pack(costs, shards);
-    if (shards >= maxShards || Math.max(...plan.map(({ minutes }) => minutes)) <= reachable) {
+    if (
+      shards >= maxShards ||
+      plan.every((shard) => shard.minutes <= targetMinutes || alone(shard))
+    ) {
       return plan;
     }
   }

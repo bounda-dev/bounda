@@ -93,7 +93,6 @@ if (whole !== undefined) {
     mode,
     maxShards,
     targetMinutes,
-    limitMinutes: timeoutMinutes * NEAR_TIMEOUT,
   });
   writePlan(plan.map((shard) => shard.files));
   say(

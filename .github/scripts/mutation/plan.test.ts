@@ -410,6 +410,44 @@ describe("planShards", () => {
     expect(plan[0]?.mutants).toBeCloseTo(5);
   });
 
+  it("estimates the code a change moves into a file the report lacks at the pace it had", () => {
+    const slow = {
+      location: { start: { line: 2, column: 1 }, end: { line: 2, column: 9 } },
+      duration: 6000,
+    };
+    const whole = `keep\n${"x".repeat(99)}\n`;
+    const report: Report = {
+      files: {
+        "from.ts": { source: whole, mutants: mutants(10, slow) },
+        "fast.ts": { source: "fast", mutants: mutants(90, { duration: 100 }) },
+      },
+      testFiles: kept,
+    };
+    const planned = (files: readonly SourceFile[]) =>
+      planShards({ files, report, testSource: keeping, mode: "regressions", shards: 1 })[0];
+    // The minutes each mutant adds to a plan that takes `more` beside `files`.
+    const pace = (files: readonly SourceFile[], more: readonly SourceFile[]): number => {
+      const without = planned(files);
+      const beside = planned([...files, ...more]);
+      return (
+        ((beside?.minutes ?? 0) - (without?.minutes ?? 0)) /
+        ((beside?.mutants ?? 0) - (without?.mutants ?? 0))
+      );
+    };
+    const same = [file("from.ts", whole), file("fast.ts", "fast")];
+    const shorter = [file("from.ts", "keep\n"), file("fast.ts", "fast")];
+    const taken = pace([file("fast.ts", "fast")], [file("from.ts", "keep\n")]);
+    const fresh = pace(same, [file("to.ts", "x".repeat(100))]);
+    expect(taken).toBeGreaterThan(fresh);
+    // As many characters as `from.ts` lost, then twice as many: half of them new.
+    expect(pace(shorter, [file("to.ts", "x".repeat(100))])).toBeCloseTo(taken);
+    expect(pace(shorter, [file("to.ts", "x".repeat(200))])).toBeCloseTo((taken + fresh) / 2);
+    // `from.ts` removed, all it held went elsewhere.
+    expect(pace([file("fast.ts", "fast")], [file("to.ts", "x".repeat(whole.length))])).toBeCloseTo(
+      taken,
+    );
+  });
+
   it("weighs a file the report holds with no mutant at nothing", () => {
     const report: Report = {
       files: {
@@ -489,45 +527,60 @@ describe("planFewestShards", () => {
     Math.max(...plan.map(({ minutes }) => minutes));
 
   it("takes one shard when the whole run fits the target", () => {
-    const plan = planFewestShards({ ...even, maxShards: 8, targetMinutes: 60, limitMinutes: 60 });
-    expect(plan).toHaveLength(1);
+    expect(planFewestShards({ ...even, maxShards: 8, targetMinutes: 60 })).toHaveLength(1);
   });
 
   it("takes the fewest shards whose slowest fits the target", () => {
     const two = slowest(planShards({ ...even, shards: 2 }));
     const four = slowest(planShards({ ...even, shards: 4 }));
-    const limitMinutes = 60;
-    expect(
-      planFewestShards({ ...even, maxShards: 8, targetMinutes: two, limitMinutes }),
-    ).toHaveLength(2);
-    expect(
-      planFewestShards({ ...even, maxShards: 8, targetMinutes: four, limitMinutes }),
-    ).toHaveLength(4);
+    expect(planFewestShards({ ...even, maxShards: 8, targetMinutes: two })).toHaveLength(2);
+    expect(planFewestShards({ ...even, maxShards: 8, targetMinutes: four })).toHaveLength(4);
   });
 
   it("takes no more than the most shards allowed", () => {
-    expect(
-      planFewestShards({ ...even, maxShards: 3, targetMinutes: 0, limitMinutes: 60 }),
-    ).toHaveLength(3);
+    expect(planFewestShards({ ...even, maxShards: 3, targetMinutes: 0 })).toHaveLength(3);
   });
 
   it("stops adding shards once a file over the target stands alone", () => {
+    const rest = { "a.ts": 10, "b.ts": 10, "c.ts": 10 };
     const plan = planFewestShards({
-      ...changed({ "big.ts": 400, "a.ts": 10, "b.ts": 10, "c.ts": 10 }),
+      ...changed({ "big.ts": 400, ...rest }),
       maxShards: 8,
-      targetMinutes: 0,
-      limitMinutes: 60,
+      targetMinutes: slowest(planShards({ ...changed(rest), shards: 1 })),
     });
     expect(plan.map(({ files }) => files)).toEqual([["big.ts"], ["a.ts", "b.ts", "c.ts"]]);
   });
 
-  it("keeps the shards beside a file predicted past the limit within the limit", () => {
-    const files = changed({ "big.ts": 400, "a.ts": 100, "b.ts": 100, "c.ts": 100, "d.ts": 100 });
-    const big = slowest(planShards({ ...changed({ "big.ts": 400 }), shards: 1 }));
-    const limitMinutes = big / 2;
-    const plan = planFewestShards({ ...files, maxShards: 8, targetMinutes: 0, limitMinutes });
-    const beside = plan.filter((shard) => !shard.files.includes("big.ts"));
-    expect(beside.length).toBeGreaterThan(0);
-    expect(slowest(beside)).toBeLessThanOrEqual(limitMinutes);
+  it("keeps the shards beside a file over the target within the target", () => {
+    const plan = planFewestShards({
+      ...changed({ "big.ts": 400, "a.ts": 100, "b.ts": 100, "c.ts": 100, "d.ts": 100 }),
+      maxShards: 8,
+      targetMinutes: slowest(planShards({ ...changed({ "a.ts": 100, "b.ts": 100 }), shards: 1 })),
+    });
+    expect(plan.map(({ files }) => files)).toEqual([
+      ["big.ts"],
+      ["a.ts", "c.ts"],
+      ["b.ts", "d.ts"],
+    ]);
+  });
+
+  it("takes no shard for the files with nothing to run beside a file over the target", () => {
+    const report: Report = {
+      files: {
+        "big.ts": { source: "old", mutants: mutants(400, { duration: 10_000 }) },
+        "same-1.ts": { source: "same-1", mutants: mutants(100, { duration: 10_000 }) },
+        "same-2.ts": { source: "same-2", mutants: mutants(100, { duration: 10_000 }) },
+      },
+      testFiles: kept,
+    };
+    const plan = planFewestShards({
+      files: [file("big.ts", "new"), file("same-1.ts", "same-1"), file("same-2.ts", "same-2")],
+      report,
+      testSource: keeping,
+      mode: "incremental",
+      maxShards: 8,
+      targetMinutes: 1,
+    });
+    expect(plan.map(({ files }) => files)).toEqual([["big.ts", "same-1.ts", "same-2.ts"]]);
   });
 });

@@ -71,6 +71,14 @@ describe("changesBetween", () => {
     expect(changesBetween(before, lines("one", "twenty", "three", "four", "five")).added).toBe(3);
   });
 
+  it("counts as removed only what the lines lost held beyond the lines that replace them", () => {
+    expect(changesBetween(before, lines("one", "four", "five")).removed).toBe(
+      "two\nthree\n".length,
+    );
+    expect(changesBetween(before, lines("one", "2", "three", "four", "five")).removed).toBe(2);
+    expect(changesBetween(before, lines("one", "twenty", "three", "four", "five")).removed).toBe(0);
+  });
+
   it("follows lines that moved as removed where they were and added where they are", () => {
     const { reaches } = changesBetween(before, lines("two", "three", "four", "five", "one"));
     expect(reaches(1, 1)).toBe(true);
