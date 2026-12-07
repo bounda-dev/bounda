@@ -35,12 +35,15 @@ const write = async (root: string, files: Readonly<Record<string, string>>): Pro
   }
 };
 
-// Generates the project, then rewrites what `after` holds, as an edit made since would, and
-// starts a test app on the registry the generator wrote.
-const start = async (after: Readonly<Record<string, string>> = {}): Promise<void> => {
+// Generates the project, its files written over by `before`, then rewrites what `after` holds, as
+// an edit made since would, and starts a test app on the registry the generator wrote.
+const start = async (
+  after: Readonly<Record<string, string>> = {},
+  before: Readonly<Record<string, string>> = {},
+): Promise<void> => {
   const root = await mkdtemp(join(tmpdir(), "bounda-read-at-start-"));
   temporary.push(root);
-  await write(root, FILES);
+  await write(root, { ...FILES, ...before });
   await generateProject({ root, inferState: false });
   await write(root, after);
   const { registry } = (await import(pathToFileURL(join(root, ".bounda/registry.ts")).href)) as {
@@ -74,6 +77,33 @@ describe("a generated registry at the start", () => {
       }),
     ).rejects.toThrow(
       'readModels.orders.projections.order.settled: exports no on but bounda generate read "OrderPaid": write it as a literal and run bounda generate again',
+    );
+  });
+
+  it("refuses an on or a formerly the module changes after declaring it, which the generator reads as declared", async () => {
+    const declared = 'export const on = ["OrderPlaced"]\n';
+    const changed = (change: string) => start({}, { [POLICY]: `${declared}${change}` });
+    const refusal =
+      'aggregates.order.policies.notify: exports on = ["OrderPlaced", "OrderPaid"] but bounda generate read ["OrderPlaced"]: write it as a literal and run bounda generate again';
+    for (const change of [
+      'const grow = <T,>(xs: T[]): T[] => { xs.push("OrderPaid" as T); return xs }\nexport const size = grow<string>(on).length\n',
+      'type Row = { id: string }\n(on as string[]).push("OrderPaid")\n',
+      'const pick = (on: { default: string }) => on.default\non.push("OrderPaid")\n',
+    ]) {
+      await expect(changed(`${change}export const handler = () => {}\n`), change).rejects.toThrow(
+        refusal,
+      );
+    }
+    await expect(
+      start(
+        {},
+        {
+          "app/domain/order/order-placed.upcast.ts":
+            'export const formerly = ["OrderCreated"]\nexport const merged = ["OrderImported"]\nformerly.push("OrderOpened")\n',
+        },
+      ),
+    ).rejects.toThrow(
+      'aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderCreated", "OrderOpened"] but bounda generate read ["OrderCreated"]: write it as a literal and run bounda generate again',
     );
   });
 });

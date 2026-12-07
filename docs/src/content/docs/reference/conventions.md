@@ -8,20 +8,15 @@ sidebar:
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
 `bounda.personal-data.ts` and `bounda.audit.ts` at the project root, beside `bounda.config.ts`; it
 imports no module. The text it reads is what a module exports, and three values written as
-literals in a top-level `export` of the module, in parentheses or after a type assertion such as
-`<const>` too: the `formerly` and `merged` of an upcast module and the `on` of a policy or a
-projection. Anything else that may export one of them, such as a destructuring, a `let`, a
-re-export `from` another module, an expression after `as` or `satisfies`, or a literal the module
-may change after declaring it, is refused. The module may only read it: take an element
-(`formerly[0]`), a member of an array that changes nothing (`merged.includes(type)`, `on.length`,
-or `on.some((type) => …)` with an arrow function that takes neither the array itself nor a rest
-parameter), spread it (`[...on]`), compare it, take its `typeof`, loop over it with `for … of`, or
-make it a property of the object `export default` exports, if that object names no `this`
-(`export default { on }`). Anything else may change it, and is refused: assigning to it, to an
-element or to a member, `++`, `--` and `delete` included, a method that changes an array
-(`on.push(…)`), and handing it to a function (`Object.assign(on, …)`, `track(on)`) or to a variable
-(`const triggers = on`). A parameter or an inner declaration of the same name is another binding,
-and changes nothing. This page is the contract in one place.
+literals in a top-level `const` of the module, `export const on = ["OrderPaid"]` or one that
+`export { triggers as on }` lists, in parentheses or after a type assertion such as `<const>` too:
+the `formerly` and `merged` of an upcast module and the `on` of a policy or a projection. A
+declaration of one of them whose value is not such a literal, such as a destructuring, a `let`, a
+re-export `from` another module or an expression after `as` or `satisfies`, is refused. What the
+module does with the literal after declaring it is not read: `.bounda/registry.ts` records what
+the generator read, and the app refuses to start while a module exports anything else, because it
+changes the literal after declaring it or was edited since the generator ran
+([what boot refuses](#what-boot-refuses)). This page is the contract in one place.
 [Project layout](/guides/project-layout/) and [Read models](/guides/read-models/) explain each kind
 of module with an example, and [Names](/guides/project-layout/#names) how a file name becomes the
 key and the type your code sees.
@@ -86,22 +81,21 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   `merged`, or that exports `upcasts` next to a retired event; an upcast module, a policy or a
   projection that re-exports with `export *`, which hides the `formerly`, the `merged` or the `on`
   the generator reads;
-- a `formerly` or a `merged` that is not written as an array of string literals, or that the module
-  may change after declaring it, that is empty, or that names something that is not an event type's
-  name, a name twice, an event or a retired event of its aggregate, a name the other of the two
-  lists, a name another event of it lists in either, or `ScheduledCommandFailed`, which boot
-  refuses in the same words;
+- a `formerly` or a `merged` that is not written as an array of string literals, that is empty, or
+  that names something that is not an event type's name, a name twice, an event or a retired event
+  of its aggregate, a name the other of the two lists, a name another event of it lists in either,
+  or `ScheduledCommandFailed`, which boot refuses in the same words;
 - a policy, a projection or a process handler named after a name in `merged`, unless a policy or a
   projection exports `on`: it would react to every event of the type it was merged into, which
   boot refuses in the same words;
 - a process handler `on-<event>.ts` of a retired event or of one of its former names, two handlers
   of one process for one event under two of its names, and a policy or a projection that exports no
   `on` and whose name gives a retired event or one of its former names: nothing reacts to one;
-- an `on` that is not written as a string literal or an array of them, or that the module may
-  change after declaring it, that names no event or one more than once, or that names an event its
-  aggregate, or the runtime for `bounda`, does not have or has retired, one it had under that name
-  before, which is refused saying the name it has now, or one merged into another, which is refused
-  saying that naming that one would react to its every event;
+- an `on` that is not written as a string literal or an array of them, that names no event or one
+  more than once, or that names an event its aggregate, or the runtime for `bounda`, does not have
+  or has retired, one it had under that name before, which is refused saying the name it has now,
+  or one merged into another, which is refused saying that naming that one would react to its
+  every event;
 - two projections of one read model that export no `on`, or two policies of one aggregate and one
   source that export no `on` and differ only in the event their names end with, named after two
   names of one event: `order-created.ts` next to `order-placed.ts` once `OrderCreated` is in the

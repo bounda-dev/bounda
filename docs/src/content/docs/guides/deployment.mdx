@@ -341,7 +341,9 @@ Then, before the first deploy that retires anything:
   that is not written as a string literal or an array of them: write the event types out, `export
   const on = ["OrderPaid", "OrderCancelled"]`. It types the handler with each event it names, so a
   projection that exports `on` is no longer typed by its file name, and refuses an `on` that names
-  no event, one twice, or one its aggregate does not have or retired, as the start does.
+  no event, one twice, or one its aggregate does not have or retired, as the start does. The
+  start refuses a module whose `on`, `formerly` or `merged` is not what the generator read, so
+  run `bounda generate` before it.
 - **An adapter of your own** implements what [0.6.0 adds](/adapters/#an-adapter-of-your-own) to
   the stores, `StorageTransaction.checkpointStore` among them.
 
