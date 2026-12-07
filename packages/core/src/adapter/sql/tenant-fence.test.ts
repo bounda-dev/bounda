@@ -138,4 +138,16 @@ describe("the SQL tenant fence", () => {
     expect(await store.set({ state: "open" })).toEqual({ state: "open" });
     expect(statements.at(-1)).toEqual(['DELETE FROM "fence" WHERE "scope" = ?', ["app"], true]);
   });
+
+  it("keeps an open fence with a token as a row with no tenant and no time, read back open", async () => {
+    const { db, statements } = recording([{ ...FROZEN, state: "open", token: "opened" }]);
+    const store = createSqlTenantFence({ table: '"fence"', dialect: sqliteDialect }).store(db);
+    expect(await store.read()).toEqual({ state: "open", token: "opened" });
+    await store.set({ state: "open", token: "reopened" }, { expected: await store.read() });
+    expect(statements.at(-1)).toEqual([
+      'INSERT INTO "fence" ("scope", "tenant", "state", "since", "token") VALUES (?, ?, ?, ?, ?) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since", "token" = excluded."token"',
+      ["app", "", "open", "", "reopened"],
+      true,
+    ]);
+  });
 });

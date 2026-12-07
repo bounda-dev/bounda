@@ -91,6 +91,18 @@ describe("freezing a tenant's stores", () => {
     expect(calls).toEqual(["storage frozen", "orders frozen", "totals frozen"]);
   });
 
+  it("keeps the time the ledger's fence was first raised, by a freeze cut short before the database's", async () => {
+    const stores = storesOf([], { ledger: FROZEN });
+    const later = "2026-04-01T00:00:00.000Z";
+    const frozen = await freezeStores({
+      ...stores,
+      clock: createFixedClock(new Date(later)),
+      drain: async () => undefined,
+    });
+    expect(frozen).toEqual({ tenant: "acme", frozenAt: later });
+    expect(await stores.ledger.fence.read()).toEqual({ ...FROZEN, token: expect.any(String) });
+  });
+
   it("refuses a forgotten tenant, by its database or by its ledger, before it freezes anything more", async () => {
     const calls: string[] = [];
     const clock = createFixedClock(new Date(AT));
@@ -292,6 +304,26 @@ describe("freezing a tenant's stores", () => {
     await expect(
       unfreezeStores({ ...storesOf([], { storage: FROZEN }), ledger: null, tenantKeys: null }),
     ).resolves.toBeUndefined();
+  });
+
+  it("refuses a tenant a forgetting fenced after the unfreeze first read its database", async () => {
+    const stores = storesOf([], { storage: FROZEN });
+    let reads = 0;
+    const storage = {
+      fence: {
+        read: async () => {
+          reads += 1;
+          if (reads > 3) throw new Error("the fence is read again and again");
+          const found = await stores.storage.fence.read();
+          await stores.storage.fence.set(FORGOTTEN);
+          return found;
+        },
+        set: stores.storage.fence.set,
+      },
+    };
+    await expect(
+      unfreezeStores({ ...stores, storage, ledger: null, tenantKeys: null }),
+    ).rejects.toBeInstanceOf(TenantForgottenError);
   });
 
   it("leaves a read model's fence a forgetting raised as it is, freezing and lifting the others", async () => {
@@ -535,6 +567,46 @@ describe("keeping a freeze the tenant key record holds", () => {
       "set 1 open",
     ]);
     expect(thawed.stores.map(({ current }) => current().state)).toEqual(["open", "open"]);
+  });
+
+  it("lowers back the read models' fences it raised with the database's, once a thaw lowered the record meanwhile", async () => {
+    const answers = [AT, AT, null];
+    const { keeper, stores } = keeperOf(
+      async () => answers.shift() ?? null,
+      [{ state: "open" }, { state: "open" }],
+      { state: "open" },
+    );
+    expect(await keeper.keep()).toBe(false);
+    const [storage, readModel, ledger] = stores.map(({ current }) => current());
+    expect(storage).toEqual({ state: "open", token: expect.any(String) });
+    expect(readModel).toEqual(storage);
+    expect(ledger).toEqual({ state: "open" });
+  });
+
+  it("raises nothing, and logs nothing, when another call changed each open fence after it read it", async () => {
+    let fence: TenantFence = { state: "open" };
+    const changed: TenantFence = { state: "open", token: "another call's" };
+    const { logger, entries } = createRecordingLogger();
+    const keeper = createFreezeKeeper({
+      tenant: "acme",
+      storage: {
+        fence: {
+          read: async () => fence,
+          set: async (asked, options) => {
+            fence = nextFence(changed, asked, options);
+            return fence;
+          },
+        },
+      },
+      readModels: () => [],
+      ledger: null,
+      record: async () => AT,
+      clock: createFixedClock(new Date(AT)),
+      logger,
+    });
+    expect(await keeper.keep()).toBe(false);
+    expect(fence).toEqual(changed);
+    expect(entries).toEqual([]);
   });
 
   it("reads no fence while the record says the tenant is not frozen, and the record once an interval", async () => {
