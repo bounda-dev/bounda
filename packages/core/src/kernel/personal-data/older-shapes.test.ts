@@ -1595,6 +1595,52 @@ describe("a redaction of events whose targets name other schema versions than th
     expect(note).toBe("ring");
   });
 
+  it("tells no field it left beside those it sealed, as one sealed for another person, of a type this code has no module for", async () => {
+    const storage = await storageOf([
+      {
+        id: "e-1",
+        type: "CustomerLeft",
+        schemaVersion: 2,
+        payload: { value: "Bilbao", note: testSealedValue("c-2", "k-9") },
+      },
+    ]);
+    await storage.eventStore.recordMarks({
+      marks: [
+        {
+          aggregateType: "customer",
+          type: "CustomerLeft",
+          fingerprint: "later",
+          marks: { person: null, fields: ["value", "note"], categories: {} },
+        },
+      ],
+      at: "2026-01-02T00:00:00.000Z",
+    });
+    const at = "2026-01-03T00:00:00.000Z";
+    const done = await storage.transact((transaction) =>
+      redactWithin({
+        transaction,
+        keys: testWrapping().over(transaction.personalKeys),
+        aggregates: aggregatesOf(registryOf(moved)),
+        processes: { byName: {} },
+        ids: { next: () => "id" },
+        clock: { now: () => new Date(at), after: () => () => undefined },
+        personId: "c-1",
+        targets: [targetOf("e-1", ["value"], 1, "CustomerLeft")],
+        identity: { id: "r-1", timestamp: at },
+        context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+        strict: false,
+        kept: true,
+        portOf: (port) => port,
+        rewrites: async () => true,
+      }),
+    );
+
+    expect(done).toMatchObject({
+      payload: { events: [{ type: "CustomerLeft", fields: ["value"] }] },
+      widened: [],
+    });
+  });
+
   it("tells no field the target named itself among those it sealed beside, of a type this code has no module for", async () => {
     const storage = await storageOf([
       {
