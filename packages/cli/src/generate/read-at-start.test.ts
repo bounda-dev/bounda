@@ -58,6 +58,53 @@ describe("a generated registry at the start", () => {
     await expect(start()).resolves.toBeUndefined();
   });
 
+  it("starts the app on every form of literal the generator reads", async () => {
+    for (const on of [
+      '["OrderPlaced", "OrderPaid"] as const',
+      '["OrderPlaced", "OrderPaid"] as const satisfies readonly string[]',
+      '"OrderPaid"',
+      "[`OrderPlaced`, `OrderPaid`]",
+      '[\n  // placed\n  "OrderPlaced",\n  "OrderPaid", // paid\n]',
+    ]) {
+      const policy = `export const on = ${on};\nexport const handler = () => {};\n`;
+      await expect(start({}, { [POLICY]: policy }), policy).resolves.toBeUndefined();
+    }
+    const listed =
+      'const triggers = ["OrderPlaced", "OrderPaid"] as const;\nexport { triggers as on };\nexport const handler = () => {};\n';
+    await expect(start({}, { [POLICY]: listed })).resolves.toBeUndefined();
+  });
+
+  it("starts the app on a declaration among statements whose ends the reader once misread", async () => {
+    // A regular expression first on its line, after a type and followed by a space, and a line
+    // that starts with [ after an as clause, without semicolons.
+    await expect(
+      start(
+        {},
+        {
+          "app/read/orders/projections/order/settled.ts":
+            'type Row = string\n/`/ .test("x")\nexport const on = "OrderPaid"\nexport const project = () => {}\n',
+          [POLICY]:
+            'export const on = ["OrderPlaced", "OrderPaid"] as const\n[1, 2].forEach((n) => n)\nexport const handler = () => {}\n',
+        },
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("refuses an empty formerly or merged before writing the registry", async () => {
+    await expect(
+      start({}, { "app/domain/order/order-placed.upcast.ts": "export const formerly = [];\n" }),
+    ).rejects.toThrow('export "formerly" must be a non-empty array');
+    await expect(
+      start(
+        {},
+        {
+          "app/domain/order/order-placed.upcast.ts":
+            'export const formerly = ["OrderCreated"];\nexport const merged = [];\n',
+        },
+      ),
+    ).rejects.toThrow('export "merged" must be a non-empty array');
+  });
+
   it("refuses an on, a formerly or a merged written since the generator ran", async () => {
     await expect(
       start({
