@@ -6,6 +6,24 @@ const literal = (value: string | readonly string[]) => ({ kind: "literal", value
 const COMPUTED = { kind: "computed" };
 const ABSENT = { kind: "absent" };
 
+// Reading a module four times as long takes about four times as long when the reader is linear,
+// and sixteen times when it is quadratic. A ratio, unlike a budget in milliseconds, holds on a slow
+// machine and under instrumentation; each time is the best of a few runs.
+const LINEAR_GROWTH = 8;
+
+const readTime = (source: string): number => {
+  let best = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < 3; run += 1) {
+    const start = performance.now();
+    exportedLiteralOf(source, "on");
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
+};
+
+const growth = (moduleOf: (size: number) => string): number =>
+  readTime(moduleOf(4_000)) / readTime(moduleOf(1_000));
+
 describe("readExports", () => {
   it("reads a string or an array of strings declared with const, in any quotes", () => {
     expect(exportedLiteralOf('export const on = "OrderPlaced";\n', "on")).toEqual(
@@ -182,33 +200,25 @@ describe("readExports", () => {
   });
 
   it("reads a module without semicolons in time linear in its length", () => {
-    // Far above what the reader takes, and far below what reading each comparison to the end of
-    // the module took.
-    const BUDGET_MS = 1_500;
-    const lines = Array.from(
-      { length: 5_000 },
-      (_, index) =>
-        `const small${index} = total < ${index}\nconst isSmall${index} = (n: number): boolean => n < ${index}\n`,
-    );
-    const source = `${lines.join("")}export const on = ["OrderPaid"]\n`;
-    const start = performance.now();
-    expect(exportedLiteralOf(source, "on")).toEqual(literal(["OrderPaid"]));
-    expect(performance.now() - start).toBeLessThan(BUDGET_MS);
+    const moduleOf = (size: number) =>
+      `${Array.from(
+        { length: size },
+        (_, index) =>
+          `const small${index} = total < ${index}\nconst isSmall${index} = (n: number): boolean => n < ${index}\n`,
+      ).join("")}export const on = ["OrderPaid"]\n`;
+    expect(exportedLiteralOf(moduleOf(1_000), "on")).toEqual(literal(["OrderPaid"]));
+    expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("reads a literal its module reads many times in time linear in its length", () => {
-    // Far above what the reader takes, and far below what looking for the brackets around each
-    // read from the start of the module took.
-    const BUDGET_MS = 1_500;
-    const lines = Array.from(
-      { length: 5_000 },
-      (_, index) =>
-        `export const has${index} = (type) => {\n  if (on.includes(type) && on[0] === type) return [...on].length\n}\n`,
-    );
-    const source = `export const on = ["OrderPaid"]\n${lines.join("")}`;
-    const start = performance.now();
-    expect(exportedLiteralOf(source, "on")).toEqual(literal(["OrderPaid"]));
-    expect(performance.now() - start).toBeLessThan(BUDGET_MS);
+    const moduleOf = (size: number) =>
+      `export const on = ["OrderPaid"]\n${Array.from(
+        { length: size },
+        (_, index) =>
+          `export const has${index} = (type) => {\n  if (on.includes(type) && on[0] === type) return [...on].length\n}\n`,
+      ).join("")}`;
+    expect(exportedLiteralOf(moduleOf(1_000), "on")).toEqual(literal(["OrderPaid"]));
+    expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it("ends a statement at a line break only where the next line cannot go on with it", () => {
