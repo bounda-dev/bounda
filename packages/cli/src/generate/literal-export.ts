@@ -250,7 +250,8 @@ const bracketsOf = (tokens: readonly Token[]): Brackets => {
 export const readExports: ReadExportsFunction = (source) => {
   const tokens = tokenize(source);
   const { closers, balanced } = bracketsOf(tokens);
-  // No `\` outside a literal escapes a name, which may then spell any name.
+  // Read whole only where every bracket pairs up and no `\` outside a literal escapes a name, which
+  // may then spell any name.
   const readable = balanced && tokens.every((token) => token.text !== "\\");
   const exported: Exported[] = [];
   const locals = new Map<string, (Initializer | null)[]>();

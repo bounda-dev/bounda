@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Token, tokenize } from "./tokens.ts";
+import { tokenize } from "./tokens.ts";
 
 const read = (source: string) => tokenize(source).map(({ kind, text }) => `${kind} ${text}`);
 
@@ -59,7 +59,6 @@ describe("tokenize", () => {
           text: source,
           value: null,
           newline: false,
-          placeholders: [],
         },
       ]);
     }
@@ -156,22 +155,6 @@ describe("tokenize", () => {
     expect(read("await (a) / 2")[4]).toBe("punctuator /");
     expect(read("if (a) /[(]/")[4]).toBe("regex /[(]/");
     expect(read("for await (a of b) /[(]/")[7]).toBe("regex /[(]/");
-  });
-
-  it("keeps the tokens of each of a template's placeholders apart, a nested template keeping its own", () => {
-    const open = ["$", "{"].join("");
-    const texts = (tokens: readonly Token[]): readonly unknown[] =>
-      tokens.map(({ text, placeholders }) =>
-        placeholders.length === 0 ? text : [text, placeholders.map(texts)],
-      );
-    const nested = `\`c${open}d}\``;
-    const template = `\`a${open}b + ${nested}}e${open}f}\``;
-    expect(texts(tokenize(`${template} + g`))).toEqual([
-      [template, [["b", "+", [nested, [["d"]]]], ["f"]]],
-      "+",
-      "g",
-    ]);
-    expect(texts(tokenize(`\`a${open}b`))).toEqual([[`\`a${open}b`, [["b"]]]]);
   });
 
   it("reads a template whole, the code of its placeholders included", () => {
