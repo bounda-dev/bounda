@@ -511,6 +511,19 @@ describe("bounda rebuild", () => {
     const noArgument = await cli(["rebuild"], fixture);
     expect(noArgument.code).toBe(EXIT_CONVENTION);
   });
+
+  it("refuses a registry an older bounda generate wrote, rebuilding or running the app", async () => {
+    for (const command of [
+      ["rebuild", "counterTotals"],
+      ["dead-letters", "list"],
+    ]) {
+      const refused = await cli([...command, "--registry", ".bounda/older-registry.ts"], fixture);
+      expect(refused.code, command.join(" ")).toBe(EXIT_FAILURE);
+      expect(refused.stderr).toBe(
+        "error: .bounda/ was written by an older bounda generate: run bounda generate\n",
+      );
+    }
+  });
 });
 
 describe("bounda dead-letters", () => {

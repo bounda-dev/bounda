@@ -236,9 +236,11 @@ const literal = (value: string | readonly string[] | null): string =>
 
 const onLiteral = (on: string | readonly string[] | null): string => `{ on: ${literal(on)} }`;
 
+// Written on every entry, empty when there is nothing to record: its presence tells the hosts the
+// registry is one the start compares.
 const literalsOf = (parts: readonly string[], indent: string): string[] =>
   parts.length === 0
-    ? []
+    ? [`${indent}literals: {},`]
     : [`${indent}literals: {`, ...parts.map((part) => `${indent}  ${part},`), `${indent}},`];
 
 // What the generator read of each upcast module's `formerly` and `merged`, and of each policy's
@@ -273,7 +275,7 @@ const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): strin
 
 // What the generator read of each projection's `on`, keyed like `projections`.
 const emitReadModelLiterals = (readModel: ReadModelModel, indent: string): string[] => {
-  if (readModel.projections.length === 0) return [];
+  if (readModel.projections.length === 0) return literalsOf([], indent);
   const byAggregate = new Map<string, (readonly [string, string])[]>();
   for (const projection of readModel.projections) {
     const pairs = byAggregate.get(projection.aggregate) ?? [];

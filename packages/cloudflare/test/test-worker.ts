@@ -185,6 +185,18 @@ export const UnboundEuStore = createBoundaObject({
   clock,
 });
 
+const { literals: _, ...olderOrder } = quietRegistry.aggregates.order;
+
+/**
+ * The quiet app with the registry an older `bounda generate` wrote, which the object refuses to
+ * start on.
+ */
+export const OlderStore = createBoundaObject({
+  registry: { ...quietRegistry, aggregates: { order: olderOrder } },
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
+  clock,
+});
+
 /**
  * The keeper of the EU objects' keys and ledgers, which starts where workerd has no jurisdictions
  * as they do.

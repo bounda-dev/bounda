@@ -41,6 +41,34 @@ describe("loadProject", () => {
     expect(project.config.runtime?.role).toBe("worker");
   });
 
+  it("refuses a registry an older bounda generate wrote, imported or given", async () => {
+    const refusal = new ConfigurationError(
+      ".bounda/ was written by an older bounda generate: run bounda generate",
+    );
+    const { literals: _, ...counter } = registry.aggregates.counter;
+    const older = { ...registry, aggregates: { counter } } satisfies Registry;
+    const config = { storage: memory() };
+    await expect(
+      loadProject({ root, loadEnv: false, config, registry: older, logger: silentLogger }),
+    ).rejects.toThrow(refusal);
+    await expect(
+      boot({ root, loadEnv: false, config, registry: older, signals: false, logger: silentLogger }),
+    ).rejects.toThrow(refusal);
+    const directory = await mkdtemp(join(tmpdir(), "bounda-boot-"));
+    try {
+      await mkdir(join(directory, ".bounda"));
+      await writeFile(
+        join(directory, ".bounda/registry.ts"),
+        "export const registry = {\n  aggregates: {},\n  readModels: { orders: { view: {}, projections: {}, queries: {} } },\n};\n",
+      );
+      await expect(
+        loadProject({ root: directory, loadEnv: false, config, logger: silentLogger }),
+      ).rejects.toThrow(refusal);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("imports the configuration through importConfig once .env is loaded", async () => {
     const seen: (string | undefined)[] = [];
     const project = await loadProject({

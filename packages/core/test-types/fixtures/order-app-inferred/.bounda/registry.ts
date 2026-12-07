@@ -16,6 +16,7 @@ export const registry = {
       commands: { payOrder: { module: payOrder }, placeOrder: { module: placeOrder } },
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {},

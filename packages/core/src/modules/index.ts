@@ -115,6 +115,8 @@ export type {
   StoredEventOf,
   StoredEventUnion,
 } from "./event.ts";
+export type { CheckGeneratedRegistryFunction } from "./generated.ts";
+export { checkGeneratedRegistry } from "./generated.ts";
 export type {
   LineageExport,
   LineageProblem,

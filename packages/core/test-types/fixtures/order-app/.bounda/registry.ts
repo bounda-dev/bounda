@@ -66,6 +66,7 @@ export const registry = {
       commands: { registerCustomer: { module: registerCustomer } },
       policies: {},
       processes: {},
+      literals: {},
     },
     order: {
       state: orderState,

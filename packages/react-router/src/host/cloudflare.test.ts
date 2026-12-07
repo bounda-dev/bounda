@@ -224,6 +224,23 @@ describe("createHost under the workerd condition", () => {
     );
   });
 
+  it("refuses at once a registry an older bounda generate wrote", () => {
+    expect(() =>
+      createHost({
+        registry: {
+          aggregates: { order: { events: {}, commands: {}, policies: {}, processes: {} } },
+          readModels: {},
+        },
+        importConfig: async () => ({}),
+        consistency: "eventual",
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        ".bounda/ was written by an older bounda generate: run bounda generate",
+      ),
+    );
+  });
+
   it("hands the plugin's module failure, personalDataExportResponse and tenantExportResponse too, so that the Worker loads nothing else", () => {
     expect(cloudflareHost.failure).toBe(failure);
     expect(cloudflareHost.personalDataExportResponse).toBe(personalDataExportResponse);

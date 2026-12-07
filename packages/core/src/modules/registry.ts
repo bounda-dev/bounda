@@ -81,11 +81,13 @@ export interface AggregateEntry {
   readonly policies: Readonly<Record<string, PolicyEntry>>;
   readonly processes: Readonly<Record<string, ProcessEntry>>;
   /**
-   * Written by the generator: what it read of each upcast module's `formerly` and `merged` and of
-   * each policy's `on`, keyed like `upcasts` and `policies`. The app refuses to start, with
-   * `ConfigurationError`, while a module exports anything else: one changed since the generator
-   * ran, or that declares one of them in a form it did not read as the module runs. A registry
-   * without it, written by hand, is not checked, nor is a module it leaves out.
+   * Written by the generator on every entry: what it read of each upcast module's `formerly` and
+   * `merged` and of each policy's `on`, keyed like `upcasts` and `policies`. The app refuses to
+   * start, with `ConfigurationError`, while a module exports anything else: one changed since the
+   * generator ran, or that declares one of them in a form it did not read as the module runs, and
+   * builds from what it compared whatever the modules hold later. `boot()` and the hosts refuse a
+   * registry with an entry that lacks it, as `checkGeneratedRegistry` does; one built by hand for
+   * `createApp` without it is not compared, nor is a module it leaves out.
    */
   readonly literals?: AggregateLiterals;
 }

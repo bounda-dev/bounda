@@ -7,6 +7,7 @@ import {
   type Clock,
   ConfigurationError,
   type Consistency,
+  checkGeneratedRegistry,
   createApp,
   type DeadLetter,
   type DispatchOptions,
@@ -319,8 +320,9 @@ const ownFunction = <F extends (...args: never[]) => unknown>(
  * under `runtime.personalData.tenantKeys`, goes by the same. `BOUNDA_ERROR_TEXT`
  * in that `env`, such as `.dev.vars` sets in development, overrides `runtime.telemetry.errorText`;
  * any value but `"omit"` or `"include"` fails the object's start with `ConfigurationError`, as
- * does an object created in another jurisdiction than the one `cloudflare()` names, or in one
- * when it names none, before anything is stored in it. A call for a command or query it does not
+ * do a registry an older `bounda generate` wrote, and an object created in another jurisdiction
+ * than the one `cloudflare()` names, or in one when it names none, before anything is stored in
+ * it. A call for a command or query it does not
  * know, or with an actor `as` refuses, is recorded in the host log, the `onHostRejection` of the
  * registry's `bounda.audit.ts`, before it is refused.
  */
@@ -347,6 +349,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     }
 
     async #open(env: Cloudflare.Env): Promise<void> {
+      checkGeneratedRegistry(registry);
       const { binding, jurisdiction } = cloudflareStorageOf(config).options;
       checkObjectJurisdiction({
         id: this.ctx.id,

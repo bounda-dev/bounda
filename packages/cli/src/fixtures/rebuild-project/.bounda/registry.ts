@@ -31,6 +31,7 @@ export const registry = {
         },
       },
       processes: {},
+      literals: {},
     },
     member: {
       events: {
@@ -55,6 +56,7 @@ export const registry = {
       },
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -62,6 +64,7 @@ export const registry = {
       view: { fields: ({ f }: FieldsArgs) => ({ counterId: f.string().primaryKey().notPersonal() }) },
       projections: {},
       queries: {},
+      literals: {},
     },
   },
 } as const satisfies Registry;

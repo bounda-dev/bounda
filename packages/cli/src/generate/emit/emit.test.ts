@@ -444,12 +444,14 @@ export const registry = {
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
     ticket: {
       events: { created: ticketCreated },
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -559,11 +561,13 @@ describe("emitRegistry and what the generator read", () => {
       ].join("\n"),
     );
     // An aggregate with no upcast module and no policy, or a read model with no projection, has
-    // nothing to hold its modules to.
+    // nothing to hold its modules to, and says so: a registry without them is an older
+    // generator's.
     expect(content).toMatch(
-      /\n {4}archive: \{\n {6}view: \w+,\n {6}projections: \{\},\n {6}queries: \{\},\n {4}\},\n/,
+      /\n {4}archive: \{\n {6}view: \w+,\n {6}projections: \{\},\n {6}queries: \{\},\n {6}literals: \{\},\n {4}\},\n/,
     );
-    expect(content.match(/literals: \{/g)).toHaveLength(3);
+    expect(content.match(/literals: \{\n/g)).toHaveLength(3);
+    expect(content.match(/literals: \{\},/g)).toHaveLength(2);
   });
 });
 

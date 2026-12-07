@@ -1252,6 +1252,19 @@ describe("a Bounda Durable Object", () => {
   });
 });
 
+describe("a Bounda Durable Object on a registry an older bounda generate wrote", () => {
+  it("refuses to start, so that no module runs unchecked", async () => {
+    const stub = env.OLDER_STORE.get(env.OLDER_STORE.idFromName("older"));
+    await expect(
+      connect<typeof quietRegistry>(stub).commands.placeOrder({
+        orderId: "o-1",
+        total: 7,
+        customer: "ada",
+      }),
+    ).rejects.toThrow(".bounda/ was written by an older bounda generate: run bounda generate");
+  });
+});
+
 describe("configForObject", () => {
   it("replaces cloudflare() definitions with the object's storage and keeps anything else", async () => {
     await runInDurableObject(fresh() as unknown as DurableObjectStub, async (_instance, state) => {
