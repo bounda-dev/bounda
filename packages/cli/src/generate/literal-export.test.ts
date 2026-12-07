@@ -760,6 +760,7 @@ describe("readExports", () => {
       "export const first = on[0]",
       "export const first = on?.[0];",
       "export const first = on[0]!;",
+      "export const first = await (on)[0];",
       "export const size = on[0]?.length;",
       'export const label = on[0] + (on.length > 1 ? "s" : "");',
       "export const last = on[on.length - 1];",
@@ -1124,11 +1125,13 @@ describe("readExports", () => {
     );
   });
 
-  it("reads a module cut short as it is being written", () => {
+  it("reads a module cut short or half written as it is being written", () => {
     for (const source of [
       'export const on = ["OrderPaid"];\nexport function',
       'export const on = ["OrderPaid"];\nexport enum',
       'export const on = ["OrderPaid"];\nexport namespace',
+      'export const on = ["OrderPaid"];\nexport function;',
+      'export const on = ["OrderPaid"];\nexport const made = make<>();',
       'export const\nexport const on = ["OrderPaid"];\n',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(literal(["OrderPaid"]));
