@@ -8,7 +8,6 @@ import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { CreateArgs } from "../modules/port.ts";
 import type { ProcessStateArgs } from "../modules/process.ts";
-import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";

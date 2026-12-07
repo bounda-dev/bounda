@@ -17,7 +17,6 @@ import {
 } from "../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../modules/payload.ts";
 import { RESTRICTION_GROUNDS } from "../modules/personal-data.ts";
-import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";

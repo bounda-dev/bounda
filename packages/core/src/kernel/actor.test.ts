@@ -3,7 +3,6 @@ import { IdempotencyKeyConflictError, ValidationError } from "../contracts/error
 import type { StoredEvent } from "../contracts/event.ts";
 import { MAX_ACTOR_LENGTH } from "../contracts/metadata.ts";
 import type { CommandPayloadArgs, PayloadArgs } from "../modules/payload.ts";
-import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { type OrderProcessConfigArgs, orderAggregateEntry } from "./test-support.ts";

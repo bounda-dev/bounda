@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { ValidationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 

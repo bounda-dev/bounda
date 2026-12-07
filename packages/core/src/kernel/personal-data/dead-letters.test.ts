@@ -5,7 +5,6 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten, expectRedacted } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";

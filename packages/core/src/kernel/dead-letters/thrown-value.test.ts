@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 

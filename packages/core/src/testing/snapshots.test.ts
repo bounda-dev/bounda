@@ -4,7 +4,6 @@ import { silentLogger } from "../contracts/logger.ts";
 import { createApp } from "../kernel/app.ts";
 import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs } from "../modules/payload.ts";
-import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "./index.ts";
 import { type HandBuiltRegistry, stamped } from "./stamped.ts";
 
