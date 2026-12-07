@@ -311,8 +311,11 @@ describe("openTenantKeys", () => {
     const keys = await open(at);
     const other = await open(at);
     const since = "2026-01-02T00:00:00.000Z";
-    expect(await keys.freeze(since, await keys.revision())).toBe(since);
+    const before = await keys.revision();
+    expect(await keys.freeze(since, before)).toBe(since);
     expect(await keys.freeze("2026-01-03T00:00:00.000Z", await keys.revision())).toBe(since);
+    // A revision read before that freeze says nothing of the record as it stands now.
+    expect(await other.freeze("2026-01-03T00:00:00.000Z", before)).toBeNull();
     expect(await at.store.get("acme")).toMatchObject({ frozenAt: since, forgotten: null });
     const frozen = new TenantFrozenError("acme", since);
     for (const instance of [keys, other]) {
