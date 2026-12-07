@@ -1706,6 +1706,41 @@ describe("a redaction of events whose targets name other schema versions than th
       expect(await parts()).toHaveLength(2);
     });
 
+    it("completes it with no part more once another redaction sealed what the target it kept it for held", async () => {
+      const storage = await storageOf([
+        ...events,
+        { id: "left", type: "CustomerLeft", payload: { value: "Bilbao" } },
+      ]);
+      const at = "2026-01-01T00:00:00.000Z";
+      const applied = (id: string, marked: boolean) =>
+        storage.transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: aggregatesOf(registryMarking(marked, [split])),
+            processes: { byName: {} },
+            ids: { next: () => `${id}:part` },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "c-1",
+            targets: [blocked, targetOf("left", ["value"], undefined, "CustomerLeft")],
+            identity: { id, timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: false,
+            kept: true,
+            portOf: (port) => port,
+            rewrites: async () => true,
+          }),
+        );
+
+      expect(await applied("r-1", false)).toMatchObject({
+        blocked: { message: expect.any(String) },
+      });
+      expect(await storage.checkpointStore.get(blockedRowOf("r-1"))).toBe(Date.parse(at));
+      expect(await applied("r-2", true)).toMatchObject({ blocked: null });
+      expect(await applied("r-1", false)).toMatchObject({ held: { id: "r-1" } });
+      expect(await storage.checkpointStore.get(blockedRowOf("r-1"))).toBe(0);
+    });
+
     it("keeps the redaction for a target still left once a later part applies another", async () => {
       const storage = await storageOf([
         ...events,
