@@ -656,6 +656,34 @@ describe("createResealKeys", () => {
     expect(await keys.event("cy", "invoices", 3)).toMatchObject({ discarded: true });
   });
 
+  it("takes, of two keys of a category retained at the same instant, the one the store lists last", async () => {
+    const { storage } = await setup();
+    const since = "2026-01-01T00:00:00.000Z";
+    for (let kept = 0; kept < 2; kept += 1) {
+      const key = await storage.personalKeys.add("ty", "invoices", await newStoredKey());
+      await storage.personalKeys.retain("ty", key.fingerprint, { since, lastActiveAt: since });
+    }
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "ty",
+      expectedVersion: 0,
+      events: [
+        forgotten("ty", 1, { whole: false, categories: [], retained: ["invoices"], expired: [] }),
+      ],
+    });
+    const stored = await storage.personalKeys.list("ty");
+    for (const listed of [stored, stored.toReversed()]) {
+      const keys = createResealKeys({
+        transaction: storage,
+        keys: keysOver({ ...storage.personalKeys, list: async () => listed }),
+      });
+      expect(await keys.event("ty", "invoices", 3)).toMatchObject({
+        discarded: false,
+        key: { fingerprint: listed[1]?.key.fingerprint, retained: true },
+      });
+    }
+  });
+
   it("goes by the last forgetting that covered the category", async () => {
     const { storage } = await setup();
     const held = await storage.personalKeys.add("di", "invoices", await newStoredKey());
@@ -1188,6 +1216,20 @@ describe("planUpcastReseal", () => {
     expect(rewritten.email).not.toEqual(stored.mail);
     expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
     expect(JSON.stringify(rewritten)).not.toContain("call after 5");
+  });
+
+  it("leaves as it is an envelope the upcasts carry to a key the marks name and the current schema does not declare", async () => {
+    const { stored, opened, rewritten } = await rewrittenBy(
+      (payload) => ({ customerId: payload.customerId, email: payload.mail, legacy: payload.note }),
+      async (sealed) => ({
+        customerId: "c-1",
+        mail: await sealed("ana@example.com"),
+        note: await sealed("call after 5"),
+      }),
+      { ...marked, fields: ["email", "legacy"], categories: { legacy: "profile" } },
+    );
+    expect(rewritten.legacy).toEqual(stored.note);
+    expect(opened.categories).toEqual(["default"]);
   });
 
   it("seals in the default category what the upcasts make, under a key the current schema does not declare, of a value they opened, and each marked field in its own", async () => {

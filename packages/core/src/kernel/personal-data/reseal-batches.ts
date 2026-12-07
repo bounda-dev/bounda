@@ -234,10 +234,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
 
-  // Each person's records go in a transaction of their own, their keys unwrapped beforehand: a
-  // store that runs its transactions one at a time, behind the append lock on PostgreSQL, waits on
-  // one person's seals at most, never on a remote key service, but for the one wrap a person
-  // without a key needs.
+  // Each person's records go in a transaction of their own, with every key they hold unwrapped
+  // beforehand, those a reseal superseded too: a store that runs its transactions one at a time,
+  // behind the append lock on PostgreSQL, waits on one person's seals at most, never on a remote
+  // key service, but for the one wrap a person without a key needs. Which key each value takes
+  // is settled inside, so one that does not unwrap stops the batch ahead, whatever it seals.
   const perPerson = async <Item>(
     owned: readonly Owned<Item>[],
     work: (
@@ -259,7 +260,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     }
     let sealed = NOTHING_SEALED;
     for (const [person, { items, others }] of byPerson) {
-      for (const one of new Set([person, ...others])) await outside.heldAll(one);
+      await outside.heldAllOf([person, ...others]);
       sealed = addSealed(
         sealed,
         await storage.transact((transaction) =>

@@ -176,20 +176,25 @@ const batchesOver = (
     recordsActivity: false,
   });
 
-// The storage, telling whose keys are read outside a transaction, and its keys, telling whether
-// each was unwrapped inside one or ahead of it.
+// The storage, telling whose keys are read outside a transaction, by whatever read, and its keys,
+// telling whether each was unwrapped inside one or ahead of it.
 const unwrapping = (storage: Storage) => {
   let inside = false;
   const read: string[] = [];
   const unwrapped: string[] = [];
+  const keys = storage.personalKeys;
+  const of = (person: string): string => {
+    read.push(person);
+    return person;
+  };
   const watched: Storage = {
     ...storage,
     personalKeys: {
-      ...storage.personalKeys,
-      list: (person) => {
-        read.push(person);
-        return storage.personalKeys.list(person);
-      },
+      ...keys,
+      get: (person, category) => keys.get(of(person), category),
+      find: (person, fingerprint) => keys.find(of(person), fingerprint),
+      list: (person) => keys.list(of(person)),
+      listMany: (persons) => keys.listMany(persons.map(of)),
     },
     transact: (work) =>
       storage.transact(async (transaction) => {
@@ -368,6 +373,45 @@ describe("resealing a batch of events, by transaction", () => {
     expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(2);
     expect(watched.read).toEqual(["c-1", "c-2"]);
     expect(watched.unwrapped).toEqual(["ahead"]);
+  });
+
+  it("unwraps ahead a key a reseal superseded and has not destroyed, which a value to move is still sealed under", async () => {
+    const { storage, append } = await setup(false);
+    const old = await newStoredKey();
+    await storage.personalKeys.add("c-1", "default", old);
+    const key = await openedKey(old);
+    const sealed = (value: string) => seal({ key, person: "c-1", category: "default", value });
+    await append(
+      event("customer", "c-1", 1, "CustomerProfiled", {
+        email: await sealed("ada@example.com"),
+        nickname: await sealed("ada"),
+      }),
+    );
+    const next = { ...(await newStoredKey()), at: "2026-01-02T00:00:00.000Z" };
+    await storage.transact((transaction) => transaction.personalKeys.supersede("c-1", old, next));
+    const watched = unwrapping(storage);
+    const reseal = batchesOver(watched.storage, watched.wrapping);
+    expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(1);
+    expect(watched.unwrapped).toEqual(["ahead", "ahead"]);
+  });
+
+  it("stops before the transaction at a person one of whose keys does not unwrap, whatever the batch seals", async () => {
+    const { storage, append } = await setup(false);
+    await append(event("customer", "c-1", 1, "CustomerRegistered", { email: "ada@example.com" }));
+    await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    await storage.personalKeys.add("c-1", "profile", { ...(await newStoredKey()), kid: "gone" });
+    let transactions = 0;
+    const reseal = batchesOver({
+      ...storage,
+      transact: (work) => {
+        transactions += 1;
+        return storage.transact(work);
+      },
+    });
+    await expect(reseal.events(await all(storage), true, NO_STORED_MARKS)).rejects.toThrow(
+      "A key is wrapped under gone",
+    );
+    expect(transactions).toBe(0);
   });
 
   it("names no schema version for an event it seals in the shape it is stored in", async () => {

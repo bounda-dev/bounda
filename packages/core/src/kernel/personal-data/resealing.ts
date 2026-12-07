@@ -268,7 +268,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
       if (of !== category || retainedSince === null || retainedSince > forgetting.timestamp) {
         continue;
       }
-      if (latest === null || latest.since < retainedSince) latest = { key, since: retainedSince };
+      if (latest === null || latest.since <= retainedSince) latest = { key, since: retainedSince };
     }
     if (latest === null) return thrownAway(person);
     return { key: { ...(await keys.open(person, latest.key)), retained: true }, discarded: false };
@@ -736,8 +736,12 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
         shaped,
       );
       const sealing = withDerived(marks, derived);
+      // A marked field is one the schema declares, so the upcasts carry no envelope there; one
+      // that held one all the same is left as it is, not sealed again.
       const pending = isRecord(current)
-        ? sealing.fields.filter((field) => current[field] !== undefined)
+        ? sealing.fields.filter(
+            (field) => current[field] !== undefined && !isSealed(current[field]),
+          )
         : [];
       return {
         categories: categoriesOf(sealing, pending),
