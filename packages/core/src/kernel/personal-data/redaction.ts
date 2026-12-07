@@ -435,6 +435,7 @@ const reachOlder = async ({
                 { fields: [], unread: true }
               : { fields: [asked], unread: false }),
             selectors: [],
+            unsure: false,
             held: true,
           }
         : sourcesOf({
@@ -446,8 +447,10 @@ const reachOlder = async ({
             at,
             field: asked,
           });
-    if (sources.unread) {
-      const why = `its upcasts cannot read "${asked}" once what it comes from is gone`;
+    if (sources.unread || sources.unsure) {
+      const why = sources.unread
+        ? `its upcasts cannot read "${asked}" once what it comes from is gone`
+        : `it cannot tell which of the fields "${asked}" comes from holds its value`;
       if (strict) throw refusal(target, why);
       if (open === null) return anyValue;
       return waits(why);

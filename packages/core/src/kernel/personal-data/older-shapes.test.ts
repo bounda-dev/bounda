@@ -203,12 +203,14 @@ describe("sourcesOf", () => {
       fields: [],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     expect(found(upper, payload, "address", ["value"])).toEqual({
       fields: [],
       selectors: [],
       unread: true,
+      unsure: false,
       held: true,
     });
     expect(found(() => ({ floor: 2 }), { value: "Bilbao" }, "floor").held).toBe(true);
@@ -216,7 +218,7 @@ describe("sourcesOf", () => {
       found(({ value }) => ({ address: null, floor: value }), { value: "Bilbao" }, "address", [
         "value",
       ]),
-    ).toEqual({ fields: [], selectors: [], unread: false, held: false });
+    ).toEqual({ fields: [], selectors: [], unread: false, unsure: false, held: false });
     // Read as `null`, as a sealed one whose key is gone reads, it gives no value.
     expect(
       found(({ value }) => ({ address: value }), { value: null }, "address", ["value"]),
@@ -224,17 +226,19 @@ describe("sourcesOf", () => {
       fields: [],
       selectors: [],
       unread: false,
+      unsure: false,
       held: false,
     });
     expect(
       found(({ value }) => ({ address: value ?? undefined }), { value: "Bilbao" }, "address"),
-    ).toEqual({ fields: ["value"], selectors: [], unread: false, held: false });
+    ).toEqual({ fields: ["value"], selectors: [], unread: false, unsure: false, held: false });
     // Nor one that holds the value as it is, whose null the upcasts cannot read.
     const trimmed: Upcast = ({ value }) => ({ address: (value as string).trim() });
     expect(found(trimmed, { value: "Bilbao" }, "address", ["value"])).toEqual({
       fields: [],
       selectors: [],
       unread: true,
+      unsure: false,
       held: true,
     });
     expect(found(trimmed, { value: "Bilbao" }, "address").unread).toBe(false);
@@ -243,6 +247,7 @@ describe("sourcesOf", () => {
       fields: [],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
   });
@@ -256,12 +261,14 @@ describe("sourcesOf", () => {
       fields: [],
       selectors: [],
       unread: true,
+      unsure: false,
       held: true,
     });
     expect(found(either, payload, "address")).toEqual({
       fields: [],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     expect(found(either, payload, "address", ["first"]).unread).toBe(true);
@@ -275,6 +282,7 @@ describe("sourcesOf", () => {
       fields: ["first", "second"],
       selectors: [],
       unread: true,
+      unsure: false,
       held: true,
     });
   });
@@ -311,6 +319,7 @@ describe("sourcesOf", () => {
       fields: ["contact"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: false,
     });
     expect(found(lowered, payload, "email", [], ["contact"]).fields).toEqual(["contact"]);
@@ -323,6 +332,7 @@ describe("sourcesOf", () => {
       fields: ["value"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: false,
     });
   });
@@ -337,7 +347,13 @@ describe("sourcesOf", () => {
         "billingCity",
         "shippingCity",
       ]),
-    ).toEqual({ fields: ["billingCity"], selectors: [], unread: false, held: false });
+    ).toEqual({
+      fields: ["billingCity"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: false,
+    });
     const flags: Upcast = ({ consent, active }) => ({ address: consent, active });
     expect(found(flags, { consent: true, active: true }, "address", ["consent"]).fields).toEqual([
       "consent",
@@ -427,6 +443,7 @@ describe("sourcesOf", () => {
       fields: ["first", "last"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     const nested: Upcast = ({ consent, street, city }) => ({
@@ -503,7 +520,7 @@ describe("sourcesOf", () => {
     });
     expect(
       found(anonymous, { name: "Ann", dob: "1990-05-01" }, "greeting", ["name", "dob"]),
-    ).toEqual({ fields: ["name"], selectors: [], unread: true, held: true });
+    ).toEqual({ fields: ["name"], selectors: [], unread: true, unsure: false, held: true });
     const keyed: Upcast = ({ id, value }) => ({
       address: `Hi ${value}`,
       key: (id as string).trim(),
@@ -512,6 +529,7 @@ describe("sourcesOf", () => {
       fields: ["value"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
   });
@@ -522,6 +540,7 @@ describe("sourcesOf", () => {
       fields: ["name"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     const nested: Upcast = ({ optIn, street }) => ({ address: optIn ? { street } : null });
@@ -547,6 +566,7 @@ describe("sourcesOf", () => {
       fields: ["name"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     const nested: Upcast = ({ street, country }) => ({ address: { street, country } });
@@ -574,7 +594,7 @@ describe("sourcesOf", () => {
     ).toEqual(["street", "city"]);
   });
 
-  it("takes, of those nothing marks, the value alone where it empties the field, and the kind whose null moves it elsewhere only where nothing else does", () => {
+  it("takes, of those nothing marks, the value alone where it empties the field, never the kind whose null moves it elsewhere in place of a value the upcasts cannot read as null, sealed or not", () => {
     const payload = { value: " Bilbao ", kind: "home" };
     const placed: Upcast = ({ value, kind }) =>
       kind === "home" ? { address: (value as string | null)?.trim() } : { phone: value };
@@ -582,16 +602,20 @@ describe("sourcesOf", () => {
       fields: ["value"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: false,
     });
     const careless: Upcast = ({ value, kind }) =>
       kind === "home" ? { address: (value as string).trim() } : { phone: value };
-    expect(found(careless, payload, "address")).toEqual({
-      fields: ["kind"],
-      selectors: ["kind"],
-      unread: false,
-      held: false,
-    });
+    for (const sealed of [[], ["kind"]]) {
+      expect(found(careless, payload, "address", sealed)).toEqual({
+        fields: [],
+        selectors: [],
+        unread: false,
+        unsure: false,
+        held: true,
+      });
+    }
   });
 
   it("takes sealed stored fields together where none alone empties the field, and falls back to those nothing marks while it still holds what they give", () => {
@@ -602,7 +626,13 @@ describe("sourcesOf", () => {
     const composed: Upcast = ({ street, city }) => ({ address: `${street}, ${city}` });
     expect(
       found(composed, { street: "Gran Vía", city: "Bilbao" }, "address", ["street", "city"]),
-    ).toEqual({ fields: ["street", "city"], selectors: [], unread: false, held: true });
+    ).toEqual({
+      fields: ["street", "city"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: true,
+    });
     const joined: Upcast = ({ street, city, kind }) => ({
       address:
         kind === "home" ? [street, city].filter((part) => part !== null).join(", ") || null : null,
@@ -612,7 +642,13 @@ describe("sourcesOf", () => {
         "street",
         "city",
       ]),
-    ).toEqual({ fields: ["street", "city"], selectors: [], unread: false, held: false });
+    ).toEqual({
+      fields: ["street", "city"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: false,
+    });
   });
 
   it("takes every part a value is joined from, whatever letters, digits or marks each holds", () => {
@@ -687,6 +723,115 @@ describe("sourcesOf", () => {
     expect(sealed(risk, { consent: true, smoker: true }, "risk")).toEqual(["smoker"]);
   });
 
+  it("takes the value held in the clear that a sealed or marked field only guards, never the guard, whatever the field holds in its place", () => {
+    const consented: Upcast = ({ consent, value }) => ({ address: consent ? value : null });
+    for (const [sealed, marked] of [
+      [["consent"], []],
+      [[], ["consent"]],
+      [[], []],
+    ]) {
+      expect(
+        found(consented, { consent: true, value: "Bilbao" }, "address", sealed, marked),
+      ).toEqual({ fields: ["value"], selectors: [], unread: false, unsure: false, held: false });
+    }
+    // A flag that holds what the guard does.
+    const active: Upcast = ({ consent, active }) => ({ address: consent ? active : null });
+    expect(found(active, { consent: true, active: true }, "address", ["consent"]).fields).toEqual([
+      "active",
+    ]);
+    const answered: Upcast = ({ optIn, answer }) => ({ answer: optIn === "yes" ? answer : null });
+    expect(found(answered, { optIn: "yes", answer: "yes" }, "answer", ["optIn"]).fields).toEqual([
+      "answer",
+    ]);
+    const anonymous: Upcast = ({ consent, first, last }) => ({
+      fullName: consent ? `${first} ${last}` : "anonymous",
+    });
+    expect(
+      found(anonymous, { consent: true, first: "Ann", last: "Lee" }, "fullName", ["consent"])
+        .fields,
+    ).toEqual(["first", "last"]);
+    const adult: Upcast = ({ age, name }) => ({
+      label: (age as number) >= 18 ? `${name}, adult` : "a minor",
+    });
+    expect(found(adult, { age: 33, name: "Ann" }, "label", ["age"]).fields).toEqual(["name"]);
+    const fallback: Upcast = ({ consent, email, backup }) => ({
+      email: consent ? (email ?? backup) : null,
+    });
+    const emails = { consent: true, email: "ann@example.com", backup: "lee@example.com" };
+    expect(found(fallback, emails, "email", ["consent"]).fields).toEqual(["email", "backup"]);
+    // Nor the kind that tells where it goes.
+    const placed: Upcast = ({ kind, value }) =>
+      kind === "home" ? { address: value } : { phone: value };
+    expect(found(placed, { kind: "home", value: "Bilbao" }, "address", ["kind"]).fields).toEqual([
+      "value",
+    ]);
+    // Nor in place of one the upcasts cannot read as null.
+    const trimmed: Upcast = ({ consent, value }) => ({
+      address: consent ? (value as string).trim() : null,
+    });
+    expect(found(trimmed, { consent: true, value: " Bilbao " }, "address", ["consent"])).toEqual({
+      fields: [],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: true,
+    });
+  });
+
+  it("takes one that does not hold the value only where nothing else moves the field, and tells where it cannot tell the value from what guards it", () => {
+    const CITIES: Readonly<Record<string, string>> = { BIO: "Bilbao" };
+    const classified: Upcast = ({ score }) => ({
+      risk: score === null ? null : (score as number) > 5 ? "high" : "low",
+    });
+    expect(found(classified, { score: 10 }, "risk", ["score"])).toEqual({
+      fields: ["score"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: false,
+    });
+    const looked: Upcast = ({ code }) => ({ address: CITIES[code as string] ?? null });
+    expect(found(looked, { code: "BIO" }, "address", ["code"]).fields).toEqual(["code"]);
+    const consented: Upcast = ({ consent, code }) => ({
+      address: consent ? (CITIES[code as string] ?? null) : null,
+    });
+    const payload = { consent: true, code: "BIO" };
+    for (const sealed of [["consent"], ["code"], ["consent", "code"], []]) {
+      expect(found(consented, payload, "address", sealed)).toEqual({
+        fields: [],
+        selectors: [],
+        unread: false,
+        unsure: true,
+        held: true,
+      });
+    }
+    // Beside one another value of which moves the field, though its null does not, or whose null
+    // the upcasts cannot read.
+    const defaulted: Upcast = ({ consent, code }) => ({
+      address: consent ? (CITIES[(code ?? "BIO") as string] ?? null) : null,
+    });
+    const trimmed: Upcast = ({ consent, code }) => ({
+      address: consent ? (CITIES[(code as string).trim()] ?? null) : null,
+    });
+    for (const upcast of [defaulted, trimmed]) {
+      expect(found(upcast, payload, "address", ["consent"])).toMatchObject({
+        fields: [],
+        unsure: true,
+      });
+    }
+    // Though one taken before it gives what is left.
+    const tiered: Upcast = ({ plan, consent, code }) => ({
+      address: plan === "pro" ? "premium" : consent ? (CITIES[code as string] ?? null) : null,
+    });
+    expect(found(tiered, { plan: "pro", ...payload }, "address", ["plan"])).toEqual({
+      fields: ["plan"],
+      selectors: [],
+      unread: false,
+      unsure: true,
+      held: true,
+    });
+  });
+
   it("takes every stored field what is left of a value comes from, and the kind that moves it elsewhere only once nothing else empties it", () => {
     const sealed = (upcast: Upcast, payload: Record<string, unknown>, field: string) =>
       found(upcast, payload, field, Object.keys(payload));
@@ -697,6 +842,7 @@ describe("sourcesOf", () => {
       fields: ["plan", "discount"],
       selectors: [],
       unread: false,
+      unsure: false,
       held: true,
     });
     const placed: Upcast = ({ kind, plan }) =>
@@ -705,6 +851,7 @@ describe("sourcesOf", () => {
       fields: ["plan", "kind"],
       selectors: ["kind"],
       unread: false,
+      unsure: false,
       held: false,
     });
   });

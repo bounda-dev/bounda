@@ -96,6 +96,9 @@ export interface Sources {
   // event unreadable, and a guard taken in its place would leave the value readable where it is
   // stored. Any other candidate they cannot read so, as an id they read as text, gives nothing.
   readonly unread: boolean;
+  // Whether candidates that do not hold the value move the field together, as both of
+  // `consent ? TABLE[code] : null` do: each may only guard what another gives, so none is taken.
+  readonly unsure: boolean;
   // Whether the field still holds a value once `fields` read as `null`: one the upcasts make
   // from nothing a redaction can seal, as a constant.
   readonly held: boolean;
@@ -192,12 +195,14 @@ const differing = (
 
 // The stored fields whose value `field` of the shape at `at` takes, as a redaction of them leaves
 // it for the upcasts: the fewest, those that hold personal data before any other. One that holds
-// the value, as it is or as the upcasts make it over, goes before one that only guards it,
-// `consent ? email : null`, `consent ? name : "anonymous"`, and one of `selectors` only where
-// nothing else empties the field: sealed for good in their place, the value would stay readable
-// where it is stored. Once one that holds it is taken, a guard never is, though what is left still
-// reads as a value, `null null` of `` consent ? `${first} ${last}` : null ``. Past those that hold
-// personal data, one held in the clear is taken only as a whole value the field falls back to,
+// the value, as it is or as the upcasts make it over, is taken, never one that only guards it,
+// `consent ? email : null`, `consent ? name : "anonymous"`, sealed, marked or in the clear: sealed
+// for good in its place, the value would stay readable where it is stored. One that does not hold
+// it is taken only where nothing else moves the field, so that it gives the field its value,
+// `x > 5 ? "high" : "low"`, `TABLE[code]`, and one of `selectors` only where nothing else empties
+// it. Once one that holds it is taken, a guard never is, though what is left still reads as a
+// value, `null null` of `` consent ? `${first} ${last}` : null ``. Past those that hold personal
+// data, one held in the clear is taken only as a whole value the field falls back to,
 // `value ?? previous`, never as a part of one, `${title} ${name}`.
 export const sourcesOf: SourcesOfFunction = ({
   shape,
@@ -228,6 +233,10 @@ export const sourcesOf: SourcesOfFunction = ({
       differing(before, after).some((other) => other !== field && holds(after[other]))
     );
   };
+  const tried = (taken: ReadonlySet<string>, candidate: string, change: Change) => {
+    const other = changed(payload[candidate], change);
+    return { other, value: valueWith(taken, { ...payload, [candidate]: other }) };
+  };
   // Whether the candidate holds the value, beside those taken, rather than guards it: two other
   // values of its kind give the field two other values, where a guard sends both to the branch it
   // does not take, empty or another value. One with a single other value, a boolean, holds it where
@@ -239,12 +248,10 @@ export const sourcesOf: SourcesOfFunction = ({
     base: unknown,
     solely: boolean,
   ): boolean => {
-    const held = payload[candidate];
-    const tried = (change: Change) => {
-      const other = changed(held, change);
-      return { other, value: valueWith(taken, { ...payload, [candidate]: other }) };
-    };
-    const [first, second] = [tried(CHANGES[0]), tried(CHANGES[1])];
+    const [first, second] = [
+      tried(taken, candidate, CHANGES[0]),
+      tried(taken, candidate, CHANGES[1]),
+    ];
     const changes = [first, second].some(
       ({ value }) => holds(value) && textOf(value) !== textOf(base),
     );
@@ -252,7 +259,7 @@ export const sourcesOf: SourcesOfFunction = ({
     if (textOf(first.other) !== textOf(second.other)) {
       return textOf(first.value) !== textOf(second.value);
     }
-    return solely || asItIs(textOf(base), held, first.other, textOf(first.value));
+    return solely || asItIs(textOf(base), payload[candidate], first.other, textOf(first.value));
   };
   const reach = (pool: readonly string[], from?: Sources): Sources => {
     const fields = new Set(from?.fields);
@@ -263,10 +270,12 @@ export const sourcesOf: SourcesOfFunction = ({
     // Whether one that holds the value is taken: what is left in the field is what the others add,
     // and only one that carries it more is taken.
     let carried = whole;
+    let unsure = from?.unsure === true;
     const reached = (unread: boolean, held: boolean): Sources => ({
       fields: [...fields],
       selectors: [...selectors],
       unread,
+      unsure,
       held,
     });
     let base = valueWith(fields);
@@ -282,41 +291,72 @@ export const sourcesOf: SourcesOfFunction = ({
         const value = valueWith(new Set([...fields, candidate]));
         return value !== NO_SHAPE && !holds(value) && !selects(fields, candidate);
       });
-      const taken = alone.find((candidate) => carries(fields, candidate, base, false)) ?? alone[0];
+      const taken = alone.find((candidate) => carries(fields, candidate, base, false));
       if (taken !== undefined) {
         fields.add(taken);
         return reached(false, false);
       }
-      const nulled = valueWith(new Set([...fields, ...same]));
-      if (nulled === NO_SHAPE) {
-        unread ||= same.some((candidate) => sealed.has(candidate));
-      } else if (textOf(nulled) !== textOf(base)) {
-        for (const candidate of same) fields.add(candidate);
-        carried = true;
-        base = nulled;
+      // One alone that does not hold the value is weighed below, against every candidate.
+      if (alone.length === 0) {
+        const nulled = valueWith(new Set([...fields, ...same]));
+        if (nulled === NO_SHAPE) {
+          unread ||= same.some((candidate) => sealed.has(candidate));
+        } else if (textOf(nulled) !== textOf(base)) {
+          for (const candidate of same) fields.add(candidate);
+          carried = true;
+          base = nulled;
+        }
       }
     }
     while (holds(base)) {
-      // Sealed, the upcasts cannot read its `null`: never taken, and, where it holds the value,
-      // nothing else can stand in for it.
+      // Weighed against every candidate, not only those of the pool: one the pool lacks may hold
+      // what one of it only guards.
       const unreadable: string[] = [];
-      const changing = pool.filter((candidate) => {
+      const changing = candidates.filter((candidate) => {
         const value = valueWith(new Set([...fields, candidate]));
         if (value !== NO_SHAPE) return textOf(value) !== textOf(base);
-        if (sealed.has(candidate)) unreadable.push(candidate);
+        unreadable.push(candidate);
         return false;
       });
       const sourcing = changing.filter((candidate) => !selects(fields, candidate));
       const solely =
         !carried &&
         ![...sourcing, ...unreadable].some((candidate) => carries(fields, candidate, base, false));
-      unread ||= unreadable.some((candidate) => carries(fields, candidate, base, solely));
+      const holding = (candidate: string) => carries(fields, candidate, base, solely);
+      // Sealed, the upcasts cannot read its `null`: never taken, and, where it holds the value,
+      // nothing else can stand in for it.
+      unread ||= unreadable.some((candidate) => sealed.has(candidate) && holding(candidate));
       if (changing.length === 0) return reached(unread, true);
-      const carrying = sourcing.filter((candidate) => carries(fields, candidate, base, solely));
+      const carrying = sourcing.filter(holding);
       if (carried && carrying.length === 0) return reached(unread, true);
-      const taken = carrying.length > 0 ? carrying : sourcing.length > 0 ? sourcing : changing;
-      if (whole && holds(valueWith(new Set([...fields, ...taken])))) return reached(unread, true);
-      for (const candidate of taken) {
+      let taken = carrying;
+      if (taken.length === 0) {
+        if (unreadable.some(holding)) return reached(unread, true);
+        // One that does not hold the value gives the field its value only where nothing else moves
+        // it, by its `null` or another value of it. Beside one that does not select, those that do
+        // tell where the value goes, not what it is.
+        const selecting =
+          sourcing.length > 0 ? changing.filter((candidate) => !sourcing.includes(candidate)) : [];
+        const moving = candidates.filter(
+          (candidate) =>
+            !fields.has(candidate) &&
+            !selecting.includes(candidate) &&
+            (changing.includes(candidate) ||
+              CHANGES.some((change) => {
+                const { value } = tried(fields, candidate, change);
+                return value === NO_SHAPE || textOf(value) !== textOf(base);
+              })),
+        );
+        if (moving.length > 1) {
+          unsure = true;
+          return reached(unread, true);
+        }
+        taken = moving;
+      }
+      const ours = taken.filter((candidate) => pool.includes(candidate));
+      if (ours.length === 0) return reached(unread, true);
+      if (whole && holds(valueWith(new Set([...fields, ...ours])))) return reached(unread, true);
+      for (const candidate of ours) {
         fields.add(candidate);
         if (sourcing.length === 0) selectors.add(candidate);
       }

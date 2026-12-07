@@ -1306,9 +1306,14 @@ holds a value, a field held in the clear that nothing marks, as a whole value th
 to, `value ?? previous`, never as a part of one, as the title of `` `${title} ${name}` ``, nor one
 the current shape keeps as a field of its own. It seals the value, as it is stored or as the
 upcasters make it over, trimmed or lowercased, rather than a field that guards it, as `consent` in
-`consent ? email : null` or in `` consent ? `${first} ${last}` : "anonymous" ``, every part of a
-value made of several, a `true` or `false` among them, and never a field held in the
-clear that only selects the value or holds an equal one, which keeps its category. Once it has the
+`consent ? email : null` or in `` consent ? `${first} ${last}` : "anonymous" ``, even where the
+value is held in the clear and the guard sealed or marked, every part of a value made of several, a
+`true` or `false` among them, and never a field held in the clear that only selects the value or
+holds an equal one, which keeps its category. A field that does not hold the value as such, as the
+score of `score > 5 ? "high" : "low"` or the code of `CITIES[code]`, is sealed only where nothing
+else the event holds moves the field; beside another that does, either may only guard what the
+other gives, as in `consent ? CITIES[code] : null`, so `redact` seals neither and refuses, `it
+cannot tell which of the fields "address" comes from holds its value`. Once it has the
 value, it never takes the guard of what is left, though that still reads as a value: of
 `` consent ? `${first} ${last}` : null `` it seals `first` and `last`, of
 `consent ? { home: { street, city } } : null` `street` and `city`, and of
@@ -1330,8 +1335,8 @@ once that instance has stopped, the same call reaches it.
 
 A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
 and not the others, which would count it applied and leave the rest readable. One that would
-change another field so, or meets an upcaster that cannot read as `null` what a field comes from,
-applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
+change another field so, meets an upcaster that cannot read as `null` what a field comes from, or
+cannot tell a field's value from its guard, applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
 again on every pass, so `bounda forget-ledger stranded` does not list it,
 [freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
 counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with

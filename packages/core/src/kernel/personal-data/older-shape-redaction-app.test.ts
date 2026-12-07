@@ -1600,6 +1600,53 @@ const partedAfter = registryOf({
   processes: {},
 });
 
+// A place of then held in the clear beside the consent to use it; the code of now reads it only
+// with that consent, as it is or, `coded`, as the code of the city it names.
+const placeGivenBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    placeGiven: {
+      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+        z.object({ consent: personal(z.boolean()), value: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    givePlace: command("placeGiven", ["customerId", "consent", "value"], ({ consent, value }) => ({
+      consent: consent === "yes",
+      value,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const CITIES: Readonly<Record<string, string>> = { BIO: "Bilbao" };
+
+const placeGivenAfter = (coded: boolean) =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      placeGiven: {
+        payload: ({ z, personal }: EventPayloadArgs) =>
+          z.object({ address: personal(z.string()).nullable() }),
+        evolve: same,
+      },
+    },
+    upcasts: {
+      placeGiven: {
+        upcasts: [
+          ({ consent, value }: { consent: boolean | null; value: string | null }) => ({
+            address: consent ? (coded ? (CITIES[value ?? ""] ?? null) : value) : null,
+          }),
+        ],
+      },
+    },
+    commands: {},
+    policies: {},
+    processes: {},
+  });
+
 // An address, the same in each code, and a contact of then held as one value, split since.
 const settledBefore = registryOf({
   state: { initialState: {} },
@@ -1836,6 +1883,55 @@ describe.each([
       expect(await contactData(older.app)).toEqual([
         { type: "EmailGiven", data: { consent: true, email: null }, redacted: ["email"] },
       ]);
+    });
+
+    it("seals the value a consent sealed beside it guards, held in the clear, never the consent", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        placeGivenBefore,
+        placeGivenAfter(false),
+        (then) => send(then, "givePlace", { customerId: "c-1", consent: "yes", value: "Bilbao" }),
+      );
+
+      await app.redact("c-1", { events: [asked(stored, "PlaceGiven", ["address"])] } as never);
+
+      const [kept] = await contactOf(adapter);
+      expect(redactedIn(kept, "value")).toBe(true);
+      expect(redactedIn(kept, "consent")).toBe(false);
+      expect(JSON.stringify(kept?.payload)).not.toContain("Bilbao");
+      expect(await redactedOf(adapter)).toEqual([[{ type: "PlaceGiven", fields: ["value"] }]]);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ address: null }]);
+      expect(await contactData(older.app)).toEqual([
+        { type: "PlaceGiven", data: { consent: true, value: null }, redacted: ["value"] },
+      ]);
+    });
+
+    it("refuses a field made of a code it holds in the clear and the consent that guards it, either of which may only guard what the other gives", async () => {
+      const store = storeOf();
+      const { older, app, adapter, stored } = await writtenThen(
+        store,
+        placeGivenBefore,
+        placeGivenAfter(true),
+        (then) => send(then, "givePlace", { customerId: "c-1", consent: "yes", value: "BIO" }),
+      );
+
+      await expect(
+        app.redact("c-1", { events: [asked(stored, "PlaceGiven", ["address"])] } as never),
+      ).rejects.toThrow(
+        `redact cannot reach the event ${stored?.id}: it cannot tell which of the fields "address" comes from holds its value`,
+      );
+      expect((await contactOf(adapter))[0]?.payload).toEqual(stored?.payload);
+      expect(await redactedOf(adapter)).toEqual([]);
+      expect(await ledgerOf(store)).toEqual([]);
+
+      expect(await app.applyAgain([intended([asked(stored, "PlaceGiven", ["address"])])])).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
+      ]);
+      expect((await contactOf(adapter))[0]?.payload).toEqual(stored?.payload);
+      await older.stop();
+      const alone = await start(store, placeGivenAfter(true));
+      expect(redactedIn((await contactOf(alone.adapter))[0], "address")).toBe(true);
     });
 
     it("seals the name a full name is joined from, never the title beside it in the clear, kept since or not", async () => {
