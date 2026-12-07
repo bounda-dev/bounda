@@ -571,16 +571,18 @@ export interface ForgetLedgerReconciliationStatus {
    * for being young, and read again on every one after, the prune keeping them: a redaction that
    * waits for an instance of the previous code to stop or for the backfill to write an event in
    * its current shape, and an entry naming a category this code neither declares nor retires,
-   * which newer code wrote. `0` before its first.
+   * which newer code wrote. `null` before its first, as on a frozen tenant, where none runs:
+   * another instance may count otherwise.
    */
-  readonly waiting: number;
+  readonly waiting: number | null;
   /**
    * Of the same, how many redactions this code can never apply whole: a field one names, of an
    * event stored in an older shape whose type marks nothing now, so the backfill never writes it
    * in its current shape, comes from stored fields its upcasters cannot read as `null`, or that
    * give another field too. Each is logged as a warning, and applies once code that can runs.
+   * `null` as `waiting`.
    */
-  readonly blocked: number;
+  readonly blocked: number | null;
 }
 
 export interface ForgetLedgerReconciliation {
@@ -768,7 +770,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // later: the prune keeps it and every later one, as the stopped app's prune keeps what the
   // database has yet to apply.
   let keptFrom: string | null = null;
-  let left = { waiting: 0, blocked: 0 };
+  let left: Pick<ForgetLedgerReconciliationStatus, "waiting" | "blocked"> = {
+    waiting: null,
+    blocked: null,
+  };
 
   const advance = async (row: string, to: number): Promise<void> => {
     for (;;) {

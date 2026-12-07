@@ -177,13 +177,14 @@ describe("formatStatus", () => {
     const bare: AppStatus = {
       ...status,
       personalDataBackfill: null,
+      // As before this instance's first reconciliation, which counts nothing it left.
       forgetLedger: {
-        reconciled: true,
+        reconciled: false,
         appliedThrough: null,
         lastRunAt: "2026-05-01T00:00:00.000Z",
         held: null,
-        waiting: 0,
-        blocked: 0,
+        waiting: null,
+        blocked: null,
       },
       tenant: null,
       forgottenTenant: null,
@@ -203,7 +204,7 @@ describe("formatStatus", () => {
     const lines = formatStatus({ status: bare }).split("\n");
     expect(lines.slice(-8)).toEqual([
       "personal data backfill: no personal data marked",
-      "forget ledger: reconciled, applied through nothing yet, last run 2026-05-01T00:00:00.000Z",
+      "forget ledger: not reconciled since this instance started, applied through nothing yet, last run 2026-05-01T00:00:00.000Z",
       "tenant: no keys: no personal data marked",
       "key rotation: under k-1, every key wrapped (checked 2026-05-01T00:00:00.000Z)",
       "retention: no personal data marked",

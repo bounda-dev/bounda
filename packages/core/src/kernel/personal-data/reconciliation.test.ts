@@ -2107,15 +2107,15 @@ describe("the reconciliation's status and restores", () => {
     expect(await reconciliation.status()).toMatchObject({ waiting: 1, blocked: 0 });
   });
 
-  it("says where it stands from the database's rows, and that it read the ledger through", async () => {
+  it("says where it stands from the database's rows, that it read the ledger through, and nothing of what it left before its first reconciliation", async () => {
     const { storage, reconciliation } = await setUp({ entries: [entry("c-1", "e-1", at(-5))] });
     expect(await reconciliation.status()).toEqual({
       reconciled: false,
       appliedThrough: null,
       lastRunAt: null,
       held: null,
-      waiting: 0,
-      blocked: 0,
+      waiting: null,
+      blocked: null,
     });
     await reconciliation.reconcile(NOW);
     expect(await reconciliation.status()).toEqual({

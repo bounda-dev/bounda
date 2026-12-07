@@ -1363,6 +1363,12 @@ code can never apply it whole ...`, with the person, the entry's id and why, `re
 the event <id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and
 it does not hold a [freeze](#freezing-a-tenant).
 
+`waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
+before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
+counts its own, and after its start only the one that takes the periodic round, one of the
+deployment at a time, reconciles again, so another's may be stale; the warnings come from whichever
+ran.
+
 A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
 the store does not hold, of another type or that does not name the person; a stream and type the app
 knows nothing of is refused as `redact cannot reach <aggregateType>.<type>: the app has no such event

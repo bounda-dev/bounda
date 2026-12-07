@@ -129,10 +129,10 @@ const ledgerOf = ({ forgetLedger: ledger }: AppStatus): string => {
     ...(ledger.held === null
       ? []
       : [`held until ${ledger.held.until} after ${plural(ledger.held.attempts, "failure")}`]),
-    ...(ledger.waiting === 0
+    ...(ledger.waiting === null || ledger.waiting === 0
       ? []
       : [`${ledger.waiting} ${ledger.waiting === 1 ? "entry" : "entries"} waiting for other code`]),
-    ...(ledger.blocked === 0
+    ...(ledger.blocked === null || ledger.blocked === 0
       ? []
       : [`${plural(ledger.blocked, "redaction")} this code can never apply, see the logs`]),
   ].join(", ");

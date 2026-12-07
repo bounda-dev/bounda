@@ -2432,6 +2432,9 @@ describe("operations", () => {
     expectTypeOf<AppStatus["forgetLedger"]>().toEqualTypeOf<
       ForgetLedgerReconciliationStatus | null | UnreadableStatus
     >();
+    // Nothing counted before this instance's first reconciliation.
+    expectTypeOf<ForgetLedgerReconciliationStatus["waiting"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<ForgetLedgerReconciliationStatus["blocked"]>().toEqualTypeOf<number | null>();
     expectTypeOf<AppStatus["personalDataBackfill"]>().toEqualTypeOf<
       PersonalDataBackfillLag | null | UnreadableStatus
     >();
