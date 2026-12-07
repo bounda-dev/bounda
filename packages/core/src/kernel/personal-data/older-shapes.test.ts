@@ -1595,6 +1595,41 @@ describe("a redaction of events whose targets name other schema versions than th
     expect(note).toBe("ring");
   });
 
+  it("tells no field the target named itself among those it sealed beside, of a type this code has no module for", async () => {
+    const storage = await storageOf([
+      {
+        id: "e-1",
+        type: "CustomerLeft",
+        schemaVersion: 2,
+        payload: { value: "Bilbao", note: "ring" },
+      },
+    ]);
+    const at = "2026-01-01T00:00:00.000Z";
+    const done = await storage.transact((transaction) =>
+      redactWithin({
+        transaction,
+        keys: testWrapping().over(transaction.personalKeys),
+        aggregates: aggregatesOf(registryOf(moved)),
+        processes: { byName: {} },
+        ids: { next: () => "id" },
+        clock: { now: () => new Date(at), after: () => () => undefined },
+        personId: "c-1",
+        targets: [targetOf("e-1", ["value"], 1, "CustomerLeft")],
+        identity: { id: "r-1", timestamp: at },
+        context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+        strict: false,
+        kept: true,
+        portOf: (port) => port,
+        rewrites: async () => true,
+      }),
+    );
+
+    expect(done).toMatchObject({
+      payload: { events: [{ type: "CustomerLeft", fields: ["value"] }] },
+      widened: [],
+    });
+  });
+
   describe("applied in a transaction that cannot apply it whole", () => {
     // Nothing marked, so no walk ever writes an event in its current shape: a contact split since
     // into its address and its floor.
