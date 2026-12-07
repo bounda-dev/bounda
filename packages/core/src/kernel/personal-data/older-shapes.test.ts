@@ -287,7 +287,7 @@ describe("sourcesOf", () => {
     });
   });
 
-  it("takes the stored fields that hold the value together, as either stands in for the other", () => {
+  it("takes the stored fields that hold the value together, as either stands in for the other, never the consent that guards the default they leave", () => {
     expect(
       sources(
         ({ contact, email }) => ({ email: contact ?? email }),
@@ -302,6 +302,17 @@ describe("sourcesOf", () => {
         "email",
       ).held,
     ).toBe(false);
+    const defaulted: Upcast = ({ consent, contact, email }) => ({
+      email: consent ? (contact ?? email ?? "unknown") : null,
+    });
+    const payload = { consent: true, contact: "ann@example.com", email: "ann@example.com" };
+    expect(found(defaulted, payload, "email", Object.keys(payload))).toEqual({
+      fields: ["contact", "email"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: true,
+    });
   });
 
   it("takes the stored field that holds the value, sealed, marked or neither, never one that only selects or guards it", () => {
@@ -358,6 +369,26 @@ describe("sourcesOf", () => {
     expect(found(flags, { consent: true, active: true }, "address", ["consent"]).fields).toEqual([
       "consent",
     ]);
+    // A list whose only flag the field holds.
+    const subscribed: Upcast = ({ consent, optIns }) => ({
+      newsletter: consent && (optIns as boolean[] | null)?.[0],
+    });
+    expect(
+      found(subscribed, { consent: true, optIns: [true] }, "newsletter", ["optIns"]).fields,
+    ).toEqual(["optIns"]);
+  });
+
+  it("takes the stored field the field holds as it is alone where it empties the field, never an empty one beside it that would add to it", () => {
+    const flat: Upcast = ({ street, flat }) => ({
+      address: flat === "" ? street : `${street}, ${flat}`,
+    });
+    expect(found(flat, { street: "Gran Vía", flat: "" }, "address")).toEqual({
+      fields: ["street"],
+      selectors: [],
+      unread: false,
+      unsure: false,
+      held: false,
+    });
   });
 
   it("takes a sealed value alone, never the kind in the clear that tells where it goes", () => {
@@ -819,6 +850,14 @@ describe("sourcesOf", () => {
         unsure: true,
       });
     }
+    // Though only one of its other values moves it.
+    const scored: Upcast = ({ consent, score }) => ({
+      risk: consent ? (((score as number | null) ?? 0) > 5 ? "high" : "low") : null,
+    });
+    expect(found(scored, { consent: true, score: 4 }, "risk", ["consent"])).toMatchObject({
+      fields: [],
+      unsure: true,
+    });
     // Though one taken before it gives what is left.
     const tiered: Upcast = ({ plan, consent, code }) => ({
       address: plan === "pro" ? "premium" : consent ? (CITIES[code as string] ?? null) : null,
