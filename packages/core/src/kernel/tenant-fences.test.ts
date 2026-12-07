@@ -294,6 +294,28 @@ describe("freezing a tenant's stores", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("leaves a read model's fence a forgetting raised as it is, freezing and lifting the others", async () => {
+    const calls: string[] = [];
+    const stores = storesOf(calls, { orders: FORGOTTEN });
+    await freezeStores({
+      ...stores,
+      clock: createFixedClock(new Date(AT)),
+      drain: async () => undefined,
+    });
+    await unfreezeStores(stores);
+    expect(calls).toEqual([
+      "ledger frozen",
+      "storage frozen",
+      `keys frozen ${AT}`,
+      "totals frozen",
+      "keys open",
+      "storage open",
+      "totals open",
+      "ledger open",
+    ]);
+    expect(await stores.readModels[0]?.storage.fence.read()).toEqual(FORGOTTEN);
+  });
+
   it("finds the tenant wholly frozen only once every store is", async () => {
     const whole = { storage: FROZEN, orders: FROZEN, totals: FROZEN, ledger: FROZEN };
     expect(await whollyFrozen(storesOf([], whole))).toBe(AT);
@@ -576,16 +598,17 @@ describe("keeping a freeze the tenant key record holds", () => {
     since = AT;
     keeper.recorded(AT);
     failing = true;
+    // Unread once the interval passed, the freeze it last knew of stands, and its fences are read.
+    clock.advance(TENANT_CHECK_INTERVAL_MS);
     expect(await keeper.keep()).toBe(false);
     expect(stores[0]?.current()).toEqual({ state: "open" });
     expect(reads).toEqual(["read 0"]);
-    expect(entries).toEqual([
-      {
-        level: "error",
-        message: "the tenant key record could not be read for the tenant's freeze",
-        fields: expect.objectContaining({ errorName: "Error", errorMessage: "store down" }),
-      },
-    ]);
+    const unread = {
+      level: "error",
+      message: "the tenant key record could not be read for the tenant's freeze",
+      fields: expect.objectContaining({ errorName: "Error", errorMessage: "store down" }),
+    };
+    expect(entries).toEqual([unread, unread]);
     clock.advance(TENANT_CHECK_INTERVAL_MS);
     failing = false;
     expect(await keeper.keep()).toBe(true);

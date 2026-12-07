@@ -41,8 +41,9 @@ export interface FreezeStoresFunction {
   (args: FreezeStoresArgs): Promise<TenantFrozenResult>;
 }
 
-const refuseForgotten = (fence: TenantFence): void => {
+const refuseForgotten = (fence: TenantFence): TenantFence => {
   if (fence.state === "forgotten") throw new TenantForgottenError(fence.tenant, fence.since);
+  return fence;
 };
 
 const freshToken = (): string => crypto.randomUUID();
@@ -199,8 +200,7 @@ export const unfreezeStores: UnfreezeStoresFunction = async ({
   refuseForgotten(await storage.fence.read());
   await tenantKeys?.unfreeze();
   for (;;) {
-    const held = ledger === null ? null : await ledger.fence.read();
-    if (held !== null) refuseForgotten(held);
+    const held = ledger === null ? null : refuseForgotten(await ledger.fence.read());
     const found = await storage.fence.read();
     refuseForgotten(found);
     const opened: TenantFence = { state: "open", token: freshToken() };
