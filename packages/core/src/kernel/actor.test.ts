@@ -5,7 +5,7 @@ import { MAX_ACTOR_LENGTH } from "../contracts/metadata.ts";
 import type { CommandPayloadArgs, PayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "../testing/index.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { type OrderProcessConfigArgs, orderAggregateEntry } from "./test-support.ts";
 
 interface Handled {
@@ -51,7 +51,7 @@ const setUp = async () => {
       },
     },
     readModels: {},
-  } satisfies Registry);
+  } satisfies HandBuiltRegistry);
   const test = await createTestApp({
     registry,
     ports: { order: { notifier: "silent" } },
@@ -256,7 +256,7 @@ const withProcess = async ({ archived = false } = {}) => {
       },
     },
     readModels: {},
-  } satisfies Registry);
+  } satisfies HandBuiltRegistry);
   const test = await createTestApp({
     registry,
     ports: { order: { notifier: "silent" } },

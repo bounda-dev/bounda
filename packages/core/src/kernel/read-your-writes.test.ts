@@ -4,7 +4,7 @@ import { ConfigurationError } from "../contracts/errors.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { type Consistency, checkConsistency, readYourWrites } from "./read-your-writes.ts";
 import { lagIn, orderAggregateEntry } from "./test-support.ts";
 
@@ -64,7 +64,7 @@ const registry = stamped({
       queries: {},
     },
   },
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 describe("checkConsistency", () => {
   it("accepts the two consistencies and refuses anything else", () => {

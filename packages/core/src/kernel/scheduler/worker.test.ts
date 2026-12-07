@@ -11,7 +11,7 @@ import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
-import { stamped } from "../../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -1263,7 +1263,7 @@ const noteRegistry = stamped({
     },
   },
   readModels: {},
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 describe("scheduled command payload", () => {
   it("is validated once, when the command runs", async () => {

@@ -156,7 +156,7 @@ describe("createHost in Node", () => {
         registry: {
           aggregates: {},
           readModels: { orders: { view: { fields: () => ({}) }, projections: {}, queries: {} } },
-        },
+        } as unknown as Registry,
         importConfig: async () => ({}),
         consistency: "eventual",
       }),

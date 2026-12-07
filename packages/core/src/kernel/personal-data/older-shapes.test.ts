@@ -2126,6 +2126,39 @@ describe("a redaction of events whose targets name other schema versions than th
       });
     });
   });
+  it("keeps it, applying nothing of it, while the marks recorded for its type tie the person to no field its event holds", async () => {
+    const storage = await storageOf([
+      { id: "e-1", type: "CustomerLeft", schemaVersion: 2, payload: { note: "ring" } },
+    ]);
+    const at = "2026-01-01T00:00:00.000Z";
+    const done = await storage.transact((transaction) =>
+      redactWithin({
+        transaction,
+        keys: testWrapping().over(transaction.personalKeys),
+        aggregates: aggregatesOf(registryOf(moved)),
+        processes: { byName: {} },
+        ids: { next: () => "id" },
+        clock: { now: () => new Date(at), after: () => () => undefined },
+        personId: "c-1",
+        targets: [targetOf("e-1", ["note"], 1, "CustomerLeft")],
+        identity: { id: "r-1", timestamp: at },
+        context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+        strict: false,
+        kept: true,
+        portOf: (port) => port,
+        rewrites: async () => true,
+      }),
+    );
+
+    expect(done).toEqual({
+      waiting: true,
+      blocked: expect.objectContaining({
+        message:
+          "redact cannot reach the event e-1: it names its fields as schema version 1 held them, is stored in version 2, which this code has no module for, and no marks tell which of its fields hold the person's data",
+      }),
+      ahead: null,
+    });
+  });
 });
 
 describe("currentNamingOf", () => {

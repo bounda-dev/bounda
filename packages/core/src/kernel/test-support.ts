@@ -57,7 +57,7 @@ interface OrderState {
   readonly total: number;
 }
 
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 /**
  * The order aggregate with its precise types, for tests that extend it with policies or processes
  * and want typed facades.
@@ -66,7 +66,8 @@ import type { SubscriberLag, UnreadableSubscriberLag } from "./dispatch/dispatch
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
 import { isUnreadable } from "./status.ts";
-export const orderAggregate = {
+
+const unstampedOrderAggregate = {
   state: { initialState: { status: "new", total: 0 } satisfies OrderState },
   events: {
     orderPlaced: {
@@ -168,9 +169,15 @@ export const orderAggregate = {
       silent: { default: { send: () => {} } },
     },
   },
-} as const satisfies Registry["aggregates"][string];
+} as const satisfies HandBuiltRegistry["aggregates"][string];
+
+export const orderAggregate = { ...unstampedOrderAggregate, literals: {} } as const;
 
 export const orderAggregateEntry = (): typeof orderAggregate => orderAggregate;
+
+// The order aggregate as an older `bounda generate` wrote it: without `literals`.
+export const unstampedOrderAggregateEntry = (): typeof unstampedOrderAggregate =>
+  unstampedOrderAggregate;
 
 /**
  * The order aggregate used by kernel tests, written as a user would in module style.

@@ -180,7 +180,8 @@ Some rules need the modules themselves, so the app checks them when it is create
   `rebuildReadModel`, the CLI and the hosts of [React Router](/guides/react-router/) and
   [Cloudflare](/adapters/cloudflare/), as
   `.bounda/ was written by an older bounda generate: run bounda generate`. A registry built by
-  hand gives each aggregate and read model `literals: {}`, which holds no module to a literal;
+  hand gives each aggregate and read model `literals: {}`, which the `Registry` type requires
+  and which holds no module to a literal;
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
   runtime's own `bounda` included, or is a retired one, a name an event had before, saying the
   name it has now, or a merged one, an `on` that names no event or one more than once, and a

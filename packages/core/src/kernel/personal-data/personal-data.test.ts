@@ -19,7 +19,7 @@ import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../mo
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
-import { stamped } from "../../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { fingerprintOf } from "../command/fingerprint.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
@@ -267,7 +267,7 @@ const registry = stamped({
       },
     },
   },
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 const ana = { customerId: "c-1", email: "ana@example.com", name: "Ana" };
 

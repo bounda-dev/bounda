@@ -90,7 +90,7 @@ export interface AggregateEntry {
    * `checkGeneratedRegistry` does; a module it leaves out is not compared, so one built by hand
    * gives each entry `literals: {}`.
    */
-  readonly literals?: AggregateLiterals;
+  readonly literals: AggregateLiterals;
 }
 
 export interface ReadModelEntry {
@@ -105,7 +105,7 @@ export interface ReadModelEntry {
    * Written by the generator: what it read of each projection's `on`, keyed like `projections`,
    * held to what the modules export as an aggregate's `literals` are.
    */
-  readonly literals?: ReadModelLiterals;
+  readonly literals: ReadModelLiterals;
 }
 
 /**

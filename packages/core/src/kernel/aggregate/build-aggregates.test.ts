@@ -111,7 +111,7 @@ describe("buildAggregates", () => {
   it("defaults the aggregate id field and the initial state without a state module", () => {
     const registry: Registry = {
       aggregates: {
-        customer: { events: {}, commands: {}, policies: {}, processes: {} },
+        customer: { events: {}, commands: {}, policies: {}, processes: {}, literals: {} },
       },
       readModels: {},
     };
@@ -161,6 +161,7 @@ describe("buildAggregates", () => {
           commands: {},
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},
@@ -175,6 +176,7 @@ describe("buildAggregates", () => {
           commands: { ship: { module: { payload: (() => "nope") as never, handler: () => [] } } },
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},
@@ -188,8 +190,20 @@ describe("buildAggregates", () => {
     const module = { payload: ({ z }: PayloadArgs) => z.object({}), handler: () => [] };
     const registry: Registry = {
       aggregates: {
-        order: { events: {}, commands: { archive: { module } }, policies: {}, processes: {} },
-        customer: { events: {}, commands: { archive: { module } }, policies: {}, processes: {} },
+        order: {
+          events: {},
+          commands: { archive: { module } },
+          policies: {},
+          processes: {},
+          literals: {},
+        },
+        customer: {
+          events: {},
+          commands: { archive: { module } },
+          policies: {},
+          processes: {},
+          literals: {},
+        },
       },
       readModels: {},
     };
@@ -266,6 +280,7 @@ describe("foldState", () => {
           commands: {},
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},

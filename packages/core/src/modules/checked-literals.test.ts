@@ -19,6 +19,7 @@ const registryOf = (on: string[], formerly: string[], merged: string[], projecte
           logOnce: { module: { on: "Incremented", handler } },
         },
         processes: {},
+        literals: {},
       },
     },
     readModels: {
@@ -26,6 +27,7 @@ const registryOf = (on: string[], formerly: string[], merged: string[], projecte
         view: { fields: () => ({}) },
         projections: { counter: { tallied: { on: projected, project }, incremented: { project } } },
         queries: {},
+        literals: {},
       },
     },
   }) satisfies Registry;

@@ -76,6 +76,7 @@ const registry: Registry = {
         },
       },
       queries: {},
+      literals: {},
     },
   },
 };
@@ -317,6 +318,7 @@ describe("projections and the aggregate whose events they project", () => {
             },
             policies: {},
             processes: {},
+            literals: {},
           },
         },
         readModels: {
@@ -324,6 +326,7 @@ describe("projections and the aggregate whose events they project", () => {
             view: { fields: ({ f }: FieldsArgs) => ({ orderId: f.string().primaryKey() }) },
             projections: { order: { orderPlaced: { project } } },
             queries: {},
+            literals: {},
           },
         },
       },

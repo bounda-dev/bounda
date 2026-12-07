@@ -46,7 +46,7 @@ describe("loadProject", () => {
       ".bounda/ was written by an older bounda generate: run bounda generate",
     );
     const { literals: _, ...counter } = registry.aggregates.counter;
-    const older = { ...registry, aggregates: { counter } } satisfies Registry;
+    const older = { ...registry, aggregates: { counter } } as unknown as Registry;
     const config = { storage: memory() };
     await expect(
       loadProject({ root, loadEnv: false, config, registry: older, logger: silentLogger }),

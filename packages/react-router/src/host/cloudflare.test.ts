@@ -230,7 +230,7 @@ describe("createHost under the workerd condition", () => {
         registry: {
           aggregates: { order: { events: {}, commands: {}, policies: {}, processes: {} } },
           readModels: {},
-        },
+        } as unknown as Registry,
         importConfig: async () => ({}),
         consistency: "eventual",
       }),

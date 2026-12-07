@@ -3,7 +3,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
-import { stamped } from "../../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 
 interface Builders {
   readonly [name: string]: (payload?: unknown) => unknown;
@@ -83,7 +83,7 @@ const registry = stamped({
     },
   },
   readModels: {},
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 const setup = () =>
   createTestApp({

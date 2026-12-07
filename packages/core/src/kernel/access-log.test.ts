@@ -20,7 +20,7 @@ import { RESTRICTION_GROUNDS } from "../modules/personal-data.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { streamMarkOf } from "./read-model/stream-marks.ts";
@@ -173,7 +173,7 @@ const registryWith = (audit?: Pick<AuditModule, "onPersonalDataAccess">) =>
       },
     },
     ...(audit === undefined ? {} : { audit: { onHostRejection: () => {}, ...audit } }),
-  } satisfies Registry);
+  } satisfies HandBuiltRegistry);
 
 const setUp = async () => {
   const records: OnPersonalDataAccessArgs[] = [];

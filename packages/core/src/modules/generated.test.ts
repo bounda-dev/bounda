@@ -23,7 +23,7 @@ describe("checkGeneratedRegistry", () => {
     for (const older of [
       { aggregates: { order: aggregate }, readModels: { orders: { ...readModel, literals: {} } } },
       { aggregates: { order: { ...aggregate, literals: {} } }, readModels: { orders: readModel } },
-    ] satisfies Registry[]) {
+    ] as unknown as Registry[]) {
       expect(() => checkGeneratedRegistry(older)).toThrow(refusal);
     }
   });

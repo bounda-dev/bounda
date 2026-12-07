@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { createSequentialIdGenerator } from "@bounda-dev/core";
+import { createSequentialIdGenerator, type Registry } from "@bounda-dev/core";
 import { masterKey } from "@bounda-dev/core/config";
 import { memory } from "@bounda-dev/core/memory";
 import { cloudflare } from "../src/definition.ts";
@@ -192,7 +192,7 @@ const { literals: _, ...olderOrder } = quietRegistry.aggregates.order;
  * start on.
  */
 export const OlderStore = createBoundaObject({
-  registry: { ...quietRegistry, aggregates: { order: olderOrder } },
+  registry: { ...quietRegistry, aggregates: { order: olderOrder } } as unknown as Registry,
   config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
 });

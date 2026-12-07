@@ -31,7 +31,7 @@ import {
 } from "./expect-forgotten.ts";
 import { expectRedacted, type NotRedactedError } from "./expect-redacted.ts";
 import { createTestApp } from "./index.ts";
-import { stamped } from "./stamped.ts";
+import { type HandBuiltRegistry, stamped } from "./stamped.ts";
 import { createWitness, testWitnessOf } from "./witness.ts";
 
 interface CustomerState {
@@ -157,7 +157,7 @@ const registry = stamped({
       queries: {},
     },
   },
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 // Copies the email into a field it does not mark, and forgets only the one it marks.
 const leaky = {
@@ -204,7 +204,7 @@ const leaky = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // Logs the address it writes to, which no forgetting reaches.
 const chatty = {
@@ -242,7 +242,7 @@ const chatty = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // A mailer that refuses every address, quoting it in its error.
 const refusingRegistry = {
@@ -263,7 +263,7 @@ const refusingRegistry = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // Keeps a handle made from the email in a field it marks, and in the greeting it keeps.
 const deriving = {
@@ -303,7 +303,7 @@ const deriving = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 const ana = { customerId: "c-1", email: "ana@example.com", plan: "pro" };
 

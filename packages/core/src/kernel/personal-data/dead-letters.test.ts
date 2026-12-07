@@ -7,7 +7,7 @@ import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten, expectRedacted } from "../../testing/index.ts";
-import { stamped } from "../../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { isSealed } from "./crypto.ts";
 
@@ -126,7 +126,7 @@ const registry = stamped({
     },
   },
   readModels: {},
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 const ana = { customerId: "c-1", email: "ana@example.com" };
 

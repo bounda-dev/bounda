@@ -7,7 +7,7 @@ import { memory } from "../memory/index.ts";
 import type { PayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { PROCESS_DEADLINE_COMMAND } from "./process/deadlines.ts";
@@ -79,7 +79,7 @@ const registry = stamped({
       },
     },
   },
-} satisfies Registry);
+} satisfies HandBuiltRegistry);
 
 const setUp = async () => {
   const telemetry = installFakeTelemetry();

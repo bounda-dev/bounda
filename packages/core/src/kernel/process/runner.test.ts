@@ -1288,6 +1288,7 @@ describe("processes that listen to other aggregates", () => {
     },
     policies: {},
     processes: {},
+    literals: {},
   };
   type Correlators = Record<
     string,

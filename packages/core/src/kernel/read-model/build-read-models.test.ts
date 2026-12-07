@@ -32,8 +32,9 @@ const registry: Registry = {
         },
       },
       queries: {},
+      literals: {},
     },
-    customerOrders: { view, projections: {}, queries: {} },
+    customerOrders: { view, projections: {}, queries: {}, literals: {} },
   },
 };
 
@@ -90,6 +91,7 @@ describe("buildReadModels", () => {
             commands: {},
             policies: {},
             processes: {},
+            literals: {},
           },
         },
         readModels: {
@@ -97,6 +99,7 @@ describe("buildReadModels", () => {
             view,
             projections: { order: { orderCreated: { project: () => undefined } } },
             queries: {},
+            literals: {},
           },
         },
       },
@@ -144,6 +147,7 @@ describe("personalDataOf", () => {
     view,
     projections: { bounda: { personalDataForgotten: { project: () => undefined } } },
     queries: {},
+    literals: {},
   };
   const of = (fields: FieldsRecord, entry: ReadModelEntry = forgetting) =>
     personalDataOf({ name: "customers", entry, aggregates: {}, fields });
@@ -186,14 +190,16 @@ describe("personalDataOf", () => {
       email: f.string().personal({ clear: true }),
       note: f.string().personal(),
     };
-    expect(() => of(clear, { view, projections: {}, queries: {} })).toThrow(unforgotten);
-    expect(() => of(clear, { view, projections: { bounda: {} }, queries: {} })).toThrow(
+    expect(() => of(clear, { view, projections: {}, queries: {}, literals: {} })).toThrow(
       unforgotten,
     );
     expect(() =>
+      of(clear, { view, projections: { bounda: {} }, queries: {}, literals: {} }),
+    ).toThrow(unforgotten);
+    expect(() =>
       of(
         { ...clear, phone: f.string().personal({ clear: true }) },
-        { view, projections: {}, queries: {} },
+        { view, projections: {}, queries: {}, literals: {} },
       ),
     ).toThrow("(email, phone), so it needs a projection of PersonalDataForgotten");
   });
@@ -207,6 +213,7 @@ describe("personalDataOf", () => {
       view,
       projections: { bounda },
       queries: {},
+      literals: {},
     });
     expect(
       of(
@@ -233,7 +240,7 @@ describe("personalDataOf", () => {
     expect(
       of(
         { id: f.string().primaryKey().person(), email: f.string().personal() },
-        { view, projections: {}, queries: {} },
+        { view, projections: {}, queries: {}, literals: {} },
       ),
     ).toEqual({ person: "id", personal: ["email"], primaryKey: "id" });
   });
@@ -262,6 +269,7 @@ describe("personalDataOf", () => {
               },
               projections: {},
               queries: {},
+              literals: {},
             },
           },
         },

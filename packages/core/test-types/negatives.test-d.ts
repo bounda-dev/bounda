@@ -15,6 +15,7 @@ import {
   type ProcessDeadlineField,
   type ProcessHandlerReturnCheck,
   type ProcessStateOf,
+  type Registry,
   type Table,
 } from "@bounda-dev/core";
 import type { Adapter, AdapterDefinition } from "@bounda-dev/core/adapter";
@@ -1045,5 +1046,26 @@ describe("a projection that exports on", () => {
       // @ts-expect-error OrderPlaced is not in on, so no event it is handed has a customerId.
       event.payload.customerId;
     expectTypeOf(project).toBeFunction();
+  });
+});
+
+describe("a registry entry without the generator's literals", () => {
+  const aggregate = { events: {}, commands: {}, policies: {}, processes: {} };
+  const readModel = { view: { fields: () => ({}) }, projections: {}, queries: {} };
+
+  it("is no registry entry, so an unstamped registry fails to compile", () => {
+    // @ts-expect-error an aggregate needs the literals bounda generate stamps
+    const unstampedAggregate: Registry = { aggregates: { order: aggregate }, readModels: {} };
+    // @ts-expect-error a read model needs the literals bounda generate stamps
+    const unstampedReadModel: Registry = { aggregates: {}, readModels: { orders: readModel } };
+    void [unstampedAggregate, unstampedReadModel];
+  });
+
+  it("is a registry once it carries literals, however empty", () => {
+    const stamped = {
+      aggregates: { order: { ...aggregate, literals: {} } },
+      readModels: { orders: { ...readModel, literals: {} } },
+    };
+    expectTypeOf(stamped).toExtend<Registry>();
   });
 });

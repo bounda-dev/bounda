@@ -604,12 +604,12 @@ describe("validateRegistry", () => {
   });
 
   it("refuses a registry without the generator's stamp before anything else it would refuse", () => {
-    const older: Registry["aggregates"][string] = {
+    const older = {
       events: {},
       commands: {},
       policies: { notify: { module: {} as never } },
       processes: {},
-    };
+    } as unknown as Registry["aggregates"][string];
     expect(() => validateRegistry({ aggregates: { order: older }, readModels: {} })).toThrow(
       new ConfigurationError(
         ".bounda/ was written by an older bounda generate: run bounda generate",

@@ -11,7 +11,7 @@ import type { ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { rebuildReadModel } from "./read-model/rebuild.ts";
 import { errorFields } from "./shared/error-fields.ts";
@@ -159,7 +159,7 @@ const registry = stamped({
       queries: {},
     },
   },
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 const ana = { customerId: "c-1", email: EMAIL };
 
@@ -460,7 +460,7 @@ describe("the text of a handler's error that quotes personal data", () => {
           },
         },
         readModels: {},
-      } satisfies Registry),
+      } satisfies HandBuiltRegistry),
       config: { storage: memory(), ports: { shop: { mailer: "smtp" } } },
       logger,
     });

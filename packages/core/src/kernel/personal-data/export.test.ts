@@ -10,6 +10,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
@@ -35,7 +36,7 @@ type Table = RowTable<Record<string, unknown>>;
 const DAY = 86_400_000;
 const invoices = { category: "invoices" as never };
 
-const registry: Registry = {
+const registry: Registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -134,7 +135,7 @@ const registry: Registry = {
       },
     },
   },
-};
+});
 
 const categories = buildPersonalCategories({
   module: registry.personalData,

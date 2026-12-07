@@ -14,7 +14,7 @@ import type { CreateArgs } from "../modules/port.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
-import { stamped } from "../testing/stamped.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
@@ -134,7 +134,7 @@ const registry = stamped({
       },
     },
   },
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 interface CountingAdapter {
   readonly adapter: Adapter;
@@ -541,7 +541,7 @@ describe("createApp", () => {
   });
 
   it("refuses a registry an older bounda generate wrote, and starts it once stamped", async () => {
-    const older: Registry = {
+    const older = {
       aggregates: {
         tally: {
           events: { counted: { evolve: ({ state }: { state: object }) => state } },
@@ -551,7 +551,7 @@ describe("createApp", () => {
         },
       },
       readModels: {},
-    };
+    } as unknown as Registry;
     await expect(createApp({ registry: older, config: { storage: memory() } })).rejects.toThrow(
       new ConfigurationError(
         ".bounda/ was written by an older bounda generate: run bounda generate",
@@ -614,7 +614,7 @@ describe("implementations built by create", () => {
         },
       },
       readModels: registry.readModels,
-    } as const satisfies Registry);
+    } as const satisfies HandBuiltRegistry);
     return { create, app };
   };
 
@@ -759,7 +759,7 @@ describe("implementations built by create", () => {
     const twoReadModels = {
       ...lifecycleRegistry,
       readModels: { ...lifecycleRegistry.readModels, broken: registry.readModels.orderSummary },
-    } as const satisfies Registry;
+    } as const satisfies HandBuiltRegistry;
     await expect(
       createApp({ registry: twoReadModels, config: { storage: adapter } }),
     ).rejects.toThrow("read model database is down");
@@ -956,7 +956,7 @@ describe("implementations built by create", () => {
         },
       },
       readModels: {},
-    } as const satisfies Registry);
+    } as const satisfies HandBuiltRegistry);
     await expect(
       createApp({ registry: failing, config: { storage: counting.adapter } }),
     ).rejects.toThrow("SMTP_URL is not set");
@@ -979,7 +979,7 @@ describe("implementations built by create", () => {
 const quiet = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: registry.readModels,
-} as const satisfies Registry);
+} as const satisfies HandBuiltRegistry);
 
 const open = <R extends Registry>(app: R, storage: Adapter) =>
   createApp({

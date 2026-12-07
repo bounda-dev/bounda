@@ -10,7 +10,7 @@ import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { registry } from "../node/fixtures/project/registry.ts";
 import { createTestApp } from "./index.ts";
-import { stamped } from "./stamped.ts";
+import { type HandBuiltRegistry, stamped } from "./stamped.ts";
 
 describe("createTestApp", () => {
   it("boots on the in-memory adapter with a fixed clock and sequential ids", async () => {
@@ -54,7 +54,7 @@ describe("createTestApp", () => {
           },
         },
       },
-    } satisfies Registry;
+    } satisfies HandBuiltRegistry;
     const ports = { counter: { clock: "env" } };
     const given = await createTestApp({ registry: withPort, ports, env: { REGION: "eu" } });
     const empty = await createTestApp({ registry: withPort, ports });
@@ -97,7 +97,7 @@ describe("createTestApp and what the generator read", () => {
   });
 
   it("refuses a registry an older bounda generate wrote, and starts it once stamped", async () => {
-    const older: Registry = {
+    const older = {
       aggregates: {},
       readModels: {
         tallies: {
@@ -106,7 +106,7 @@ describe("createTestApp and what the generator read", () => {
           queries: {},
         },
       },
-    };
+    } as unknown as Registry;
     await expect(createTestApp({ registry: older })).rejects.toThrow(
       new ConfigurationError(
         ".bounda/ was written by an older bounda generate: run bounda generate",
@@ -232,7 +232,7 @@ const changedLater = (policyOn: string[], projectionOn: string[], seen: string[]
         literals: { projections: { counter: { tallied: { on: ["Incremented"] } } } },
       },
     },
-  } satisfies Registry);
+  } satisfies HandBuiltRegistry);
 
 describe("createTestApp and what the start compared", () => {
   it("builds reactions and rebuilds from the on the start compared, whatever changes it after", async () => {
@@ -333,7 +333,7 @@ const shop = (ports: PortModules, deadline = () => ({ due: null })) =>
       },
     },
     readModels: {},
-  } satisfies Registry);
+  } satisfies HandBuiltRegistry);
 
 const recording = (sent: string[]): Notifier => ({ send: (message) => sent.push(message) });
 
