@@ -3340,6 +3340,9 @@ stalls between two steps:
   set the database's fence last left them.
 - A call that stops between two steps leaves at most the ledger's fence raised with the database's
   open, a freeze cut short, which the next freeze or unfreeze finishes.
+- A read model's fence follows the database's: each call sets it to the very fence it gave the
+  database, token included, and only while the database still holds that fence, so a delayed call
+  never leaves a read model frozen beside an open database, nor open beside a frozen one.
 
 `app.status().frozenTenant` is `{ frozenAt, whole }`, `whole` `false` while a store is not frozen
 yet, and `bounda status` prints `frozen tenant: since ...`; `null` while the tenant is not frozen.
