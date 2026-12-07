@@ -208,6 +208,17 @@ describe("readExports", () => {
     expect([
       ...readExports("export const pick = <A = string, B = A>(a: A, b: B): B => b;\n").names,
     ]).toEqual(["pick"]);
+    // After an operand a `<` that meets a `=` compares, though a `>` closed another before it.
+    expect([
+      ...readExports("export const a = x < y < z, b = y > x < z, c = z > (x);\n").names,
+    ]).toEqual(["a", "b", "c"]);
+    // A call's type arguments close before the `>` that compares what it returns.
+    expect(
+      exportedLiteralOf(
+        'export const late = elapsed<Duration>(order) > limit;\nexport const on = ["OrderPaid"];\n',
+        "on",
+      ),
+    ).toEqual(literal(["OrderPaid"]));
   });
 
   it("reads a module without semicolons in time linear in its length", () => {
@@ -260,6 +271,7 @@ describe("readExports", () => {
       "satisfies readonly string[]",
       "as readonly string[]",
       "satisfies ReadonlyArray<string>",
+      "satisfies ReadonlyArray<\n  string\n>",
     ]) {
       for (const following of [
         "function helper() {}",
@@ -291,6 +303,12 @@ describe("readExports", () => {
       'export const on = "OrderPaid" as\n  any < 1;',
     ]) {
       expect(exportedLiteralOf(source, "on"), source).toEqual(COMPUTED);
+    }
+    // A conditional's branch, read as a type after its `:`, goes on with a call, an element access
+    // or a tag on the next line.
+    for (const following of ["  [0]", "  (other)", "`OrderPlaced`"]) {
+      const source = `export const pick = ready ? (rows) : backup\n${following}, on = ["OrderPaid"]\n`;
+      expect([...readExports(source).names], source).toEqual(["pick", "on"]);
     }
   });
 
@@ -528,6 +546,7 @@ describe("readExports", () => {
       "declare function on(): void;",
       "function helper() {} function on() {}",
       "declare function helper(): void; function on() {}",
+      "const small = amount as Cents<2> < limit;\nfunction on() {}\nsmall > (limit);",
     ]) {
       expect(exportedLiteralOf(declaredTwice(declaration), "on"), declaration).toEqual(COMPUTED);
     }
