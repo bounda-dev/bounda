@@ -2248,6 +2248,17 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       checked.stdout.startsWith(`${into} is a whole export of tenant ${tenant} up to position `),
     ).toBe(true);
     expect(checked.stdout).toContain(": 2 persons, ");
+    // As the release before wrote it, ahead of an upgrade.
+    const before = `${into}.v10`;
+    const [first, ...rest] = (await readFile(into, "utf8")).split("\n");
+    const header = JSON.parse(first ?? "");
+    await writeFile(
+      before,
+      [JSON.stringify({ ...header, header: { ...header.header, version: 10 } }), ...rest].join(
+        "\n",
+      ),
+    );
+    expect(await cli(["check-tenant-export", before], fixture)).toMatchObject({ code: EXIT_OK });
     const cut = `${into}.cut`;
     await writeFile(cut, (await readFile(into, "utf8")).split("\n").slice(0, -2).join("\n"));
     const refused = await cli(["check-tenant-export", cut], fixture);

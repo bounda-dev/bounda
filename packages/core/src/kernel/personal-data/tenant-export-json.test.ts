@@ -335,15 +335,27 @@ describe("readTenantExport", () => {
     await expect(read(bytes(linesOf(unretired, end())))).rejects.toThrow(
       "The tenant export is in format bounda.tenant-export version 9, not bounda.tenant-export version 11",
     );
-    // One whose redactions do not name the schema version their fields are named in.
-    const unversioned = { kind: "header", header: { ...header.header, version: 10 } };
-    await expect(read(bytes(linesOf(unversioned, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 10, not bounda.tenant-export version 11",
-    );
     const foreign = { kind: "header", header: { ...header.header, format: "other" } };
     await expect(read(bytes(linesOf(foreign, end())))).rejects.toThrow(
       "in format other version 11",
     );
+  });
+
+  it("reads an export of version 10, whose redactions name no schema version, as this version", async () => {
+    const redacted = {
+      kind: "event",
+      event: {
+        type: "PersonalDataRedacted",
+        payload: { events: [{ id: "e-1", fields: ["email"] }] },
+      },
+    };
+    const before = { kind: "header", header: { ...header.header, version: 10 } };
+
+    expect(await read(bytes(linesOf(before, redacted, end({ events: 1 }))))).toEqual([
+      header,
+      redacted,
+      end({ events: 1 }),
+    ]);
   });
 
   it("hands each part out as it reads it, before it knows the rest", async () => {

@@ -107,6 +107,10 @@ async function* lines(
   if (pending !== "") yield pending;
 }
 
+// The versions whose parts hold what the current one's do: version 10's redactions name no schema
+// version, which a reader reads as one recorded before Bounda kept it.
+const READ_AS_CURRENT: readonly number[] = [10, TENANT_EXPORT_VERSION];
+
 export interface ReadTenantExportFunction {
   (
     body: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>,
@@ -119,6 +123,8 @@ export interface ReadTenantExportFunction {
  * read model the header names, and last an `end` whose counts are those of the parts read, with
  * nothing after it. Throws as soon as one of these fails, so a reader that reaches the end without
  * a throw read the whole export: what to check before `forgetTenant` destroys the tenant's keys.
+ * An export of version 10, as the release before wrote it, is read as this version, its header
+ * saying so.
  */
 export const readTenantExport: ReadTenantExportFunction = async function* (body) {
   const order = [
@@ -156,7 +162,7 @@ export const readTenantExport: ReadTenantExportFunction = async function* (body)
       if (at !== -1) throw new Error(`Line ${number} of the tenant export is a second header`);
       if (
         part.header.format !== TENANT_EXPORT_FORMAT ||
-        part.header.version !== TENANT_EXPORT_VERSION
+        !READ_AS_CURRENT.includes(part.header.version)
       ) {
         throw new Error(
           `The tenant export is in format ${String(part.header.format)} version ${String(part.header.version)}, not ${TENANT_EXPORT_FORMAT} version ${TENANT_EXPORT_VERSION}`,
@@ -181,7 +187,9 @@ export const readTenantExport: ReadTenantExportFunction = async function* (body)
       counts = countTenantRecord(counts, part);
     }
     at = index;
-    yield part;
+    yield part.kind === "header"
+      ? { ...part, header: { ...part.header, version: TENANT_EXPORT_VERSION } }
+      : part;
   }
   if (!ended) throw new Error("The tenant export ends before its end part: it is not whole");
 };
