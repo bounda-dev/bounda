@@ -496,10 +496,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       },
       run: async () =>
         addSealed(
-          rewritten.length === 0
-            ? NOTHING_SEALED
-            : await reseal.events(rewritten, true, fresh.storedMarks),
-          kept.length === 0 ? NOTHING_SEALED : await reseal.events(kept, false, fresh.storedMarks),
+          await reseal.events(rewritten, true, fresh.storedMarks),
+          await reseal.events(kept, false, fresh.storedMarks),
         ),
     });
     // An event another wrote again since this pass read it is read again from here next pass.
