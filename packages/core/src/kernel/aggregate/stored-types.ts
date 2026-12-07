@@ -171,12 +171,12 @@ const problemOf = (
   const ahead = versions.filter((version) => version > known);
   if (ahead.length === 0) return null;
   const lineage = aggregate?.lineage.get(type);
-  const current = lineage?.type ?? type;
   // A former or merged name's versions are the event's: its upcasters were left behind, not code
   // ahead. Those of a merged type, carried as they were, would read the event's own too.
-  if (current !== type) {
+  if (lineage !== undefined && lineage.type !== type) {
+    const current = lineage.type;
     return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} ${current}, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of ${current} must reach it. ${
-      lineage?.merged === true
+      lineage.merged
         ? `It was merged in, so they read ${current}'s own events too: make those in ${fileOf(current)}.upcast.ts tell the payloads apart by the context's type`
         : `Carry those ${type} had into ${fileOf(current)}.upcast.ts`
     }`;

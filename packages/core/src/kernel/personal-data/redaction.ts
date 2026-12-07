@@ -255,19 +255,24 @@ interface Rewriting {
   payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
 }
 
-// What holds the fields of the event the target names, its payload or, for a process's lifecycle
+interface Holding {
+  readonly event: StoredEvent;
+  readonly holder: Readonly<Record<string, unknown>>;
+}
+
+// The event the target names and what holds its fields, its payload or, for a process's lifecycle
 // event, the state it carries; or why it cannot be redacted for the person.
 const holdingOf = (
   event: StoredEvent | null,
   target: RedactedEvent,
   personId: string,
-): Readonly<Record<string, unknown>> | string => {
+): Holding | string => {
   if (event === null) return "the store holds no such event";
   if (event.type !== target.type) return `it is a ${event.type}, not a ${target.type}`;
   if (event.person !== personId) return `it does not name the person ${personId}`;
   const holder =
     processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
-  return isRecord(holder) ? holder : "it holds no fields";
+  return isRecord(holder) ? { event, holder } : "it holds no fields";
 };
 
 const holdsValue = (value: unknown): boolean => value !== undefined && value !== null;
@@ -597,14 +602,20 @@ const moduleOf = (aggregates: AggregatesRuntime, event: StoredEvent): EventRunti
 // older than the event's stored shape names fields no upcaster reads back.
 const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapplied | null> => {
   const { eventStore, aggregates, processes, personId, target, strict } = args;
-  const event = await eventStore.readOne({
-    aggregateType: target.aggregateType,
-    aggregateId: target.aggregateId,
-    eventId: target.id,
-  });
-  const holder = holdingOf(event, targetUnderCurrentName(aggregates, target), personId);
-  if (typeof holder === "string" && strict) throw refusal(target, holder);
-  if (typeof holder === "string" || event === null) return null;
+  const holding = holdingOf(
+    await eventStore.readOne({
+      aggregateType: target.aggregateType,
+      aggregateId: target.aggregateId,
+      eventId: target.id,
+    }),
+    targetUnderCurrentName(aggregates, target),
+    personId,
+  );
+  if (typeof holding === "string") {
+    if (strict) throw refusal(target, holding);
+    return null;
+  }
+  const { event, holder } = holding;
   // A retired type, which no schema marks, is marked by the sets the store recorded for it.
   const marks =
     redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
@@ -649,7 +660,7 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
   }
   // A process's lifecycle event is of no aggregate, so never in an older shape.
   const older = olderShapeOf({ event, aggregates });
-  const named = upcast === null || version === undefined ? null : version - stored;
+  const named = version === undefined ? null : version - stored;
   if (older !== null) return reachOlder({ args, event, marks, holder, older, named });
   const fields = asNamed(marks, target.fields);
   if (strict) checkFields(holder, fields, target, personId);
