@@ -153,10 +153,10 @@ interface LetterPlan {
 const qualified = (event: StoredEvent): string => `${event.aggregateType}.${event.type}`;
 
 const mergedPersons = (
-  persons: readonly KeyedPerson[] | undefined,
+  persons: readonly KeyedPerson[],
   added: readonly KeyedPerson[],
 ): readonly KeyedPerson[] => {
-  const merged = new Map((persons ?? []).map((held) => [keyedPersonId(held), held]));
+  const merged = new Map(persons.map((held) => [keyedPersonId(held), held]));
   for (const held of added) merged.set(keyedPersonId(held), held);
   return [...merged.values()];
 };
@@ -181,39 +181,28 @@ const chosenFor = async (
   return { keys, discarded };
 };
 
+// A plan seals under the categories it names alone, each of which a key was chosen for.
 const keyOfChosen =
   ({ keys }: Chosen) =>
-  (category: string): PersonalKey => {
-    const key = keys.get(category);
-    if (key === undefined) throw new Error(`No key was chosen for the category "${category}"`);
-    return key;
-  };
+  (category: string): PersonalKey =>
+    keys.get(category) as PersonalKey;
 
 // Whom a resealed payload names: who it named before, and the person under the keys its values
 // are sealed under now, but for a key a moved value left that none of its values is under any more.
 const personsAfter = (
   persons: readonly KeyedPerson[] | undefined,
   person: string,
-  payload: unknown,
+  payload: Readonly<Record<string, unknown>>,
   movedFrom: readonly string[],
 ): readonly KeyedPerson[] => {
-  const sealedUnder = new Set(
-    isRecord(payload)
-      ? Object.values(payload)
-          .filter(isSealed)
-          .filter(({ $personal }) => $personal.person === person)
-          .map(({ $personal }) => $personal.key)
-      : [],
-  );
+  const sealedUnder = Object.values(payload)
+    .filter(isSealed)
+    .filter(({ $personal }) => $personal.person === person)
+    .map(({ $personal }) => $personal.key);
+  const left = new Set<string | null>(movedFrom);
   return mergedPersons(
-    (persons ?? []).filter(
-      (held) =>
-        held.person !== person ||
-        held.fingerprint === null ||
-        !movedFrom.includes(held.fingerprint) ||
-        sealedUnder.has(held.fingerprint),
-    ),
-    [...sealedUnder].map((fingerprint) => ({ person, fingerprint })),
+    (persons ?? []).filter((held) => held.person !== person || !left.has(held.fingerprint)),
+    sealedUnder.map((fingerprint) => ({ person, fingerprint })),
   );
 };
 
@@ -245,10 +234,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
 
-  // Each person's records go in a transaction of their own, their key read once beforehand, which
-  // unwraps it ahead: a store that runs its transactions one at a time, behind the append lock on
-  // PostgreSQL, waits on one person's seals at most, never on a remote key service, but for the
-  // one wrap a person without a key needs.
+  // Each person's records go in a transaction of their own, with every key they hold unwrapped
+  // beforehand, those a reseal superseded too: a store that runs its transactions one at a time,
+  // behind the append lock on PostgreSQL, waits on one person's seals at most, never on a remote
+  // key service, but for the one wrap a person without a key needs. Which key each value takes
+  // is settled inside, so one that does not unwrap stops the batch ahead, whatever it seals.
   const perPerson = async <Item>(
     owned: readonly Owned<Item>[],
     work: (
@@ -257,15 +247,20 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       keys: ResealKeys,
     ) => Promise<Sealed>,
   ): Promise<Sealed> => {
-    const byPerson = new Map<string, Item[]>();
-    const othersOf = new Map<string, Set<string>>();
+    const byPerson = new Map<
+      string,
+      { readonly items: readonly Item[]; readonly others: readonly string[] }
+    >();
     for (const { person, item, others = [] } of owned) {
-      byPerson.set(person, [...(byPerson.get(person) ?? []), item]);
-      othersOf.set(person, new Set([...(othersOf.get(person) ?? []), ...others]));
+      const held = byPerson.get(person);
+      byPerson.set(person, {
+        items: [...(held?.items ?? []), item],
+        others: [...(held?.others ?? []), ...others],
+      });
     }
     let sealed = NOTHING_SEALED;
-    for (const [person, items] of byPerson) {
-      for (const one of [person, ...(othersOf.get(person) ?? [])]) await outside.list(one);
+    for (const [person, { items, others }] of byPerson) {
+      await outside.heldAllOf([person, ...others]);
       sealed = addSealed(
         sealed,
         await storage.transact((transaction) =>
@@ -507,21 +502,18 @@ export const createResealBatches: CreateResealBatchesFunction = ({
 
   // A policy or process letter that failed since these marks ran named nobody under them, and its
   // text stays as the failure left it; one of a process filed before letters named the person of
-  // the instance's state is sealed under their keys too.
+  // the instance's state is sealed under their keys too. Only a scheduled letter holds a payload.
   const planLetter = async (
     letter: StoredDeadLetter,
     started: number,
     marked: AggregatesRuntime,
   ): Promise<LetterPlan | "unsealable" | null> => {
-    const planned =
-      letter.kind === "scheduled"
-        ? planPayloadReseal({
-            marks: aggregates.commandsByType[letter.handler]?.command.personal ?? null,
-            payload: letter.payload,
-            aggregateId: letter.aggregateId,
-          })
-        : null;
-    const payload = planned === "unsealable" ? null : planned;
+    const payload = planPayloadReseal({
+      marks: aggregates.commandsByType[letter.handler]?.command.personal ?? null,
+      payload: letter.payload,
+      aggregateId: letter.aggregateId,
+    });
+    if (payload === "unsealable") return "unsealable";
     // A letter that names nobody keeps its text in the clear.
     let text: string | null = null;
     let ofState: string | null = null;
@@ -535,7 +527,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     }
     const statePerson = ofState === (letter.person ?? text) ? null : ofState;
     const person = payload?.person ?? text ?? (statePerson === null ? null : letter.person);
-    if (person === null) return planned === "unsealable" ? "unsealable" : null;
+    if (person === null) return null;
     return { letter, person, payload, text: text !== null, statePerson };
   };
 
@@ -553,8 +545,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           keys.payload(payload.person, category, letter.firstFailedAt),
         );
         discarded ||= chosen.discarded;
-        stored = await opened.seal(keyOfChosen(chosen));
-        persons = personsAfter(persons, payload.person, stored, opened.movedFrom);
+        const sealed = await opened.seal(keyOfChosen(chosen));
+        stored = sealed;
+        persons = personsAfter(persons, payload.person, sealed, opened.movedFrom);
       }
     }
     if (text) {
