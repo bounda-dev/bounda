@@ -199,6 +199,25 @@ describe("createPersonalKeyWrapping", () => {
     expect(await keys.held("c-2", DEFAULT_PERSONAL_CATEGORY)).toBeNull();
   });
 
+  it("answers a key in force as not retained, and names no successor for a key none superseded", async () => {
+    const store = await keyStore();
+    const wrapper = fakeTenant("kid-1");
+    const created = await wrappingOf(wrapper).over(store).create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const inForce = {
+      fingerprint: created.fingerprint,
+      cryptoKey: expect.any(CryptoKey),
+      retained: false,
+    };
+    expect(created).toStrictEqual(inForce);
+    const keys = wrappingOf(wrapper).over(store);
+    const stored = await keys.get("c-1", DEFAULT_PERSONAL_CATEGORY);
+    if (stored === null) throw new Error("expected a key");
+    // Unwrapped, then as it is kept.
+    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toStrictEqual(inForce);
+    expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toStrictEqual(inForce);
+    expect(await keys.open("c-1", stored)).toStrictEqual(inForce);
+  });
+
   it("keeps one key in force per category, and opens a key by fingerprint, in force or retained", async () => {
     const store = await keyStore();
     const keys = wrappingOf(fakeTenant("kid-1")).over(store);
@@ -511,6 +530,24 @@ describe("createPersonalKeyWrapping", () => {
     expect(wrapper.unwrapped).toHaveLength(0);
   });
 
+  it("drops every key a person still holds when it forgets them, after one of theirs went", async () => {
+    const store = await keyStore();
+    const wrapper = fakeTenant("kid-1");
+    const wrapping = wrappingOf(wrapper);
+    const keys = wrapping.over(store);
+    const profile = await keys.create("c-1", "profile");
+    const invoices = await keys.create("c-1", "invoices");
+    const stored = (await store.get("c-1", "invoices")) ?? (await newStoredKey());
+    expect(await keys.remove("c-1", profile.fingerprint)).toBe(true);
+    // Forgotten on the store as written, which tells no fingerprint.
+    await store.remove("c-1", invoices.fingerprint);
+    wrapping.drop("c-1");
+    // The same row put back, as a restore would: unwrapped again, so the cache had let it go.
+    await store.add("c-1", "invoices", stored);
+    await expectSameKey(invoices, await keys.held("c-1", "invoices"));
+    expect(wrapper.unwrapped).toEqual(["kid-1"]);
+  });
+
   it("arms its expiry as a background wait, so it never keeps a process alive", async () => {
     const store = await keyStore();
     const options: unknown[] = [];
@@ -673,6 +710,23 @@ describe("createPersonalKeyWrapping", () => {
     );
   });
 
+  it("refuses a wrapped key that does not match its fingerprint, naming what it was unwrapped under", async () => {
+    const store = await keyStore();
+    const keys = wrappingOf(fakeTenant("kid-1")).over(store);
+    await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const stored = (await store.get("c-1", DEFAULT_PERSONAL_CATEGORY)) ?? (await newStoredKey());
+    const other = await rawRow();
+    await store.add("c-2", DEFAULT_PERSONAL_CATEGORY, {
+      ...stored,
+      fingerprint: other.fingerprint,
+    });
+    await expect(keys.held("c-2", DEFAULT_PERSONAL_CATEGORY)).rejects.toThrow(
+      new ConfigurationError(
+        "A personal key unwrapped under kid-1 does not match its fingerprint: the key wrapper returned another key, or the database was written before fingerprints were key check values and must be created anew",
+      ),
+    );
+  });
+
   it("refuses a key rewrapped under a kid it does not know, however recently it kept the key", async () => {
     const store = await keyStore();
     const keys = wrappingOf(fakeTenant("kid-1")).over(store);
@@ -744,6 +798,10 @@ describe("isTenantWrapped and derivationBase", () => {
     expect(wrapping.isTenantWrapped(row("master-1"))).toBe(false);
     expect(wrapping.isTenantWrapped(row(null))).toBe(false);
     expect(wrapping.isTenantWrapped(row("kid-9"))).toBe(false);
+    // A master key's id and none are told before the tenant's keys are asked.
+    const credulous = wrappingOf({ ...fakeTenant("kid-1"), knows: () => true });
+    expect(credulous.isTenantWrapped(row("master-1"))).toBe(false);
+    expect(credulous.isTenantWrapped(row(null))).toBe(false);
   });
 
   it("derives from a key under the tenant's key alone, never from one kept unwrapped", async () => {
@@ -756,11 +814,16 @@ describe("isTenantWrapped and derivationBase", () => {
 
   it("clears every key of the store, and those it kept", async () => {
     const store = await keyStore();
-    const keys = wrappingOf(fakeTenant("kid-1")).over(store);
-    await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
-    await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const wrapper = fakeTenant("kid-1");
+    const keys = wrappingOf(wrapper).over(store);
+    const key = await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const stored = (await store.get("c-1", DEFAULT_PERSONAL_CATEGORY)) ?? (await newStoredKey());
     expect(await keys.clear()).toBe(1);
     expect(await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).toBeNull();
+    // The same row put back, as a restore would: unwrapped again, so the cache had let it go.
+    await store.add("c-1", DEFAULT_PERSONAL_CATEGORY, stored);
+    await expectSameKey(key, await keys.held("c-1", DEFAULT_PERSONAL_CATEGORY));
+    expect(wrapper.unwrapped).toEqual(["kid-1"]);
   });
 });
 
@@ -813,15 +876,18 @@ describe("inSealingOrder", () => {
       key: { fingerprint, cryptoKey: {} as CryptoKey, retained: false },
       retainedSince: null,
     });
-    const ordered = inSealingOrder([
+    const keys = [
       key("profile", "b"),
       key("default", "z"),
       key("profile", "a"),
       key("invoices", "m"),
-    ]);
-    expect(
-      ordered.map(({ category, key: { fingerprint } }) => `${category}:${fingerprint}`),
-    ).toEqual(["default:z", "invoices:m", "profile:a", "profile:b"]);
+      key("default", "y"),
+    ];
+    const named = (ordered: ReturnType<typeof inSealingOrder>) =>
+      ordered.map(({ category, key: { fingerprint } }) => `${category}:${fingerprint}`);
+    const ordered = ["default:y", "default:z", "invoices:m", "profile:a", "profile:b"];
+    expect(named(inSealingOrder(keys))).toEqual(ordered);
+    expect(named(inSealingOrder(keys.toReversed()))).toEqual(ordered);
   });
 });
 

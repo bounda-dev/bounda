@@ -9,6 +9,7 @@ import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/b
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { GuardedEventStore } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import type { Lease } from "../shared/lease.ts";
 import { ATTRIBUTES, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
 import { newStoredKey, openedKey, readingAll, testWrapping } from "../test-support.ts";
@@ -114,6 +115,8 @@ interface WalkerArgs {
   readonly logger?: Logger;
   readonly eventStore?: GuardedEventStore;
   readonly code?: AggregatesRuntime;
+  // What the walk takes of the lease of its marks, the lease itself unless a test says otherwise.
+  readonly leased?: (lease: Lease) => Lease;
 }
 
 const walker = ({
@@ -123,6 +126,7 @@ const walker = ({
   logger = silentLogger,
   eventStore = readingAll(storage.eventStore),
   code = aggregates,
+  leased = (lease) => lease,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
@@ -134,7 +138,7 @@ const walker = ({
     processes,
     wrapping: testWrapping(clock),
     marks,
-    lease: createBackfillLease({ storage, marks, clock, logger }),
+    lease: leased(createBackfillLease({ storage, marks, clock, logger })),
     answerMarks: marks,
     batchSize,
     recordsActivity: false,
@@ -470,6 +474,65 @@ describe("the backfill's walk", () => {
     expect(await backfill.nextDueAt()).toEqual(new Date(taken));
   });
 
+  it.each([
+    ["the scheduled commands", 1],
+    ["the dead letters", 2],
+    ["the remembered answers", 3],
+  ])(
+    "stops going through the stores once the walk is taken at %s, though it takes it back for the next",
+    async (_store, taken) => {
+      const storage = await memory().createStorage();
+      const { logs, logger } = recording();
+      // Whether each take of the pass keeps the walk: the pass's own, then one for each store's page.
+      const kept = [0, 1, 2, 3].map((take) => take !== taken);
+      const { backfill } = walker({
+        storage,
+        logger,
+        leased: (lease) => ({
+          ...lease,
+          take: async (at) => (await lease.take(at)) && kept.shift() !== false,
+        }),
+      });
+      expect(await backfill.sweep(START)).toBe(0);
+      expect(await rows(storage)).not.toHaveProperty("m1:stores");
+      expect(logs.filter(([level]) => level === "error")).toEqual([]);
+    },
+  );
+
+  it("is due while a batch is left to walk, and wakes nothing once it caught up, whatever comes in the clear after", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { backfill, clock } = walker({ storage, batchSize: 1 });
+    expect(await backfill.sweep(clock.now())).toBe(1);
+    expect(await backfill.nextDueAt()).toEqual(START);
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(await backfill.nextDueAt()).toBeNull();
+
+    // An instance on older marks writes a batch in the clear: the stores are to go through again,
+    // on a pass the worker runs anyway.
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    expect(await backfill.sweep(clock.now())).toBe(1);
+    expect(await backfill.status()).toMatchObject({ caughtUp: false });
+    expect(await backfill.nextDueAt()).toBeNull();
+
+    // Other marks walked since: these walk again from the first event, due until they catch up.
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m2:started`, clock.now().getTime());
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    expect(await backfill.sweep(clock.now())).toBe(1);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1 });
+    expect(await backfill.nextDueAt()).toEqual(clock.now());
+  });
+
+  it("wakes nothing once another instance caught up, on one that started before or since", async () => {
+    const storage = await memory().createStorage();
+    const started = walker({ storage });
+    expect(await started.backfill.nextDueAt()).toEqual(START);
+    expect(await walker({ storage }).backfill.sweep(START)).toBe(0);
+    expect(await started.backfill.nextDueAt()).toBeNull();
+    expect(await walker({ storage }).backfill.nextDueAt()).toBeNull();
+  });
+
   it("rests a follow interval at the head, then seals what came in the clear and goes through the stores again", async () => {
     const storage = await memory().createStorage();
     const { logs, logger } = recording();
@@ -759,6 +822,9 @@ describe("the backfill's walk", () => {
     broken = false;
     expect(await backfill.sweep(new Date(again + HOLD_MS - 1))).toBe(0);
     expect(logs.filter(([, message]) => message.includes("could not be sealed"))).toHaveLength(2);
+    broken = true;
+    expect(await backfill.sweep(new Date(again + HOLD_MS))).toBe(0);
+    expect(logs.filter(([, message]) => message.includes("could not be sealed"))).toHaveLength(3);
   });
 
   it("logs a lease it could not give back, and gives none back it does not hold", async () => {
@@ -815,6 +881,55 @@ describe("the backfill's walk", () => {
     expect(await storage.checkpointStore.get("policies")).toBe(3);
   });
 
+  it("keeps its own rows, however long ago its lease reads as lapsed when it removes those of other marks", async () => {
+    const base = await memory().createStorage();
+    const at = START.getTime();
+    await base.checkpointStore.set(`${BACKFILL_PREFIX}old:lease`, at - BACKFILL_EXPIRY_MS);
+    // An instance on these marks whose clock runs far behind took the lease since the pass did.
+    const storage = transacting(base, (transaction) => ({
+      ...transaction,
+      checkpointStore: {
+        ...transaction.checkpointStore,
+        list: async () =>
+          (await transaction.checkpointStore.list()).map((row) =>
+            row.subscriber === `${BACKFILL_PREFIX}m1:lease`
+              ? { ...row, position: at - BACKFILL_EXPIRY_MS }
+              : row,
+          ),
+      },
+    }));
+    await walker({ storage }).backfill.sweep(START);
+    expect(Object.keys(await rows(base)).sort()).toEqual(["m1:lease", "m1:started", "m1:stores"]);
+  });
+
+  it("reads the rows in a transaction only to record a set not sealed last or to remove stale rows", async () => {
+    const base = await memory().createStorage();
+    const { code, own } = sealingCode();
+    await base.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    let read = 0;
+    const storage = transacting(base, (transaction) => ({
+      ...transaction,
+      checkpointStore: {
+        ...transaction.checkpointStore,
+        list: () => {
+          read += 1;
+          return transaction.checkpointStore.list();
+        },
+      },
+    }));
+    const { backfill, clock } = walker({ storage, code });
+    const pass = async () => {
+      await backfill.sweep(clock.now());
+      clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+      return read;
+    };
+    expect(await pass()).toBe(1);
+    expect(await pass()).toBe(1);
+    await base.checkpointStore.set(`${BACKFILL_PREFIX}old:position`, 9);
+    expect(await pass()).toBe(2);
+    expect(await rows(base)).not.toHaveProperty("old:position");
+  });
+
   it("keeps when it started from the first pass under its marks", async () => {
     const storage = await memory().createStorage();
     await walker({ storage }).backfill.sweep(START);
@@ -846,6 +961,40 @@ describe("the backfill's walk", () => {
     await one.backfill.sweep(START);
     expect(await one.backfill.status()).toMatchObject({ caughtUp: true });
     expect(logs.filter(([level]) => level === "error")).toEqual([]);
+  });
+
+  it("passes at once after a restore, whatever paused it or held the walk elsewhere before", async () => {
+    const base = await memory().createStorage();
+    await append(
+      base,
+      pending("customer", "c-1", "CustomerRegistered", { email: "a" }),
+      pending("customer", "c-2", "CustomerRegistered", { email: "b" }),
+    );
+    let broken = true;
+    const storage: Storage = {
+      ...base,
+      checkpointStore: {
+        ...base.checkpointStore,
+        get: (subscriber) =>
+          broken
+            ? Promise.reject(new Error("checkpoints are down"))
+            : base.checkpointStore.get(subscriber),
+      },
+    };
+    const paused = walker({ storage, batchSize: 1 });
+    expect(await paused.backfill.sweep(START)).toBe(0);
+    broken = false;
+    expect(await paused.backfill.sweep(START)).toBe(0);
+    await paused.backfill.restored(false);
+    expect(await paused.backfill.sweep(START)).toBe(1);
+
+    const waiting = walker({ storage, batchSize: 1 });
+    expect(await waiting.backfill.sweep(START)).toBe(0);
+    expect(await waiting.backfill.nextDueAt()).toEqual(
+      new Date(START.getTime() + BACKFILL_LEASE_MS),
+    );
+    await waiting.backfill.restored(false);
+    expect(await waiting.backfill.nextDueAt()).toEqual(START);
   });
 
   it("logs a hold it could not clear after a restore", async () => {
@@ -959,6 +1108,11 @@ describe("the backfill's walk beside an instance on other marks", () => {
     await storage.checkpointStore.set(
       `${BACKFILL_PREFIX}gone:lease`,
       START.getTime() - BACKFILL_FOLLOW_INTERVAL_MS,
+    );
+    // Held when it stopped: only its lease tells whether it still runs.
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}gone:held-until`,
+      START.getTime() + HOLD_MS,
     );
     const { backfill, clock } = walker({ storage });
     await backfill.sweep(clock.now());
@@ -1218,6 +1372,65 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await backfill.sweep(clock.now())).toBe(1);
     expect(await rows(storage)).toMatchObject({ "m1:stores": START.getTime(), "m1:position": 1 });
     expect(await backfill.status()).toEqual({ position: 1, caughtUp: true });
+  });
+
+  it("walks nothing on a pass that finds its position moved as it walks back", async () => {
+    const base = await memory().createStorage();
+    await append(base, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const position = `${BACKFILL_PREFIX}m1:position`;
+    for (const [name, value] of [
+      ["started", START.getTime() - 1_000],
+      ["position", 1],
+      ["rewrite", 1],
+    ] as const) {
+      await base.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    // Another instance walks an event on as this one walks back.
+    const storage: Storage = {
+      ...base,
+      checkpointStore: {
+        ...base.checkpointStore,
+        compareAndSet: async (subscriber, expected, next) => {
+          if (subscriber === position) await base.checkpointStore.set(position, expected + 1);
+          return base.checkpointStore.compareAndSet(subscriber, expected, next);
+        },
+      },
+    };
+    const read = readingAll(base.eventStore);
+    const walked: unknown[] = [];
+    const { backfill } = walker({
+      storage,
+      eventStore: {
+        ...read,
+        readReadable: (args) => {
+          walked.push(args);
+          return read.readReadable(args);
+        },
+      },
+    });
+    expect(await backfill.sweep(START)).toBe(0);
+    expect(walked).toEqual([]);
+    expect(await rows(base)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+  });
+
+  it("is not caught up once an instance that lost the walk noted an event it left while the pass ran", async () => {
+    const base = await memory().createStorage();
+    // Stalled since it read an instance on other marks running, it notes what it left late.
+    const storage: Storage = {
+      ...base,
+      scheduler: {
+        ...base.scheduler,
+        list: async (args) => {
+          await base.checkpointStore.set(`${BACKFILL_PREFIX}m1:rewrite`, 1);
+          return base.scheduler.list(args);
+        },
+      },
+    };
+    const { backfill } = walker({ storage });
+    expect(await backfill.sweep(START)).toBe(0);
+    expect(await backfill.nextDueAt()).toEqual(
+      new Date(START.getTime() + BACKFILL_FOLLOW_INTERVAL_MS),
+    );
   });
 
   it("erases the answers remembered under other marks on the stores' pass, and counts them", async () => {

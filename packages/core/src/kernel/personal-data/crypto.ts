@@ -288,7 +288,7 @@ export interface UnwrapUnderTenantKeyArgs {
   /**
    * Only to wrap the key again; a key to seal and open with never is.
    */
-  readonly extractable: boolean;
+  readonly extractable?: boolean;
   /**
    * A key to seal and open with, the default, or a base keys are derived from.
    */
@@ -302,7 +302,7 @@ export interface UnwrapUnderTenantKeyFunction {
 export const unwrapUnderTenantKey: UnwrapUnderTenantKeyFunction = async ({
   wrapped,
   tenantKey,
-  extractable,
+  extractable = false,
   as = "seal",
 }) =>
   as === "derivation"
