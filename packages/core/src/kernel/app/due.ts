@@ -1,0 +1,71 @@
+import type { Clock } from "../../contracts/clock.ts";
+import type { DeadLetterRetention } from "../dead-letters/retention.ts";
+import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
+import type { AppStorage } from "../events/app-event-store.ts";
+import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
+import type { Upkeep } from "./upkeep.ts";
+
+export interface CreateDueTimesArgs
+  extends Pick<Upkeep, "retention" | "rotation" | "reseal" | "reconciliation" | "backfill"> {
+  readonly storage: Pick<AppStorage, "scheduler">;
+  readonly worker: Pick<ScheduledCommandWorker, "leaseMs">;
+  readonly letterRetention: Pick<DeadLetterRetention, "nextDueAt">;
+  readonly failureRetention: Pick<SubscriberFailureRetention, "nextDueAt">;
+  readonly clock: Clock;
+}
+
+export interface DueTimes {
+  scheduledDueAt(): Promise<Date | null>;
+  nextDueAt(): Promise<Date | null>;
+  nextRetryAt(): Promise<Date | null>;
+}
+
+export interface CreateDueTimesFunction {
+  (args: CreateDueTimesArgs): DueTimes;
+}
+
+export const createDueTimes: CreateDueTimesFunction = ({
+  storage,
+  worker,
+  retention,
+  letterRetention,
+  failureRetention,
+  rotation,
+  reseal,
+  reconciliation,
+  backfill,
+  clock,
+}) => {
+  const scheduledDueAt = (): Promise<Date | null> =>
+    storage.scheduler.nextDueAt({ leaseMs: worker.leaseMs });
+  // A test app's `runUntilIdle` moves its clock to what `scheduledDueAt` says, never to a
+  // retention deadline: that would forget every person the test created.
+  const nextDueAt = async (): Promise<Date | null> => {
+    const due = await Promise.all([
+      scheduledDueAt(),
+      retention?.nextDueAt() ?? null,
+      letterRetention.nextDueAt(),
+      failureRetention.nextDueAt(),
+      rotation?.nextDueAt() ?? null,
+      reseal?.nextDueAt() ?? null,
+      reconciliation?.nextDueAt() ?? null,
+      backfill?.nextDueAt() ?? null,
+    ]);
+    return due.reduce<Date | null>(
+      (earliest, at) =>
+        at === null || (earliest !== null && earliest.getTime() <= at.getTime()) ? earliest : at,
+      null,
+    );
+  };
+  // A scheduled command that failed waits for its retry with its attempts counted; scheduling it
+  // anew counts them from zero, so a retry that no longer waits is not taken for one.
+  const nextRetryAt = async (): Promise<Date | null> => {
+    const now = clock.now().getTime();
+    const times = (await storage.scheduler.list())
+      .filter((entry) => entry.attempts > 0)
+      .map((entry) => Date.parse(entry.executeAt))
+      .filter((at) => at > now);
+    return times.length === 0 ? null : new Date(Math.min(...times));
+  };
+  return { scheduledDueAt, nextDueAt, nextRetryAt };
+};
