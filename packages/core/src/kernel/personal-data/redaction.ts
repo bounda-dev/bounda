@@ -211,13 +211,18 @@ export interface RefusedRedaction {
 // shape, which holds nothing under that name.
 export interface WaitingRedaction {
   readonly waiting: true;
-  // Why, where nothing will write the event in its current shape, as the walk never writes one of
-  // a type that marks nothing now, or a target names its fields in a shape older than the one its
-  // event is stored in: this code can never apply the redaction whole. `null` while something will.
+  // Why this code can never apply the redaction whole: nothing will write the event in its current
+  // shape, as the walk never writes one of a type that marks nothing now, or `forGood` holds.
+  // `null` while something will.
   readonly blocked: ValidationError | null;
   // Why it is newer code's to apply: a target names its fields in a schema version past the one
   // this code reads its type in. It waits for that code whatever else it meets.
   readonly ahead: SchemaAheadError | null;
+  // Whether no code, this or a later one, can ever apply it, whatever it waits for: a target names
+  // its fields in a schema version older than the one its event is stored in, or will once the
+  // walk writes the event in its current shape, onto whose fields this code cannot map them. A
+  // stored version never goes back.
+  readonly forGood: boolean;
 }
 
 // `null` when nothing asked for held a value a key of the person still opened, or the intention
@@ -330,6 +335,7 @@ interface ReachTargetArgs {
 interface Unapplied {
   readonly blocked: ValidationError | null;
   readonly ahead: SchemaAheadError | null;
+  readonly forGood: boolean;
   readonly held: ReachedTarget;
 }
 
@@ -476,12 +482,22 @@ const reachOlder = async ({
       !(isRecord(current) && current[field] !== undefined),
   );
   // A wait ends once the event is written in its current shape: by the walk, which writes every
-  // event of a type that marks a field, or by this redaction once no code before it runs.
-  const waits = (why: string): Unapplied => ({
-    blocked: needsUpcastRewrite({ event, aggregates }) ? null : runtimeText(refusal(target, why)),
-    ahead: null,
-    held: heldValues(event, holder, (field) => candidates.includes(field)),
-  });
+  // event of a type that marks a field, or by this redaction once no code before it runs. Not for a
+  // target named in an earlier shape whose fields `onto` maps to none of the current one alone:
+  // written in it, the event is stored past the version the target names. Told only where `onto`
+  // was asked.
+  const waits = (why: string): Unapplied => {
+    const forGood = upTo < last && fieldsNow === null && rewriting !== null;
+    return {
+      blocked:
+        forGood || !needsUpcastRewrite({ event, aggregates })
+          ? runtimeText(refusal(target, why))
+          : null,
+      ahead: null,
+      forGood,
+      held: heldValues(event, holder, (field) => candidates.includes(field)),
+    };
+  };
   const reached = new Map<string, ReachedField>();
   for (const asked of target.fields) {
     const at = shapeHolding(shapes.slice(0, upTo + 1), asked);
@@ -605,12 +621,12 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
       known: upcast.schemaVersion,
       ...(args.redaction === null ? {} : { redaction: args.redaction }),
     });
-    return { blocked: null, ahead, held: held() };
+    return { blocked: null, ahead, forGood: false, held: held() };
   }
   if (upcast !== null && version !== undefined && version < stored) {
     const why = `it names its fields as schema version ${version} held them, and is stored in version ${stored} since, which no upcaster reads back`;
     if (strict) throw refusal(target, why);
-    return { blocked: runtimeText(refusal(target, why)), ahead: null, held: held() };
+    return { blocked: runtimeText(refusal(target, why)), ahead: null, forGood: true, held: held() };
   }
   // A process's lifecycle event is of no aggregate, so never in an older shape.
   if (isRecord(holder)) {
@@ -755,7 +771,7 @@ export interface RedactionSealsFunction {
 // any envelope a key the person holds opens counts; where they cannot read them, any value held in
 // the clear too. Of a target that waits, or that this code can never apply, any of its event's
 // values `heldValues` finds that is still the person's to seal counts, as code that can apply it
-// would find it.
+// would find it; of a redaction no code can ever apply, as `WaitingRedaction.forGood` tells, none.
 export const redactionSeals: RedactionSealsFunction = async ({
   keys,
   personId,
@@ -763,8 +779,9 @@ export const redactionSeals: RedactionSealsFunction = async ({
   ...rest
 }) => {
   const aggregates = await withFreshMarks(rest);
+  const reached: (ReachedTarget | Unapplied)[] = [];
   for (const target of targets) {
-    const reached = await reachTarget({
+    const found = await reachTarget({
       ...rest,
       aggregates,
       personId,
@@ -774,9 +791,12 @@ export const redactionSeals: RedactionSealsFunction = async ({
       rewriting: null,
       redaction: null,
     });
-    if (reached === null) continue;
+    if (found !== null) reached.push(found);
+  }
+  if (reached.some((found) => "held" in found && found.forGood)) return false;
+  for (const found of reached) {
     const fields = await sealableFields(
-      "held" in reached ? reached.held : reached,
+      "held" in found ? found.held : found,
       personId,
       (fingerprint) => keys.find(personId, fingerprint),
     );
@@ -1134,10 +1154,13 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     return { refused: error };
   }
   if (unapplied.length > 0) {
+    const told =
+      unapplied.find(({ forGood }) => forGood) ?? unapplied.find(({ blocked }) => blocked !== null);
     return {
       waiting: true,
-      blocked: unapplied.find(({ blocked }) => blocked !== null)?.blocked ?? null,
+      blocked: told?.blocked ?? null,
       ahead: unapplied.find(({ ahead }) => ahead !== null)?.ahead ?? null,
+      forGood: told?.forGood ?? false,
     };
   }
   if (resealed.length === 0) return null;

@@ -44,8 +44,10 @@ export interface AppliedAgain {
    * `inapplicable` when nothing of it applies to the database as it stands, as the reconciliation
    * decides it: the person holds no key the forgetting covers and names, or the retention would not
    * forget them now; a later change of the person's restrictions is held, or the restrictions held
-   * are already what it left; no field the redaction names holds a value the person's keys open, or
-   * the redaction was refused when it was asked; the disclosure's category was forgotten since.
+   * are already what it left; no field the redaction names holds a value the person's keys open,
+   * the redaction was refused when it was asked, or it names an event's fields in a schema version
+   * older than the one the event is stored in, which no code applies; the disclosure's category was
+   * forgotten since.
    */
   readonly outcome: "applied" | "held" | "reconciled" | "inapplicable";
 }
@@ -145,9 +147,11 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       record: true,
       actor,
     });
-    const left = (applied !== null && typeof applied === "object") || applied === "blocked";
-    await records.settle(applied !== null && !left);
-    if (applied === "forgetting") forgotten(entry.personId);
+    // One no code can apply applies nothing, as one that is not due.
+    const kind = applied === "outdated" ? null : applied;
+    const left = (kind !== null && typeof kind === "object") || kind === "blocked";
+    await records.settle(kind !== null && !left);
+    if (kind === "forgetting") forgotten(entry.personId);
     // Recorded first in the ledger in force, which every app that redacts keeps.
     if (left) {
       told(entry, { ...of, outcome: "reconciled" });
@@ -155,9 +159,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     }
     told(
       entry,
-      applied === null
-        ? { ...of, outcome: "inapplicable" }
-        : { ...of, kind: applied, outcome: "applied" },
+      kind === null ? { ...of, outcome: "inapplicable" } : { ...of, kind, outcome: "applied" },
     );
   }
   return done;

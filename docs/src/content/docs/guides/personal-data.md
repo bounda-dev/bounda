@@ -1349,8 +1349,7 @@ Once that instance has stopped, the reconciliation writes the event in its curre
 seals each field there, when every field the entry names is one of that shape, or, named in an
 earlier shape, as an entry the previous code recorded names it, is given by fields of the current
 shape that no other field of that earlier shape gives too: it seals those. An entry that names a
-field otherwise keeps waiting until the backfill writes the event in its current shape, and is
-then one this code can never apply whole, as below.
+field otherwise no code can ever apply, as below.
 
 The backfill writes in its current shape only an event of a type that marks a field now. Of a type
 that marks none, an event stored in an older shape stays there for good, so a redaction applied
@@ -1359,15 +1358,25 @@ a field comes from, can never apply whole with this code. It applies nothing eit
 reconciliation reads it again on every pass, so the prune keeps it as it keeps one that waits,
 until code that can settle it runs: code whose upcasters read that value as `null` and make no
 other field of it applies it, and code that marks a field of the type waits, as above, for its
-backfill to write the event in its current shape. So too an entry that names its fields in a
-schema version older than the one its event is stored in, as the backfill wrote it before the entry
-applied: no upcaster reads the event back into the shape that names them, `it names its fields as
-schema version 1 held them, and is stored in version 2 since, which no upcaster reads back`, and no
-code ever applies it; redact those fields again by the names the export gives them. Since nothing it
-waits for ends by itself, every reconciliation logs it as a warning, `a redaction the forget ledger
-holds applies nothing: this code can never apply it whole ...`, with the person, the entry's id and
-why, `redact cannot reach the event <id>: <why>`; `status().forgetLedger.blocked` counts it, and
-`bounda status` says it; and it does not hold a [freeze](#freezing-a-tenant).
+backfill to write the event in its current shape. Since nothing it waits for ends by itself, every
+reconciliation logs it as a warning, `a redaction the forget ledger holds applies nothing: this code
+can never apply it whole ...`, with the person, the entry's id and why, `redact cannot reach the
+event <id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and it
+does not hold a [freeze](#freezing-a-tenant).
+
+No code ever applies an entry that names its fields in a schema version older than the one its
+event is stored in, as the backfill wrote it before the entry applied: no upcaster reads the event
+back into the shape that names them, `it names its fields as schema version 1 held them, and is
+stored in version 2 since, which no upcaster reads back`. Nor one that names, as an earlier shape
+held it, a field that no field of the current shape is made of alone, as `first` once `full` is
+made of `first` and `last`: the backfill would write the event so, and the reconciliation tells it
+before then, with why, `its upcasts cannot read "first" once what it comes from is gone`. The
+reconciliation applies none of such an entry and logs it as a warning, `a redaction the forget
+ledger holds applies nothing: no code can ever apply it ...`, and `status().forgetLedger.blocked`
+counts it, but it waits for nothing: it holds neither a freeze nor the prune, which lets it go after
+`keepFor` with the entries after it, `bounda forget-ledger stranded` does not list it, and
+`applyAgain` answers `inapplicable`. Redact those fields again by the names the export gives them
+now.
 
 `waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
 before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
