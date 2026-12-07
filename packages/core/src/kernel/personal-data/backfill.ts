@@ -160,10 +160,10 @@ export interface CreatePersonalDataBackfillArgs {
   readonly tracer: TracerFunction;
   // Resolves whether a reconciliation that ran after `after` read the ledger through and left no
   // redaction for being young, reconciling unless one did. The walk writes no event in its current
-  // shape until one has since this instance started, and since it last saw an instance on other
-  // marks running: a redaction such an instance recorded just before it stopped, naming an event's
-  // fields in an older shape, is written so by the redaction itself, sealed, and one this code has
-  // yet to read is not written past. Without it, the walk leaves only the events
+  // shape until one has since this instance started, and since it first found gone an instance on
+  // other marks it saw running: a redaction such an instance recorded just before it stopped,
+  // naming an event's fields in an older shape, is written so by the redaction itself, sealed, and
+  // one this code has yet to read is not written past. Without it, the walk leaves only the events
   // `heldBackPositions` names.
   readonly settle?: (after: number) => Promise<boolean>;
 }
@@ -293,8 +293,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // Whether `settle` resolved since this instance started, last saw an instance on other marks
   // running, or found the database gone back, which the reconciliation itself forgets its runs at.
   let settled = false;
-  // When it last saw an instance on other marks running.
+  // When it first found no instance on other marks running since it last saw one: such an instance
+  // may record a redaction until then, which a reconciliation that ran before it misses.
   let settleAfter = Number.NEGATIVE_INFINITY;
+  let othersSeen = false;
   let restUntil = Number.NEGATIVE_INFINITY;
   // The end of the hold this instance last met: it passes before then only to renew the lease.
   let holdEnd = Number.NEGATIVE_INFINITY;
@@ -653,8 +655,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const others = othersRunning(at, listed);
     if (others) {
       settled = false;
-      settleAfter = at;
+      othersSeen = true;
     } else if (!settled) {
+      if (othersSeen) {
+        othersSeen = false;
+        settleAfter = at;
+      }
       // Whatever this instance saw: one stopped just before it started left no lease to see.
       if (settle !== undefined) {
         if (!(await settle(settleAfter))) {

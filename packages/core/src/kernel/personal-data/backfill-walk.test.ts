@@ -1471,7 +1471,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
       (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata
         .schemaVersion;
     const settled: (number | undefined)[] = [];
-    // After when a run of it settles the walk: the pass that last saw that instance running.
+    // After when a run of it settles the walk: the first pass that no longer saw that instance.
     const afters: number[] = [];
     let reads = false;
     const { backfill, clock } = walker({
@@ -1488,7 +1488,8 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
     expect(await backfill.sweep(clock.now())).toBe(0);
     expect(settled).toEqual([1]);
-    expect(afters).toEqual([START.getTime()]);
+    const gone = clock.now().getTime();
+    expect(afters).toEqual([gone]);
     expect(await version()).toBe(1);
     // It rests a follow interval before it tries again.
     expect(await backfill.sweep(clock.now())).toBe(0);
@@ -1498,6 +1499,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(settled).toEqual([1, 1]);
+    expect(afters).toEqual([gone, gone]);
     expect(await version()).toBe(2);
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
