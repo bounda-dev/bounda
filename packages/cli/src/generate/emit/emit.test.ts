@@ -560,7 +560,9 @@ describe("emitRegistry and what the generator read", () => {
     );
     // An aggregate with no upcast module and no policy, or a read model with no projection, has
     // nothing to hold its modules to.
-    expect(content).toContain("    archive: {\n");
+    expect(content).toMatch(
+      /\n {4}archive: \{\n {6}view: \w+,\n {6}projections: \{\},\n {6}queries: \{\},\n {4}\},\n/,
+    );
     expect(content.match(/literals: \{/g)).toHaveLength(3);
   });
 });
