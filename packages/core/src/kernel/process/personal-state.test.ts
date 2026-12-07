@@ -11,6 +11,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { isSealed } from "../personal-data/crypto.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 
@@ -45,7 +46,7 @@ const interrupted = async (state: OnboardingState): Promise<void> => {
 const emailIn = (payload: unknown): unknown =>
   (payload as { state?: { email?: unknown } }).state?.email;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     signup: {
       events: {
@@ -154,7 +155,7 @@ const registry = {
     },
   },
   readModels: {},
-} as const satisfies Registry;
+} as const satisfies Registry);
 
 const STREAM = "process:signup.onboarding";
 const HOUR_MS = 60 * 60 * 1000;

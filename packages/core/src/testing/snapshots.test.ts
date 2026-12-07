@@ -6,6 +6,7 @@ import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 interface State {
   readonly count: number;
@@ -14,7 +15,7 @@ interface State {
 class Clock {}
 
 const counter = (evolve: (state: State) => object) =>
-  ({
+  stamped({
     aggregates: {
       counter: {
         state: { initialState: { count: 0 } satisfies State },
@@ -46,7 +47,7 @@ const counter = (evolve: (state: State) => object) =>
       },
     },
     readModels: {},
-  }) as const satisfies Registry;
+  } as const satisfies Registry);
 
 const seen: number[] = [];
 const config = { runtime: { overrides: { counter: { snapshot: { every: 2 } } } } };

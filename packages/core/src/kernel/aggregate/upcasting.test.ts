@@ -14,6 +14,7 @@ import {
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext, Upcasts } from "../../modules/upcast.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
@@ -47,7 +48,7 @@ const placedUpcasts = [
 
 const order = orderAggregateEntry();
 
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       ...order,
@@ -94,7 +95,7 @@ const registry = {
     },
   },
   readModels: {},
-} satisfies Registry;
+} satisfies Registry);
 
 const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
 const aggregates = buildAggregates({
@@ -955,7 +956,7 @@ describe("an app over events stored with an older shape", () => {
       events: [stored({ id: "old", payload: { total: 42 }, schemaVersion: 1 })],
     });
     const seen: unknown[] = [];
-    const appRegistry = {
+    const appRegistry = stamped({
       ...registry,
       readModels: {
         totals: {
@@ -991,7 +992,7 @@ describe("an app over events stored with an older shape", () => {
           queries: {},
         },
       },
-    } satisfies Registry;
+    } satisfies Registry);
     const app = await createApp({
       registry: appRegistry,
       config: { storage: adapter, ports: defaultPorts(appRegistry) },

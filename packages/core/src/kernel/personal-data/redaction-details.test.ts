@@ -18,6 +18,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
@@ -41,7 +42,7 @@ const setEmail = ({ event }: { event: { payload: { email: string | null } } }) =
   email: event.payload.email,
 });
 
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -251,7 +252,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

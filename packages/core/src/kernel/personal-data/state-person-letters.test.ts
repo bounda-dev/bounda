@@ -5,6 +5,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { isSealed } from "./crypto.ts";
 
 interface Builders {
@@ -17,7 +18,7 @@ interface Delivery {
 }
 
 // The step that fails quotes what the instance's state holds of the courier, as a careless one does.
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       events: {
@@ -119,7 +120,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const setup = async () => {
   const adapter = memory();

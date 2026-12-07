@@ -19,6 +19,7 @@ import type { Registry } from "../modules/registry.ts";
 import type { UpcastContext } from "../modules/upcast.ts";
 import { type FieldsArgs, fieldBuilder } from "../modules/view.ts";
 import { createTestApp, createTestKeys } from "../testing/index.ts";
+import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { rebuildReadModel } from "./read-model/rebuild.ts";
 
@@ -129,7 +130,7 @@ const fulfilment = (startedBy: (events: Record<string, Record<string, string>>) 
 
 // The app before the rename: an order is created, names its customer, and is paid. What reacts
 // to the creation is named after it.
-const before = {
+const before = stamped({
   aggregates: {
     order: {
       state: { initialState: { status: "new", total: 0 } },
@@ -192,14 +193,14 @@ const before = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // What the chain saw of each event it upcast.
 const upcast: UpcastContext[] = [];
 
 // The app once `OrderCreated` is `OrderPlaced`, whose `total` became `amount` in its second
 // version. Nothing named after the creation is renamed: it keeps reacting, to the current event.
-const after = {
+const after = stamped({
   ...before,
   aggregates: {
     order: {
@@ -260,7 +261,7 @@ const after = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // What a settlement read model does: it refuses while `failing` holds "settlements".
 const settled = async ({ event }: ProjectArgs) => {
@@ -269,7 +270,7 @@ const settled = async ({ event }: ProjectArgs) => {
 
 // The app before `OrderSettled` is merged into `OrderPaid`: an order is paid or settled, each its
 // own event with its own policy, and settlements have a read model of their own.
-const beforeMerge = {
+const beforeMerge = stamped({
   ...before,
   aggregates: {
     order: {
@@ -297,7 +298,7 @@ const beforeMerge = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // `OrderSettled` merged into `OrderPaid`, which an upcast tells apart by the name each was stored
 // under. What was named after the settlement keeps its name, and names in `on` what it takes now.
@@ -305,7 +306,7 @@ const afterMerge = (
   ledger: object = { ...reaction("ledger").module, on: "OrderPaid" },
   settlement: object = { on: "OrderPaid", project: settled },
 ) =>
-  ({
+  stamped({
     ...beforeMerge,
     aggregates: {
       order: {
@@ -333,7 +334,7 @@ const afterMerge = (
       ...before.readModels,
       settlements: { view, projections: { order: { orderSettled: settlement } }, queries: {} },
     },
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 // The same app with nothing marked personal, for what the marks of personal data would tell apart
 // across the rename.

@@ -176,11 +176,11 @@ Some rules need the modules themselves, so the app checks them when it is create
   the generator wrote never disagree with the app that runs. While `bounda generate --watch` or
   the `bounda()` Vite plugin catches up with an edit, see [the CLI](/reference/cli/#bounda-generate);
 - a registry that an older `bounda generate` wrote, without that record on every aggregate and
-  read model, is refused by `boot()`, the CLI and the hosts of
-  [React Router](/guides/react-router/) and [Cloudflare](/adapters/cloudflare/) as
-  `.bounda/ was written by an older bounda generate: run bounda generate`. `createApp` and
-  `createTestApp` also take a registry built by hand, which they hold to the record it carries,
-  if any;
+  read model, is refused by every start, `boot()`, `createApp`, `createTestApp`,
+  `rebuildReadModel`, the CLI and the hosts of [React Router](/guides/react-router/) and
+  [Cloudflare](/adapters/cloudflare/), as
+  `.bounda/ was written by an older bounda generate: run bounda generate`. A registry built by
+  hand gives each aggregate and read model `literals: {}`, which holds no module to a literal;
 - a policy or a projection whose trigger is not an event of the aggregate it listens to, the
   runtime's own `bounda` included, or is a retired one, a name an event had before, saying the
   name it has now, or a merged one, an `on` that names no event or one more than once, and a

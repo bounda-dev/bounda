@@ -7,6 +7,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { ReactionForgetFunction } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { BoundaApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESS_UNRECORDED } from "./access.ts";
@@ -15,7 +16,7 @@ import { LIFT_RESTRICTION_COMMAND, liftRestrictionKey } from "./restriction.ts";
 
 type Builders = Readonly<Record<string, (payload?: unknown) => unknown>>;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "erasure-access",
@@ -76,7 +77,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 interface Commands {
   readonly registerCustomer: (payload: {

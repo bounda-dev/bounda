@@ -13,6 +13,7 @@ import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
+import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { createForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
@@ -21,7 +22,7 @@ import { tracer } from "./telemetry.ts";
 import { createRecordingLogger, readingAll } from "./test-support.ts";
 
 // One personal field, and a command that writes it.
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -50,7 +51,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

@@ -85,9 +85,10 @@ export interface AggregateEntry {
    * `merged` and of each policy's `on`, keyed like `upcasts` and `policies`. The app refuses to
    * start, with `ConfigurationError`, while a module exports anything else: one changed since the
    * generator ran, or that declares one of them in a form it did not read as the module runs, and
-   * builds from what it compared whatever the modules hold later. `boot()` and the hosts refuse a
-   * registry with an entry that lacks it, as `checkGeneratedRegistry` does; one built by hand for
-   * `createApp` without it is not compared, nor is a module it leaves out.
+   * builds from what it compared whatever the modules hold later. Every start, `createApp` and
+   * `createTestApp` included, refuses a registry with an entry that lacks it, as
+   * `checkGeneratedRegistry` does; a module it leaves out is not compared, so one built by hand
+   * gives each entry `literals: {}`.
    */
   readonly literals?: AggregateLiterals;
 }

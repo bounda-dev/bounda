@@ -8,10 +8,11 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 const DAY = 86_400_000;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       state: { initialState: {} },
@@ -43,7 +44,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

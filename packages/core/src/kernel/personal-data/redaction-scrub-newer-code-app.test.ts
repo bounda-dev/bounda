@@ -10,6 +10,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, fieldBuilder } from "../../modules/view.ts";
 import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { REDACTION_SCRUB_COMMAND, scrubWaits } from "./redaction.ts";
@@ -90,7 +91,7 @@ const nicknameLengths = {
 };
 
 const registryOf = (aggregates: object, readModels: object = {}) =>
-  ({ aggregates, readModels }) as unknown as Registry;
+  stamped({ aggregates, readModels } as unknown as Registry);
 
 // The code running before a deploy: a customer has an address, and their points are kept apart.
 const before = registryOf({

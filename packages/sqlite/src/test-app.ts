@@ -40,6 +40,7 @@ export const testRegistry = {
       },
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {},

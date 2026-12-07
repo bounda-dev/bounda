@@ -13,6 +13,7 @@ import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts"
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 import type { Table } from "../storage/table.ts";
 
@@ -35,7 +36,7 @@ interface CustomerRow {
 // The projection quotes the personal field it read while `failing.on`.
 const failing = { on: false };
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "subscriber-failure-retention-contract",
@@ -108,7 +109,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const DAY = 86_400_000;
 

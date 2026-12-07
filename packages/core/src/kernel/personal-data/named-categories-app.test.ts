@@ -16,6 +16,7 @@ import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { createRecordingLogger, landedRowFor, ledgerFor } from "../test-support.ts";
@@ -36,7 +37,7 @@ interface Deploy {
 const told = async () => undefined;
 
 const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
-  ({
+  stamped({
     personalData: {
       automatedDecisions: {},
       categories: {
@@ -127,7 +128,7 @@ const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
         queries: {},
       },
     },
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

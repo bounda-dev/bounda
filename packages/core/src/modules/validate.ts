@@ -5,6 +5,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
 import { checkedLiterals } from "./checked-literals.ts";
+import { checkGeneratedRegistry } from "./generated.ts";
 import {
   formerNameProblem,
   type LineageExport,
@@ -371,9 +372,11 @@ export interface ValidateRegistryFunction {
   <R extends Registry>(registry: R): R;
 }
 
-// Refuses a registry the app cannot run; returns it with a frozen copy of the `on`, `formerly` and
-// `merged` it compared, which every later build takes.
+// Refuses a registry the app cannot run, first one without the generator's stamp, since every start
+// passes through here; returns it with a frozen copy of the `on`, `formerly` and `merged` it
+// compared, which every later build takes.
 export const validateRegistry: ValidateRegistryFunction = (registry) => {
+  checkGeneratedRegistry(registry);
   const problems: Problem[] = [];
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
     validateAggregate(problems, name, aggregate);

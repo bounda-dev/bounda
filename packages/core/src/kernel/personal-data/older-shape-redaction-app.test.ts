@@ -19,6 +19,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
@@ -100,7 +101,7 @@ const contactAfter = {
 };
 
 const registryOf = (customer: object) =>
-  ({ aggregates: { customer }, readModels: {} }) as unknown as Registry;
+  stamped({ aggregates: { customer }, readModels: {} } as unknown as Registry);
 
 const before = registryOf(contactBefore);
 const after = registryOf(contactAfter);
@@ -593,7 +594,7 @@ describe("what code before a rename of a field writes after a redaction", () => 
   it("is settled by the names of the current shape, which take each value where it is now", async () => {
     const store = inMemory();
     const named = (person: object) =>
-      ({ aggregates: { person }, readModels: {} }) as unknown as Registry;
+      stamped({ aggregates: { person }, readModels: {} } as unknown as Registry);
     const older = await start(store, named(personBefore));
     await send(older.app, "namePerson", { personId: "c-1", name: "Ana Pérez", alias: "Ani" });
     await older.app.runUntilIdle();
@@ -2833,7 +2834,7 @@ describe("a redaction code of now recorded, restored from a copy that code befor
 
 describe("a redaction recorded before a rename that gives the name of a field to another", () => {
   const people = (person: object) =>
-    ({ aggregates: { person }, readModels: {} }) as unknown as Registry;
+    stamped({ aggregates: { person }, readModels: {} } as unknown as Registry);
   const named = async (store: Store) => {
     const first = await start(store, people(personBefore));
     await send(first.app, "namePerson", { personId: "c-1", name: "Ana Pérez", alias: "Ani" });

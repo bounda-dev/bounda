@@ -10,6 +10,7 @@ import { asInstant, type Instant } from "../../contracts/instant.ts";
 import { memory } from "../../memory/index.ts";
 import type { ProcessAfterFunction, ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { createDeadLetters } from "../dead-letters/dead-letters.ts";
@@ -79,7 +80,7 @@ const reset = (): void => {
   duringReminder = undefined;
 };
 
-const registry: Registry = {
+const registry: Registry = stamped({
   aggregates: {
     order: {
       ...orderAggregateEntry(),
@@ -171,7 +172,7 @@ const registry: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -284,10 +285,11 @@ describe("process deadlines at boot", () => {
       }),
       config: resolved,
     });
-  const withProcess = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
-    aggregates: { order: { ...orderAggregateEntry(), processes: { reminders: process } } },
-    readModels: {},
-  });
+  const withProcess = (process: Registry["aggregates"][string]["processes"][string]): Registry =>
+    stamped({
+      aggregates: { order: { ...orderAggregateEntry(), processes: { reminders: process } } },
+      readModels: {},
+    });
   const module = {
     config: () => ({ startedBy: ["order.OrderPlaced"] }),
     state: ({ z, deadline }: ProcessStateArgs) => z.object({ nextReminder: deadline() }),
@@ -1091,7 +1093,7 @@ describe("process deadlines", () => {
   });
 
   it("end the process as timed out with its state when there is no at-timeout.ts", async () => {
-    const quiet: Registry = {
+    const quiet: Registry = stamped({
       aggregates: {
         order: {
           ...orderAggregateEntry(),
@@ -1107,7 +1109,7 @@ describe("process deadlines", () => {
         },
       },
       readModels: {},
-    };
+    });
     const harness = await createReactiveHarness({ registry: quiet });
     await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
     harness.clock.advance(HOUR);
@@ -1154,7 +1156,7 @@ describe("deadline entries under races and partial failures", () => {
   }
   const steps: string[] = [];
   let secondFails = false;
-  const stepsRegistry: Registry = {
+  const stepsRegistry: Registry = stamped({
     aggregates: {
       order: {
         ...orderAggregateEntry(),
@@ -1210,7 +1212,7 @@ describe("deadline entries under races and partial failures", () => {
       },
     },
     readModels: {},
-  };
+  });
   const stepsStream = { aggregateType: "process:order.steps", aggregateId: "o-1" };
   const setUpSteps = async () => {
     steps.length = 0;

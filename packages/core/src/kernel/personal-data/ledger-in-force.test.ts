@@ -17,6 +17,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { declaresPersonalData, withForgetLedgerInForce } from "./ledger-in-force.ts";
@@ -51,7 +52,7 @@ const registryOf = (
     categories,
   }: { readonly view?: Mark; readonly forgets?: boolean; readonly categories?: object } = {},
 ): Registry =>
-  ({
+  stamped({
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -96,7 +97,7 @@ const registryOf = (
     ...(categories === undefined
       ? {}
       : { personalData: { categories, automatedDecisions: {} } as unknown as PersonalDataModule }),
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const MARKETING = {
   marketing: {

@@ -107,9 +107,10 @@ name events as they are named now
 ([what the generator refuses](/reference/conventions/#what-the-generator-refuses)), each declared
 alone in a `const` statement of its own, as a literal. The registry records what it read of each
 beside the module, on every aggregate and read model, and the app refuses to start while a module
-exports anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)). `boot()`,
-the other commands of the CLI and the hosts refuse a registry an older `bounda generate` wrote,
-without that record: run `bounda generate` again after upgrading.
+exports anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)). Every
+start, `createApp` and `createTestApp` included, the other commands of the CLI and the hosts
+refuse a registry an older `bounda generate` wrote, without that record: run `bounda generate`
+again after upgrading.
 
 ```bash
 bounda generate

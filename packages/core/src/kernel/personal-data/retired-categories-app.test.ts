@@ -8,6 +8,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 
@@ -34,7 +35,7 @@ const command = (field: string, handler: Handler) => ({
 });
 
 const registryOf = (deploy: Deploy): Registry =>
-  ({
+  stamped({
     personalData: {
       automatedDecisions: {},
       categories: {
@@ -84,7 +85,7 @@ const registryOf = (deploy: Deploy): Registry =>
       },
     },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

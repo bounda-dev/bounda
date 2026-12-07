@@ -803,6 +803,7 @@ const registry = {
         },
       },
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -861,6 +862,7 @@ const registry = {
           handler: ({ repositoryData }: { repositoryData: Row | null }) => repositoryData,
         },
       },
+      literals: {},
     },
   },
 } as const satisfies Registry;

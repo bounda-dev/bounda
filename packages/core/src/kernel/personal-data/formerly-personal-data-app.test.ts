@@ -19,6 +19,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { type FieldsArgs, fieldBuilder } from "../../modules/view.ts";
 import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { BACKFILL_PREFIX } from "./backfill.ts";
 import { isSealed } from "./crypto.ts";
@@ -255,10 +256,10 @@ const registryOf = (
   contact: object,
   readModels: object = { noteLengths, noteEchoes },
 ) =>
-  ({
+  stamped({
     aggregates: { order, customer: contact },
     readModels,
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 // The app before the rename, its notes' personal fields marked or not.
 const before = registryOf(orderOf("marked"), contactBefore);

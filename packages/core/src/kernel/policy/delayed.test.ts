@@ -5,6 +5,7 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createDeadLetters } from "../dead-letters/dead-letters.ts";
 import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness.ts";
@@ -43,35 +44,36 @@ const ledger = {
 };
 
 // With `source`, the policy reacts to the ledger's `OrderPlaced` instead of the order's.
-const registryWith = (delay: string | number = "1m", source?: "ledger"): Registry => ({
-  aggregates: {
-    order: {
-      ...orderAggregateEntry(),
-      policies: {
-        remindOnOrderPlaced: {
-          module: {
-            delay: delay as "1m",
-            handler: async ({ event, commands, idempotencyKey, mailer }: HandlerArgs) => {
-              if (failures.left > 0) {
-                failures = { ...failures, left: failures.left - 1 };
-                throw failures.error();
-              }
-              mailer.send({ key: idempotencyKey, total: event.payload.total });
-              await commands.archiveOrder?.({ orderId: event.aggregateId });
+const registryWith = (delay: string | number = "1m", source?: "ledger"): Registry =>
+  stamped({
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        policies: {
+          remindOnOrderPlaced: {
+            module: {
+              delay: delay as "1m",
+              handler: async ({ event, commands, idempotencyKey, mailer }: HandlerArgs) => {
+                if (failures.left > 0) {
+                  failures = { ...failures, left: failures.left - 1 };
+                  throw failures.error();
+                }
+                mailer.send({ key: idempotencyKey, total: event.payload.total });
+                await commands.archiveOrder?.({ orderId: event.aggregateId });
+              },
             },
+            ...(source === undefined ? {} : { source }),
           },
-          ...(source === undefined ? {} : { source }),
+        },
+        ports: {
+          ...orderAggregateEntry().ports,
+          mailer: { memory: { default: { send: (run: Run) => runs.push(run) } } },
         },
       },
-      ports: {
-        ...orderAggregateEntry().ports,
-        mailer: { memory: { default: { send: (run: Run) => runs.push(run) } } },
-      },
+      ...(source === undefined ? {} : { ledger }),
     },
-    ...(source === undefined ? {} : { ledger }),
-  },
-  readModels: {},
-});
+    readModels: {},
+  });
 
 type HarnessArgs = Parameters<typeof createReactiveHarness>[0];
 
@@ -268,7 +270,7 @@ describe("delayed policies", () => {
 
   it("leave no scheduled command behind when the run fails", async () => {
     const harness = await createReactiveHarness({
-      registry: {
+      registry: stamped({
         aggregates: {
           order: {
             ...orderAggregateEntry(),
@@ -297,7 +299,7 @@ describe("delayed policies", () => {
           },
         },
         readModels: {},
-      },
+      }),
     });
     await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
     await harness.dispatcher.runUntilIdle();
@@ -315,7 +317,7 @@ describe("delayed policies", () => {
   it("run again on the stream as it now is when the commit finds it moved, without spending an attempt", async () => {
     let harness: ReactiveHarness | undefined;
     let attempts = 0;
-    const registry: Registry = {
+    const registry: Registry = stamped({
       aggregates: {
         order: {
           ...orderAggregateEntry(),
@@ -344,7 +346,7 @@ describe("delayed policies", () => {
         },
       },
       readModels: {},
-    };
+    });
     harness = await createReactiveHarness({
       registry,
       config: { runtime: { policies: { retry: { strategy: "none" } } } },

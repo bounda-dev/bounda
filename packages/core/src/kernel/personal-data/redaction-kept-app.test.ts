@@ -17,6 +17,7 @@ import { BOUNDA_AGGREGATE, type PersonalDataRedactedPayload } from "../../module
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
@@ -56,10 +57,10 @@ const valued = {
 };
 
 const registryOf = (customer: object, account?: object) =>
-  ({
+  stamped({
     aggregates: { customer, ...(account === undefined ? {} : { account }) },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 // An address and a phone, each its own event.
 const contactBefore = registryOf({

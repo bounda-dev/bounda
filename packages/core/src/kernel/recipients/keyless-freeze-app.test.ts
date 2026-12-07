@@ -7,6 +7,7 @@ import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { RecipientDeclaration } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 
 const CATEGORY = {
@@ -37,7 +38,7 @@ interface Code {
 
 // An app that marks nothing personal, so it keeps no keys and no tenant key store.
 const registryOf = ({ categories, recipients }: Code): Registry =>
-  ({
+  stamped({
     personalData: {
       automatedDecisions: {},
       categories: Object.fromEntries(categories.map((name) => [name, CATEGORY])),
@@ -62,7 +63,7 @@ const registryOf = ({ categories, recipients }: Code): Registry =>
       },
     },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const MAILER: RecipientDeclaration<string> = {
   name: "Mailchimp",

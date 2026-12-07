@@ -7,6 +7,7 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, fieldBuilder as f } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { checkClassification, classifySchema, classifyView, holdsText } from "./classification.ts";
 
@@ -137,7 +138,7 @@ describe("classifyView", () => {
 
 describe("checkClassification", () => {
   const registry = (aggregates: object, readModels: object = {}): Registry =>
-    ({ aggregates, readModels }) as unknown as Registry;
+    stamped({ aggregates, readModels } as unknown as Registry);
   const aggregate = (parts: object) => ({
     events: {},
     commands: {},
@@ -251,7 +252,7 @@ describe("an app with a field left undecided", () => {
   it("does not start", async () => {
     await expect(
       createTestApp({
-        registry: {
+        registry: stamped({
           aggregates: {
             order: {
               events: {
@@ -266,7 +267,7 @@ describe("an app with a field left undecided", () => {
             },
           },
           readModels: {},
-        } as unknown as Registry,
+        } as unknown as Registry),
       }),
     ).rejects.toThrow(
       "order.OrderNoted: field note can hold text; mark it personal(), person() or notPersonal()",

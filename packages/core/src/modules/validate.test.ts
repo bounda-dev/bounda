@@ -19,12 +19,14 @@ const order: Registry["aggregates"][string] = {
       deadlines: { timeout: { handler: noop } },
     },
   },
+  literals: {},
 };
 
 const orderSummary: Registry["readModels"][string] = {
   view: { fields: () => ({}) },
   projections: { order: { orderPlaced: { project: noop } } },
   queries: { getOrder: { handler: noop } },
+  literals: {},
 };
 
 const validRegistry: Registry = {
@@ -601,11 +603,22 @@ describe("validateRegistry", () => {
     expect(refusal(["OrderPlaced"])).toContain('exports on = ["OrderPlaced"] but');
   });
 
-  it("checks no module a registry records nothing of, nor one without a record, as one written by hand", () => {
+  it("refuses a registry without the generator's stamp before anything else it would refuse", () => {
+    const older: Registry["aggregates"][string] = {
+      events: {},
+      commands: {},
+      policies: { notify: { module: {} as never } },
+      processes: {},
+    };
+    expect(() => validateRegistry({ aggregates: { order: older }, readModels: {} })).toThrow(
+      new ConfigurationError(
+        ".bounda/ was written by an older bounda generate: run bounda generate",
+      ),
+    );
+  });
+
+  it("checks no module a registry records nothing of", () => {
     const changed = { handler: noop, on: ["OrderPlaced", "OrderPaid"] };
-    expect(() =>
-      validateRegistry(withOrder({ policies: { notify: { module: changed } } })),
-    ).not.toThrow();
     expect(() =>
       validateRegistry(
         withOrder({
@@ -738,6 +751,7 @@ describe("validateRegistry", () => {
           projections: {},
           queries: {},
           ports: { rates: {}, fees: { both: { default: noop, create: noop } as never } },
+          literals: {},
         },
       },
     };

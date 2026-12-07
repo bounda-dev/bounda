@@ -10,6 +10,7 @@ import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { registry } from "../node/fixtures/project/registry.ts";
 import { createTestApp } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 describe("createTestApp", () => {
   it("boots on the in-memory adapter with a fixed clock and sequential ids", async () => {
@@ -95,6 +96,26 @@ describe("createTestApp and what the generator read", () => {
     await without.stop();
   });
 
+  it("refuses a registry an older bounda generate wrote, and starts it once stamped", async () => {
+    const older: Registry = {
+      aggregates: {},
+      readModels: {
+        tallies: {
+          view: { fields: ({ f }: FieldsArgs) => ({ id: f.string().primaryKey().notPersonal() }) },
+          projections: {},
+          queries: {},
+        },
+      },
+    };
+    await expect(createTestApp({ registry: older })).rejects.toThrow(
+      new ConfigurationError(
+        ".bounda/ was written by an older bounda generate: run bounda generate",
+      ),
+    );
+    const { app } = await createTestApp({ registry: stamped(older) });
+    await app.stop();
+  });
+
   it("refuses to start a module changed after its declaration, or since the generator ran", async () => {
     const triggers = ["Incremented"];
     const changed = generated(
@@ -137,7 +158,7 @@ const counterPayload = ({ z, notPersonal }: CommandPayloadArgs) =>
 // typed them, and a port whose `create`, run while the app starts, after the start compared them,
 // adds `Reset` to the policy's.
 const changedLater = (policyOn: string[], projectionOn: string[], seen: string[]) =>
-  ({
+  stamped({
     aggregates: {
       counter: {
         state: { initialState: { count: 0 } satisfies Count },
@@ -211,7 +232,7 @@ const changedLater = (policyOn: string[], projectionOn: string[], seen: string[]
         literals: { projections: { counter: { tallied: { on: ["Incremented"] } } } },
       },
     },
-  }) satisfies Registry;
+  } satisfies Registry);
 
 describe("createTestApp and what the start compared", () => {
   it("builds reactions and rebuilds from the on the start compared, whatever changes it after", async () => {
@@ -259,7 +280,7 @@ const orderPayload = ({ z, notPersonal }: CommandPayloadArgs) =>
  * `followUp` process, with its deadline an hour after the order, read none.
  */
 const shop = (ports: PortModules, deadline = () => ({ due: null })) =>
-  ({
+  stamped({
     aggregates: {
       order: {
         events: { orderPlaced: { evolve: ({ state }: { state: object }) => state } },
@@ -312,7 +333,7 @@ const shop = (ports: PortModules, deadline = () => ({ due: null })) =>
       },
     },
     readModels: {},
-  }) satisfies Registry;
+  } satisfies Registry);
 
 const recording = (sent: string[]): Notifier => ({ send: (message) => sent.push(message) });
 

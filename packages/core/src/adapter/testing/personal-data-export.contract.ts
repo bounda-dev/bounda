@@ -17,6 +17,7 @@ import { PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter, ReadModelStorage, Storage } from "../adapter.ts";
 import type { Table } from "../storage/table.ts";
 
@@ -40,7 +41,7 @@ interface NoteRow {
 type Dispatch = (payload: unknown, options?: unknown) => Promise<unknown>;
 
 // A member's notes, each an event, a row and, for one that fails its policy, a dead letter.
-const registry = {
+const registry = stamped({
   aggregates: {
     member: {
       stateFingerprint: "personal-data-export-contract",
@@ -122,7 +123,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const BATCH_SIZE = 4;
 const NOTES = 9 * BATCH_SIZE + 1;

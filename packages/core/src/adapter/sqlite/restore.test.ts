@@ -8,6 +8,7 @@ import { createEphemeralKeys } from "../../kernel/personal-data/ephemeral-keys.t
 import { createRecordingLogger, ON_DISK_TIMEOUT_MS } from "../../kernel/test-support.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 import { restoreContract } from "../testing/restore.contract.ts";
 import {
@@ -68,7 +69,7 @@ describe("restoring a node:sqlite database", () => {
   });
 });
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -98,7 +99,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The same customers with nothing marked personal: an app that needs no forget ledger.
 const unmarked = {

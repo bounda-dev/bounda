@@ -17,6 +17,7 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { OnPersonalDataAccessArgs, PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { createRecordingLogger, landedRowFor } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
@@ -34,7 +35,7 @@ const START = new Date("2026-03-01T00:00:00.000Z");
 const KEEP_FOR_MS = 30 * DAY;
 const LATER = new Date(START.getTime() + KEEP_FOR_MS + 2 * DAY);
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -64,7 +65,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -1798,7 +1799,7 @@ describe("a tenant's entries in a store its definition opens only for another te
 });
 
 // The app once `CustomerRegistered` is `CustomerJoined`.
-const renamed = {
+const renamed = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -1815,7 +1816,7 @@ const renamed = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 describe("an entry that names an event as it was stored before a rename", () => {
   // ana registered under the name of then, and a redaction's intention, never committed, that

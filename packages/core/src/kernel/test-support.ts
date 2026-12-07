@@ -57,6 +57,7 @@ interface OrderState {
   readonly total: number;
 }
 
+import { stamped } from "../testing/stamped.ts";
 /**
  * The order aggregate with its precise types, for tests that extend it with policies or processes
  * and want typed facades.
@@ -174,10 +175,10 @@ export const orderAggregateEntry = (): typeof orderAggregate => orderAggregate;
 /**
  * The order aggregate used by kernel tests, written as a user would in module style.
  */
-export const orderRegistry: Registry = {
+export const orderRegistry: Registry = stamped({
   aggregates: { order: orderAggregate },
   readModels: {},
-};
+});
 
 export interface JobHandlerArgs {
   readonly signal: AbortSignal;
@@ -192,18 +193,19 @@ export interface WithJobFunction {
  * `base` plus a `job` aggregate whose one command, `RunJob` (`{ jobId }`), runs `handler`, and
  * whose one event is `JobDone`: for tests that decide when a command finishes.
  */
-export const withJob: WithJobFunction = (handler, base = { aggregates: {}, readModels: {} }) => ({
-  ...base,
-  aggregates: {
-    ...base.aggregates,
-    job: {
-      events: { jobDone: { evolve: ({ state }: { state: object }) => state } },
-      commands: { runJob: { module: { handler } } },
-      policies: {},
-      processes: {},
+export const withJob: WithJobFunction = (handler, base = { aggregates: {}, readModels: {} }) =>
+  stamped({
+    ...base,
+    aggregates: {
+      ...base.aggregates,
+      job: {
+        events: { jobDone: { evolve: ({ state }: { state: object }) => state } },
+        commands: { runJob: { module: { handler } } },
+        policies: {},
+        processes: {},
+      },
     },
-  },
-});
+  });
 
 export interface SlowJob {
   readonly registry: Registry;
@@ -813,7 +815,7 @@ export const racedAdapter: RacedAdapterFunction = (adapter, race) => {
  * An order aggregate that retired `OrderNoted`, whose stored sets of marks name the note's person
  * differently: by its `agentId`, or the order itself.
  */
-export const retiredNoteRegistry: Registry = {
+export const retiredNoteRegistry: Registry = stamped({
   aggregates: {
     order: {
       events: { orderPlaced: { evolve: () => ({}) } },
@@ -824,7 +826,7 @@ export const retiredNoteRegistry: Registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const noteSet = (person: string | null) => {
   const marks = { person, fields: ["note"], categories: { note: "default" } };

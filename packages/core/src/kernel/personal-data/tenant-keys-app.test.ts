@@ -13,6 +13,7 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 import {
@@ -29,7 +30,7 @@ import { masterKey } from "./master-key.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -64,7 +65,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const randomKey = (): string =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");

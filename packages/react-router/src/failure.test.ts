@@ -46,6 +46,7 @@ const registry = {
       },
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {},

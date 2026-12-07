@@ -12,6 +12,7 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 
 export interface DeadLetterRetentionContractArgs {
@@ -28,7 +29,7 @@ export interface DeadLetterRetentionContractFunction {
 // The policy quotes the personal field it read while `failing.on`.
 const failing = { on: false };
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "dead-letter-retention-contract",
@@ -74,7 +75,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const DAY = 86_400_000;
 

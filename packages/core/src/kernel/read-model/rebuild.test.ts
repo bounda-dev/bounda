@@ -18,6 +18,7 @@ import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, fieldBuilder as f } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../personal-data/tenant-key-source.ts";
@@ -40,12 +41,12 @@ interface Row {
 let mode: "ok" | "halved" | "throws" = "ok";
 let holdProjection: (() => Promise<void>) | undefined;
 
-const writeSide = {
+const writeSide = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: {},
-} satisfies Registry;
+} satisfies Registry);
 
-const registry = {
+const registry = stamped({
   ...writeSide,
   readModels: {
     orderSummary: {
@@ -78,7 +79,7 @@ const registry = {
       queries: {},
     },
   },
-} satisfies Registry;
+} satisfies Registry);
 
 const SUBSCRIBER = "projection:orderSummary";
 
@@ -771,6 +772,10 @@ describe("rebuildReadModel", () => {
     ).rejects.toThrow(
       /Invalid registry:\n {2}readModels\.orderSummary\.projections\.order\.orderPlaced/,
     );
+    const older = { ...registry, aggregates: { order: orderAggregateEntry() } };
+    await expect(
+      rebuildReadModel({ registry: older, config: { storage: memory() }, name: "orderSummary" }),
+    ).rejects.toThrow(".bounda/ was written by an older bounda generate: run bounda generate");
   });
 
   it("refuses a storage definition without factories", async () => {

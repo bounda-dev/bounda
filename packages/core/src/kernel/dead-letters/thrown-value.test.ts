@@ -3,6 +3,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 interface Builders {
   readonly [name: string]: (payload?: unknown) => unknown;
@@ -16,7 +17,7 @@ interface CustomerState {
   readonly email: string | null;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: { email: null } satisfies CustomerState },
@@ -82,7 +83,7 @@ const registry = {
     },
   },
   readModels: {},
-} as const satisfies Registry;
+} as const satisfies Registry);
 
 const setup = () =>
   createTestApp({

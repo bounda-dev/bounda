@@ -11,6 +11,7 @@ import type { ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
+import { stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { rebuildReadModel } from "./read-model/rebuild.ts";
 import { errorFields } from "./shared/error-fields.ts";
@@ -33,7 +34,7 @@ const refuse = (email: string | null): never => {
   throw new Error(`cannot reach ${email ?? "nobody"}`);
 };
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -158,7 +159,7 @@ const registry = {
       queries: {},
     },
   },
-} as const satisfies Registry;
+} as const satisfies Registry);
 
 const ana = { customerId: "c-1", email: EMAIL };
 
@@ -436,7 +437,7 @@ describe("the text of a handler's error that quotes personal data", () => {
     };
     const logger = { debug: record, info: record, warn: record, error: record };
     const app = await createApp({
-      registry: {
+      registry: stamped({
         aggregates: {
           shop: {
             events: {},
@@ -459,7 +460,7 @@ describe("the text of a handler's error that quotes personal data", () => {
           },
         },
         readModels: {},
-      } satisfies Registry,
+      } satisfies Registry),
       config: { storage: memory(), ports: { shop: { mailer: "smtp" } } },
       logger,
     });

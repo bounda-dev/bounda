@@ -20,6 +20,7 @@ import type {
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "../personal-data/access.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
@@ -35,7 +36,7 @@ import { GENERATION_INTERVAL_MS, RESTORE_DECLARING, RESTORES_FOUND } from "./res
 
 const START = new Date("2026-04-01T00:00:00.000Z");
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -65,7 +66,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 type Copy = ReadonlyMap<string, readonly Record<string, SQLInputValue>[]>;
 
@@ -326,7 +327,7 @@ describe("a database restored while the app runs", () => {
 describe("a restore the passes find under the running app", () => {
   const state = { directoryDown: false, ledgerDown: false };
   // The customers' emails, removed when one is forgotten, which a test makes fail.
-  const withDirectory = {
+  const withDirectory = stamped({
     ...registry,
     readModels: {
       directory: {
@@ -366,7 +367,7 @@ describe("a restore the passes find under the running app", () => {
         queries: {},
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
 
   // c-1 registered and copied, then forgotten, and the copy put back under the running app.
   const restoredUnder = async () => {

@@ -12,6 +12,7 @@ import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
+import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
 import { rebuildReadModel } from "./read-model/rebuild.ts";
@@ -137,7 +138,7 @@ const orders = (projections: Record<string, unknown>) => ({
 
 // The app before: an order is noted, its note projected and reminded of an hour later, and a
 // payment captured moves its fulfilment along, which fails while `failing`.
-const before = {
+const before = stamped({
   aggregates: {
     order: {
       state: { initialState: { status: "new", note: null } },
@@ -188,11 +189,11 @@ const before = {
       orderNoted: { project: status("noted") },
     }),
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The app once `OrderNoted` and `PaymentCaptured` are retired: what reacted to them no longer does,
 // `thankOrder` now waits for a payment instead, and `chaseOrder` is unchanged.
-const retired = {
+const retired = stamped({
   aggregates: {
     order: {
       state: { initialState: { status: "new", note: null } },
@@ -209,16 +210,16 @@ const retired = {
     payment: payment({}, { paymentCaptured: { retired: true } }),
   },
   readModels: { orders: orders({ orderPlaced: { project: status("placed") } }) },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The app once their modules are deleted without retiring them.
-const dropped = {
+const dropped = stamped({
   ...retired,
   aggregates: {
     order: { ...retired.aggregates.order, retired: undefined },
     payment: payment({}),
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

@@ -20,6 +20,7 @@ import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts"
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { masterKey } from "../personal-data/master-key.ts";
@@ -33,7 +34,7 @@ interface CustomerRow {
   readonly email: string;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -132,7 +133,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The same app, with a marketing category its customers subscribe under.
 const customer = (registry.aggregates as Record<string, Registry["aggregates"][string]>).customer;

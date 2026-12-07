@@ -17,6 +17,7 @@ import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 interface OrderRow {
   readonly orderId: string;
@@ -33,7 +34,7 @@ const ports = { order: { notifier: "silent" } } as const;
 // The order app after `OrderPlaced` moved from `{ amount }` to `{ total }`.
 const appWith = (seen: Seen[]): Registry => {
   const order = orderAggregateEntry();
-  return {
+  return stamped({
     aggregates: {
       order: {
         ...order,
@@ -72,7 +73,7 @@ const appWith = (seen: Seen[]): Registry => {
         queries: {},
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 const rowsOf = async (adapter: ReturnType<typeof memory>): Promise<readonly OrderRow[]> =>

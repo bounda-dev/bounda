@@ -10,6 +10,7 @@ import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../mo
 import type { QueryOptions } from "../../modules/query.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, fieldBuilder as f } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter, ReadModelStorage } from "../adapter.ts";
 import type { RestrictionView } from "../storage/restricted-persons.ts";
 import { RETAINED_KEY_PREFIX, storedFields } from "../storage/sealed-fields.ts";
@@ -55,7 +56,7 @@ const registryFor = (target: RestrictedSqlTarget): Registry => {
   const orders = target.table("orders");
   const ids = (rows: readonly { readonly orderId?: unknown; readonly order_id?: unknown }[]) =>
     rows.map((row) => String(row.orderId ?? row.order_id));
-  return {
+  return stamped({
     aggregates: {
       order: {
         stateFingerprint: "restricted-sql-contract",
@@ -212,7 +213,7 @@ const registryFor = (target: RestrictedSqlTarget): Registry => {
         },
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 // Ana's orders, then Bo's, then Cy's: with Bo restricted, a page cut before Bo's rows are left out

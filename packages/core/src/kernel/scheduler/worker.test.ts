@@ -11,6 +11,7 @@ import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -37,7 +38,7 @@ const order = orderAggregateEntry();
 
 // A scheduled command is dropped when it fails, never when it is rejected: placing an order twice
 // fails here.
-const failingRegistry: Registry = {
+const failingRegistry: Registry = stamped({
   aggregates: {
     order: {
       ...order,
@@ -58,7 +59,7 @@ const failingRegistry: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 describe("scheduled command worker", () => {
   it("starts the jobs over on a restore its pass finds without a forget ledger, which only an app with no personal data runs, and logs no error", async () => {
@@ -1204,7 +1205,7 @@ const receivedNotes: unknown[] = [];
 let rejectNotes = false;
 let closeNotes = false;
 
-const noteRegistry = {
+const noteRegistry = stamped({
   aggregates: {
     note: {
       events: {
@@ -1262,7 +1263,7 @@ const noteRegistry = {
     },
   },
   readModels: {},
-} as const satisfies Registry;
+} as const satisfies Registry);
 
 describe("scheduled command payload", () => {
   it("is validated once, when the command runs", async () => {

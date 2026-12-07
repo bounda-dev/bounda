@@ -1695,6 +1695,7 @@ const registry = {
         },
       },
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -1753,6 +1754,7 @@ const registry = {
           handler: ({ repositoryData }: { repositoryData: Row | null }) => repositoryData,
         },
       },
+      literals: {},
     },
   },
 } as const satisfies Registry;
@@ -1809,6 +1811,7 @@ const customers = {
       },
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -1852,6 +1855,7 @@ const customers = {
         },
       },
       queries: {},
+      literals: {},
     },
   },
 } as const satisfies Registry;
@@ -1903,6 +1907,7 @@ const refusingRegistry = (runs: string[]) =>
             },
           },
         },
+        literals: {},
       },
     },
     readModels: {},
@@ -2010,6 +2015,7 @@ const statusRegistry = (hold: HoldProjection = async () => {}) =>
         },
         policies: {},
         processes: {},
+        literals: {},
       },
     },
     readModels: {
@@ -2048,6 +2054,7 @@ const statusRegistry = (hold: HoldProjection = async () => {}) =>
           },
         },
         queries: {},
+        literals: {},
       },
     },
   }) as const satisfies Registry;
@@ -2081,6 +2088,7 @@ const counterRegistry = (failOnce: { failed: boolean }) =>
           },
         },
         queries: {},
+        literals: {},
       },
     },
   }) as const satisfies Registry;
