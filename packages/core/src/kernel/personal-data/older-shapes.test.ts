@@ -1120,9 +1120,10 @@ describe("redactionSeals of an event stored in an older shape", () => {
     expect(await seals(split, payload, ["address"], [], false)).toBe(true);
   });
 
-  it("waits on a sealed stored field whose name the current shape gives a field of its own that taking it changes, whatever key seals it", async () => {
+  it("waits on a sealed stored field whose name the current shape gives a field of its own that taking it changes, while a key the person holds seals it", async () => {
     const reused: Upcast = ({ floor }) => ({ address: floor, floor: floor === null ? null : 2 });
-    expect(await seals(reused, { floor: testSealedValue("c-1", "k-2") }, ["address"])).toBe(true);
+    expect(await seals(reused, { floor: testSealedValue("c-1", "k-1") }, ["address"])).toBe(true);
+    expect(await seals(reused, { floor: testSealedValue("c-1", "k-2") }, ["address"])).toBe(false);
   });
 
   it("seals a personal object sealed for the person, which the upcasts read as one that holds nothing", async () => {

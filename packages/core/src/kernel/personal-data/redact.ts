@@ -15,6 +15,7 @@ import {
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { knownVersionOf } from "../aggregate/stored-types.ts";
 import { storedTypeOf } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -372,15 +373,21 @@ const openValues = async (
 
 // Of an event an instance not yet upgraded wrote in an older shape, the fields of its current shape
 // that hold an old value: the names a redaction reaches them by as an export gives them, whichever
-// shape it finds the event in.
+// shape it finds the event in, with the schema version of that shape.
 const currentHolding = (
   aggregates: AggregatesRuntime,
   event: StoredEvent,
   opened: Readonly<Record<string, unknown>>,
   equal: (value: unknown) => boolean,
-): readonly string[] => {
+): Pick<RedactedEvent, "fields" | "schemaVersion"> => {
   const current = olderShapeOf({ event, aggregates })?.shapesOf(opened)?.at(-1);
-  return isRecord(current) ? Object.keys(current).filter((field) => equal(current[field])) : [];
+  const schemaVersion = knownVersionOf({
+    aggregates,
+    aggregateType: event.aggregateType,
+    type: event.type,
+  });
+  if (!isRecord(current) || schemaVersion === null) return { fields: [] };
+  return { fields: Object.keys(current).filter((field) => equal(current[field])), schemaVersion };
 };
 
 // The person's events appended after the redaction whose sealed fields hold an old value: a
@@ -420,14 +427,17 @@ const writtenSince = async (
         if (key !== null && equal(opened[field])) holding.push(field);
       }
       const current = currentHolding(aggregates, event, opened, equal);
-      const fields = current.length > 0 ? current : holding;
-      if (fields.length > 0) {
+      const named =
+        current.fields.length > 0
+          ? current
+          : { fields: holding, schemaVersion: event.metadata.schemaVersion };
+      if (named.fields.length > 0) {
         found.push({
           id: event.id,
           aggregateType: event.aggregateType,
           aggregateId: event.aggregateId,
           type: event.type,
-          fields,
+          ...named,
         });
       }
     }

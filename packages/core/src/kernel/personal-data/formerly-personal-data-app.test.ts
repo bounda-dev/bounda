@@ -907,7 +907,7 @@ describe.each([
 });
 
 describe("personal data of an event type that was renamed, restored from a copy", () => {
-  it("redacts again, under code from before the rename, what code after it redacted of an event stored under the name of before", async () => {
+  it("leaves to code after the rename what that code redacted of an event stored under the name of before, in a schema version code from before it does not read", async () => {
     const store = onFile();
     const first = await start(store, before);
     await noteOn(first.app, "o-1");
@@ -921,9 +921,16 @@ describe("personal data of an event type that was renamed, restored from a copy"
     await renamed.app.runUntilIdle();
     await renamed.stop();
 
-    const { app } = await start(backup, before);
+    const older = await start(backup, before);
+    await older.app.runUntilIdle();
+    expect(await noteData(older.app)).toEqual([
+      { type: "NoteAdded", aggregateId: "o-1", note: "ring twice" },
+    ]);
+    expect((await older.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+    await older.stop();
+    const { app } = await start(backup, after);
     await app.runUntilIdle();
-    expect(await noteData(app)).toEqual([{ type: "NoteAdded", aggregateId: "o-1", note: null }]);
+    expect(await noteData(app)).toEqual([{ type: "RemarkAdded", aggregateId: "o-1", note: null }]);
   });
 
   it("redacts again, after a restore from before the redaction, what the ledger names under the former name", async () => {

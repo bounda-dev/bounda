@@ -154,7 +154,7 @@ describe("checkRedactionTargets", () => {
     }
   });
 
-  it("takes any field of every event type the app has, one that marks nothing now included, which the stored event's envelopes decide", () => {
+  it("takes any field of every event type the app has, one that marks nothing now included, which the stored event's envelopes decide, named in the schema version of an aggregate's type now", () => {
     const targets = [
       { ...registered, fields: ["email", "plan"] },
       { ...registered, id: "e-2", type: "CustomerPaid", fields: ["total"] },
@@ -167,7 +167,10 @@ describe("checkRedactionTargets", () => {
         fields: ["note"],
       },
     ];
-    expect(checkRedactionTargets({ aggregates, processes, events: targets })).toEqual(targets);
+    expect(checkRedactionTargets({ aggregates, processes, events: targets })).toEqual([
+      ...targets.slice(0, 3).map((target) => ({ ...target, schemaVersion: 1 })),
+      targets[3],
+    ]);
   });
 
   it("takes any field of a retired type, which the stored event's envelopes decide, and refuses one another aggregate retired", () => {
@@ -197,8 +200,8 @@ describe("checkRedactionTargets", () => {
         ],
       }),
     ).toEqual([
-      { ...registered, fields: ["email", "phone"] },
-      { ...registered, id: "e-2" },
+      { ...registered, fields: ["email", "phone"], schemaVersion: 1 },
+      { ...registered, id: "e-2", schemaVersion: 1 },
       {
         aggregateType: "process:customer.onboarding",
         aggregateId: "c-1",
@@ -241,7 +244,7 @@ describe("checkRedactionTargets of renamed types", () => {
         events: [moved, { ...moved, type: "CustomerMoved", fields: ["address", "street"] }, noted],
       }),
     ).toEqual([
-      { ...moved, type: "CustomerMoved", fields: ["address", "street"] },
+      { ...moved, type: "CustomerMoved", fields: ["address", "street"], schemaVersion: 1 },
       { ...noted, type: "CustomerNoted" },
     ]);
     expect(refusal([{ ...moved, aggregateType: "member" }]).message).toBe(

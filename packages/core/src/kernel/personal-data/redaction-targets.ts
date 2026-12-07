@@ -142,9 +142,10 @@ const invalid = (path: readonly (string | number)[], message: string): Validatio
   new ValidationError(`redact ${message}`, [{ path: [...path], message }]);
 
 // The targets of `redact(person, { events })`, each event once with its fields once each, in the
-// order asked, under its current name. Throws `ValidationError` for none, for a target that is not
-// one, and for a stream and type the app knows nothing of. Each field is checked against the stored
-// event, by `checkReachable`.
+// order asked, under its current name, with the schema version of the type's current shape, which
+// names the fields as an export gives them, for a type this code has a module for. Throws
+// `ValidationError` for none, for a target that is not one, and for a stream and type the app knows
+// nothing of. Each field is checked against the stored event, by `checkReachable`.
 export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
   aggregates,
   processes,
@@ -185,12 +186,14 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     ) {
       throw invalid(path, `names the event ${id} twice, as two different events`);
     }
+    const schemaVersion = aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion;
     byId.set(id, {
       id,
       aggregateType,
       aggregateId,
       type,
       fields: [...new Set([...(known?.fields ?? []), ...fields])],
+      ...(schemaVersion === undefined ? {} : { schemaVersion }),
     });
   });
   return [...byId.values()];

@@ -1326,7 +1326,8 @@ its current shape. A field the current shape marks is reached even where the val
 still in the clear, and refused where the upcasters make it of nothing the event holds, `its
 upcasts make "address" of nothing it holds for the person`, since no seal would make it
 unreadable. A field named as an earlier shape held it, as a ledger's entry recorded then names it,
-is reached the same way. An upcaster that cannot read as `null` a value sealed for the person
+is reached the same way, in that shape, as the [schema version](#redactions-across-releases) the
+entry records names it. An upcaster that cannot read as `null` a value sealed for the person
 cannot have that value sealed for good beside such an instance without leaving the event
 unreadable, so `redact` refuses there, though a guard beside it would empty the field, as
 `consent` in `consent ? dob.slice(0, 4) : null`, since sealing the guard would leave the value
@@ -1341,14 +1342,15 @@ again on every pass, so `bounda forget-ledger stranded` does not list it,
 [freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
 counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with
 every entry after it; a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its
-entries on its own still let it go then.
+entries on its own still let it go then. This holds while an instance of the previous code
+reconciles beside it too: that code leaves the entry where it stands, applying none of it, as
+[below](#redactions-across-releases).
 Once that instance has stopped, the reconciliation writes the event in its current shape first and
-seals each field there, when every field the entry names is one of that shape. A field it names as
-only an older shape holds it, as an entry the previous code recorded names it, can be sealed
-neither in that shape nor in the current one, which has no such name, so the entry keeps waiting
-after that instance has stopped, until the backfill writes the event in its current shape; from
-then on it applies nothing of that field, whose value that shape holds under another name if at
-all, and only what else it names.
+seals each field there, when every field the entry names is one of that shape, or, named in an
+earlier shape, as an entry the previous code recorded names it, is given by fields of the current
+shape that no other field of that earlier shape gives too: it seals those. An entry that names a
+field otherwise keeps waiting until the backfill writes the event in its current shape, and is
+then one this code can never apply whole, as below.
 
 The backfill writes in its current shape only an event of a type that marks a field now. Of a type
 that marks none, an event stored in an older shape stays there for good, so a redaction applied
@@ -1357,11 +1359,15 @@ a field comes from, can never apply whole with this code. It applies nothing eit
 reconciliation reads it again on every pass, so the prune keeps it as it keeps one that waits,
 until code that can settle it runs: code whose upcasters read that value as `null` and make no
 other field of it applies it, and code that marks a field of the type waits, as above, for its
-backfill to write the event in its current shape. Since nothing it waits for ends by itself, every
-reconciliation logs it as a warning, `a redaction the forget ledger holds applies nothing: this
-code can never apply it whole ...`, with the person, the entry's id and why, `redact cannot reach
-the event <id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and
-it does not hold a [freeze](#freezing-a-tenant).
+backfill to write the event in its current shape. So too an entry that names its fields in a
+schema version older than the one its event is stored in, as the backfill wrote it before the entry
+applied: no upcaster reads the event back into the shape that names them, `it names its fields as
+schema version 1 held them, and is stored in version 2 since, which no upcaster reads back`, and no
+code ever applies it; redact those fields again by the names the export gives them. Since nothing it
+waits for ends by itself, every reconciliation logs it as a warning, `a redaction the forget ledger
+holds applies nothing: this code can never apply it whole ...`, with the person, the entry's id and
+why, `redact cannot reach the event <id>: <why>`; `status().forgetLedger.blocked` counts it, and
+`bounda status` says it; and it does not hold a [freeze](#freezing-a-tenant).
 
 `waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
 before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
@@ -1400,7 +1406,8 @@ In one transaction it opens each field under the person's key and seals the valu
 made for the redaction and let go at once, in place, so from then on the field reads as `null`, as
 a forgotten one does, in every event, under every key and in every copy of the database restored
 from then on; it appends `PersonalDataRedacted` to the stream `bounda:<personId>`, with the events
-and fields it reached, the categories of the values, and the scheduled commands and dead letters it
+and fields it reached, each with the [schema version](#redactions-across-releases) that names its
+fields, the categories of the values, and the scheduled commands and dead letters it
 removed, never a value. In the same transaction the
 [snapshots](/concepts/long-streams/#snapshots) of those streams go, as do the person's remembered
 rejections, which may quote the old value; a scheduled command whose payload holds an old value,
@@ -1469,7 +1476,7 @@ while it is checked: `redact` is allowed then, as `forget` and the export are, a
 appends the correction names the person's consent, `app.commands.correctEmail(payload, {
 processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. A redaction
 is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
-for, and a restore of a copy taken before it, or a commit that never happened, redacts them again
+for and the [schema version](#redactions-across-releases) that names them, and a restore of a copy taken before it, or a commit that never happened, redacts them again
 at the next reconciliation, under its own id and time, reaching each field sealed for the person by
 its envelope, one its type no longer marks included, and an event the copy holds in an older shape
 than the one the redaction named its fields in, as before the backfill rewrote it, as above. A redaction racing a
@@ -1480,6 +1487,25 @@ read model may project the event from `projections/bounda/personal-data-redacted
 
 From the command line, `bounda redact <person> --from <file>` reads the events, one a line as JSON
 (see [the CLI reference](/reference/cli/#bounda-redact)).
+
+### Redactions across releases
+
+A redaction's entry in the forget ledger, and each event its `PersonalDataRedacted` names, record
+with every event the `schemaVersion` of the event's type whose shape names its fields: the current
+one when `redact` names them as the export gives them, the stored one when the redaction sealed the
+fields of an event in the shape it is stored in. Code that reads the type only up to an earlier
+version, as the previous release while a deploy rolls out, or after a restore and a rollback,
+cannot tell what those names are in its own shape, so it applies none of the redaction: its
+reconciliation leaves the entry where it stands and counts it in `waiting`, reads no entry past it,
+its prune keeps it, and `freezeTenant` on it rejects with
+[`SchemaAheadError`](/reference/errors/#codes), whose `redaction` is the entry's id. Code that reads
+the type up to that version or further reads each field in the shape that version names, through the
+upcasters from there, so a field renamed since, or a name given to another field since, is the one
+the redaction meant: it seals the stored fields that field comes from, or, written in the current
+shape, the fields of it that field gives. Roll forward: once every instance runs the code that
+recorded it, the next reconciliation applies the whole of it. An entry or a `PersonalDataRedacted`
+written before Bounda recorded the version names none, and its fields are read as before, in
+whichever shape of the event holds them, by any code.
 
 ## Personal data in read models
 
@@ -3254,11 +3280,13 @@ status.
    own commit the freeze refuses resolves as committed. A committed entry among them says the
    database went back, a [restore](#restores) counted then. An entry that cannot be committed yet
    is not left behind: a redaction that [waits](#correcting-a-persons-data) to apply whole to an
-   event stored in an older shape, or an entry naming a category this code neither declares nor
-   retires, which newer code wrote. `freezeTenant` commits the rest,
-   then rejects, with `ValidationError` for the redaction, `The forget ledger holds a redaction,
-   <id>, that waits to apply to an event stored in an older shape, ...`, and `CategoryAheadError`
-   for the category, freezing nothing: it lowers the ledger's fence again, so the ledger takes every
+   event stored in an older shape, one that names an event's fields in a
+   [schema version](#redactions-across-releases) only newer code reads, or an entry naming a
+   category this code neither declares nor retires, which newer code wrote. `freezeTenant` commits
+   the rest, then rejects, with `ValidationError` for the first redaction, `The forget ledger holds
+   a redaction, <id>, that waits to apply to an event stored in an older shape, ...`, naming the
+   entry it applies where it was applied again by hand, `SchemaAheadError` for the second, and
+   `CategoryAheadError` for the category, freezing nothing: it lowers the ledger's fence again, so the ledger takes every
    forgetting, restriction and redaction again, as the database does. Call it again once the deploy
    has finished. A redaction this code can [never apply whole](#correcting-a-persons-data), which no
    deploy that finishes would let apply, is left in the ledger, warned of, and the freeze goes on.

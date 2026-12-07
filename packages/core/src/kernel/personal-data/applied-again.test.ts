@@ -23,7 +23,7 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 // What each entry applies is the reconciliation's, pinned where it decides it: here only the order
 // of the checks around it and what is told of it.
-const applied = vi.hoisted(() => new Map<string, string | null>());
+const applied = vi.hoisted(() => new Map<string, string | { readonly waits: Error } | null>());
 // What each call was given, in turn, and the entries it records first, by id.
 const calls = vi.hoisted(() => [] as ApplyEntryAgainArgs[]);
 const recording = vi.hoisted(() => new Set<string>());
@@ -120,7 +120,7 @@ describe("applying entries again", () => {
     const outcomes = {
       "w-forgot": "forgetting",
       "w-redacted": "redaction",
-      "w-waiting": "waiting",
+      "w-waiting": { waits: new Error("it waits") },
       "w-blocked": "blocked",
     } as const;
     for (const [id, outcome] of Object.entries(outcomes)) {

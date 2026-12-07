@@ -394,22 +394,28 @@ export interface ApplyEntryAgainArgs {
   readonly actor?: string | undefined;
 }
 
-// What `drain` rejects with for a redaction that waits, as `WaitingRedaction` tells.
-const waitingRedaction = ({ eventId }: ForgetLedgerEntry): ValidationError =>
+// What `drain` rejects with for a redaction that waits for the previous code, as
+// `WaitingRedaction` tells.
+const waitingRedaction = (eventId: string): ValidationError =>
   new ValidationError(
     `The forget ledger holds a redaction, ${eventId}, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished`,
     [{ path: [], message: "Expected no redaction waiting to apply" }],
   );
 
+// A redaction left to apply later, and what `drain` rejects with for it.
+export interface WaitingEntry {
+  readonly waits: BoundaError;
+}
+
 export interface ApplyEntryAgainFunction {
-  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | "waiting" | "blocked" | null>;
+  (args: ApplyEntryAgainArgs): Promise<AppliedEntryKind | WaitingEntry | "blocked" | null>;
 }
 
 // Applies the entry again when the database lacks it and it is due, as each kind decides it in the
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
-// applied nothing, and `waiting` for a redaction that applies nothing until it can apply whole, as
-// `WaitingRedaction` tells, `blocked`, logged, for one this code can never apply whole. What the
-// reconciliation applies and what is applied again by hand.
+// applied nothing, `WaitingEntry` for a redaction that applies nothing until it can apply whole,
+// or until newer code applies it, as `WaitingRedaction` tells, and `blocked`, logged, for one this
+// code can never apply whole. What the reconciliation applies and what is applied again by hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,
@@ -456,9 +462,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     });
     if (redacted === null || "held" in redacted) return null;
     if ("waiting" in redacted) {
-      if (redacted.blocked === null) return "waiting";
+      if (redacted.ahead !== null) return { waits: redacted.ahead };
+      if (redacted.blocked === null) return { waits: waitingRedaction(eventId) };
       logger.warn(
-        "a redaction the forget ledger holds applies nothing: this code can never apply it whole to an event stored in an older shape the backfill never writes in its current shape, as its type marks nothing now; it is read again on every reconciliation, and the prune keeps it, for code that can",
+        "a redaction the forget ledger holds applies nothing: this code can never apply it whole, as the error says; it is read again on every reconciliation, and the prune keeps it",
         { personId, eventId, error: redacted.blocked },
       );
       return "blocked";
@@ -569,18 +576,19 @@ export interface ForgetLedgerReconciliationStatus {
   /**
    * How many entries the last reconciliation this instance ran left to apply later, though not
    * for being young, and read again on every one after, the prune keeping them: a redaction that
-   * waits for an instance of the previous code to stop or for the backfill to write an event in
-   * its current shape, and an entry naming a category this code neither declares nor retires,
-   * which newer code wrote. `null` before its first, as on a frozen tenant, where none runs:
-   * another instance may count otherwise.
+   * waits for every instance of the previous code to stop or for the backfill to write an event in
+   * its current shape, one that names an event's fields in a schema version only newer code reads,
+   * and an entry naming a category this code neither declares nor retires, which newer code wrote.
+   * `null` before its first, as on a frozen tenant, where none runs: another instance may count
+   * otherwise.
    */
   readonly waiting: number | null;
   /**
    * Of the same, how many redactions this code can never apply whole: a field one names, of an
    * event stored in an older shape whose type marks nothing now, so the backfill never writes it
    * in its current shape, comes from stored fields its upcasters cannot read as `null`, or that
-   * give another field too. Each is logged as a warning, and applies once code that can runs.
-   * `null` as `waiting`.
+   * give another field too, or one names its fields in a schema version older than the one its
+   * event is stored in. Each is logged as a warning on every reconciliation. `null` as `waiting`.
    */
   readonly blocked: number | null;
 }
@@ -787,7 +795,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
-  ): Promise<AppliedEntryKind | "waiting" | "blocked" | null> => {
+  ): Promise<AppliedEntryKind | WaitingEntry | "blocked" | null> => {
     const kind = await applyEntryAgain({
       storage,
       intentions,
@@ -999,10 +1007,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           const kind = await appliedAgain(entry, store);
           // Left where the row stays, as a young one is, so a later read applies it. One this code
           // can never apply holds no freeze, which nothing it waits for would end.
-          if (kind === "waiting") {
+          if (kind !== null && typeof kind === "object") {
             leave(entry);
             waiting += 1;
-            waits ??= waitingRedaction(entry);
+            waits ??= kind.waits;
             continue;
           }
           if (kind === "blocked") {

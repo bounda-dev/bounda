@@ -246,6 +246,14 @@ export interface RedactedEvent {
    */
   readonly type: string;
   readonly fields: readonly string[];
+  /**
+   * The schema version of the event's type whose shape names `fields`, as the runtime records it:
+   * code that reads the type only up to an earlier version leaves the redaction for newer code,
+   * and code that reads it further reads each field through the upcasters from that version on.
+   * Absent where the runtime did not record it, as on one recorded before Bounda kept it: its
+   * fields are read in whichever shape of the event holds them.
+   */
+  readonly schemaVersion?: number;
 }
 
 export interface PersonalDataRedactedPayload {

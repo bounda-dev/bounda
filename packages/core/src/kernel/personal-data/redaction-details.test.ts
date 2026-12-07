@@ -1056,7 +1056,7 @@ describe("redact, in detail", () => {
     expect((await redactions()).map(({ payload }) => payload)).toEqual([
       {
         personId: "ana",
-        events: [{ ...target(registered, ["email"]) }],
+        events: [{ ...target(registered, ["email"]), schemaVersion: 1 }],
         categories: ["default"],
         cancelledCommands: [],
         removedDeadLetters: [],
@@ -1106,11 +1106,18 @@ describe("redact, in detail", () => {
       eventId: redacted.eventIds[0],
       forgottenAt: expect.any(String),
       reason: "requested",
-      redaction: { events: [target(registered, ["email"]), target(blank, ["email"])] },
+      redaction: {
+        events: [
+          { ...target(registered, ["email"]), schemaVersion: 1 },
+          { ...target(blank, ["email"]), schemaVersion: 1 },
+        ],
+      },
       committed: false,
       reached: { position: 2, generation: 0 },
     });
-    expect(copy?.redaction).toEqual({ events: [target(registered, ["email"])] });
+    expect(copy?.redaction).toEqual({
+      events: [{ ...target(registered, ["email"]), schemaVersion: 1 }],
+    });
     // A later round reads the entry again and finds the store holds it: nothing is committed.
     clock.advance(10 * 60_000);
     await app.runUntilIdle();
@@ -1123,7 +1130,7 @@ describe("redact, in detail", () => {
         eventId: redacted.eventIds[0],
         forgottenAt: expect.any(String),
         reason: "requested",
-        redaction: { events: [target(registered, ["email"])] },
+        redaction: { events: [{ ...target(registered, ["email"]), schemaVersion: 1 }] },
       },
     ]);
   });

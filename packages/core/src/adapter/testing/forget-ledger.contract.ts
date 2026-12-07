@@ -202,13 +202,14 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await readAll(ledger, 10)).toEqual(entries);
     });
 
-    it("keeps the redaction an entry records, however many events it names", async () => {
+    it("keeps the redaction an entry records, however many events it names, with the schema version each names its fields in", async () => {
       const events = Array.from({ length: 40 }, (_, index) => ({
         id: `event-with-a-long-id-${index}`,
         aggregateType: "customer",
         aggregateId: "p-2",
         type: "CustomerRegistered",
         fields: ["email", "phone"],
+        ...(index % 2 === 0 ? { schemaVersion: index + 1 } : {}),
       }));
       const entries: ForgetLedgerEntry[] = [
         entry("p-1", "e-1", 1),

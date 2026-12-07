@@ -14,6 +14,9 @@ export interface OlderShape {
     payload: Readonly<Record<string, unknown>>,
     nulled?: ReadonlySet<string>,
   ): readonly unknown[] | null;
+  // The current shape `shape`, read as the one at `at` of those, takes through the upcasts after
+  // it; `null` when an upcast throws.
+  currentFrom(at: number, shape: unknown): unknown;
 }
 
 export interface OlderShapeOfArgs {
@@ -37,22 +40,28 @@ export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
   if (runtime === undefined || from >= runtime.schemaVersion) return null;
   const steps = runtime.upcasts.slice(from - 1);
   const context = contextOf(event);
-  return {
-    shapesOf: (payload, nulled = new Set()) => {
-      let shape: unknown = {
-        ...payload,
-        ...Object.fromEntries([...nulled].map((field) => [field, null])),
-      };
-      const shapes = [shape];
-      try {
-        for (const step of steps) {
-          shape = (step as Upcast)(shape, context);
-          shapes.push(shape);
-        }
-      } catch {
-        return null;
+  const through = (first: unknown, taken: typeof steps): unknown[] | null => {
+    let shape = first;
+    const shapes = [shape];
+    try {
+      for (const step of taken) {
+        shape = (step as Upcast)(shape, context);
+        shapes.push(shape);
       }
-      return shapes;
+    } catch {
+      return null;
+    }
+    return shapes;
+  };
+  return {
+    shapesOf: (payload, nulled = new Set()) =>
+      through(
+        { ...payload, ...Object.fromEntries([...nulled].map((field) => [field, null])) },
+        steps,
+      ),
+    currentFrom: (at, shape) => {
+      const shapes = through(shape, steps.slice(at));
+      return shapes === null ? null : shapes.at(-1);
     },
   };
 };
@@ -372,6 +381,37 @@ export const sourcesOf: SourcesOfFunction = ({
     candidates.filter((candidate) => sealed.has(candidate) || marked.has(candidate)),
   );
   return theirs.held ? reach(candidates, theirs) : theirs;
+};
+
+export interface FedByArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly at: number;
+  readonly field: string;
+}
+
+export interface FedByFunction {
+  (args: FedByArgs): readonly string[] | null;
+}
+
+// The fields of the current shape whose value `field` of the shape at `at` gives: those that change
+// once it reads otherwise, `null` or another value of its kind. `null` where the upcasts after it
+// read none of those.
+export const fedBy: FedByFunction = ({ shape, payload, at, field }) => {
+  const shapes = shape.shapesOf(payload);
+  const held = shapes?.[at];
+  const current = shapes?.at(-1);
+  if (!isRecord(held) || !isRecord(current)) return null;
+  const fed = new Set<string>();
+  let read = false;
+  for (const other of [null, ...CHANGES.map((change) => changed(held[field], change))]) {
+    const after = shape.currentFrom(at, { ...held, [field]: other });
+    if (!isRecord(after)) continue;
+    read = true;
+    for (const name of differing(current, after)) fed.add(name);
+  }
+  return read ? [...fed] : null;
 };
 
 export interface ChangedByArgs {

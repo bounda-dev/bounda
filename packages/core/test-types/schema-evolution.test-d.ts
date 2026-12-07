@@ -23,6 +23,11 @@ describe("an event newer code wrote", () => {
       [SchemaAheadErrorArgs]
     >();
   });
+
+  it("names the redaction that names an event's fields in a version newer code reads, `null` otherwise", () => {
+    expectTypeOf<SchemaAheadError["redaction"]>().toEqualTypeOf<string | null>();
+    expectTypeOf<SchemaAheadErrorArgs["redaction"]>().toEqualTypeOf<string | undefined>();
+  });
 });
 
 describe("an adapter of your own", () => {

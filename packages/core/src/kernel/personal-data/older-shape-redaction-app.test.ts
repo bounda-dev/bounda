@@ -9,6 +9,7 @@ import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Config, RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
@@ -2256,6 +2257,10 @@ describe.each([
           expect.objectContaining({ kind: "redaction", outcome: "reconciled" }),
         ]);
 
+        // Named by the entry it applies, under whose id the database will hold it.
+        await expect(app.freezeTenant(DEFAULT_TENANT)).rejects.toThrow(
+          "The forget ledger holds a redaction, by-hand, that waits",
+        );
         expect(await redactedOf(adapter)).toEqual([]);
         expect((await contactOf(adapter))[0]?.payload).toEqual(stored?.payload);
         await older.stop();
@@ -2348,7 +2353,7 @@ const unmarkedAfter = (upcast: (payload: { email: string }) => object) =>
   });
 
 const BLOCKED =
-  "a redaction the forget ledger holds applies nothing: this code can never apply it whole to an event stored in an older shape the backfill never writes in its current shape, as its type marks nothing now; it is read again on every reconciliation, and the prune keeps it, for code that can";
+  "a redaction the forget ledger holds applies nothing: this code can never apply it whole, as the error says; it is read again on every reconciliation, and the prune keeps it";
 
 describe.each([
   ["memory", inMemory],
@@ -2514,5 +2519,304 @@ describe("a redaction applied again by hand naming a marked field the event lack
     const [redacted] = await contactOf(adapter);
     expect(Object.keys(redacted?.payload as object)).toEqual(["address"]);
     expect(redactedIn(redacted, "address")).toBe(true);
+  });
+});
+
+// A contact of then held as one personal value beside an email, split since into its address and
+// its phone.
+const nestedMailBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          contact: personal(z.object({ address: z.string(), phone: z.string() })),
+          email: personal(z.string()),
+        }),
+      evolve: same,
+    },
+  },
+  commands: {
+    saveContact: command(
+      "contactSaved",
+      ["customerId", "address", "phone", "email"],
+      ({ address, phone, email }) => ({ contact: { address, phone }, email }),
+    ),
+  },
+  policies: {},
+  processes: {},
+});
+
+const nestedMailAfter = registryOf({
+  state: { initialState: {} },
+  events: {
+    contactSaved: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({
+          address: personal(z.string()).nullable(),
+          phone: personal(z.string()).nullable(),
+          email: personal(z.string()).nullable(),
+        }),
+      evolve: same,
+    },
+  },
+  upcasts: {
+    contactSaved: {
+      upcasts: [
+        ({
+          contact,
+          email,
+        }: {
+          contact: { address: string; phone: string } | null;
+          email: string | null;
+        }) => ({ address: contact?.address ?? null, phone: contact?.phone ?? null, email }),
+      ],
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+const targetOf = (
+  event: StoredEvent | undefined,
+  type: string,
+  fields: readonly string[],
+  schemaVersion?: number,
+) => ({
+  aggregateType: "customer",
+  aggregateId: "c-1",
+  type,
+  id: event?.id,
+  fields,
+  ...(schemaVersion === undefined ? {} : { schemaVersion }),
+});
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("a redaction code of now recorded, which code before it reconciles, on %s", (_name, storeOf) => {
+  it("applies none of what the settling of a redaction left while code before it reconciles it, and all of it once that code stops", async () => {
+    const store = storeOf();
+    const older = await start(store, settledBefore);
+    const now = await start(store, settledAfter, { beside: older });
+    await send(older.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    const [address] = await contactOf(now.adapter);
+    await now.app.redact("c-1", { events: [targetOf(address, "AddressSet", ["value"])] } as never);
+    await send(older.app, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" });
+    await send(older.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await now.app.runUntilIdle();
+    expect((await ledgerOf(store)).at(-1)?.redaction?.events).toEqual([
+      expect.objectContaining({ type: "ContactSaved", fields: ["address"], schemaVersion: 2 }),
+      expect.objectContaining({ type: "AddressSet", fields: ["value"], schemaVersion: 1 }),
+    ]);
+
+    // Code before, as its periodic round reads the ledger past the grace.
+    const olderAgain = await start(store, settledBefore);
+
+    expect(await redactedOf(olderAgain.adapter)).toEqual([
+      [{ type: "AddressSet", fields: ["value"] }],
+    ]);
+    expect((await olderAgain.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+    for (const instance of [olderAgain, older, now]) await instance.stop();
+    const later = await start(store, settledAfter);
+    await later.app.runUntilIdle();
+    expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+      { value: null },
+      { address: null, phone: "600" },
+      { value: null },
+    ]);
+  });
+
+  it("leaves where it stands an entry that waits for code of now, though another lands after it, so no prune removes it before code of now applies it", async () => {
+    const store = storeOf();
+    const first = await start(store, nestedBefore);
+    await send(first.app, "saveContact", { customerId: "c-1", address: "Bilbao", phone: "600" });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const older = await start(store, nestedBefore);
+    const now = await start(store, nestedAfter, { beside: older });
+    const [stored] = await contactOf(now.adapter);
+    const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+    // As code of now records it, in the schema version of its type now.
+    await ledger.append([intended([targetOf(stored, "ContactSaved", ["address"], 2)])]);
+    await ledger.append([
+      {
+        personId: "c-2",
+        categories: null,
+        eventId: "later",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+      },
+    ]);
+    const beside = await start(store, nestedAfter, { beside: older });
+    expect((await beside.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+
+    // Code before, as its periodic round or its start reads the ledger.
+    const olderAgain = await start(store, nestedBefore, { beside: older });
+
+    expect((await olderAgain.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+    expect(await redactedOf(olderAgain.adapter)).toEqual([]);
+    const refused = await olderAgain.app.freezeTenant(DEFAULT_TENANT).catch((error) => error);
+    expect(refused).toBeInstanceOf(SchemaAheadError);
+    expect(refused).toMatchObject({ redaction: "by-hand", schemaVersion: 2, known: 1 });
+    expect((refused as Error).message).toBe(
+      `The redaction by-hand names the fields of event ${stored?.id} (customer.ContactSaved of customer:c-1, position 1) in schema version 2 of newer code, and this code reads customer.ContactSaved up to schema version 1. Deploy that code on every instance; roll forward, never back`,
+    );
+    for (const instance of [olderAgain, beside, now, older]) await instance.stop();
+    const config: Config = {
+      storage: store.open(),
+      runtime: {
+        personalData: {
+          ...store.personalData,
+          forgetLedger: { store: store.ledger, keepFor: "30d" },
+        },
+      },
+    };
+    const at = new Date(START.getTime() + 40 * 24 * 60 * 60_000);
+    expect(
+      await pruneTenantForgetLedger({
+        logger: silentLogger,
+        registry: nestedAfter,
+        config,
+        now: at,
+      }),
+    ).toMatchObject({ unapplied: true });
+    expect((await ledgerOf(store)).map(({ eventId }) => eventId)).toContain("by-hand");
+    const later = await start(store, nestedAfter);
+    await later.app.runUntilIdle();
+    expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+      { address: null, phone: "600" },
+    ]);
+  });
+});
+
+describe("a redaction code of now recorded, restored from a copy that code before it starts on first", () => {
+  it("is applied by none of it there, and whole by code of now", async () => {
+    const store = onFile();
+    const first = await start(store, nestedMailBefore);
+    await send(first.app, "saveContact", {
+      customerId: "c-1",
+      address: "Bilbao",
+      phone: "600",
+      email: "ann@example.com",
+    });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const backup = store.copy?.();
+    if (backup === undefined) throw new Error("no copy");
+    const walking = await start(store, nestedMailAfter);
+    await walking.app.runUntilIdle();
+    const [walked] = await contactOf(walking.adapter);
+    expect(walked).toMatchObject({ metadata: { schemaVersion: 2 } });
+    await walking.app.redact("c-1", {
+      events: [targetOf(walked, "ContactSaved", ["address", "email"])],
+    } as never);
+    await walking.stop();
+
+    const older = await start(backup, nestedMailBefore);
+
+    expect(await redactedOf(older.adapter)).toEqual([]);
+    await older.stop();
+    const later = await start(backup, nestedMailAfter);
+    await later.app.runUntilIdle();
+    expect((await contactData(later.app)).map(({ data }) => data)).toEqual([
+      { address: null, phone: "600", email: null },
+    ]);
+  });
+});
+
+describe("a redaction recorded before a rename that gives the name of a field to another", () => {
+  const people = (person: object) =>
+    ({ aggregates: { person }, readModels: {} }) as unknown as Registry;
+  const named = async (store: Store) => {
+    const first = await start(store, people(personBefore));
+    await send(first.app, "namePerson", { personId: "c-1", name: "Ana Pérez", alias: "Ani" });
+    await first.app.runUntilIdle();
+    await first.stop();
+  };
+  const peopleOf = async (adapter: Adapter) =>
+    (
+      await (await adapter.createStorage()).eventStore.readAll({ afterPosition: 0, limit: 100 })
+    ).filter(({ aggregateType }) => aggregateType === "person");
+  const namesOf = async (app: BoundaApp<Registry>) =>
+    (await app.exportPersonalData("c-1")).events
+      .filter(({ aggregateType }) => aggregateType === "person")
+      .map(({ data }) => data);
+  const nameOf = (event: StoredEvent | undefined, schemaVersion?: number) => ({
+    ...targetOf(event, "PersonNamed", ["name"], schemaVersion),
+    aggregateType: "person",
+  });
+
+  it("seals, restored from a copy taken before it, the field named so then, written in the current shape", async () => {
+    const store = onFile();
+    await named(store);
+    const backup = store.copy?.();
+    if (backup === undefined) throw new Error("no copy");
+    const older = await start(store, people(personBefore));
+    const [stored] = await peopleOf(older.adapter);
+    await older.app.redact("c-1", { events: [nameOf(stored)] } as never);
+    await older.stop();
+
+    const { app, adapter } = await start(backup, people(personAfter));
+
+    expect(await namesOf(app)).toEqual([{ fullName: null, name: "Ani" }]);
+    expect(await peopleOf(adapter)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ schemaVersion: 2 }) }),
+    ]);
+  });
+
+  it.each([
+    ["memory", inMemory],
+    ["SQLite file", onFile],
+  ])(
+    "seals, applied again by hand beside code before it, the stored field named so then (%s)",
+    async (_name, storeOf) => {
+      const store = storeOf();
+      await named(store);
+      const older = await start(store, people(personBefore));
+      const { app, adapter } = await start(store, people(personAfter), { beside: older });
+      const [stored] = await peopleOf(adapter);
+
+      expect(await app.applyAgain([intended([nameOf(stored, 1)])])).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "applied" }),
+      ]);
+
+      expect(redactedIn((await peopleOf(adapter))[0], "name")).toBe(true);
+      expect(await namesOf(app)).toEqual([{ fullName: null, name: "Ani" }]);
+      expect(await namesOf(older.app)).toEqual([{ name: null, alias: "Ani" }]);
+    },
+  );
+});
+
+describe("a redaction that names its fields in a shape older than the one its event is stored in", () => {
+  it("applies none of it, warns of it as one this code can never apply whole, and counts it blocked", async () => {
+    const store = inMemory();
+    await writtenBefore(store);
+    const walking = await start(store, after);
+    await walking.app.runUntilIdle();
+    const [walked] = await contactOf(walking.adapter);
+    expect(walked).toMatchObject({ metadata: { schemaVersion: 2 } });
+
+    expect(
+      await walking.app.applyAgain([
+        intended([{ ...address(walked), fields: ["value"], schemaVersion: 1 }]),
+      ]),
+    ).toEqual([expect.objectContaining({ kind: "redaction", outcome: "reconciled" })]);
+    await walking.stop();
+    const recording = createRecordingLogger();
+    const { app } = await start(store, after, { logger: recording.logger });
+
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
+    expect(
+      recording.entries.find(({ level, message }) => level === "warn" && message === BLOCKED)
+        ?.fields,
+    ).toMatchObject({
+      eventId: "by-hand",
+      errorMessage: `redact cannot reach the event ${walked?.id}: it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back`,
+    });
+    expect(await contactData(app)).toEqual([
+      { type: "ContactSet", data: { address: "Bilbao" }, redacted: [] },
+    ]);
   });
 });
