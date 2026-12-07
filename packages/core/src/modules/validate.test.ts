@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../contracts/errors.ts";
-import type { Registry } from "./registry.ts";
+import type { ReadModelLiterals, Registry } from "./registry.ts";
 import { validateRegistry } from "./validate.ts";
 
 const noop = (): object => ({});
@@ -622,6 +622,37 @@ describe("validateRegistry", () => {
         }),
       ),
     ).not.toThrow();
+    // A record of the upcasts alone, or of no projection of the aggregate, says nothing of them.
+    expect(() =>
+      validateRegistry(withOrder({ policies: { notify: { module: changed } }, literals: {} })),
+    ).not.toThrow();
+    const projecting = (literals: ReadModelLiterals): Registry => ({
+      ...validRegistry,
+      readModels: {
+        orderSummary: {
+          ...orderSummary,
+          projections: { order: { orderPlaced: { project: noop, on: ["OrderPlaced"] } } },
+          literals,
+        },
+      },
+    });
+    expect(() => validateRegistry(projecting({}))).not.toThrow();
+    expect(() => validateRegistry(projecting({ projections: {} }))).not.toThrow();
+  });
+
+  it("refuses a list that holds other names than those the generator read, though as many and some alike", () => {
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          policies: {
+            notify: { module: { handler: noop, on: ["OrderPlaced", "OrderPaid"] } },
+          },
+          literals: { policies: { notify: { on: ["OrderPlaced", "OrderShipped"] } } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.notify: exports on = ["OrderPlaced", "OrderPaid"] but bounda generate read ["OrderPlaced", "OrderShipped"]',
+    );
   });
 
   it("takes a state fingerprint only with something in it", () => {
