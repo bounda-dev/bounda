@@ -587,8 +587,8 @@ const moduleOf = (aggregates: AggregatesRuntime, event: StoredEvent): EventRunti
 // The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
 // one the store does not hold, of another type or person, or that holds nothing. `strict` refuses
 // those, and a field `checkFields` refuses. Its fields are read in the shape its schema version
-// names: one past what this code reads is newer code's, and one older than the event's stored
-// shape names fields no upcaster reads back.
+// names: one past what this code reads is newer code's, as an event that code wrote is, and one
+// older than the event's stored shape names fields no upcaster reads back.
 const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapplied | null> => {
   const { eventStore, aggregates, processes, personId, target, strict } = args;
   const event = await eventStore.readOne({
@@ -621,6 +621,20 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
       known: upcast.schemaVersion,
       ...(args.redaction === null ? {} : { redaction: args.redaction }),
     });
+    return { blocked: null, ahead, forGood: false, held: held() };
+  }
+  // Written by newer code, as in a rolling deploy, the event is that code's to read.
+  if (upcast !== null && stored > upcast.schemaVersion) {
+    const ahead = new SchemaAheadError({
+      eventId: event.id,
+      aggregateType: event.aggregateType,
+      aggregateId: event.aggregateId,
+      type: storedTypeOf(event),
+      position: event.position,
+      schemaVersion: stored,
+      known: upcast.schemaVersion,
+    });
+    if (strict) throw ahead;
     return { blocked: null, ahead, forGood: false, held: held() };
   }
   if (upcast !== null && version !== undefined && version < stored) {

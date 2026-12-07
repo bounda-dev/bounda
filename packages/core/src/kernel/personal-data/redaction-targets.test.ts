@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { checkReachable } from "./redaction.ts";
+import { checkReachable, redactionSeals } from "./redaction.ts";
 import {
   checkRedactionTargets,
   entryUnderCurrentNames,
@@ -320,6 +320,63 @@ describe("checkRedactionTargets of renamed types", () => {
         targets: [{ ...moved, type: "CustomerRegistered" }],
       }),
     ).rejects.toThrow("it is a CustomerMoved, not a CustomerRegistered");
+  });
+});
+
+describe("a redaction of an event newer code wrote", () => {
+  // In schema version 2 of its type, which this code reads up to version 1, named in version 1.
+  const writtenByNewer = async () => {
+    const storage = await memory().createStorage();
+    const event = pendingEvent({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      version: 1,
+      type: "CustomerRegistered",
+      id: "e-1",
+      person: "ana",
+      payload: { email: "ana@example.com" },
+    });
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [{ ...event, metadata: { ...event.metadata, schemaVersion: 2 } }],
+    });
+    return { storage, targets: [{ ...registered, schemaVersion: 1 }] };
+  };
+
+  it("is refused as that code's to apply, not as naming fields no upcaster reads back", async () => {
+    const { storage, targets } = await writtenByNewer();
+    const refused = await checkReachable({
+      eventStore: storage.eventStore,
+      checkpoints: storage.checkpointStore,
+      keys: { opened: async () => null },
+      rewrites: async () => false,
+      aggregates,
+      processes,
+      personId: "ana",
+      targets,
+    }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(SchemaAheadError);
+    expect((refused as Error).message).toBe(
+      "Event e-1 (customer.CustomerRegistered of customer:c-1, position 1) was written with schema version 2 by newer code, and this code reads customer.CustomerRegistered up to schema version 1. Deploy that code on every instance; roll forward, never back",
+    );
+  });
+
+  it("still applies, as that code decides, rather than being one no code applies", async () => {
+    const { storage, targets } = await writtenByNewer();
+
+    expect(
+      await redactionSeals({
+        eventStore: storage.eventStore,
+        keys: storage.personalKeys,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets,
+      }),
+    ).toBe(true);
   });
 });
 
