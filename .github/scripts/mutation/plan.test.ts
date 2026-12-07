@@ -282,19 +282,26 @@ describe("planFewestShards", () => {
     Math.max(...plan.map(({ minutes }) => minutes));
 
   it("takes one shard when the whole run fits the target", () => {
-    const plan = planFewestShards({ ...even, maxShards: 8, targetMinutes: 60 });
+    const plan = planFewestShards({ ...even, maxShards: 8, targetMinutes: 60, limitMinutes: 60 });
     expect(plan).toHaveLength(1);
   });
 
   it("takes the fewest shards whose slowest fits the target", () => {
     const two = slowest(planShards({ ...even, shards: 2 }));
     const four = slowest(planShards({ ...even, shards: 4 }));
-    expect(planFewestShards({ ...even, maxShards: 8, targetMinutes: two })).toHaveLength(2);
-    expect(planFewestShards({ ...even, maxShards: 8, targetMinutes: four })).toHaveLength(4);
+    const limitMinutes = 60;
+    expect(
+      planFewestShards({ ...even, maxShards: 8, targetMinutes: two, limitMinutes }),
+    ).toHaveLength(2);
+    expect(
+      planFewestShards({ ...even, maxShards: 8, targetMinutes: four, limitMinutes }),
+    ).toHaveLength(4);
   });
 
   it("takes no more than the most shards allowed", () => {
-    expect(planFewestShards({ ...even, maxShards: 3, targetMinutes: 0 })).toHaveLength(3);
+    expect(
+      planFewestShards({ ...even, maxShards: 3, targetMinutes: 0, limitMinutes: 60 }),
+    ).toHaveLength(3);
   });
 
   it("stops adding shards once a file over the target stands alone", () => {
@@ -302,7 +309,18 @@ describe("planFewestShards", () => {
       ...changed({ "big.ts": 400, "a.ts": 10, "b.ts": 10, "c.ts": 10 }),
       maxShards: 8,
       targetMinutes: 0,
+      limitMinutes: 60,
     });
     expect(plan.map(({ files }) => files)).toEqual([["big.ts"], ["a.ts", "b.ts", "c.ts"]]);
+  });
+
+  it("keeps the shards beside a file predicted past the limit within the limit", () => {
+    const files = changed({ "big.ts": 400, "a.ts": 100, "b.ts": 100, "c.ts": 100, "d.ts": 100 });
+    const big = slowest(planShards({ ...changed({ "big.ts": 400 }), shards: 1 }));
+    const limitMinutes = big / 2;
+    const plan = planFewestShards({ ...files, maxShards: 8, targetMinutes: 0, limitMinutes });
+    const beside = plan.filter((shard) => !shard.files.includes("big.ts"));
+    expect(beside.length).toBeGreaterThan(0);
+    expect(slowest(beside)).toBeLessThanOrEqual(limitMinutes);
   });
 });

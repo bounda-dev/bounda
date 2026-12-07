@@ -26,6 +26,8 @@ export interface PlanFewestShardsArgs extends Omit<PlanShardsArgs, "shards"> {
   readonly maxShards: number;
   // The most minutes a shard should take, which maxShards shards may not be enough for.
   readonly targetMinutes: number;
+  // The most minutes a shard may be predicted to take and still finish within its job's timeout.
+  readonly limitMinutes: number;
 }
 
 export interface PlanFewestShardsFunction {
@@ -215,14 +217,16 @@ export const planShards: PlanShardsFunction = ({ shards, ...args }) => pack(cost
 // Every shard is a runner held, with its own setup, out of the few a repository runs at once: a
 // pull request takes as many as bring its slowest shard under the target, so a small change
 // leaves the rest to the jobs of other pull requests. No shard beats the heaviest file alone,
-// so a file over the target takes no more shards than it needs to stand alone.
+// so a file over the target takes no more shards than it needs to stand alone, but the others
+// never follow one predicted past the limit.
 export const planFewestShards: PlanFewestShardsFunction = ({
   maxShards,
   targetMinutes,
+  limitMinutes,
   ...args
 }) => {
   const costs = costsOf(args);
-  const reachable = Math.max(targetMinutes, minutesOf(costs[0]?.ms ?? 0));
+  const reachable = Math.max(targetMinutes, Math.min(limitMinutes, minutesOf(costs[0]?.ms ?? 0)));
   for (let shards = 1; ; shards += 1) {
     const plan = pack(costs, shards);
     if (shards >= maxShards || Math.max(...plan.map(({ minutes }) => minutes)) <= reachable) {

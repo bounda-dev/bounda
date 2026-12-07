@@ -375,12 +375,14 @@ jobs:
               echo "::warning::No $PACKAGE report in the cache or on the dashboard: the shards test every mutant"
             fi
           fi
-          node .github/scripts/mutation-plan.ts "$PACKAGE" "$MAX_SHARDS" "$MUTATION_TARGET_MINUTES" "$incremental" > plan/plan.json 2>> plan.log
+          # A shard predicted near the job's timeout may not finish within it.
+          limit=$((MUTATION_TIMEOUT_MINUTES * 4 / 5))
+          node .github/scripts/mutation-plan.ts "$PACKAGE" "$MAX_SHARDS" "$MUTATION_TARGET_MINUTES" "$limit" "$incremental" > plan/plan.json 2>> plan.log
           # A file is the smallest unit a shard takes: one whose mutants alone near the mutation
           # job's timeout needs splitting in the source, not more shards.
-          awk -v package="$PACKAGE" -v limit="$MUTATION_TIMEOUT_MINUTES" '/^Shard / && $(NF-1) > limit * 0.8 {
+          awk -v package="$PACKAGE" -v limit="$limit" -v timeout="$MUTATION_TIMEOUT_MINUTES" '/^Shard / && $(NF-1) > limit {
             sub(":", "", $2)
-            print "::warning::Shard " $2 " of " package " is predicted to take " $(NF-1) " of its " limit " minutes"
+            print "::warning::Shard " $2 " of " package " is predicted to take " $(NF-1) " of its " timeout " minutes"
           }' plan.log
           if [ -f "$incremental" ]; then cp "$incremental" plan/incremental.json; fi
           {

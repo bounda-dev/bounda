@@ -1,6 +1,6 @@
 // Splits a package's `mutate` files among the fewest mutation shards, up to a most, whose slowest
 // is predicted to take no more than a target, and prints, as JSON, the files of each:
-// `node .github/scripts/mutation-plan.ts <package> <max shards> <target minutes> <incremental.json>`.
+// `node .github/scripts/mutation-plan.ts <package> <max shards> <target minutes> <limit minutes> <incremental.json>`.
 // The incremental file, the package's last report, need not exist; without it the files spread
 // by size. Every shard reads the same plan, made once, so no file is mutated twice or never. Each
 // shard's line on stderr predicts the time its job will take.
@@ -10,18 +10,21 @@ import { mutateFiles } from "./mutation/files.ts";
 import { planFewestShards } from "./mutation/plan.ts";
 import type { Report } from "./mutation/report.ts";
 
-const [name = "", maxShardsText = "", targetText = "", incremental = ""] = process.argv.slice(2);
+const [name = "", maxShardsText = "", targetText = "", limitText = "", incremental = ""] =
+  process.argv.slice(2);
 const maxShards = Number(maxShardsText);
 const targetMinutes = Number(targetText);
+const limitMinutes = Number(limitText);
 if (
   name === "" ||
   incremental === "" ||
   !Number.isInteger(maxShards) ||
   maxShards < 1 ||
-  !(targetMinutes > 0)
+  !(targetMinutes > 0) ||
+  !(limitMinutes > 0)
 ) {
   throw new Error(
-    "usage: mutation-plan.ts <package> <max shards> <target minutes> <incremental.json>",
+    "usage: mutation-plan.ts <package> <max shards> <target minutes> <limit minutes> <incremental.json>",
   );
 }
 const directory = join("packages", name);
@@ -37,6 +40,7 @@ const plan = planFewestShards({
   testSource: (path) => read(join(directory, path)),
   maxShards,
   targetMinutes,
+  limitMinutes,
 });
 for (const [index, { files, mutants, minutes }] of plan.entries()) {
   process.stderr.write(
