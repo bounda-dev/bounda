@@ -1811,6 +1811,7 @@ describe("a redaction of events whose targets name other schema versions than th
           name: "ValidationError",
           message:
             "The redaction r-1 waits to apply to an event stored in an older shape, while an instance of the previous code runs, and no forget ledger keeps it to apply once that instance stops: it applies nothing now, so ask for it again once the deploy has finished",
+          issues: [{ path: [], message: "Expected no instance of the previous code running" }],
         }),
         rows: [],
       });
