@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { TenantFence, TenantFenceStore } from "../adapter/storage/tenant-fence.ts";
+import {
+  sameFence,
+  type TenantFence,
+  type TenantFenceStore,
+} from "../adapter/storage/tenant-fence.ts";
 import { createFixedClock } from "../contracts/clock.ts";
+import { silentLogger } from "../contracts/logger.ts";
 import { createMemoryTenantFence } from "../memory/tenant-fence.ts";
 import {
+  createFreezeKeeper,
   createTenantFreezer,
   freezeStores,
   unfreezeStores,
@@ -143,6 +149,57 @@ describe("a freeze and an unfreeze of one tenant at once", () => {
     expect(await stateOf(shared)).toBe("database open, ledger open");
   });
 
+  it("leaves no read model's fence raised once an unfreeze opened the database's, though the freeze reaches it after", async () => {
+    // The read model's fence in a database of its own, and the database's own, as in one database.
+    for (const apart of [true, false]) {
+      const shared = await sharedStores();
+      const readModel = apart ? await fenceOf() : shared.storage.fence;
+      let reached: () => void = () => undefined;
+      const reaching = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let unfrozen: () => void = () => undefined;
+      const unfreezing = new Promise<void>((resolve) => {
+        unfrozen = resolve;
+      });
+      // The freeze stalls once it froze the database and the key record, before the read model.
+      const stalled = async (): Promise<void> => {
+        reached();
+        await unfreezing;
+      };
+      const freezing = freezeStores({
+        ...shared,
+        readModels: [
+          {
+            storage: {
+              fence: {
+                read: async () => {
+                  await stalled();
+                  return readModel.read();
+                },
+                set: async (fence, options) => {
+                  await stalled();
+                  return readModel.set(fence, options);
+                },
+              },
+            },
+          },
+        ],
+        clock: createFixedClock(new Date(AT)),
+        drain: async () => undefined,
+      });
+      await reaching;
+      await unfreezeStores({ ...shared, readModels: [{ storage: { fence: readModel } }] });
+      unfrozen();
+      await freezing;
+
+      expect(
+        `${await stateOf(shared)}, read model ${(await readModel.read()).state}`,
+        apart ? "apart" : "shared",
+      ).toBe("database open, ledger open, read model open");
+    }
+  });
+
   it("takes turns with a freeze on one instance", async () => {
     const shared = await sharedStores();
     const order: string[] = [];
@@ -176,14 +233,17 @@ describe("a freeze and an unfreeze of one tenant at once", () => {
   });
 });
 
-// Every interleaving of two calls over one database and one ledger, step by step: each read or set
-// of either fence, and each drain, is a step, taken in an order the exploration chooses, and either
-// call may die between two steps, never to take another. Two orders that differ only in steps that
-// commute, as two reads, or a read and a step on the other store, reach the same states, and one
-// of them is run: every state any order reaches is checked.
-describe("every interleaving of two freezes, or a freeze and an unfreeze, of one tenant", () => {
-  type Call = "freeze" | "refused" | "unfreeze";
-  type Start = "open" | "frozen" | "cut short";
+// Every interleaving of two calls over one tenant's stores, step by step: each read or set of a
+// fence or of the key record, each drain, and the moment a call that resolves tells its caller, is
+// a step, taken in an order the exploration chooses, and either call may die between two steps,
+// never to take another. Two orders that differ only in steps that commute, as two reads, a read
+// and a step on another store, or a set of a read model's fence or of the record and one of
+// another store, reach the same states, and one of them is run: every state any order reaches is
+// checked. The read model's fence is in a database of its own, or is the database's own.
+describe("every interleaving of two freezes, unfreezes or keepers of a recorded freeze, of one tenant", () => {
+  type Call = "freeze" | "refused" | "unfreeze" | "keep";
+  type Start = "open" | "frozen" | "cut short" | "thaw cut short" | "restored";
+  type Layout = "apart" | "shared";
   // `go <call>` lets the call take its next step, which `label` names; `die <call>` leaves it where
   // it is for good.
   interface Option {
@@ -191,23 +251,121 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
     readonly call: number;
     readonly label: string;
   }
+  interface Held {
+    readonly database: TenantFence;
+    readonly ledger: TenantFence;
+    readonly readModel: TenantFence;
+    readonly record: string | null;
+  }
 
-  const STARTS: Readonly<Record<Start, readonly [TenantFence, TenantFence]>> = {
-    open: [{ state: "open" }, { state: "open" }],
-    frozen: [FROZEN, FROZEN],
-    "cut short": [{ state: "open" }, FROZEN],
+  const OPEN: TenantFence = { state: "open" };
+  const STARTS: Readonly<Record<Start, Held>> = {
+    open: { database: OPEN, ledger: OPEN, readModel: OPEN, record: null },
+    frozen: { database: FROZEN, ledger: FROZEN, readModel: FROZEN, record: AT },
+    // A freeze that stopped once it raised the ledger's fence.
+    "cut short": { database: OPEN, ledger: FROZEN, readModel: OPEN, record: null },
+    // An unfreeze that stopped once it lowered the database's fence.
+    "thaw cut short": {
+      database: { state: "open", token: "thawed" },
+      ledger: FROZEN,
+      readModel: FROZEN,
+      record: null,
+    },
+    // A copy of the database restored by hand while the record says the tenant is frozen.
+    restored: { database: OPEN, ledger: OPEN, readModel: OPEN, record: AT },
   };
-  // A run longer than this is a livelock the exploration chose, cut where it is: two retries of
-  // either call fit.
-  const MAX_STEPS = 30;
+  // A run where a call lost more compare-and-sets than this, each sending it round again, is a
+  // livelock the exploration chose, cut where it is.
+  const LOST = 1;
+  const FROZEN_ALL = "database frozen, ledger frozen, read model frozen";
+  const OPEN_ALL = "database open, ledger open, read model open";
 
+  interface Tenant {
+    readonly database: TenantFenceStore;
+    readonly ledger: TenantFenceStore;
+    // The database's own in the shared layout.
+    readonly readModel: TenantFenceStore;
+    readonly record: { value: string | null };
+  }
+
+  const holding = async (held: TenantFence): Promise<TenantFenceStore> => {
+    const { store } = createMemoryTenantFence();
+    await store.set(held, { expected: await store.read() });
+    return store;
+  };
+
+  const tenantOf = async (start: Start, layout: Layout): Promise<Tenant> => {
+    const held = STARTS[start];
+    const database = await holding(held.database);
+    return {
+      database,
+      ledger: await holding(held.ledger),
+      readModel: layout === "shared" ? database : await holding(held.readModel),
+      record: { value: held.record },
+    };
+  };
+
+  const snapshot = async ({ database, ledger, readModel }: Tenant): Promise<string> =>
+    `database ${(await database.read()).state}, ledger ${(await ledger.read()).state}, read model ${(await readModel.read()).state}`;
+
+  // The stores as freezes and unfreezes take them, each step through `fence`.
+  const storesOf = (
+    tenant: Tenant,
+    fence: (name: string, store: TenantFenceStore) => TenantFenceStore = (_, store) => store,
+    record: (value: string | null) => Promise<void> = async (value) => {
+      tenant.record.value = value;
+    },
+  ) => {
+    const database = fence("database", tenant.database);
+    return {
+      tenant: "acme",
+      storage: { fence: database },
+      readModels: [
+        {
+          storage: {
+            fence:
+              tenant.readModel === tenant.database
+                ? database
+                : fence("readModel", tenant.readModel),
+          },
+        },
+      ],
+      ledger: { fence: fence("ledger", tenant.ledger) },
+      tenantKeys: {
+        freeze: async (at: string) => {
+          await record(at);
+          return at;
+        },
+        unfreeze: () => record(null),
+      },
+    };
+  };
+
+  const keeperOf = (stores: ReturnType<typeof storesOf>, record: () => Promise<string | null>) =>
+    createFreezeKeeper({
+      tenant: "acme",
+      storage: stores.storage,
+      readModels: () => stores.readModels.map(({ storage }) => storage),
+      ledger: stores.ledger,
+      record,
+      clock: createFixedClock(new Date(AT)),
+      logger: silentLogger,
+    });
+
+  const sets = ({ label }: Option): boolean => label.endsWith(" set");
+  const storeOf = ({ label }: Option): string | undefined => label.split(" ")[0];
+  // The stores whose fences are checked together after every set of either.
+  const checked = (store: string | undefined): boolean =>
+    store === "database" || store === "ledger";
+
+  // What a caller is told is checked against every store.
   const independent = (one: Option, other: Option): boolean => {
     if (one.call === other.call) return false;
-    if ([one.label, other.label].some((label) => label === "die" || label === "drain")) return true;
-    const [store, kind] = one.label.split(" ");
-    const [otherStore, otherKind] = other.label.split(" ");
-    if (kind === "read" && otherKind === "read") return true;
-    return store !== otherStore && (kind === "read" || otherKind === "read");
+    if (!sets(one) && !sets(other)) return true;
+    const [setting, beside] = sets(one) ? [one, other] : [other, one];
+    if (beside.label === "die" || beside.label === "drain") return true;
+    if (beside.label === "told" || storeOf(setting) === storeOf(beside)) return false;
+    return !sets(beside) || !checked(storeOf(setting)) || !checked(storeOf(beside));
   };
 
   interface Run {
@@ -217,21 +375,25 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
     readonly died: boolean;
     // Ended before every call did: cut as a livelock, or every order left covered by another.
     readonly ended: boolean;
-    readonly database: TenantFence;
-    readonly ledger: TenantFence;
-    readonly shared: Awaited<ReturnType<typeof sharedStores>>;
+    readonly tenant: Tenant;
   }
 
   const runOnce = async (
     calls: readonly Call[],
     start: Start,
+    layout: Layout,
     choose: (depth: number, options: readonly Option[]) => number | null,
   ): Promise<Run> => {
-    const [database, ledger] = STARTS[start];
-    const shared = { ...(await sharedStores(ledger)), storage: { fence: await fenceOf(database) } };
+    const tenant = await tenantOf(start, layout);
     const waiting = new Map<number, { readonly label: string; readonly resume: () => void }>();
     const outcomes: (string | undefined)[] = calls.map(() => undefined);
     const violations: string[] = [];
+    // The call that made each change of the database's or the ledger's fence, in order, and how
+    // many there were once each call's last set of the database's fence stood. A read model's alone
+    // is no later call's change: only a call that changed the database's sets it.
+    const changes: number[] = [];
+    const committed = new Map<number, number>();
+    const lost: number[] = calls.map(() => 0);
     let wake: () => void = () => undefined;
     const quiet = (): Promise<void> =>
       new Promise((resolve) => {
@@ -242,27 +404,41 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
         waiting.set(call, { label, resume });
         wake();
       });
-    const gated = (name: string, store: TenantFenceStore, call: number): TenantFenceStore => ({
-      read: async () => {
-        await pause(call, `${name} read`);
-        return store.read();
-      },
-      set: async (fence, options) => {
-        await pause(call, `${name} set`);
-        const stands = await store.set(fence, options);
-        const state = await stateOf(shared);
-        if (state === "database frozen, ledger open") violations.push(state);
-        return stands;
-      },
-    });
+    const gated =
+      (call: number) =>
+      (name: string, store: TenantFenceStore): TenantFenceStore => ({
+        read: async () => {
+          await pause(call, `${name} read`);
+          return store.read();
+        },
+        set: async (fence, options) => {
+          await pause(call, `${name} set`);
+          const before = await store.read();
+          const stands = await store.set(fence, options);
+          if (!sameFence(stands, fence)) lost[call] = (lost[call] ?? 0) + 1;
+          if (!checked(name)) return stands;
+          if (!sameFence(before, stands)) changes.push(call);
+          if (name === "database" && sameFence(stands, fence)) committed.set(call, changes.length);
+          const [database, ledger] = [await tenant.database.read(), await tenant.ledger.read()];
+          if (database.state === "frozen" && ledger.state === "open") {
+            violations.push("database frozen, ledger open");
+          }
+          return stands;
+        },
+      });
+    // The record is a step only where a keeper reads it.
+    const keeping = calls.includes("keep");
     const callOf = (kind: Call, call: number): Promise<unknown> => {
-      const stores = {
-        tenant: "acme",
-        storage: { fence: gated("database", shared.storage.fence, call) },
-        readModels: [],
-        ledger: { fence: gated("ledger", shared.ledger.fence, call) },
-        tenantKeys: null,
-      };
+      const stores = storesOf(tenant, gated(call), async (value) => {
+        if (keeping) await pause(call, "record set");
+        tenant.record.value = value;
+      });
+      if (kind === "keep") {
+        return keeperOf(stores, async () => {
+          await pause(call, "record read");
+          return tenant.record.value;
+        }).keep();
+      }
       if (kind === "unfreeze") return unfreezeStores(stores);
       return freezeStores({
         ...stores,
@@ -273,6 +449,17 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
         },
       });
     };
+    // A caller told its freeze or unfreeze resolved finds every store so, unless another call
+    // changed the database's or the ledger's fence since its own last change of the database's.
+    const told = async (kind: Call, call: number): Promise<void> => {
+      if (kind !== "freeze" && kind !== "unfreeze") return;
+      await pause(call, "told");
+      if (changes.slice(committed.get(call) ?? 0).some((by) => by !== call)) return;
+      const state = await snapshot(tenant);
+      if (state !== (kind === "freeze" ? FROZEN_ALL : OPEN_ALL)) {
+        violations.push(`${kind} told while ${state}`);
+      }
+    };
     const settle = (call: number, outcome: string): void => {
       outcomes[call] = outcome;
       wake();
@@ -280,30 +467,28 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
     for (const [call, kind] of calls.entries()) {
       const settled = quiet();
       void callOf(kind, call).then(
-        () => settle(call, "resolved"),
+        async () => {
+          await told(kind, call);
+          settle(call, "resolved");
+        },
         (error: unknown) => settle(call, `rejected: ${(error as Error).message}`),
       );
       await settled;
     }
     const steps: string[] = [];
     let died = false;
-    const end = async (ended: boolean): Promise<Run> => ({
-      violations,
-      outcomes,
-      steps,
-      died,
-      ended,
-      shared,
-      database: await shared.storage.fence.read(),
-      ledger: await shared.ledger.fence.read(),
-    });
+    // The call that took the last step: a death commutes with every step of the other call, so
+    // dying right after its own last step stands for dying anywhere after it.
+    let last: number | null = null;
+    const end = (ended: boolean): Run => ({ violations, outcomes, steps, died, ended, tenant });
     for (;;) {
       const calling = [...waiting.entries()].sort(([one], [other]) => one - other);
       if (calling.length === 0) return end(false);
-      if (steps.length >= MAX_STEPS) return end(true);
+      if (lost.some((count) => count > LOST)) return end(true);
+      const dying = died ? [] : calling.filter(([call]) => last === null || last === call);
       const options: Option[] = [
         ...calling.map(([call, { label }]) => ({ key: `go ${call}`, call, label })),
-        ...(died ? [] : calling.map(([call]) => ({ key: `die ${call}`, call, label: "die" }))),
+        ...dying.map(([call]) => ({ key: `die ${call}`, call, label: "die" })),
       ];
       const index = choose(steps.length, options);
       if (index === null) return end(true);
@@ -312,6 +497,7 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
       if (option === undefined || next === undefined) throw new Error("no such choice");
       steps.push(`${option.key}: ${option.label}`);
       waiting.delete(option.call);
+      last = option.call;
       if (option.label === "die") {
         died = true;
         continue;
@@ -327,6 +513,7 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
   const explore = async (
     calls: readonly Call[],
     start: Start,
+    layout: Layout,
     visit: (run: Run) => Promise<void>,
   ): Promise<number> => {
     interface Frame {
@@ -344,7 +531,7 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
     const stack: Frame[] = [];
     let runs = 0;
     for (;;) {
-      const run = await runOnce(calls, start, (depth, options) => {
+      const run = await runOnce(calls, start, layout, (depth, options) => {
         const known = stack[depth];
         if (known !== undefined) return known.chosen;
         const parent = stack[depth - 1];
@@ -375,67 +562,104 @@ describe("every interleaving of two freezes, or a freeze and an unfreeze, of one
     }
   };
 
-  const both = (run: Run): string => `database ${run.database.state}, ledger ${run.ledger.state}`;
-
-  // What every run must hold, and what a run every call finished must end in.
+  // What every run must hold, on the starts given and in either layout, and what a run every call
+  // finished must end in, once a keeper among them has kept the record's freeze as it does every
+  // interval.
   const holds =
     (
       calls: readonly Call[],
+      starts: readonly Start[],
       ended: (run: Run, start: Start) => readonly string[],
     ): (() => Promise<void>) =>
     async () => {
-      for (const start of Object.keys(STARTS) as Start[]) {
-        let finished = 0;
-        let deaths = 0;
-        await explore(calls, start, async (run) => {
-          expect(run.violations, `${start}: ${run.steps.join(", ")}`).toEqual([]);
-          if (run.ended) return;
-          if (run.died) {
-            deaths += 1;
-            // Whatever a call that died left, the next freeze freezes both and the next unfreeze
-            // opens both.
-            const clock = createFixedClock(new Date(AT));
-            await freezeStores({ ...run.shared, clock, drain: async () => undefined });
-            expect(await stateOf(run.shared)).toBe("database frozen, ledger frozen");
-            await unfreezeStores(run.shared);
-            expect(await stateOf(run.shared)).toBe("database open, ledger open");
-            return;
-          }
-          finished += 1;
-          expect(ended(run, start), `${start}: ${run.steps.join(", ")}`).toContain(both(run));
-        });
-        expect([finished > 0, deaths > 0]).toEqual([true, true]);
+      for (const layout of ["apart", "shared"] as const) {
+        for (const start of starts) {
+          let finished = 0;
+          let deaths = 0;
+          await explore(calls, start, layout, async (run) => {
+            const where = `${layout}, ${start}: ${run.steps.join(", ")}`;
+            expect(run.violations, where).toEqual([]);
+            if (run.ended) return;
+            const stores = storesOf(run.tenant);
+            if (run.died) {
+              deaths += 1;
+              // Whatever a call that died left, the next freeze freezes every store and the next
+              // unfreeze opens every one.
+              const clock = createFixedClock(new Date(AT));
+              await freezeStores({ ...stores, clock, drain: async () => undefined });
+              expect(await snapshot(run.tenant), where).toBe(FROZEN_ALL);
+              await unfreezeStores(stores);
+              expect(await snapshot(run.tenant), where).toBe(OPEN_ALL);
+              return;
+            }
+            finished += 1;
+            if (calls.includes("keep")) {
+              const keeper = keeperOf(stores, async () => run.tenant.record.value);
+              let raised = true;
+              while (raised) raised = await keeper.keep();
+            }
+            expect(ended(run, start), where).toContain(await snapshot(run.tenant));
+          });
+          expect([finished > 0, deaths > 0], `${layout}, ${start}`).toEqual([true, true]);
+        }
       }
     };
 
-  const FROZEN_BOTH = "database frozen, ledger frozen";
-  const OPEN_BOTH = "database open, ledger open";
+  // The record is read by none of these calls: a copy restored under it is one open to them.
+  const EVERY_START: readonly Start[] = ["open", "frozen", "cut short", "thaw cut short"];
 
   it(
-    "two freezes that commit: both stores frozen",
-    holds(["freeze", "freeze"], () => [FROZEN_BOTH]),
+    "two freezes that commit: every store frozen",
+    holds(["freeze", "freeze"], EVERY_START, () => [FROZEN_ALL]),
   );
 
   it(
-    "a freeze that commits beside one whose drain rejects: both stores frozen",
-    holds(["freeze", "refused"], (run) => {
+    "a freeze that commits beside one whose drain rejects: every store frozen",
+    holds(["freeze", "refused"], EVERY_START, (run) => {
       expect(run.outcomes).toEqual(["resolved", "rejected: refused"]);
-      return [FROZEN_BOTH];
+      return [FROZEN_ALL];
     }),
   );
 
   it(
     "two freezes whose drains reject: as found, the ledger's fence lowered while the database's is open",
-    holds(["refused", "refused"], (_, start) => [start === "frozen" ? FROZEN_BOTH : OPEN_BOTH]),
+    holds(["refused", "refused"], ["open", "frozen", "cut short"], (_, start) => [
+      start === "frozen" ? FROZEN_ALL : OPEN_ALL,
+    ]),
   );
 
   it(
-    "a freeze and an unfreeze: both stores frozen or both open",
-    holds(["freeze", "unfreeze"], () => [FROZEN_BOTH, OPEN_BOTH]),
+    "a freeze and an unfreeze: every store frozen or every one open",
+    holds(["freeze", "unfreeze"], EVERY_START, () => [FROZEN_ALL, OPEN_ALL]),
   );
 
   it(
-    "an unfreeze and a freeze whose drain rejects: both stores open",
-    holds(["unfreeze", "refused"], () => [OPEN_BOTH]),
+    "an unfreeze and a freeze whose drain rejects: every store open",
+    holds(["unfreeze", "refused"], EVERY_START, () => [OPEN_ALL]),
+  );
+
+  it(
+    "two unfreezes: every store open",
+    holds(["unfreeze", "unfreeze"], EVERY_START, () => [OPEN_ALL]),
+  );
+
+  it(
+    "a keeper of the recorded freeze beside a freeze: every store frozen",
+    holds(["keep", "freeze"], ["open", "frozen", "restored"], () => [FROZEN_ALL]),
+  );
+
+  it(
+    "a keeper of the recorded freeze beside an unfreeze, which lowers the record: every store open",
+    holds(["keep", "unfreeze"], ["frozen", "restored"], () => [OPEN_ALL]),
+  );
+
+  it(
+    "a keeper of the recorded freeze beside a freeze whose drain rejects: every store frozen",
+    holds(["keep", "refused"], ["frozen", "restored"], () => [FROZEN_ALL]),
+  );
+
+  it(
+    "two keepers of the recorded freeze: every store frozen",
+    holds(["keep", "keep"], ["restored"], () => [FROZEN_ALL]),
   );
 });

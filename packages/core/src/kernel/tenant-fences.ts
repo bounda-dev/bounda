@@ -47,6 +47,9 @@ const refuseForgotten = (fence: TenantFence): void => {
 
 const freshToken = (): string => crypto.randomUUID();
 
+const fencesOf = (readModels: FencedStores["readModels"]): readonly TenantFenceStore[] =>
+  readModels.map(({ storage }) => storage.fence);
+
 // Sets `fence` over `found` in one compare-and-set, and resolves whether it stands: `false` once
 // another call changed the fence after `found` was read.
 const replaced = async (
@@ -84,19 +87,43 @@ const raiseLedger = async (
   }
 };
 
+// Sets each read model's fence to `fence`, token included, while the database's still holds it as
+// the call set it. A freeze, an unfreeze or a lowering of the ledger's that changes the database's
+// fence after sets each read model's after it too, so of two sets of one read model's fence the
+// stale one fails or lands first: none is left raised while the database's is open. A read model's
+// that is the database's own, in the same database, is never set here.
+const follow = async (
+  storage: TenantFenceStore,
+  readModels: readonly TenantFenceStore[],
+  fence: TenantFence,
+): Promise<void> => {
+  for (const readModel of readModels) {
+    for (;;) {
+      const found = await readModel.read();
+      if (found.state === "forgotten" || sameFence(found, fence)) break;
+      if (!sameFence(await storage.read(), fence)) return;
+      if (await replaced(readModel, found, fence)) break;
+    }
+  }
+};
+
 // Lowers the ledger's fence from `raised`, once the database's stands open under a token of its
-// own; leaves it as it is while the database's is not open.
+// own, which the read models' follow; leaves it as it is while the database's is not open.
 const lowerLedger = async (
   storage: TenantFenceStore,
+  readModels: readonly TenantFenceStore[],
   ledger: TenantFenceStore,
   raised: TenantFence,
 ): Promise<void> => {
   for (;;) {
     const found = await storage.read();
     if (found.state !== "open") return;
-    if (await replaced(storage, found, { state: "open", token: freshToken() })) break;
+    const opened: TenantFence = { state: "open", token: freshToken() };
+    if (!(await replaced(storage, found, opened))) continue;
+    await follow(storage, readModels, opened);
+    await ledger.set({ state: "open" }, { expected: raised });
+    return;
   }
-  await ledger.set({ state: "open" }, { expected: raised });
 };
 
 // The ledger's fence goes first, so no intention lands that the database would then refuse; what
@@ -123,14 +150,14 @@ export const freezeStores: FreezeStoresFunction = async ({
       await drain();
     } catch (error) {
       if (ledger !== null && raised !== null) {
-        await lowerLedger(storage.fence, ledger.fence, raised);
+        await lowerLedger(storage.fence, fencesOf(readModels), ledger.fence, raised);
       }
       throw error;
     }
     const fence: TenantFence = { state: "frozen", tenant, since, token: freshToken() };
     if (!(await replaced(storage.fence, found, fence))) continue;
     await tenantKeys?.freeze(since);
-    for (const { storage: readModel } of readModels) await readModel.fence.set(fence);
+    await follow(storage.fence, fencesOf(readModels), fence);
     return { tenant, frozenAt: since };
   }
 };
@@ -176,8 +203,9 @@ export const unfreezeStores: UnfreezeStoresFunction = async ({
     if (held !== null) refuseForgotten(held);
     const found = await storage.fence.read();
     refuseForgotten(found);
-    if (!(await replaced(storage.fence, found, { state: "open", token: freshToken() }))) continue;
-    for (const { storage: readModel } of readModels) await readModel.fence.set({ state: "open" });
+    const opened: TenantFence = { state: "open", token: freshToken() };
+    if (!(await replaced(storage.fence, found, opened))) continue;
+    await follow(storage.fence, fencesOf(readModels), opened);
     if (ledger === null || held === null) return;
     if (await replaced(ledger.fence, held, { state: "open" })) return;
   }
@@ -356,7 +384,12 @@ export const createFreezeKeeper: CreateFreezeKeeperFunction = ({
           await replaced(store.fence, fence, { state: "open", token: freshToken() });
         }
         if (ledger !== null && ledgerRaised !== null) {
-          await lowerLedger(storage.fence, ledger.fence, ledgerRaised);
+          await lowerLedger(
+            storage.fence,
+            readModels().map(({ fence }) => fence),
+            ledger.fence,
+            ledgerRaised,
+          );
         }
         return false;
       }

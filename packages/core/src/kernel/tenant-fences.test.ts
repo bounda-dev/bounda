@@ -122,7 +122,7 @@ describe("freezing a tenant's stores", () => {
     expect(calls).toEqual(["ledger frozen", "storage forgotten", "storage frozen"]);
   });
 
-  it("lowers the ledger's fence back once the database's stands open under a token of its own when the drain rejects, and leaves a frozen database's as it is", async () => {
+  it("lowers the ledger's fence back once the database's stands open under a token of its own, the read models' following it, when the drain rejects, and leaves a frozen database's as it is", async () => {
     const refused = new Error("an entry waits");
     const drain = async () => {
       throw refused;
@@ -131,9 +131,17 @@ describe("freezing a tenant's stores", () => {
     const calls: string[] = [];
     const stores = storesOf(calls);
     await expect(freezeStores({ ...stores, clock, drain })).rejects.toBe(refused);
-    expect(calls).toEqual(["ledger frozen", "storage open", "ledger open"]);
+    expect(calls).toEqual([
+      "ledger frozen",
+      "storage open",
+      "orders open",
+      "totals open",
+      "ledger open",
+    ]);
     expect(await stores.ledger.fence.read()).toEqual({ state: "open" });
-    expect(await stores.storage.fence.read()).toEqual({ state: "open", token: expect.any(String) });
+    const opened = await stores.storage.fence.read();
+    expect(opened).toEqual({ state: "open", token: expect.any(String) });
+    for (const { storage } of stores.readModels) expect(await storage.fence.read()).toEqual(opened);
     const cut: string[] = [];
     const short = storesOf(cut, { storage: FROZEN, ledger: FROZEN });
     await expect(freezeStores({ ...short, clock, drain })).rejects.toBe(refused);

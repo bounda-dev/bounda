@@ -520,7 +520,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * since when; calling it again resolves to the same freeze, finishing one cut short. Beside
    * another freeze or an unfreeze of the tenant, on this instance or another, and whatever stops or
    * stalls between two of their steps, the database's fence is never raised while the ledger's is
-   * open: a freeze that resolves leaves both raised, unless an unfreeze lowered them after. Rejects
+   * open, and no read model's stays raised once the database's is lowered: a freeze that resolves
+   * leaves every fence raised, unless an unfreeze lowered them after. Rejects
    * with `TenantForgottenError` for a forgotten tenant, and with `ValidationError` when `tenant`
    * is not the app's. Rejects too while the ledger holds an entry this code cannot commit yet,
    * raising no fence of the database's and lowering the ledger's it raised once the database's
