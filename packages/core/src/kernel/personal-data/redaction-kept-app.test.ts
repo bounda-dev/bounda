@@ -537,6 +537,36 @@ describe.each([
       expect(redactedIn(sealed, "email")).toBe(true);
       expect((await now.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
     });
+
+    it("is read before the walk writes its event, though code before recorded it too late for the reconciliation the walk runs to take it", async () => {
+      const store = storeOf();
+      const first = await start(store, emailedBefore);
+      await send(first.app, "giveEmail", { customerId: "c-1", email: "Ann@Example.com" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const [stored] = await eventsOf(first.adapter);
+      const older = await start(store, emailedBefore);
+      const now = await start(store, emailedAfter, { beside: older });
+      await now.app.runUntilIdle();
+      await older.stop();
+      now.clock.advance(2 * 60_000);
+      // Code before recorded it moments before it stopped, and its transaction never ran.
+      const recordedAt = new Date(now.clock.now().getTime() - 10_000).toISOString();
+      await appendToLedger(store, [
+        { ...intended([targetOf(stored, "EmailGiven", ["email"], 1)]), forgottenAt: recordedAt },
+      ]);
+
+      await now.app.runUntilIdle();
+
+      const [left] = await eventsOf(now.adapter);
+      expect(left?.metadata.schemaVersion).toBe(1);
+      now.clock.advance(2 * 60_000);
+      await now.app.runUntilIdle();
+      const [sealed] = await eventsOf(now.adapter);
+      expect(sealed?.metadata.schemaVersion).toBe(2);
+      expect(redactedIn(sealed, "email")).toBe(true);
+      expect((await now.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+    });
   });
 
   describe("that the settling of a redaction records, of what code before wrote after it", () => {

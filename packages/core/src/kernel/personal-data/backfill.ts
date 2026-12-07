@@ -161,8 +161,10 @@ export interface CreatePersonalDataBackfillArgs {
   // Runs a reconciliation, once an instance on other marks no longer runs, before the walk writes
   // any event in its current shape: one a redaction that waited for that instance names in an older
   // shape is written so by the redaction itself, sealed, and one whose redaction this code has yet
-  // to read is not written past it. Resolves whether it read the ledger through; the walk rewrites
-  // nothing until one has. Without it, the walk leaves only the events `heldBackPositions` names.
+  // to read is not written past it. Resolves whether it read the ledger through and left no
+  // redaction for being young, which that instance may have recorded just before it stopped; the
+  // walk rewrites nothing until one has. Without it, the walk leaves only the events
+  // `heldBackPositions` names.
   readonly settle?: () => Promise<boolean>;
 }
 

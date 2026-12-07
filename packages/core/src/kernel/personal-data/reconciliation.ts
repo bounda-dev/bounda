@@ -656,6 +656,15 @@ export interface ForgetLedgerReconciliation {
   declared(count: number): void;
 }
 
+export interface ForgetLedgerSettling extends ForgetLedgerReconciliation {
+  // Reconciles, and resolves whether it read the ledger through and left no redaction for being
+  // young: what the backfill runs before it writes any event in its current shape, once no instance
+  // of other code runs. Such an intention may be one an instance of that code recorded before it
+  // stopped, naming an event's fields in the shape that code wrote it in, which no upcaster reads
+  // back once the event is written in its current one.
+  settle(now: Date): Promise<boolean>;
+}
+
 // A store the tenant's entries were kept in before, which its configuration names among
 // `formerForgetLedgers`: read as the ledger in force is, from the row the database keeps of where
 // it read that store.
@@ -725,7 +734,7 @@ export interface CreateForgetLedgerReconciliationArgs {
 }
 
 export interface CreateForgetLedgerReconciliationFunction {
-  (args: CreateForgetLedgerReconciliationArgs): ForgetLedgerReconciliation;
+  (args: CreateForgetLedgerReconciliationArgs): ForgetLedgerSettling;
 }
 
 /**
@@ -870,6 +879,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     readonly forgotten: number;
     readonly intended: number;
     readonly young: number | null;
+    // Whether a redaction is among the entries it left for being young.
+    readonly youngRedaction: boolean;
     // Why the first entry left for another reason than its age waits, `null` when none does.
     readonly waits: BoundaError | null;
     readonly kept: string | null;
@@ -936,6 +947,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Of those, the intentions whose commit the ledger never saw, which may never have happened.
     let intended = 0;
     let youngest: number | null = null;
+    let youngRedaction = false;
     let waits: BoundaError | null = null;
     let kept: string | null = null;
     let waiting = 0;
@@ -1003,6 +1015,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // may be of a forgetting still committing.
           if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
             youngest = Math.max(youngest ?? time, time);
+            youngRedaction ||= entry.redaction !== undefined;
             leave(entry);
             continue;
           }
@@ -1086,6 +1099,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       forgotten,
       intended,
       young: youngest === null ? null : youngest + FORGET_LEDGER_GRACE_MS,
+      youngRedaction,
       waits,
       kept,
       waiting,
@@ -1149,13 +1163,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     await checkpointStore.remove(FORGET_LEDGER_HELD_UNTIL);
   };
 
-  const reconcile = async (now: Date): Promise<number | ReconciliationFailed> => {
+  const reconciled = async (now: Date): Promise<PassResult | ReconciliationFailed> => {
     const at = now.getTime();
-    let forgotten: number;
-    let intended: number;
-    let young: number | null;
+    let result: PassResult;
     try {
-      ({ forgotten, intended, young } = await run(at));
+      result = await run(at);
     } catch (error) {
       done = false;
       // What newer code wrote waits for that code, spending no attempt.
@@ -1176,15 +1188,15 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       );
       return { failed: error };
     }
-    if (forgotten > 0) {
+    if (result.forgotten > 0) {
       logger.warn("committed again forgettings the database did not hold", {
-        forgotten,
-        intentions: intended,
+        forgotten: result.forgotten,
+        intentions: result.intended,
       });
     }
     done = true;
     restoredSince = false;
-    dueAt = young;
+    dueAt = result.young;
     periodicAt = at + reconcileEveryMs;
     await release().catch((error: unknown) =>
       logger.error("forget ledger's reconciliation hold could not be cleared", { error }),
@@ -1192,7 +1204,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     await advance(FORGET_LEDGER_LAST_RUN, at).catch((error: unknown) =>
       logger.error("forget ledger's last reconciliation could not be kept", { error }),
     );
-    return forgotten;
+    return result;
+  };
+
+  const reconcile = async (now: Date): Promise<number | ReconciliationFailed> => {
+    const result = await reconciled(now);
+    return "failed" in result ? result : result.forgotten;
   };
 
   // Recorded once it removed an entry; a prune that rejects may have removed some, as one given up
@@ -1263,6 +1280,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   return {
     reconcile,
+    settle: async (now) => {
+      const result = await reconciled(now);
+      return !("failed" in result) && !result.youngRedaction;
+    },
     sweep: async (now) => {
       const at = now.getTime();
       if (dueAt !== null && at >= dueAt) {
