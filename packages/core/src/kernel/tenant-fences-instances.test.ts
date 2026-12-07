@@ -605,106 +605,115 @@ describe("every interleaving of two freezes, unfreezes or keepers of a recorded 
     }
   };
 
-  // What every run must hold, on the starts given and in every layout, and what a run every call
-  // finished must end in, once a keeper has kept the record's freeze as every instance's does every
-  // interval.
-  const holds =
-    (
-      calls: readonly Call[],
-      starts: readonly Start[],
-      ended: (run: Run, start: Start) => readonly string[],
-    ): (() => Promise<void>) =>
-    async () => {
-      for (const layout of ["apart", "shared", "unledgered"] as const) {
-        for (const start of starts) {
-          let finished = 0;
-          let deaths = 0;
-          await explore(calls, start, layout, async (run) => {
-            const where = `${layout}, ${start}: ${run.steps.join(", ")}`;
-            expect(run.violations, where).toEqual([]);
-            if (run.ended) return;
-            const stores = storesOf(run.tenant);
-            if (run.died) {
-              deaths += 1;
-              // Whatever a call that died left, the next freeze freezes every store and the next
-              // unfreeze opens every one.
-              const clock = createFixedClock(new Date(AT));
-              await freezeStores({ ...stores, clock, drain: async () => undefined });
-              expect(await snapshot(run.tenant), where).toBe(FROZEN_ALL);
-              await unfreezeStores(stores);
-              expect(await snapshot(run.tenant), where).toBe(OPEN_ALL);
-              return;
-            }
-            finished += 1;
-            // The stores and the record agree once every freeze and unfreeze finished, and what the
-            // record says, which every instance's keeper keeps an interval later, changes nothing.
-            const ends = ended(run, start);
-            if (!calls.includes("keep")) expect(ends, where).toContain(await snapshot(run.tenant));
-            const keeper = keeperOf(stores, async () => run.tenant.record.value);
-            let raised = true;
-            while (raised) raised = await keeper.keep();
-            expect(ends, where).toContain(await snapshot(run.tenant));
-          });
-          expect([finished > 0, deaths > 0], `${layout}, ${start}`).toEqual([true, true]);
+  const LAYOUTS: readonly Layout[] = ["apart", "shared", "unledgered"];
+
+  // What every run must hold, on each start given and in each layout, a case of its own, and what a
+  // run every call finished must end in, once a keeper has kept the record's freeze as every
+  // instance's does every interval.
+  const holds = (
+    name: string,
+    calls: readonly Call[],
+    starts: readonly Start[],
+    ended: (run: Run, start: Start) => readonly string[],
+  ): void => {
+    const cases = LAYOUTS.flatMap((layout) => starts.map((start) => [layout, start] as const));
+    it.for(cases)(`${name} [%s, %s]`, async ([layout, start]) => {
+      let finished = 0;
+      let deaths = 0;
+      await explore(calls, start, layout, async (run) => {
+        const where = run.steps.join(", ");
+        expect(run.violations, where).toEqual([]);
+        if (run.ended) return;
+        const stores = storesOf(run.tenant);
+        if (run.died) {
+          deaths += 1;
+          // Whatever a call that died left, the next freeze freezes every store and the next
+          // unfreeze opens every one.
+          const clock = createFixedClock(new Date(AT));
+          await freezeStores({ ...stores, clock, drain: async () => undefined });
+          expect(await snapshot(run.tenant), where).toBe(FROZEN_ALL);
+          await unfreezeStores(stores);
+          expect(await snapshot(run.tenant), where).toBe(OPEN_ALL);
+          return;
         }
-      }
-    };
+        finished += 1;
+        // The stores and the record agree once every freeze and unfreeze finished, and what the
+        // record says, which every instance's keeper keeps an interval later, changes nothing.
+        const ends = ended(run, start);
+        if (!calls.includes("keep")) expect(ends, where).toContain(await snapshot(run.tenant));
+        const keeper = keeperOf(stores, async () => run.tenant.record.value);
+        let raised = true;
+        while (raised) raised = await keeper.keep();
+        expect(ends, where).toContain(await snapshot(run.tenant));
+      });
+      expect([finished > 0, deaths > 0]).toEqual([true, true]);
+    });
+  };
 
   // A copy restored under a record that says frozen is one a keeper keeps, as these calls do not.
   const EVERY_START: readonly Start[] = ["open", "frozen", "cut short", "thaw cut short"];
+  holds("two freezes that commit: every store frozen", ["freeze", "freeze"], EVERY_START, () => [
+    FROZEN_ALL,
+  ]);
 
-  it(
-    "two freezes that commit: every store frozen",
-    holds(["freeze", "freeze"], EVERY_START, () => [FROZEN_ALL]),
-  );
-
-  it(
+  holds(
     "a freeze that commits beside one whose drain rejects: every store frozen",
-    holds(["freeze", "refused"], EVERY_START, (run) => {
+    ["freeze", "refused"],
+    EVERY_START,
+    (run) => {
       expect(run.outcomes).toEqual(["resolved", "rejected: refused"]);
       return [FROZEN_ALL];
-    }),
+    },
   );
 
-  it(
+  holds(
     "two freezes whose drains reject: as found, the ledger's fence lowered while the database's is open",
-    holds(["refused", "refused"], ["open", "frozen", "cut short"], (_, start) => [
-      start === "frozen" ? FROZEN_ALL : OPEN_ALL,
-    ]),
+    ["refused", "refused"],
+    ["open", "frozen", "cut short"],
+    (_, start) => [start === "frozen" ? FROZEN_ALL : OPEN_ALL],
   );
 
-  it(
+  holds(
     "a freeze and an unfreeze: every store frozen or every one open",
-    holds(["freeze", "unfreeze"], EVERY_START, () => [FROZEN_ALL, OPEN_ALL]),
+    ["freeze", "unfreeze"],
+    EVERY_START,
+    () => [FROZEN_ALL, OPEN_ALL],
   );
 
-  it(
+  holds(
     "an unfreeze and a freeze whose drain rejects: every store open",
-    holds(["unfreeze", "refused"], EVERY_START, () => [OPEN_ALL]),
+    ["unfreeze", "refused"],
+    EVERY_START,
+    () => [OPEN_ALL],
   );
 
-  it(
-    "two unfreezes: every store open",
-    holds(["unfreeze", "unfreeze"], EVERY_START, () => [OPEN_ALL]),
-  );
+  holds("two unfreezes: every store open", ["unfreeze", "unfreeze"], EVERY_START, () => [OPEN_ALL]);
 
-  it(
+  holds(
     "a keeper of the recorded freeze beside a freeze: every store frozen",
-    holds(["keep", "freeze"], ["open", "frozen", "restored"], () => [FROZEN_ALL]),
+    ["keep", "freeze"],
+    ["open", "frozen", "restored"],
+    () => [FROZEN_ALL],
   );
 
-  it(
+  holds(
     "a keeper of the recorded freeze beside an unfreeze, which lowers the record: every store open",
-    holds(["keep", "unfreeze"], ["frozen", "restored"], () => [OPEN_ALL]),
+    ["keep", "unfreeze"],
+    ["frozen", "restored"],
+    () => [OPEN_ALL],
   );
 
-  it(
+  holds(
     "a keeper of the recorded freeze beside a freeze whose drain rejects: every store frozen",
-    holds(["keep", "refused"], ["frozen", "restored"], () => [FROZEN_ALL]),
+    ["keep", "refused"],
+    ["frozen", "restored"],
+    () => [FROZEN_ALL],
   );
 
-  it(
+  holds(
     "two keepers of the recorded freeze: every store frozen",
-    holds(["keep", "keep"], ["restored"], () => [FROZEN_ALL]),
+    ["keep", "keep"],
+    ["restored"],
+    () => [FROZEN_ALL],
   );
 });
