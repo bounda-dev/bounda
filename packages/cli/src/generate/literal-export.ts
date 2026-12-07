@@ -274,7 +274,10 @@ export const readExports: ReadExportsFunction = (source) => {
   // What each name the module declares outside a destructuring pattern stands for: a name a
   // pattern holds may be a key or a default's, and binds only where nothing else declares it, as
   // two top-level bindings of one name do not compile.
-  const locals = new Map<string, (Initializer | null)[]>();
+  const locals = new Map<
+    string,
+    { readonly value: Initializer | null; readonly declarations: number }
+  >();
   let reExportsAll = false;
 
   const bind = (
@@ -284,7 +287,9 @@ export const readExports: ReadExportsFunction = (source) => {
     pattern = false,
   ): void => {
     if (name === null) return;
-    if (!pattern) locals.set(name, [...(locals.get(name) ?? []), value]);
+    if (!pattern) {
+      locals.set(name, { value, declarations: (locals.get(name)?.declarations ?? 0) + 1 });
+    }
     if (exports) exported.push({ name, binding: { value }, pattern });
   };
 
@@ -719,8 +724,8 @@ export const readExports: ReadExportsFunction = (source) => {
       if (only === undefined) return ABSENT;
       if (named.length > 1 || only.name === null) return COMPUTED;
       if ("value" in only.binding) return literalIn(only.binding.value);
-      const values = locals.get(only.binding.local);
-      return values?.length === 1 ? literalIn(values[0] ?? null) : COMPUTED;
+      const local = locals.get(only.binding.local);
+      return local?.declarations === 1 ? literalIn(local.value) : COMPUTED;
     },
   };
 };

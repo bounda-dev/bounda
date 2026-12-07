@@ -251,6 +251,14 @@ describe("readExports", () => {
     expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
   });
 
+  it("reads a module that declares one name many times in time linear in its length", () => {
+    // Long enough that work quadratic in the declarations outweighs reading them.
+    const moduleOf = (size: number) =>
+      `const x = ${"a, ".repeat(4 * size)}d\nexport const on = ["OrderPaid"]\n`;
+    expect(exportedLiteralOf(moduleOf(SIZE), "on")).toEqual(literal(["OrderPaid"]));
+    expect(growth(moduleOf)).toBeLessThan(LINEAR_GROWTH);
+  });
+
   it("reads a module in time linear in its length however many < go unclosed", () => {
     const declared = '\nexport const on = ["OrderPaid"]\n';
     const shapes: Readonly<Record<string, (size: number) => string>> = {
