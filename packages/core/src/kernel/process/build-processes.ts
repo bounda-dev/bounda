@@ -215,7 +215,7 @@ const handledBy = (
   for (const eventKey of Object.keys(byEvent)) {
     const named = qualifiedEventType(source, capitalize(eventKey));
     const former = known.former.get(named);
-    if (former?.retired === true || former?.merged === true) continue;
+    if (former?.merged === true) continue;
     const qualified = former?.now ?? named;
     if (known.current.has(qualified) && !keys.has(qualified)) keys.set(qualified, eventKey);
   }

@@ -169,23 +169,19 @@ export interface CurrentNamesFunction {
 // whose lineage reads it as an event the process takes tells, and with none, or two that read it
 // apart, it stays as stored.
 const handledTypeOf = (
-  aggregateType: string,
+  process: string,
   type: string,
   { aggregates, processes }: CurrentNamesArgs,
 ): string => {
-  const process = processes?.byName[processOfStream(aggregateType) ?? ""];
-  if (process === undefined) return type;
-  const takes = new Set([
-    ...process.startedBy,
-    ...process.completedBy,
-    ...Object.keys(process.handlers),
-  ]);
-  const sources = new Set([...takes].map((qualified) => qualified.split(".")[0] ?? ""));
+  const runtime = processes?.byName[process];
+  if (runtime === undefined) return type;
+  const takes = [...runtime.startedBy, ...runtime.completedBy, ...Object.keys(runtime.handlers)];
   const read = new Set(
-    [...sources].flatMap((source) => {
-      const current = aggregates.byName[source]?.lineage.get(type)?.type;
-      return current !== undefined && takes.has(qualifiedEventType(source, current))
-        ? [current]
+    takes.flatMap((qualified) => {
+      const dot = qualified.indexOf(".");
+      const name = qualified.slice(dot + 1);
+      return aggregates.byName[qualified.slice(0, dot)]?.lineage.get(type)?.type === name
+        ? [name]
         : [];
     }),
   );
@@ -213,7 +209,8 @@ export const currentNamesIn: CurrentNamesFunction = (event, args) => {
       ? payload
       : { ...redacted, events };
   }
-  if (processOfStream(aggregateType) === null) return payload;
+  const process = processOfStream(aggregateType);
+  if (process === null) return payload;
   if (type === PROCESS_EVENTS.eventParked) {
     const parked = payload as ParkedEvent;
     const current = typeOfStored({
@@ -226,7 +223,7 @@ export const currentNamesIn: CurrentNamesFunction = (event, args) => {
   if (type === PROCESS_EVENTS.handled) {
     const handled = payload as { readonly eventType?: unknown };
     if (typeof handled.eventType !== "string") return payload;
-    const current = handledTypeOf(aggregateType, handled.eventType, args);
+    const current = handledTypeOf(process, handled.eventType, args);
     return current === handled.eventType ? payload : { ...handled, eventType: current };
   }
   return payload;

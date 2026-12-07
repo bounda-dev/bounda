@@ -173,7 +173,7 @@ const backfillRowsOf = (
   });
 
 const runsOther =
-  (marks: string, at: number) =>
+  (marks: string | null, at: number) =>
   ({ owner, name, position }: BackfillRow): boolean =>
     owner !== marks && name === "lease" && position + BACKFILL_FOLLOW_INTERVAL_MS > at;
 
@@ -193,7 +193,7 @@ export interface OthersRunningFunction {
 // checkpoints tell it at `at`: one still running, as in a rolling deploy, which may not read the
 // shape an event is rewritten in, nor know a type this code does, or this one a type it does.
 export const othersRunningIn: OthersRunningFunction = ({ checkpoints, marks, at }) =>
-  backfillRowsOf(checkpoints).some(runsOther(marks ?? "", at));
+  backfillRowsOf(checkpoints).some(runsOther(marks, at));
 
 const rowsOf = (marks: string) => {
   const row = (name: string): string => `${BACKFILL_PREFIX}${marks}:${name}`;
