@@ -1486,6 +1486,9 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await backfill.sweep(clock.now())).toBe(0);
     expect(settled).toEqual([1]);
     expect(await version()).toBe(1);
+    // It rests a follow interval before it tries again.
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(settled).toEqual([1]);
 
     reads = true;
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
@@ -1495,6 +1498,99 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(settled).toEqual([1, 1]);
+    // A copy restored may hold what that code left again: it runs the reconciliation once more.
+    await backfill.restored(false);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1, 2]);
+  });
+
+  it("ends a pass whose walk back another instance moved first, and walks back on the next", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    let raced = false;
+    const racing: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...storage.checkpointStore,
+        compareAndSet: async (subscriber, expected, next) => {
+          if (raced || subscriber !== `${BACKFILL_PREFIX}m1:position`) {
+            return storage.checkpointStore.compareAndSet(subscriber, expected, next);
+          }
+          raced = true;
+          return false;
+        },
+      },
+    };
+    const { backfill, clock } = walker({ storage: racing });
+
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+    expect(await rows(storage)).not.toHaveProperty("m1:stores");
+    expect(await backfill.sweep(clock.now())).toBe(1);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 1 }))[0]?.metadata,
+    ).toMatchObject({
+      schemaVersion: 2,
+    });
+  });
+
+  it("runs the reconciliation once an instance on other marks stopped, though it left no event in an older shape", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, {
+      ...pending("contact", "c-1", "ContactAdded", { mail: "a" }),
+      metadata: { ...metadata, schemaVersion: 2 },
+    });
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      START.getTime() + BACKFILL_LEASE_MS,
+    );
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(0);
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(1);
+  });
+
+  it("runs the reconciliation before it walks back to an event an earlier walk left in an older shape, with no instance on other marks seen", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["stores", earlier],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(1);
   });
 
   it("runs no reconciliation where nothing was left in an older shape for one", async () => {
