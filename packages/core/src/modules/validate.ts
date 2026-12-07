@@ -374,9 +374,11 @@ export interface ValidateRegistryFunction {
 
 // Refuses a registry the app cannot run, first one without the generator's stamp, since every start
 // passes through here; returns it with a frozen copy of the `on`, `formerly` and `merged` it
-// compared, which every later build takes.
-export const validateRegistry: ValidateRegistryFunction = (registry) => {
-  checkGeneratedRegistry(registry);
+// compared, which every later build takes. The copy is what it compares: a module's value read
+// again, through its iterator or a getter, may give other names.
+export const validateRegistry: ValidateRegistryFunction = (given) => {
+  checkGeneratedRegistry(given);
+  const registry = checkedLiterals(given);
   const problems: Problem[] = [];
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
     validateAggregate(problems, name, aggregate);
@@ -392,5 +394,5 @@ export const validateRegistry: ValidateRegistryFunction = (registry) => {
     const details = problems.map((problem) => `  ${problem.path}: ${problem.message}`).join("\n");
     throw new ConfigurationError(`Invalid registry:\n${details}`);
   }
-  return checkedLiterals(registry);
+  return registry;
 };

@@ -103,11 +103,11 @@ export interface ReconciliationRulesOfFunction {
 // refuses them; no port is needed, since what an event marks is all a redaction reads of its
 // aggregate.
 export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
-  registry,
+  registry: given,
   config,
   recorded,
 }) => {
-  validateRegistry(registry);
+  const registry = validateRegistry(given);
   const aggregates = buildAggregates({ registry, ports: {} });
   const categories = buildPersonalCategories({
     module: registry.personalData,

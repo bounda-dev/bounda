@@ -668,6 +668,49 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("compares the copy it returns, which every build takes, not a read of the module that may differ", () => {
+    // An array whose iterator gives other names than its indexes hold.
+    const iteratingAs = (declared: string[], iterated: readonly string[]): string[] =>
+      Object.defineProperty(declared, Symbol.iterator, {
+        value: function* () {
+          yield* iterated;
+        },
+      });
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          policies: {
+            notify: {
+              module: { handler: noop, on: iteratingAs(["OrderPlaced"], ["OrderPaid"]) },
+            },
+          },
+          upcasts: { orderPlaced: { formerly: iteratingAs(["OrderCreated"], ["OrderOpened"]) } },
+          literals: {
+            policies: { notify: { on: ["OrderPlaced"] } },
+            upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: null } },
+          },
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.upcasts.orderPlaced: exports formerly = ["OrderOpened"] but bounda generate read ["OrderCreated"]: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
+          '  aggregates.order.policies.notify: exports on = ["OrderPaid"] but bounda generate read ["OrderPlaced"]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere',
+        ].join("\n"),
+      ),
+    );
+    const on = ["OrderPlaced"];
+    const checked = validateRegistry(
+      withOrder({
+        policies: { notify: { module: { handler: noop, on } } },
+        literals: { policies: { notify: { on: ["OrderPlaced"] } } },
+      }),
+    );
+    on.push("OrderPaid");
+    expect(checked.aggregates.order?.policies.notify?.module.on).toEqual(["OrderPlaced"]);
+  });
+
   it("takes a state fingerprint only with something in it", () => {
     expect(() =>
       validateRegistry({
