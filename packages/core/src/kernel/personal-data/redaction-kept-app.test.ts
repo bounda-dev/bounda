@@ -22,6 +22,8 @@ import { type BoundaApp, createApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { waitsRowOf } from "./redaction-waits.ts";
+import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
@@ -479,6 +481,58 @@ describe.each([
       expect(await dataOf(olderAgain.app)).toEqual([
         { type: "CustomerNamed", data: { firstName: null, lastName: "Lee" } },
       ]);
+    });
+  });
+
+  describe("that an application which waited left holding the walk off its event", () => {
+    // What code before wrote, and the redaction of it as code before named it, with the row by
+    // which an application of it that waited held the walk off the event.
+    const leftWaiting = async (store: Store, ledgered: boolean) => {
+      const first = await start(store, contactBefore);
+      await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const [stored] = await eventsOf(first.adapter);
+      const entry = intended([targetOf(stored, "AddressSet", ["value"], 1)]);
+      if (ledgered) await appendToLedger(store, [entry]);
+      const storage = await store.open().createStorage();
+      await storage.checkpointStore.set(
+        waitsRowOf({ eventId: entry.eventId, forgottenAt: entry.forgottenAt }, stored?.id ?? ""),
+        stored?.position ?? 0,
+      );
+      return { entry, storage };
+    };
+    const caughtUp = async (app: BoundaApp<Registry>) => (await app.getLag()).personalDataBackfill;
+
+    it("holds it no more once the reconciliation finds it refused when it was asked, its withdrawal in the ledger or not", async () => {
+      for (const withdrawal of [true, false]) {
+        const store = storeOf();
+        const { entry, storage } = await leftWaiting(store, true);
+        if (withdrawal) await appendToLedger(store, [withdrawalOf(entry)]);
+        else await storage.checkpointStore.set(refusalRowOf(entry.eventId), START.getTime());
+        const { app, adapter } = await start(store, contactAfter);
+
+        await app.runUntilIdle();
+
+        expect(await caughtUp(app)).toMatchObject({ caughtUp: true });
+        expect((await eventsOf(adapter)).map(({ metadata }) => metadata.schemaVersion)).toEqual([
+          2,
+        ]);
+      }
+    });
+
+    it("holds it no more once applied again by hand when nothing of it applies any more", async () => {
+      const store = storeOf();
+      const { entry } = await leftWaiting(store, false);
+      const { app } = await start(store, contactAfter);
+      await app.forget("c-1");
+
+      expect(await app.applyAgain([entry])).toEqual([
+        expect.objectContaining({ kind: "redaction", outcome: "inapplicable" }),
+      ]);
+      await app.runUntilIdle();
+
+      expect(await caughtUp(app)).toMatchObject({ caughtUp: true });
     });
   });
 

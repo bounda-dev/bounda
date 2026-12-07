@@ -740,7 +740,7 @@ describe("redact, in detail", () => {
     it("commits no refusal row where no forget ledger keeps the intention, which nothing could apply then", async () => {
       const storage = await memory().createStorage();
       const at = "2026-01-01T00:00:00.000Z";
-      const refused = (refusals: boolean) =>
+      const refused = (kept: boolean) =>
         storage.transact((transaction) =>
           redactWithin({
             transaction,
@@ -762,7 +762,7 @@ describe("redact, in detail", () => {
             identity: { id: "r-1", timestamp: at },
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: true,
-            refusals,
+            kept,
             portOf: (port) => port,
             rewrites: async () => false,
           }),

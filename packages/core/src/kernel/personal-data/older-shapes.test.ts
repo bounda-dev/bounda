@@ -17,6 +17,7 @@ import { isSealed } from "./crypto.ts";
 import { changedBy, fedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
 import { checkReachable, redactionSeals, redactWithin } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
+import { waitsRowOf } from "./redaction-waits.ts";
 
 type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
 
@@ -1573,7 +1574,7 @@ describe("a redaction of events whose targets name other schema versions than th
         identity: { id: "r-1", timestamp: at },
         context: { correlationId: "c", causationId: "c", depth: 0 } as never,
         strict: false,
-        refusals: false,
+        kept: true,
         portOf: (port) => port,
         rewrites: async () => true,
       }),
@@ -1617,7 +1618,7 @@ describe("a redaction of events whose targets name other schema versions than th
           identity: { id: "r-1", timestamp: at },
           context: { correlationId: "c", causationId: "c", depth: 0 } as never,
           strict: false,
-          refusals: false,
+          kept: true,
           portOf: (port) => port,
           rewrites: async () => false,
         }),
@@ -1669,7 +1670,7 @@ describe("a redaction of events whose targets name other schema versions than th
             identity: { id: "r-1", timestamp: at },
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: false,
-            refusals: false,
+            kept: true,
             portOf: (port) => port,
             rewrites: async () => true,
           }),
@@ -1699,6 +1700,86 @@ describe("a redaction of events whose targets name other schema versions than th
       expect(await blockedRow()).toBe(0);
       expect(await applied(true)).toMatchObject({ held: { id: "r-1" } });
       expect(await parts()).toHaveLength(2);
+    });
+  });
+
+  describe("applied in a transaction while code before it runs", () => {
+    // The contact split since, by an upcast that cannot read it as `null`.
+    const trimmed: Upcast = ({ contact }) => {
+      const held = contact as { address: string; floor: number };
+      return { address: held.address.trim(), floor: held.floor };
+    };
+    const applied = async (targets: readonly ReturnType<typeof targetOf>[], kept: boolean) => {
+      const storage = await storageOf([
+        { id: "older", payload: { contact: { address: "Bilbao", floor: 3 } } },
+        { id: "current", schemaVersion: 2, payload: { address: "Getxo", floor: 1 } },
+      ]);
+      const at = "2026-01-01T00:00:00.000Z";
+      const outcome = await storage
+        .transact((transaction) =>
+          redactWithin({
+            transaction,
+            keys: testWrapping().over(transaction.personalKeys),
+            aggregates: aggregatesOf(registryOf(trimmed)),
+            processes: { byName: {} },
+            ids: { next: () => "id" },
+            clock: { now: () => new Date(at), after: () => () => undefined },
+            personId: "c-1",
+            targets,
+            identity: { id: "r-1", timestamp: at },
+            context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+            strict: false,
+            kept,
+            portOf: (port) => port,
+            rewrites: async () => false,
+          }),
+        )
+        .catch((error: unknown) => error);
+      const rows = (await storage.checkpointStore.list()).filter(({ subscriber }) =>
+        subscriber.startsWith("redaction-waits:"),
+      );
+      return { outcome, rows };
+    };
+    // As code before recorded it, in the shape the event is stored in.
+    const waiting = targetOf("older", ["contact"], 1);
+
+    it("holds the walk off the event of a target that waits where a forget ledger keeps it, which applies it later", async () => {
+      expect(await applied([waiting], true)).toEqual({
+        outcome: { waiting: true, blocked: null, ahead: null },
+        rows: [
+          {
+            subscriber: waitsRowOf(
+              { eventId: "r-1", forgottenAt: "2026-01-01T00:00:00.000Z" },
+              "older",
+            ),
+            position: 1,
+          },
+        ],
+      });
+    });
+
+    it("rejects, holding the walk off nothing, where no forget ledger keeps it to apply later", async () => {
+      expect(await applied([waiting], false)).toEqual({
+        outcome: expect.objectContaining({
+          name: "ValidationError",
+          message:
+            "The redaction r-1 waits to apply to an event stored in an older shape, while an instance of the previous code runs, and no forget ledger keeps it to apply once that instance stops: it applies nothing now, so ask for it again once the deploy has finished",
+        }),
+        rows: [],
+      });
+      expect(await applied([targetOf("current", ["address"], 3)], false)).toEqual({
+        outcome: expect.objectContaining({ code: "SCHEMA_AHEAD", redaction: "r-1" }),
+        rows: [],
+      });
+    });
+
+    it("tells as waiting one that waits beside a target this code can never apply", async () => {
+      const outdated = targetOf("current", ["address"], 1);
+      expect((await applied([outdated, waiting], true)).outcome).toEqual({
+        waiting: true,
+        blocked: null,
+        ahead: null,
+      });
     });
   });
 });

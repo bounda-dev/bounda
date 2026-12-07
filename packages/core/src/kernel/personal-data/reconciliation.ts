@@ -42,6 +42,7 @@ import { FORGET_LEDGER_LANDED, type Landing, landingLedger } from "./landing.ts"
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
+import { dropWaitsRows } from "./redaction-waits.ts";
 import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
@@ -444,8 +445,18 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   const { personId, eventId, forgottenAt } = entry;
   if (entry.redaction !== undefined) {
     if (redactions === undefined || isWithdrawal(entry)) return null;
-    if (ledger !== null && (await withdrawn(ledger, entry))) return null;
     const targets = entry.redaction.events;
+    // Nothing of it applies: it holds the backfill off none of its events, as an earlier
+    // application that waited left it doing.
+    const inapplicable = async (): Promise<null> => {
+      await dropWaitsRows({
+        checkpoints: redactions.storage.checkpointStore,
+        intention: { eventId, forgottenAt },
+        targets,
+      });
+      return null;
+    };
+    if (ledger !== null && (await withdrawn(ledger, entry))) return inapplicable();
     if (
       record &&
       !(await redactionSeals({
@@ -458,7 +469,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         redaction: eventId,
       }))
     ) {
-      return null;
+      return inapplicable();
     }
     const redacted = await redactIntended({
       redactions,

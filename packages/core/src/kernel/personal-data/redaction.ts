@@ -67,7 +67,7 @@ import {
 import { lifecycleStateOf } from "./process-state.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
-import { holdsBack, waitsRowOf } from "./redaction-waits.ts";
+import { dropWaitsRows, holdsBack, waitsRowOf } from "./redaction-waits.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
 import {
@@ -179,9 +179,11 @@ export interface RedactWithinArgs {
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
   readonly strict: boolean;
-  // Whether a strict refusal commits its row in place of the redaction, as it does once a forget
-  // ledger holds the intention; without, nothing could apply the intention, and it rolls back.
-  readonly refusals: boolean;
+  // Whether a forget ledger keeps the intention, whose reconciliation applies it again: then a
+  // strict refusal commits its row in place of the redaction, and one that waits holds the backfill
+  // off its events. Without, nothing would apply it again or let the backfill go on: a refusal rolls
+  // back, and one that waits rejects, for its caller to try again.
+  readonly kept: boolean;
   readonly rewrites: RewritesFunction;
 }
 
@@ -205,6 +207,13 @@ export interface Redacted {
   readonly widened: readonly WidenedEvent[];
 }
 
+// What a redaction that waits rejects with where no forget ledger keeps it to apply later.
+const unkept = (id: string): ValidationError =>
+  new ValidationError(
+    `The redaction ${id} waits to apply to an event stored in an older shape, while an instance of the previous code runs, and no forget ledger keeps it to apply once that instance stops: it applies nothing now, so ask for it again once the deploy has finished`,
+    [{ path: [], message: "Expected no instance of the previous code running" }],
+  );
+
 // The redaction the identity names is in the store already, committed by a reconciliation
 // meanwhile.
 export interface HeldRedaction {
@@ -225,7 +234,8 @@ export interface RefusedRedaction {
 // can never apply, which the entry keeps.
 export interface WaitingRedaction {
   readonly waiting: true;
-  // Why this code can never apply the first such target, `null` where one waits instead.
+  // Why this code can never apply the first such target; `null` where one waits, whatever the
+  // others are.
   readonly blocked: ValidationError | null;
   // Why it is newer code's to apply: a target names its fields in a schema version past the one
   // this code reads its type in. It waits for that code whatever else it meets.
@@ -1327,11 +1337,11 @@ interface Judged<Outcome> {
 // good, and the old values wait, as the events held them, for the read models to write over their
 // copies. One that is not strict judges each target on its own: where one waits, or is newer
 // code's, it applies none, as `WaitingRedaction` tells, and holds the backfill off the events it
-// names in an older version than the walk would write them in; where one is a target this code can
-// never apply, it applies the others, and its `PersonalDataRedacted` is the first part of the
-// redaction, which a later part, under the next id `appliedParts` gives, completes once code that
-// can apply the rest runs. Applied again, a part covers its targets, and a field sealed for good
-// holds nothing to seal.
+// names in an older version than the walk would write them in, or, where no forget ledger keeps
+// it, rejects; where one is a target this code can never apply, it applies the others, and its
+// `PersonalDataRedacted` is the first part of the redaction, which a later part, under the next id
+// `appliedParts` gives, completes once code that can apply the rest runs. Applied again, a part
+// covers its targets, and a field sealed for good holds nothing to seal.
 export const redactWithin: RedactWithinFunction = async (args) => {
   const { transaction, ids, clock, personId, identity, context, portOf } = args;
   const { checkpointStore } = transaction;
@@ -1347,16 +1357,18 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   // Only one that is not strict ever waits.
   const waitsNoMore = async (): Promise<void> => {
     if (args.strict) return;
-    for (const { id } of args.targets) {
-      const row = waitsRowOf(intention, id);
-      if ((await checkpointStore.get(row)) > 0) await checkpointStore.remove(row);
-    }
+    await dropWaitsRows({ checkpoints: checkpointStore, intention, targets: args.targets });
   };
   if (parts.held !== null && !inPart) {
     await waitsNoMore();
     return { held: parts.held };
   }
-  if ((await checkpointStore.get(refusalRowOf(identity.id))) > 0) return null;
+  // Refused when it was asked, it waits for nothing, though a reconciliation that met it first left
+  // it waiting.
+  if ((await checkpointStore.get(refusalRowOf(identity.id))) > 0) {
+    await waitsNoMore();
+    return null;
+  }
   // A retired type's values are redacted as the marks the store holds say, read in the transaction
   // that writes, which runs one at a time with the one a walk records its sets sealed in.
   const fresh = {
@@ -1386,16 +1398,15 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       else resealed.push({ target, done });
     }
   } catch (error) {
-    if (!(args.strict && args.refusals && error instanceof ValidationError)) throw error;
+    if (!(args.strict && args.kept && error instanceof ValidationError)) throw error;
     await checkpointStore.set(refusalRowOf(identity.id), Date.parse(identity.timestamp));
     return { refused: error };
   }
   const ahead = unapplied.find(({ done }) => done.ahead !== null)?.done.ahead ?? null;
   const blocked = unapplied.find(({ done }) => done.blocked !== null)?.done.blocked ?? null;
-  if (
-    ahead !== null ||
-    unapplied.some(({ done }) => done.ahead === null && done.blocked === null)
-  ) {
+  const waits = unapplied.some(({ done }) => done.ahead === null && done.blocked === null);
+  if (ahead !== null || waits) {
+    if (!args.kept) throw ahead ?? unkept(identity.id);
     const judged = [
       ...resealed.map(({ target, done }) => ({ target, event: done.event })),
       ...unapplied.map(({ target, done }) => ({ target, event: done.held.event })),
@@ -1407,7 +1418,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
         await checkpointStore.set(row, event.position);
       }
     }
-    return { waiting: true, blocked, ahead };
+    return { waiting: true, blocked: waits ? null : blocked, ahead };
   }
   await waitsNoMore();
   if (resealed.length === 0) {

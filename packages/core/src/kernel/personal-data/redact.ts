@@ -195,7 +195,8 @@ export const redactIntended: RedactIntendedFunction = async ({
             context,
             strict,
             portOf: redactions.portOf,
-            refusals: record && redactions.ledgered,
+            // One the ledger holds already was read there, by a reconciliation that applies it again.
+            kept: !record || redactions.ledgered,
             rewrites: redactions.rewrites,
           }),
       }),

@@ -1,4 +1,4 @@
-import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { RedactedEvent } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -21,6 +21,24 @@ export interface WaitsRowOfFunction {
 // by which the tidy finds it gone.
 export const waitsRowOf: WaitsRowOfFunction = ({ eventId, forgottenAt }, event) =>
   `${WAITS_ROW}${JSON.stringify([forgottenAt, eventId, event])}`;
+
+export interface DropWaitsRowsArgs {
+  readonly checkpoints: Pick<CheckpointStore, "get" | "remove">;
+  readonly intention: WaitingIntention;
+  readonly targets: readonly Pick<RedactedEvent, "id">[];
+}
+
+export interface DropWaitsRowsFunction {
+  (args: DropWaitsRowsArgs): Promise<void>;
+}
+
+// Removes the rows by which the intention held the backfill off its events, once it no longer waits.
+export const dropWaitsRows: DropWaitsRowsFunction = async ({ checkpoints, intention, targets }) => {
+  for (const { id } of targets) {
+    const row = waitsRowOf(intention, id);
+    if ((await checkpoints.get(row)) > 0) await checkpoints.remove(row);
+  }
+};
 
 export interface WaitingIntentionOfFunction {
   (subscriber: string): WaitingIntention | null;
