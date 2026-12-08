@@ -544,6 +544,41 @@ today's marks. The walk runs in the background, so call `await app.runUntilIdle(
 what a `forget` left of such a seed. A retired type has no marks today: one of its seeds without
 `marks` keeps its fields in the clear for good.
 
+### A process's instances in old history
+
+An instance of a process that an earlier version left, its
+[state](/guides/changing-events/#a-processs-state) in an older shape, is seeded the same way, on
+the process's stream, `process:<aggregate>.<process>`, with the instance's
+id as `aggregateId` and the lifecycle events the runtime wrote for it:
+
+```ts
+const history: readonly SeededEvent[] = [
+  {
+    aggregateType: "process:order.orderPayment",
+    aggregateId: ORDER,
+    type: "ProcessStarted",
+    schemaVersion: 1,
+    payload: {
+      state: { reminderCount: 2, nextReminder: null, paymentDeadline: null, paidAt: null },
+      eventId: "placed",
+      timeoutAt: "2026-01-04T00:00:00.000Z",
+    },
+  },
+];
+```
+
+- `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` carry the
+  state as `state`, in a version up to the one its `state.upcast.ts` reaches; the app loads it
+  through the upcasters, as any stored state. The other lifecycle events are in version 1, and none
+  `begins`.
+- The seed writes the stream alone: a seeded instance waits for its deadlines and its timeout only
+  from its next step on, which schedules them, as any step does.
+- `marks` name fields of the state, sealed for the person the state names: the value of its
+  `person` field, or, when the marks name none, the instance's id while a field they mark holds a
+  value. They are never recorded, since no start records a process's.
+- A seed of a process the registry does not have, of a type that is no lifecycle event of a
+  process, or of one that carries the state with no object as `state`, refuses to boot.
+
 ## What is worth testing
 
 - **The rules**, through commands: what is accepted, what is rejected and with which code, and

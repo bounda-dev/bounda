@@ -32,6 +32,7 @@ What holds for the whole app sits at the project root instead, beside `bounda.co
       - processes/
         - order-payment/ a process
           - index.ts config and state
+          - state.upcast.ts optional: how older states become today's
           - on-order-placed.ts handler for OrderPlaced
           - on-order-paid.ts handler for OrderPaid
           - at-next-reminder.ts handler for the deadline nextReminder
@@ -467,6 +468,9 @@ export const correlate = ({ from }: Process.CorrelateArgs) => [
 
 What happens to an event no open instance takes, and how the state a handler returns is checked,
 is in [which instance an event reaches](/guides/reacting-to-events/#which-instance-an-event-reaches).
+When the state changes shape after instances stored it, `state.upcast.ts` next to `index.ts`
+brings the old states up to date as they are loaded: see
+[a process's state](/guides/changing-events/#a-processs-state).
 
 Every handler of the process, the `at-` ones included, receives the aggregate's ports,
 as its commands and policies do.

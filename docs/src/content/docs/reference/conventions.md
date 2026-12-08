@@ -40,6 +40,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
 | `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)) |
+| `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts` and nothing else: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/changing-events/#a-processs-state)) |
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/<other-aggregate>/on-<event>.ts` | `handler`, for that aggregate's event |
@@ -76,8 +77,10 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - a projection outside a folder named after an aggregate of the app, or after `bounda` with a
   name that is no event of the runtime's; an aggregate named `bounda`; an event named
   `ScheduledCommandFailed`, which the runtime appends to a stream itself;
-- a process handler not named `on-<event>.ts` or `at-<deadline>.ts`, or one for an event its
-  aggregate does not have;
+- a module in a process directory other than `index.ts`, `state.upcast.ts` and handlers named
+  `on-<event>.ts` or `at-<deadline>.ts`, or a handler for an event its aggregate does not have;
+- a `state.upcast.ts` that exports no `upcasts`, that exports `formerly`, `merged` or `retired`,
+  which only an event's names need, or that re-exports with `export *`;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
   `<event>.upcast.ts` with no event next to it, that exports none of `upcasts`, `formerly` and
@@ -211,6 +214,8 @@ Some rules need the modules themselves, so the app checks them when it is create
   with a refusal of its own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
+- a `state.upcast.ts` for a process without `state`, one whose `upcasts` is not a non-empty array
+  of functions, and one that exports `formerly`, `merged` or `retired`;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an
   id field in its payload or by `correlate`;
 - a policy and a process that share a key;
