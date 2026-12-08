@@ -4,10 +4,11 @@ import { memory } from "../memory/index.ts";
 import type { EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createTestApp, type SeededEvent } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 const same = ({ state }: { readonly state: object }) => state;
 
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -35,7 +36,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const registered = (rest: Partial<SeededEvent>): SeededEvent => ({
   aggregateType: "customer",

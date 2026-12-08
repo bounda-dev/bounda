@@ -4,10 +4,22 @@ export interface ModuleRef {
   readonly relativePath: string;
 }
 
+// An event's `<event>.upcast.ts`.
+export interface UpcastModel extends ModuleRef {
+  // Whether it exports `upcasts`: one that only renames its event, or takes other types in,
+  // exports `formerly` or `merged` alone.
+  readonly chain: boolean;
+  // The types the event was stored under before, oldest first; empty without `formerly`, since an
+  // empty one is refused.
+  readonly formerly: readonly string[];
+  // The types merged into the event; empty without `merged`, as `formerly`.
+  readonly merged: readonly string[];
+}
+
 export interface EventModel extends ModuleRef {
   readonly key: string;
   readonly typeName: string;
-  readonly upcasts: ModuleRef | null;
+  readonly upcasts: UpcastModel | null;
 }
 
 // A module at the aggregate's root that exports only `retired`: its events stay in the store, read
@@ -15,6 +27,8 @@ export interface EventModel extends ModuleRef {
 export interface RetiredEventModel extends ModuleRef {
   readonly key: string;
   readonly typeName: string;
+  // Only ever `formerly` and `merged`: the names its events had before it was retired.
+  readonly upcasts: UpcastModel | null;
 }
 
 export interface ImplementationModel extends ModuleRef {
@@ -43,9 +57,12 @@ export interface CommandModel extends ModuleRef {
 
 export interface PolicyModel extends ModuleRef {
   readonly key: string;
-  // The event of the source aggregate the file name ends with after `-on-`; `null` when the module
-  // exports `on` or no event matches.
-  readonly triggerKey: string | null;
+  // Its `on` as written, `null` for one that exports none.
+  readonly on: string | readonly string[] | null;
+  // The events of the source aggregate it reacts to, by current key: those its `on` names, or the
+  // one its file name ends with after `-on-`, a former name standing for the event it became;
+  // empty when no event matches, which boot refuses.
+  readonly triggerKeys: readonly string[];
   // The aggregate of `policies/<aggregate>/`, whose key then prefixes the policy's; `null` for the
   // owner's own events.
   readonly source: string | null;
@@ -54,7 +71,10 @@ export interface PolicyModel extends ModuleRef {
 export interface ProcessHandlerModel extends ModuleRef {
   // The process's own aggregate for `on-<event>.ts`, the folder's for `<aggregate>/on-<event>.ts`.
   readonly aggregate: string;
+  // As the file names it, which may be a former name of the event.
   readonly eventKey: string;
+  // The event it handles, by current key.
+  readonly triggerKey: string;
 }
 
 export interface ProcessDeadlineModel extends ModuleRef {
@@ -84,7 +104,13 @@ export interface AggregateModel {
 
 export interface ProjectionModel extends ModuleRef {
   readonly aggregate: string;
+  // As the file names it, which may be a former name of the event.
   readonly eventKey: string;
+  // Its `on` as written, `null` for one that exports none.
+  readonly on: string | readonly string[] | null;
+  // The events it is handed, by current key: those its `on` names, or the one its file names;
+  // empty when no event matches, which boot refuses.
+  readonly triggerKeys: readonly string[];
 }
 
 export interface QueryModel extends ModuleRef {

@@ -30,12 +30,11 @@ import { LEASE_MS } from "../shared/lease.ts";
 import type { RestoreWatch } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import {
+  createTenantFreezer,
   type FencedStores,
   type FenceWatch,
   type FreezeKeeper,
-  freezeStores,
   type TenantFrozenResult,
-  unfreezeStores,
 } from "../tenant-fences.ts";
 import type { ForgettingRecord } from "./forgetting-record.ts";
 import type { ForgettingSettlement } from "./forgetting-settlement.ts";
@@ -195,6 +194,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       keyCopies: await copiesRemoved(false),
     };
   };
+  const freezer = createTenantFreezer({ ...fencedStores, clock });
   const named = (operation: string, name: string): void => {
     if (name === tenantId) return;
     throw runtimeText(
@@ -211,15 +211,11 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       await restartFound(found);
       if (ledger !== null) await settleRestore();
     }
-    const frozen = await freezeStores({
-      ...fencedStores,
-      clock,
-      drain: async () => {
-        const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
-        if (forgotten > 0)
-          logger.warn("committed before the freeze what the forget ledger held", { forgotten });
-        await declareUndone();
-      },
+    const frozen = await freezer.freeze(async () => {
+      const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
+      if (forgotten > 0)
+        logger.warn("committed before the freeze what the forget ledger held", { forgotten });
+      await declareUndone();
     });
     freezeKeeper.recorded(frozen.frozenAt);
     await fences.check({ now: true });
@@ -231,7 +227,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   };
   const unfreezeThisTenant = async (name: string): Promise<void> => {
     named("unfreezeTenant", name);
-    await unfreezeStores(fencedStores);
+    await freezer.unfreeze();
     freezeKeeper.recorded(null);
     await fences.check({ now: true });
     // The thaw writes what the starts the freeze held declared, before it resolves.

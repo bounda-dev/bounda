@@ -13,6 +13,7 @@ import { withErrorText } from "../kernel/shared/error-text.ts";
 import { guardedLogger } from "../kernel/shared/guarded-logger.ts";
 import { tenantIdOf } from "../kernel/tenant.ts";
 import type { Witness } from "../kernel/witness.ts";
+import { checkGeneratedRegistry } from "../modules/generated.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppRegistry } from "../register/index.ts";
 import { createConsoleLogger } from "./console-logger.ts";
@@ -211,7 +212,8 @@ const loadEnvFile = (root: string, logger: Logger): void => {
 /**
  * What `boot()` does before creating the app: loads `.env`, then imports the configuration and
  * the generated registry. For tooling that needs the project but not a running app, such as
- * `bounda rebuild`. Throws `ConfigurationError` when a module is missing or lacks its export.
+ * `bounda rebuild`. Throws `ConfigurationError` when a module is missing or lacks its export, or
+ * for a registry, imported or given, that an older `bounda generate` wrote.
  */
 export const loadProject: LoadProjectFunction = async <R extends Registry = AppRegistry>({
   root = process.cwd(),
@@ -242,19 +244,21 @@ export const loadProject: LoadProjectFunction = async <R extends Registry = AppR
         return module.default as ProjectConfig | undefined;
       },
     ));
+  const loaded =
+    registry ??
+    (await importExport<R>(
+      importFile(registryFile, REGISTRY),
+      registryFile,
+      REGISTRY,
+      (module) => module.registry as R | undefined,
+    ));
+  checkGeneratedRegistry(loaded);
   return {
     config: configForTenant({ config: project, tenant: tenantIdOf(tenant) }),
     projectConfig: project,
     tenants: () => tenantsOf(tenants ?? exported, source),
     tenant,
-    registry:
-      registry ??
-      (await importExport<R>(
-        importFile(registryFile, REGISTRY),
-        registryFile,
-        REGISTRY,
-        (module) => module.registry as R | undefined,
-      )),
+    registry: loaded,
   };
 };
 
@@ -263,8 +267,8 @@ export const loadProject: LoadProjectFunction = async <R extends Registry = AppR
  * creates the app, for the tenant `tenant` or `BOUNDA_TENANT` names, with `process.env` as the
  * environment implementations' `create` receives, and stops it on `SIGINT` or `SIGTERM`; stopping
  * the app removes those listeners again. Throws
- * `ConfigurationError` when a module is missing or lacks its export, or for a `BOUNDA_ERROR_TEXT`
- * other than `"omit"` or `"include"`.
+ * `ConfigurationError` when a module is missing or lacks its export, for a registry an older
+ * `bounda generate` wrote, or for a `BOUNDA_ERROR_TEXT` other than `"omit"` or `"include"`.
  */
 export const boot: BootFunction = async <R extends Registry = AppRegistry>({
   root = process.cwd(),

@@ -13,6 +13,7 @@ import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import { createRecordingLogger } from "../test-support.ts";
@@ -22,7 +23,7 @@ import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "forgetting-record",
@@ -53,7 +54,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
 
@@ -266,7 +267,7 @@ describe("the record of a tenant's forgetting", () => {
     const accesses: PersonalDataAccess[] = [];
     const file = join(mkdtempSync(join(tmpdir(), "bounda-forgetting-record-")), "app.db");
     const app = await createApp({
-      registry: {
+      registry: stamped({
         aggregates: {},
         readModels: {},
         audit: {
@@ -275,7 +276,7 @@ describe("the record of a tenant's forgetting", () => {
           },
           onHostRejection: () => undefined,
         },
-      } as Registry,
+      } as Registry),
       config: { storage: createNodeSqliteAdapter(file).adapter },
       ids: createSequentialIdGenerator(),
     });

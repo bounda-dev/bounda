@@ -12,7 +12,7 @@ import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { pruneAsApplied } from "../personal-data/ledger-prune.ts";
 import {
   createForgetLedgerReconciliation,
-  type ForgetLedgerReconciliation,
+  type ForgetLedgerSettling,
   type RetentionDueFunction,
 } from "../personal-data/reconciliation.ts";
 import type { Redactions } from "../personal-data/redact.ts";
@@ -43,7 +43,7 @@ export interface CreateLedgerReconciliationArgs {
 }
 
 export interface CreateLedgerReconciliationFunction {
-  (args: CreateLedgerReconciliationArgs): ForgetLedgerReconciliation | undefined;
+  (args: CreateLedgerReconciliationArgs): ForgetLedgerSettling | undefined;
 }
 
 export const createLedgerReconciliation: CreateLedgerReconciliationFunction = ({

@@ -17,6 +17,7 @@ export const registry = {
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -29,6 +30,7 @@ export const registry = {
       },
       projections: {},
       queries: {},
+      literals: {},
     },
   },
 } as unknown as Registry;

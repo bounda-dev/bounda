@@ -218,6 +218,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
     const toldNotices = createRecipientNotices({
       tracer: appTracer,
       recipients,
+      aggregates,
       storage: told,
       config,
       clock,
@@ -227,6 +228,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
     return createForgottenRunner({
       tracer: appTracer,
       storage: told,
+      aggregates,
       config,
       notices: toldNotices,
       delivery: createRecipientDelivery({

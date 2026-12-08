@@ -13,6 +13,7 @@ import {
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
+  forgetLedgerFenceTableFor,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
@@ -45,6 +46,7 @@ import {
   supersededKeysTableStatements,
   tenancyTableStatement,
   tenantFenceTableStatement,
+  tenantFenceTokenStatement,
   tenantKeysTableStatement,
 } from "@bounda-dev/core/adapter/sql";
 import type { PostgresqlDatabase } from "./database.ts";
@@ -211,18 +213,18 @@ const adoptCategories = async (
     await tx.run(forgettings, []);
     return;
   }
-  const [primary] = await tx.all(
+  // The primary key on the person alone, under whatever name the schema gave it.
+  const primaries = await tx.all(
     `SELECT "constraint_name" FROM information_schema.table_constraints WHERE "table_schema" = $1 AND "table_name" = $2 AND "constraint_type" = 'PRIMARY KEY'`,
     [schema, keys.slice(1, -1)],
   );
   const statements = [
     `ALTER TABLE ${keys} ADD COLUMN "category" text NOT NULL DEFAULT 'default', ADD COLUMN "last_active_at" text, ADD COLUMN "retained_since" text, ADD COLUMN "forget_held_until" text, ADD COLUMN "forget_attempts" integer NOT NULL DEFAULT 0`,
     `ALTER TABLE ${keys} ALTER COLUMN "category" DROP DEFAULT`,
-    ...(primary === undefined
-      ? []
-      : [
-          `ALTER TABLE ${keys} DROP CONSTRAINT ${quoteIdentifier(String(primary.constraint_name))}`,
-        ]),
+    ...primaries.map(
+      ({ constraint_name: name }) =>
+        `ALTER TABLE ${keys} DROP CONSTRAINT ${quoteIdentifier(String(name))}`,
+    ),
     `ALTER TABLE ${keys} ADD PRIMARY KEY ("person", "fingerprint")`,
     `UPDATE ${keys} AS "k" SET "last_active_at" = "p"."last_active_at" FROM ${tables.persons} AS "p" WHERE "p"."person" = "k"."person" AND "p"."forgotten_at" IS NULL`,
     ...personalKeysCategoryIndexStatements(tables),
@@ -601,6 +603,11 @@ export const postgresqlCheckpointsScope: PostgresqlCheckpointsScopeFunction = (t
           [],
         ),
     },
+    // Each fence keeps the token of the set that wrote it.
+    {
+      version: 6,
+      migrate: (tx) => tx.run(tenantFenceTokenStatement(tables.tenantFence, postgresqlDialect), []),
+    },
   ],
 });
 
@@ -680,6 +687,11 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 15,
       migrate: (tx) => tx.run(forgetLedgerAppliedAgainStatement(table, postgresqlDialect), []),
+    },
+    {
+      version: 16,
+      migrate: (tx) =>
+        tx.run(tenantFenceTokenStatement(forgetLedgerFenceTableFor(table), postgresqlDialect), []),
     },
   ],
 });

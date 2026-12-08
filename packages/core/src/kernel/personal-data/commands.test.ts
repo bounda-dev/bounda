@@ -9,8 +9,8 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import { person, personal } from "../../modules/personal.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createRecordingLogger, keysOver, newStoredKey, removeKeys } from "../test-support.ts";
 import { heldCommandFields, openCommandPayload, sealCommandPayload } from "./commands.ts";
 import { isSealed } from "./crypto.ts";
@@ -23,7 +23,7 @@ let failing = false;
 
 type Builders = Record<string, (payload?: unknown) => unknown>;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -110,7 +110,7 @@ const registry = {
     },
   },
   readModels: {},
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 const ana = { customerId: "c-1", email: "ana@example.com" };
 

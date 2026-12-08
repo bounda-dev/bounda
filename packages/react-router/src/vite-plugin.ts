@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Clock, Consistency } from "@bounda-dev/core";
-import { type Logger, normalizePath, type Plugin } from "vite";
+import { type Logger, normalizePath, type Plugin, type ViteDevServer } from "vite";
 import { APP_MODULE_ID } from "./app-module.ts";
 import type { TenantAppsOptions } from "./create-bounda.ts";
 import type { BoundaVitePluginOptions } from "./vite.ts";
@@ -26,6 +26,7 @@ const HOST_ID = `${PACKAGE_ID}/host`;
 const PACKAGE_PATTERN = /^@bounda-dev\/react-router(\/|$)/;
 const APP_DIRECTORY = "app";
 const CONFIG_FILE = "bounda.config.ts";
+const REGISTRY_FILE = ".bounda/registry.ts";
 const WATCHED = ["domain", "read"];
 // What the generator reads at the root, beside the configuration.
 const ROOT_FILES = ["bounda.personal-data.ts", "bounda.audit.ts"];
@@ -34,6 +35,8 @@ const EXPORTS_HANDLE_ERROR =
   /export\s+(?:async\s+)?(?:function\*?|const|let|var)\s+handleError\b|export\s*\{[^}]*\bhandleError\b[^}]*\}/;
 const LOGGING_ERRORS = "https://docs.bounda.dev/guides/react-router/#logging-errors";
 const EVENTS = ["add", "change", "unlink", "addDir", "unlinkDir"] as const;
+// What Vite reads as a module's text, which it may take from the plugin.
+const MODULE_FILE = /\.(?:[cm]?[jt]sx?|json)$/;
 
 /**
  * The registry and the configuration are imported here rather than by the host, so that Vite
@@ -58,7 +61,7 @@ const serverModule = (
 ): string =>
   [
     `import { createHost } from ${JSON.stringify(HOST_ID)};`,
-    `import { registry } from ${JSON.stringify(normalizePath(join(root, ".bounda/registry.ts")))};`,
+    `import { registry } from ${JSON.stringify(normalizePath(join(root, REGISTRY_FILE)))};`,
     "",
     "export const { bounda, boundaMiddleware, dispose, handleError } = createHost({",
     ...(command === "serve" ? [`  root: ${JSON.stringify(root)},`, '  errorText: "include",'] : []),
@@ -96,19 +99,95 @@ interface Regeneration extends Pick<Generation, "root" | "logger"> {
   readonly failOnConvention: boolean;
 }
 
-const regenerate = async ({ root, logger, failOnConvention }: Regeneration): Promise<void> => {
+// Whether it wrote the project: not when a convention it logs is broken.
+const regenerate = async ({ root, logger, failOnConvention }: Regeneration): Promise<boolean> => {
   const cli = await import("@bounda-dev/cli");
   try {
     const report = await cli.generate({ root });
     const warnings = cli.formatWarnings(report);
     if (warnings !== "") logger.warn(`[bounda] ${warnings}`);
+    return true;
   } catch (error) {
     if (error instanceof cli.ConventionError && !failOnConvention) {
       logger.error(`[bounda] ${cli.formatConventionError({ error, root })}`);
-      return;
+      return false;
     }
     throw error;
   }
+};
+
+// What the generator reads, in Vite's form on both sides, so the watcher's separator, `\` on
+// Windows, does not matter.
+const isWatched = (root: string, file: string): boolean => {
+  const path = normalizePath(file);
+  return (
+    ROOT_FILES.some((name) => path === normalizePath(join(root, name))) ||
+    (WATCHED.some((directory) =>
+      path.startsWith(`${normalizePath(join(root, APP_DIRECTORY, directory))}/`),
+    ) &&
+      !path.split("/").includes("+types"))
+  );
+};
+
+// The text of every module the generator reads, and of the registry, last.
+const sourcesOf = async (root: string): Promise<ReadonlyMap<string, string>> => {
+  const listed = await Promise.all(
+    WATCHED.map(async (directory) =>
+      (
+        await readdir(join(root, APP_DIRECTORY, directory), {
+          recursive: true,
+          withFileTypes: true,
+        }).catch(() => [])
+      )
+        .filter((entry) => entry.isFile())
+        .map(({ parentPath, name }) => join(parentPath, name)),
+    ),
+  );
+  const files = [
+    ...[...ROOT_FILES.map((name) => join(root, name)), ...listed.flat()].filter(
+      (file) => MODULE_FILE.test(file) && isWatched(root, file),
+    ),
+    join(root, REGISTRY_FILE),
+  ];
+  const sources = await Promise.all(
+    files.map(async (file) => {
+      const text = await readFile(file, "utf8").catch(() => undefined);
+      return text === undefined ? [] : [[normalizePath(file), text] as const];
+    }),
+  );
+  return new Map(sources.flat());
+};
+
+const changedBetween = (
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): readonly string[] =>
+  [...new Set([...before.keys(), ...after.keys()])].filter(
+    (file) => before.get(file) !== after.get(file),
+  );
+
+const invalidate = (server: ViteDevServer, files: Iterable<string>): void => {
+  for (const { moduleGraph } of Object.values(server.environments)) {
+    for (const file of files) {
+      for (const module of moduleGraph.getModulesByFile(file) ?? []) {
+        moduleGraph.invalidateModule(module);
+      }
+    }
+  }
+};
+
+// The changes one regeneration is for, settled once it has run.
+interface Batch {
+  readonly done: Promise<void>;
+  readonly settle: () => void;
+}
+
+const batch = (): Batch => {
+  let settle = (): void => undefined;
+  const done = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  return { done, settle };
 };
 
 // Without its own `handleError`, React Router logs every message and stack, in production too.
@@ -134,20 +213,69 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
   clock,
 }) => {
   let generation: Generation | undefined;
-  let generated: Promise<void> | undefined;
+  let generated: Promise<unknown> | undefined;
   let entryChecked = false;
+  // Every regeneration that has started or waits its turn, run one after another.
   let queue: Promise<void> = Promise.resolve();
   let cancelPending: (() => void) | undefined;
-  // Both sides in Vite's form, so the watcher's separator, `\` on Windows, does not matter.
-  const isWatched = (root: string, file: string): boolean => {
-    const path = normalizePath(file);
-    return (
-      ROOT_FILES.some((name) => path === normalizePath(join(root, name))) ||
-      (WATCHED.some((directory) =>
-        path.startsWith(`${normalizePath(join(root, APP_DIRECTORY, directory))}/`),
-      ) &&
-        !path.split("/").includes("+types"))
-    );
+  let server: ViteDevServer | undefined;
+  // The changes waiting for quiet.
+  let next: Batch | undefined;
+  // The modules the generator reads and the registry, as the last generation of a dev server that
+  // wrote the project read and wrote them, which Vite reads in their place: a request never starts
+  // the app on a module beside a registry written for another version of it, which the start
+  // refuses, however edits and generations interleave.
+  let published: ReadonlyMap<string, string> | undefined;
+
+  // Generates, and has Vite read what it generated from, unless the generation failed or a file it
+  // reads changed while it ran, which it returns.
+  const generateServed = async (current: Generation): Promise<readonly string[]> => {
+    const registry = normalizePath(join(current.root, REGISTRY_FILE));
+    const before = await sourcesOf(current.root);
+    const wrote = await regenerate({ ...current, failOnConvention: false });
+    const after = await sourcesOf(current.root);
+    const changed = changedBetween(before, after).filter((file) => file !== registry);
+    if (changed.length > 0 || !wrote) return changed;
+    const previous = published;
+    published = after;
+    if (server !== undefined) {
+      invalidate(server, previous === undefined ? after.keys() : changedBetween(previous, after));
+    }
+    return [];
+  };
+  // Resolves once a regeneration that started after the change has run, at once for a change it
+  // does not regenerate on; changes come in bursts, so it waits for `debounceMs` of quiet. A
+  // change to the registry waits for the regeneration that wrote it, so Vite learns of it only
+  // once the modules it was written for are read anew with it.
+  const schedule = (file: string): Promise<void> => {
+    const current = generation;
+    if (current === undefined || server === undefined) return Promise.resolve();
+    const registry = normalizePath(join(current.root, REGISTRY_FILE));
+    if (!isWatched(current.root, file)) {
+      return normalizePath(file) === registry ? queue : Promise.resolve();
+    }
+    cancelPending?.();
+    const changes = next ?? batch();
+    next = changes;
+    cancelPending = clock.after(debounceMs, () => {
+      cancelPending = undefined;
+      next = undefined;
+      queue = queue
+        .then(() =>
+          generateServed(current).then((changed) => {
+            // Read before or after the generator read it: the next generation reads it again, and
+            // these changes go on with it.
+            void Promise.all(changed.map((file) => schedule(file))).then(changes.settle);
+          }),
+        )
+        .catch((error: unknown) => {
+          current.logger.error(
+            `[bounda] ${error instanceof Error ? error.message : String(error)}`,
+          );
+          changes.settle();
+        });
+    });
+    return changes.done;
   };
 
   return {
@@ -172,7 +300,12 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
     async buildStart() {
       const current = generation;
       if (current === undefined) return;
-      const run = () => regenerate({ ...current, failOnConvention: current.command === "build" });
+      const run = () =>
+        current.command === "serve"
+          ? generateServed(current).then((changed) => {
+              for (const file of changed) void schedule(file);
+            })
+          : regenerate({ ...current, failOnConvention: true });
       // A watching build starts again after every change, and each start has to see it.
       generated = this.meta.watchMode ? run() : (generated ?? run());
       await generated;
@@ -181,37 +314,33 @@ export const createBoundaPlugin: CreateBoundaPluginFunction = ({
         await checkEntryServer(current);
       }
     },
-    configureServer(server) {
-      const schedule = (file: string): void => {
-        const current = generation;
-        if (current === undefined || !isWatched(current.root, file)) return;
-        cancelPending?.();
-        cancelPending = clock.after(debounceMs, () => {
-          cancelPending = undefined;
-          queue = queue
-            .then(() => regenerate({ ...current, failOnConvention: false }))
-            .catch((error: unknown) => {
-              current.logger.error(
-                `[bounda] ${error instanceof Error ? error.message : String(error)}`,
-              );
-            });
-        });
-      };
-      for (const event of EVENTS) server.watcher.on(event, schedule);
+    configureServer(served) {
+      server = served;
+      for (const event of EVENTS) served.watcher.on(event, (file) => void schedule(file));
+    },
+    // Vite awaits it for a changed file before it invalidates the modules that import it, which
+    // reboots the app, and reloads the page: the reload meets what the regeneration for the change
+    // has Vite read.
+    async watchChange(file) {
+      await schedule(file);
     },
     /**
      * Vite awaits it when the server closes, so no regeneration writes after the server is gone.
      */
     async closeBundle() {
+      server = undefined;
       cancelPending?.();
       cancelPending = undefined;
+      next?.settle();
+      next = undefined;
       await queue;
     },
     resolveId(id) {
       return id === APP_MODULE_ID ? RESOLVED_ID : null;
     },
     load(id) {
-      if (id !== RESOLVED_ID || generation === undefined) return null;
+      if (id !== RESOLVED_ID) return published?.get(id) ?? null;
+      if (generation === undefined) return null;
       return this.environment.config.consumer === "client"
         ? clientModule()
         : serverModule(generation, consistency, tenantApps);

@@ -13,7 +13,10 @@ import { createCommandsFacade } from "../command/facade.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { createDeadLetters, type DeadLetters } from "../dead-letters/dead-letters.ts";
 import type { DeadLetterRetry } from "../dead-letters/retry.ts";
-import { createSubscriberFailures } from "../dispatch/subscriber-failures.ts";
+import {
+  type CreateSubscriberFailuresArgs,
+  createSubscriberFailures,
+} from "../dispatch/subscriber-failures.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { GlobalStream } from "../events/global-stream.ts";
 import { type RecordHostRejection, recordedRejections } from "../host-log.ts";
@@ -61,6 +64,7 @@ export interface CreateClientArgs {
   ) => Promise<RebuildReadModelResult>;
   readonly storage: AppStorage;
   readonly written: Pick<Storage, "subscriberFailures">;
+  readonly failureUnderCurrentName: CreateSubscriberFailuresArgs["underCurrentName"];
   readonly retries: DeadLetterRetry;
   readonly processes: ProcessRunner;
   readonly intentions: ForgetIntentions;
@@ -106,6 +110,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   rebuild,
   storage,
   written,
+  failureUnderCurrentName,
   retries,
   processes,
   intentions,
@@ -159,6 +164,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
     const failures = createSubscriberFailures({
       tracer: appTracer,
       store: written.subscriberFailures,
+      underCurrentName: failureUnderCurrentName,
       keys: storage.personalKeys,
       persons: storage.persons,
       actor,
@@ -169,6 +175,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
     const letters = createDeadLetters({
       tracer: appTracer,
       storage,
+      aggregates,
       retries,
       processes,
       clock,

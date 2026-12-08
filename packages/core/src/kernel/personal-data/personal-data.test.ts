@@ -16,9 +16,9 @@ import type {
 } from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { fingerprintOf } from "../command/fingerprint.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
@@ -41,7 +41,7 @@ const restricted: string[] = [];
 // Runs inside `remindCustomer`'s handler once, between its load and its append.
 let whileDeciding: (() => Promise<unknown>) | null = null;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: { email: null, name: "" } satisfies CustomerState },
@@ -266,7 +266,7 @@ const registry = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 const ana = { customerId: "c-1", email: "ana@example.com", name: "Ana" };
 
@@ -934,13 +934,13 @@ describe("personal data in an app", () => {
   it("refuses a policy on an event the runtime does not emit, and an aggregate named bounda", async () => {
     await expect(
       createApp({
-        registry: {
+        registry: stamped({
           ...registry,
           aggregates: {
             ...registry.aggregates,
             bounda: { events: {}, commands: {}, policies: {}, processes: {} },
           },
-        },
+        }),
         config: { storage: memory() },
         logger: silentLogger,
       }),

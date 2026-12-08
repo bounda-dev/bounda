@@ -20,6 +20,7 @@ import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts"
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { masterKey } from "../personal-data/master-key.ts";
@@ -33,7 +34,7 @@ interface CustomerRow {
   readonly email: string;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -132,7 +133,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The same app, with a marketing category its customers subscribe under.
 const customer = (registry.aggregates as Record<string, Registry["aggregates"][string]>).customer;
@@ -447,7 +448,7 @@ describe("the status of the app", () => {
     const { app } = await start(adapter);
     expect((await app.status()).schema).toEqual([
       { database: "storage", scope: "storage", version: 16, latest: 16 },
-      { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
+      { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
     ]);
     const inMemory = await start(memory());
     expect(await inMemory.app.status()).toMatchObject({
@@ -503,9 +504,9 @@ describe("the status of the app", () => {
     const status = await app.status();
     expect(status.schema).toEqual([
       { database: "storage", scope: "storage", version: 16, latest: 16 },
-      { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
-      { database: "readModels.customers", scope: "checkpoints", version: 5, latest: 5 },
-      { database: "forgetLedger", scope: "forget-ledger", version: 15, latest: 15 },
+      { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
+      { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
+      { database: "forgetLedger", scope: "forget-ledger", version: 16, latest: 16 },
       { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(status).toMatchObject({

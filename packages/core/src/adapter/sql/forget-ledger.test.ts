@@ -11,9 +11,11 @@ import {
   forgetLedgerDisclosureStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
+  forgetLedgerMarkTimeStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
   forgetLedgerRedactionStatement,
+  forgetLedgerRestrictionStatement,
   forgetLedgerStatements,
 } from "./forget-ledger.ts";
 
@@ -50,6 +52,24 @@ describe("the SQL forget ledger", () => {
     );
     expect(forgetLedgerAppliedAgainStatement(`"t"`, sqliteDialect)).toBe(
       `ALTER TABLE "t" ADD COLUMN "applied_again" TEXT`,
+    );
+  });
+
+  it("adds the restriction column, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(forgetLedgerRestrictionStatement(`"t"`, postgresqlDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "restriction" TEXT`,
+    );
+    expect(forgetLedgerRestrictionStatement(`"t"`, sqliteDialect)).toBe(
+      `ALTER TABLE "t" ADD COLUMN "restriction" TEXT`,
+    );
+  });
+
+  it("adds the marks' time column, the epoch on every mark before, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(forgetLedgerMarkTimeStatement(`"t"`, postgresqlDialect)).toBe(
+      `ALTER TABLE "t_marks" ADD COLUMN IF NOT EXISTS "raised_at" TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'`,
+    );
+    expect(forgetLedgerMarkTimeStatement(`"t"`, sqliteDialect)).toBe(
+      `ALTER TABLE "t_marks" ADD COLUMN "raised_at" TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'`,
     );
   });
 

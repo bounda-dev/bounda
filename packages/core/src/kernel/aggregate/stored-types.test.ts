@@ -159,8 +159,8 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(
       [
         "The store holds events this code does not account for:",
-        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`',
-        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`',
+        '- order.OrderCancelledByCustomer: no module of the aggregate "order" names it. Retire it: add order-cancelled-by-customer.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderCancelledByCustomer" to `formerly` in the <event>.upcast.ts of the event it became, or to `merged` in that of the event it was merged into',
+        '- order.OrderLost: no module of the aggregate "order" names it. Retire it: add order-lost.ts to the aggregate, exporting only `export const retired = true`; or, if it was renamed, add "OrderLost" to `formerly` in the <event>.upcast.ts of the event it became, or to `merged` in that of the event it was merged into',
       ].join("\n"),
     );
   });
@@ -238,7 +238,7 @@ describe("checkStoredTypes", () => {
     });
     const check = (begins: boolean) => () =>
       checkStoredTypes({
-        aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)]) },
+        aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)], aggregates) },
         types: [kind("order", "OrderNoteAdded", 1, true)],
       });
     expect(aggregates.byName.order?.opensWithBegin).toBe(false);
@@ -252,6 +252,165 @@ describe("checkStoredTypes", () => {
     expect(checkStoredTypes({ aggregates, types: [] }).has(kind("order", "OrderPlaced"))).toBe(
       false,
     );
+  });
+});
+
+describe("checkStoredTypes of renamed types", () => {
+  const upcast = (payload: unknown): unknown => payload;
+  const ports = choosePorts(
+    registry,
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+  );
+  const renamed = (begins: boolean) =>
+    buildAggregates({
+      registry: {
+        aggregates: {
+          order: {
+            ...orderAggregateEntry(),
+            events: {
+              ...orderAggregateEntry().events,
+              ...(begins
+                ? { orderImported: { begin: () => ({ status: "placed", total: 0 }) } }
+                : {}),
+            },
+            retired: { orderNoteAdded: { retired: true } },
+            upcasts: {
+              orderPlaced: {
+                formerly: ["OrderCreated", "OrderOpened"],
+                merged: ["OrderCopied"],
+                upcasts: [upcast],
+              },
+              orderNoteAdded: { formerly: ["OrderRemarked"], merged: ["OrderCommented"] },
+            },
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports,
+    });
+
+  it("reads a former or merged name in its current event's version", () => {
+    const lineage = renamed(false);
+    for (const type of ["OrderCreated", "OrderCopied"]) {
+      expect(knownVersionOf({ aggregates: lineage, aggregateType: "order", type })).toBe(2);
+    }
+    for (const type of ["OrderRemarked", "OrderCommented"]) {
+      expect(knownVersionOf({ aggregates: lineage, aggregateType: "order", type })).toBeNull();
+    }
+  });
+
+  it("accepts former and merged names in any version their current event reads, and those of a retired event in any", () => {
+    expect(() =>
+      checkStoredTypes({
+        aggregates: renamed(false),
+        types: [
+          kind("order", "OrderCreated", 1, true),
+          kind("order", "OrderOpened", 2, true),
+          kind("order", "OrderCopied", 1, true),
+          kind("order", "OrderPlaced", 2, true),
+          kind("order", "OrderRemarked", 9, true),
+          kind("order", "OrderCommented", 4, true),
+        ],
+      }),
+    ).not.toThrow();
+  });
+
+  it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code, which a merge must tell apart", () => {
+    expect(() =>
+      checkStoredTypes({
+        aggregates: renamed(false),
+        types: [
+          kind("order", "OrderCopied", 3),
+          kind("order", "OrderCreated", 3),
+          kind("order", "OrderCreated", 4),
+          kind("order", "OrderPlaced", 3),
+        ],
+      }),
+    ).toThrow(
+      [
+        "The store holds events this code does not account for:",
+        "- order.OrderCopied was written in schema version 3, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. It was merged in, so they read OrderPlaced's own events too: make those in order-placed.upcast.ts tell the payloads apart by the context's type",
+        "- order.OrderCreated was written in schema version 3, 4, past the 2 OrderPlaced, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of OrderPlaced must reach it. Carry those OrderCreated had into order-placed.upcast.ts",
+        "- order.OrderPlaced was written in schema version 3, past the 2 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses a former name of a retired event that opened streams whose state begin sets up", () => {
+    expect(() =>
+      checkStoredTypes({
+        aggregates: renamed(true),
+        types: [kind("order", "OrderRemarked", 1, true)],
+      }),
+    ).toThrow(
+      '- order.OrderRemarked is retired, but it opened streams of "order", whose state begin sets up',
+    );
+    expect(() =>
+      checkStoredTypes({
+        aggregates: renamed(true),
+        types: [kind("order", "OrderRemarked", 1, false)],
+      }),
+    ).not.toThrow();
+  });
+
+  const recorded = (type: string, begins = false): StoredEventTypeMarks => ({
+    aggregateType: "order",
+    type,
+    fingerprint: "f",
+    marks: { person: null, fields: ["note"], categories: { note: "default" } },
+    begins,
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    sealedThrough: null,
+  });
+  const withSets = (begins: boolean, ...sets: StoredEventTypeMarks[]) => {
+    const lineage = renamed(begins);
+    return { ...lineage, storedMarks: storedMarksOf(sets, lineage) };
+  };
+
+  it("refuses a retired event that opened streams by a set of a former name that said its module exported begin", () => {
+    expect(() =>
+      checkStoredTypes({
+        aggregates: withSets(false, recorded("OrderRemarked", true)),
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
+    ).toThrow(
+      '- order.OrderNoteAdded is retired, but it opened streams of "order", whose state begin sets up',
+    );
+    expect(() =>
+      checkStoredTypes({
+        aggregates: withSets(false, recorded("OrderRemarked")),
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
+    ).not.toThrow();
+  });
+
+  it("refuses, once under the name it was retired as, a retired event the store holds under any of its names with no set recorded under any, and seals by the sets of a former name", () => {
+    const unrecorded = () =>
+      checkRetiredMarks({
+        aggregates: withSets(false),
+        types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
+      });
+    expect(unrecorded).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        "- order.OrderNoteAdded is retired, but no start has recorded what it marks personal yet",
+      ].join("\n"),
+    );
+    expect(unrecorded).not.toThrow("- order.OrderRemarked");
+    expect(() =>
+      checkRetiredMarks({
+        aggregates: withSets(false),
+        types: [kind("order", "OrderRemarked", 1)],
+      }),
+    ).toThrow("- order.OrderNoteAdded is retired, but no start has recorded");
+    for (const type of ["OrderRemarked", "OrderNoteAdded"]) {
+      expect(() =>
+        checkRetiredMarks({
+          aggregates: withSets(false, recorded(type)),
+          types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
+        }),
+      ).not.toThrow();
+    }
   });
 });
 
@@ -278,7 +437,7 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...beginning,
-          storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])]),
+          storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])], aggregates),
         },
         types: [
           kind("order", "OrderOpened", 1),
@@ -302,10 +461,10 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...beginning,
-          storedMarks: storedMarksOf([
-            marks("order", "OrderOpened", null),
-            marks("order", "OrderNoteAdded", ["note"]),
-          ]),
+          storedMarks: storedMarksOf(
+            [marks("order", "OrderOpened", null), marks("order", "OrderNoteAdded", ["note"])],
+            aggregates,
+          ),
         },
         types: [
           kind("order", "OrderOpened", 1),
@@ -323,6 +482,40 @@ describe("checkRetiredMarks", () => {
     ).not.toThrow();
   });
 
+  it("names each retired type by aggregate, then by the name it was retired as, whichever name the store holds it under", () => {
+    const twoAggregates = {
+      aggregates: {
+        account: {
+          state: { initialState: {} },
+          events: {},
+          commands: {},
+          retired: { zeta: { retired: true } },
+        },
+        order: {
+          ...orderAggregateEntry(),
+          retired: { alpha: { retired: true }, beta: { retired: true } },
+          upcasts: { alpha: { formerly: ["Omega"] } },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry;
+    const lineage = buildAggregates({
+      registry: twoAggregates,
+      ports: choosePorts(
+        twoAggregates,
+        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }),
+      ),
+    });
+    const check = () =>
+      checkRetiredMarks({
+        aggregates: lineage,
+        types: [kind("order", "Omega", 1), kind("order", "Beta", 1), kind("account", "Zeta", 1)],
+      });
+    expect(check).toThrow(
+      /\n- account\.Zeta is retired[^\n]*\n- order\.Alpha is retired[^\n]*\n- order\.Beta is retired[^\n]*$/,
+    );
+  });
+
   it("refuses a retired type whose recorded marks seal in a category bounda.personal-data.ts neither declares nor retires, naming the type and each category", () => {
     const sealedIn = (
       categories: Readonly<Record<string, string>>,
@@ -338,10 +531,13 @@ describe("checkRetiredMarks", () => {
       checkRetiredMarks({
         aggregates: {
           ...aggregates,
-          storedMarks: storedMarksOf([
-            sealedIn({ note: "invoices", phone: "default" }, 3),
-            sealedIn({ note: "billing" }, null),
-          ]),
+          storedMarks: storedMarksOf(
+            [
+              sealedIn({ note: "invoices", phone: "default" }, 3),
+              sealedIn({ note: "billing" }, null),
+            ],
+            aggregates,
+          ),
         },
         types: [kind("order", "OrderNoteAdded", 1)],
       });
@@ -359,10 +555,13 @@ describe("checkRetiredMarks", () => {
         aggregates: {
           ...beginning,
           categories: new Set([...beginning.categories, "billing"]),
-          storedMarks: storedMarksOf([
-            sealedIn({ note: "invoices", phone: "default" }, 3),
-            sealedIn({ note: "billing" }, null),
-          ]),
+          storedMarks: storedMarksOf(
+            [
+              sealedIn({ note: "invoices", phone: "default" }, 3),
+              sealedIn({ note: "billing" }, null),
+            ],
+            aggregates,
+          ),
         },
         types: [kind("order", "OrderNoteAdded", 1)],
       }),
@@ -388,7 +587,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     (...sets: StoredEventTypeMarks[]) =>
     () =>
       checkRetiredMarks({
-        aggregates: { ...beginning, storedMarks: storedMarksOf(sets) },
+        aggregates: { ...beginning, storedMarks: storedMarksOf(sets, aggregates) },
         types: [kind("order", "OrderNoteAdded", 1)],
       });
   const refusal = (field: string, categories: string) =>

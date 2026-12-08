@@ -13,6 +13,7 @@ import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
+import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { masterKey } from "./personal-data/master-key.ts";
 import { defineTenantKeyStore } from "./personal-data/tenant-key-source.ts";
@@ -31,7 +32,7 @@ interface TallyRow {
 
 // A customer with fields of two categories a legal obligation keeps, a read model of theirs, and
 // one that keeps nothing of anyone's.
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -139,7 +140,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const env = {
   BOUNDA_MASTER_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
@@ -356,7 +357,7 @@ describe("the tenant of an app", () => {
 });
 
 describe("an app without keys", () => {
-  const plain = {
+  const plain = stamped({
     aggregates: {
       counter: {
         events: { incremented: { evolve: ({ state }: { state: object }) => state } },
@@ -366,7 +367,7 @@ describe("an app without keys", () => {
       },
     },
     readModels: {},
-  } as unknown as Registry;
+  } as unknown as Registry);
 
   it("has no tenant's key to forget, rotate or retire, and says so", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "bounda-tenant-app-")), "app.db");

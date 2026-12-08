@@ -174,10 +174,12 @@ export const registry = {
         },
       },
       processes: {},
+      literals: {},
     },
   },
   readModels: {
     orders: {
+      literals: {},
       view: {
         fields: ({ f }: FieldsArgs) => ({
           orderId: f.string().primaryKey().notPersonal(),
@@ -327,6 +329,7 @@ export const slicedRegistry = {
   readModels: {
     ...quietRegistry.readModels,
     customers: {
+      literals: {},
       view: {
         fields: ({ f }: FieldsArgs) => ({
           customer: f.string().primaryKey().person(),

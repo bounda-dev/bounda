@@ -90,9 +90,12 @@ const RULES: ReconciliationRules = {
         eventsByType: {
           CustomerRegistered: {
             personal: { person: "customerId", fields: ["email"], categories: {} },
+            schemaVersion: 1,
+            upcasts: [],
           },
         },
         retired: new Set(),
+        lineage: new Map(),
       },
     },
     commandsByType: {},
@@ -380,6 +383,36 @@ describe("pruning a forget ledger with no app running", () => {
       }),
     ).toEqual({ before: at(2), entries: 3, unapplied: true });
     expect(await kept(ledger)).toEqual(["e-4"]);
+  });
+
+  it("reads a ledger the database does not follow up to its first short page, whose entries the database all applied", async () => {
+    const held = await landedLedgerWith([
+      entry("1", 5),
+      entry("2", 4),
+      entry("3", 3),
+      entry("4", 2),
+    ]);
+    const reads: Parameters<ForgetLedger["read"]>[0][] = [];
+    const ledger = {
+      ...held,
+      read: (args: Parameters<ForgetLedger["read"]>[0]) => {
+        reads.push(args);
+        return held.read(args);
+      },
+    };
+    const { withStorage } = opening(database({ held: ["e-1", "e-2", "e-3", "e-4"] }));
+    expect(
+      await prune({
+        ledger,
+        forgotten: unknown,
+        withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        followed: false,
+        pageSize: 3,
+      }),
+    ).toEqual({ before: CUTOFF, entries: 4, unapplied: false });
+    expect(reads.map(({ limit }) => limit)).toEqual([1, 3, 3]);
   });
 
   it("removes, by landing, what landed by the database's cursor, and keeps from the oldest unapplied entry landed since, however old", async () => {
@@ -937,6 +970,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
         type,
         person: "p-1",
         payload: { customerId: "c-1", email },
+        metadata: { schemaVersion: 1 },
       }) as unknown as StoredEvent;
     const redaction = {
       events: [
@@ -998,6 +1032,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
         customerId: "c-1",
         email: { $personal: { person: "p-1", key: "f-1", iv: "iv", data: "data" } },
       },
+      metadata: { schemaVersion: 1 },
     } as unknown as StoredEvent;
     const held = { stored: [registered], keys: [key("f-1")] };
     const pruned = async (
@@ -1172,6 +1207,23 @@ describe("entries no app of the tenant applies", () => {
         storage: database({ keys: [key("f-1")], held: ["e-1"] }),
       }),
     ).toEqual(["e-1b"]);
+  });
+
+  it("reads the ledger a page at a time, up to the first short one", async () => {
+    const held = await landedLedgerWith([applies, nobody, retained, later]);
+    const reads: Parameters<ForgetLedger["read"]>[0][] = [];
+    const ledger = {
+      ...held,
+      read: (args: Parameters<ForgetLedger["read"]>[0]) => {
+        reads.push(args);
+        return held.read(args);
+      },
+    };
+    expect(await stranded({ ledger, named: held, readFrom: at(-1), pageSize: 3 })).toEqual([
+      "e-1",
+      "e-1b",
+    ]);
+    expect(reads).toHaveLength(2);
   });
 
   it("lists a record of a hand application by what it applied, as it sits in the ledger", async () => {

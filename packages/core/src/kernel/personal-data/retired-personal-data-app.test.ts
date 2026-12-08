@@ -16,6 +16,7 @@ import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import type { ExportedEvent } from "./export.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
@@ -115,7 +116,7 @@ const participantJoined = (motto: "personal" | "notPersonal") => ({
   evolve: same,
 });
 
-const before = {
+const before = stamped({
   personalData,
   aggregates: {
     conversation: {
@@ -127,10 +128,10 @@ const before = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 // Messages are no longer posted, and a participant's motto is no longer marked personal.
-const retired = {
+const retired = stamped({
   personalData,
   aggregates: {
     conversation: {
@@ -143,7 +144,7 @@ const retired = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The app once the messages' module is deleted without retiring their type.
 const dropped = {

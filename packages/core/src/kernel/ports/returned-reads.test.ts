@@ -10,6 +10,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { TenantExportPart } from "../personal-data/tenant-export.ts";
 
 interface Person {
@@ -85,7 +86,7 @@ let rawReads: string[] = [];
 // A member vouches for a friend: the command asks the directory and turns down one who is a
 // member's own name; the policy greets the friend and gives up quoting the directory; the
 // projection reads the friend's row raw and fails quoting it. A query looks a person up.
-const registry = {
+const registry = stamped({
   aggregates: {
     member: {
       state: { initialState: {} },
@@ -422,7 +423,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
 

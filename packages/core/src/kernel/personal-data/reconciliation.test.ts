@@ -771,6 +771,66 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.checkpointStore.get(row)).toBe(landed[3]?.landed);
   });
 
+  it("settles once it read the ledger through and left no redaction for being young, though it left a forgetting", async () => {
+    const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
+    const forgetting = await setUp({ entries: [intended("c-1", "e-1", young)], persons: ["c-1"] });
+    expect(await forgetting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
+    expect(await forgetting.storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    const redaction = {
+      ...intended("c-1", "d-1", young),
+      redaction: {
+        events: [{ id: "e-1", aggregateType: "c", aggregateId: "c-1", type: "T", fields: ["f"] }],
+      },
+    };
+    const redacting = await setUp({ entries: [redaction], persons: ["c-1"] });
+    expect(await redacting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
+    const failing = await setUp({ entries: [], readsBeforeFailing: 0 });
+    expect(await failing.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
+  });
+
+  it("settles at once after a run past the time asked that read the ledger through and left nothing young or waiting, and reconciles again otherwise", async () => {
+    const { reconciliation, reads } = await setUp({ entries: [] });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    const read = reads.length;
+    expect(await reconciliation.settle(NOW, NOW.getTime() - 1)).toBe(true);
+    expect(reads.length).toBe(read);
+    expect(await reconciliation.settle(NOW, NOW.getTime())).toBe(true);
+    expect(reads.length).toBeGreaterThan(read);
+    // A copy restored may hold again what an instance of other code left.
+    await reconciliation.restored(false);
+    const restored = reads.length;
+    expect(await reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
+    expect(reads.length).toBeGreaterThan(restored);
+
+    const young = new Date(NOW.getTime() - FORGET_LEDGER_GRACE_MS + 1).toISOString();
+    const redacting = await setUp({
+      entries: [
+        {
+          ...intended("c-1", "d-1", young),
+          redaction: {
+            events: [
+              { id: "e-1", aggregateType: "c", aggregateId: "c-1", type: "T", fields: ["f"] },
+            ],
+          },
+        },
+      ],
+      persons: ["c-1"],
+    });
+    expect(await redacting.reconciliation.reconcile(NOW)).toBe(0);
+    const redactingRead = redacting.reads.length;
+    expect(await redacting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(false);
+    expect(redacting.reads.length).toBeGreaterThan(redactingRead);
+
+    const waiting = await setUp({
+      entries: [{ ...entry("c-1", "e-1", at(1)), categories: ["health"] }],
+      persons: ["c-1"],
+    });
+    await waiting.reconciliation.reconcile(NOW);
+    const waitingRead = waiting.reads.length;
+    expect(await waiting.reconciliation.settle(NOW, Number.NEGATIVE_INFINITY)).toBe(true);
+    expect(waiting.reads.length).toBeGreaterThan(waitingRead);
+  });
+
   it("reads every page past the last landing of the one before, whatever the order of the event ids", async () => {
     const { ledger, reads, append } = await landingLedger();
     const persons = ["c-1", "c-2", "c-3", "c-4", "c-5"];
@@ -795,15 +855,17 @@ describe("the forget ledger's periodic reconciliation", () => {
     keepForMs = null,
     logger = silentLogger,
     failures = 0,
+    entries = [],
   }: {
     readonly checkpoints?: (store: CheckpointStore) => CheckpointStore;
     readonly prune?: ForgetLedger["prune"];
     readonly keepForMs?: number | null;
     readonly logger?: Logger;
     readonly failures?: number;
+    readonly entries?: readonly ForgetLedgerEntry[];
   } = {}) => {
     const storage = await memory().createStorage();
-    const { ledger, reads } = recordingLedger([]);
+    const { ledger, reads } = recordingLedger(entries);
     const accesses: RecordAccessArgs<"pruneForgetLedger">[] = [];
     const hook = { fails: false };
     let left = failures;
@@ -991,6 +1053,49 @@ describe("the forget ledger's periodic reconciliation", () => {
     await keeping.reconciliation.reconcile(NOW);
     await keeping.reconciliation.sweep(later(EVERY));
     expect(pruned).toHaveLength(1);
+  });
+
+  it("keeps, pruning past keepFor, the oldest entry it left to apply later and every one after it", async () => {
+    const pruned: string[] = [];
+    const prune: ForgetLedger["prune"] = async ({ before }) => {
+      pruned.push(before);
+      return 0;
+    };
+    // Naming a category only newer code declares, it waits for that code past keepFor.
+    const waiting = { ...entry("c-1", "e-1", at(10)), categories: ["profile"] };
+    const { reconciliation } = await periodic({
+      prune,
+      keepForMs: 60_000,
+      entries: [entry("c-0", "e-0", at(0)), waiting, entry("c-2", "e-2", at(20))],
+    });
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.sweep(later(EVERY))).toBe(0);
+    expect(pruned).toEqual([waiting.forgottenAt]);
+  });
+
+  it("keeps, pruning past keepFor, the oldest of the entries it left to apply later, in whatever order they landed, and prunes up to keepFor past one younger", async () => {
+    const pruned: string[] = [];
+    const prune: ForgetLedger["prune"] = async ({ before }) => {
+      pruned.push(before);
+      return 0;
+    };
+    const waiting = (personId: string, minute: number) => ({
+      ...entry(personId, `e-${personId}`, at(minute)),
+      categories: ["profile"],
+    });
+    const { reconciliation } = await periodic({
+      prune,
+      keepForMs: 60_000,
+      entries: [waiting("c-1", 10), waiting("c-2", 5), waiting("c-3", 20)],
+    });
+    await reconciliation.reconcile(NOW);
+    await reconciliation.sweep(later(EVERY));
+    expect(pruned).toEqual([at(5)]);
+    const keepForMs = 2 * 60 * 60_000;
+    const young = await periodic({ prune, keepForMs, entries: [waiting("c-4", 10)] });
+    await young.reconciliation.reconcile(NOW);
+    await young.reconciliation.sweep(later(EVERY));
+    expect(pruned).toEqual([at(5), new Date(later(EVERY).getTime() - keepForMs).toISOString()]);
   });
 
   it("records a prune that removed entries, or that rejected, in the access log, and one that removed none nowhere", async () => {
@@ -2050,13 +2155,27 @@ describe("forgetAgain", () => {
 });
 
 describe("the reconciliation's status and restores", () => {
-  it("says where it stands from the database's rows, and that it read the ledger through", async () => {
+  it("counts the entries its last reconciliation left to apply later, never one left for being young", async () => {
+    const { reconciliation } = await setUp({
+      entries: [
+        { ...entry("c-1", "e-1", at(-5)), categories: ["profile"] },
+        intended("c-2", "e-2", new Date(NOW.getTime() - 1_000).toISOString()),
+        entry("c-3", "e-3", at(-4)),
+      ],
+    });
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1, blocked: 0 });
+  });
+
+  it("says where it stands from the database's rows, that it read the ledger through, and nothing of what it left before its first reconciliation", async () => {
     const { storage, reconciliation } = await setUp({ entries: [entry("c-1", "e-1", at(-5))] });
     expect(await reconciliation.status()).toEqual({
       reconciled: false,
       appliedThrough: null,
       lastRunAt: null,
       held: null,
+      waiting: null,
+      blocked: null,
     });
     await reconciliation.reconcile(NOW);
     expect(await reconciliation.status()).toEqual({
@@ -2064,6 +2183,8 @@ describe("the reconciliation's status and restores", () => {
       appliedThrough: at(-5),
       lastRunAt: NOW.toISOString(),
       held: null,
+      waiting: 0,
+      blocked: 0,
     });
     await storage.checkpointStore.set(FORGET_LEDGER_HELD_UNTIL, NOW.getTime() + 60_000);
     expect((await reconciliation.status()).held).toEqual({

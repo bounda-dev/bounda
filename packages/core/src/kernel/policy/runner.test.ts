@@ -128,6 +128,7 @@ describe("policyTrigger", () => {
             b: { module: { on: ["OrderPaid", "OrderPlaced"], handler: () => {} } },
           },
           processes: {},
+          literals: {},
         },
       },
       readModels: {},
@@ -144,6 +145,7 @@ describe("policyTrigger", () => {
             commands: {},
             policies: { cleanup: { module: { handler: () => {} } } },
             processes: {},
+            literals: {},
           },
         },
         readModels: {},
@@ -870,6 +872,7 @@ describe("policies and the aggregate whose events they react to", () => {
         },
         policies: {},
         processes: {},
+        literals: {},
       },
     },
     readModels: {},
@@ -916,6 +919,26 @@ describe("policies and the aggregate whose events they react to", () => {
     );
   });
 
+  it("refuses a policy whose on names no event, or one more than once", () => {
+    const withOn = (on: readonly string[]): Registry => ({
+      ...twoAggregates,
+      aggregates: {
+        ...twoAggregates.aggregates,
+        order: {
+          ...orderAggregateEntry(),
+          policies: { pay: { module: { on, handler: () => {} } } },
+        },
+      },
+    });
+    expect(() => policiesOf(withOn([]))).toThrow(
+      'aggregates.order.policies.pay: "on" names no event, so nothing ever triggers it; name at least one',
+    );
+    expect(() => policiesOf(withOn(["OrderPlaced", "OrderPlaced"]))).toThrow(
+      'aggregates.order.policies.pay: "on" names "OrderPlaced" more than once',
+    );
+    expect(policiesOf(withOn(["OrderPlaced"])).byEvent["order.OrderPlaced"]).toHaveLength(1);
+  });
+
   it("refuses a policy triggered by a retired event type, by its name or its on, even when its name ends with a current one too", () => {
     const withPolicy = (
       key: string,
@@ -953,6 +976,172 @@ describe("policies and the aggregate whose events they react to", () => {
         "order.payOnOrderPlaced"
       ]?.on,
     ).toEqual(["OrderPlaced"]);
+  });
+});
+
+describe("a policy whose event was renamed", () => {
+  const withPolicy = (
+    key: string,
+    policy: Registry["aggregates"][string]["policies"][string],
+  ): Registry => ({
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        retired: { orderNoteAdded: { retired: true } },
+        upcasts: {
+          orderPlaced: { formerly: ["OrderCreated", "OrderOpened"] },
+          orderNoteAdded: { formerly: ["OrderRemarked"] },
+        },
+        policies: { [key]: policy },
+      },
+    },
+    readModels: {},
+  });
+
+  it("reacts to the current event under the name of a file that ends with a former one, keeping that name", () => {
+    const policies = policiesOf(withPolicy("payOnOrderCreated", { module: { handler: () => {} } }));
+    expect(policies.byName["order.payOnOrderCreated"]?.on).toEqual(["OrderPlaced"]);
+    expect(Object.keys(policies.byEvent)).toEqual(["order.OrderPlaced"]);
+  });
+
+  it("refuses two policies named for one action after two names of one event", () => {
+    const withPolicies = (policies: Registry["aggregates"][string]["policies"]): Registry => ({
+      readModels: {},
+      aggregates: {
+        order: {
+          ...orderAggregateEntry(),
+          upcasts: { orderPlaced: { formerly: ["OrderCreated", "OrderOpened"] } },
+          policies,
+        },
+        ledger: {
+          events: { orderPlaced: { evolve: () => ({}) } },
+          upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+          commands: {},
+          policies: {},
+          processes: {},
+          literals: {},
+        },
+      },
+    });
+    const handler = () => {};
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          notifyOnOrderCreated: { module: { handler } },
+          notifyOnOrderPlaced: { module: { handler } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.notifyOnOrderPlaced: "OrderPlaced" is reacted to by aggregates.order.policies.notifyOnOrderCreated too, named after another of its names; keep one of them',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          notifyOnOrderOpened: { module: { handler } },
+          notifyOnOrderCreated: { module: { handler } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.notifyOnOrderCreated: "OrderPlaced" is reacted to by aggregates.order.policies.notifyOnOrderOpened too, named after another of its names; keep one of them',
+    );
+    const legal = policiesOf(
+      withPolicies({
+        notifyOnOrderPlaced: { module: { handler } },
+        archiveOnOrderCreated: { module: { handler } },
+        notify: { module: { on: "OrderPlaced", handler } },
+        alsoNotify: { module: { on: ["OrderPlaced"], handler } },
+        notifyOnOrderCreated: { module: { handler }, source: "ledger" },
+      }),
+    );
+    expect(legal.byEvent["order.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.notifyOnOrderPlaced",
+      "order.archiveOnOrderCreated",
+      "order.notify",
+      "order.alsoNotify",
+    ]);
+    expect(legal.byEvent["ledger.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.notifyOnOrderCreated",
+    ]);
+  });
+
+  it("refuses an on that names a former name, saying the current one, and a former name of a retired event", () => {
+    expect(() =>
+      policiesOf(
+        withPolicy("pay", { module: { on: ["OrderPaid", "OrderOpened"], handler: () => {} } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderOpened" is now "OrderPlaced" in the aggregate "order"; name that in "on"',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicy("pay", { module: { on: ["OrderPlaced", "OrderOpened"], handler: () => {} } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderOpened" is now "OrderPlaced" in the aggregate "order", which "on" names already; take "OrderOpened" out of it',
+    );
+    expect(() =>
+      policiesOf(withPolicy("payOnOrderRemarked", { module: { handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.payOnOrderRemarked: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to',
+    );
+    expect(() =>
+      policiesOf(withPolicy("pay", { module: { on: "OrderRemarked", handler: () => {} } })),
+    ).toThrow(
+      'aggregates.order.policies.pay: "OrderRemarked" is now "OrderNoteAdded", a retired event of the aggregate "order", which nothing reacts to',
+    );
+  });
+});
+
+describe("a policy whose event took another type in", () => {
+  const withPolicies = (policies: Registry["aggregates"][string]["policies"]): Registry => ({
+    aggregates: {
+      order: {
+        ...orderAggregateEntry(),
+        upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderImported"] } },
+        policies,
+      },
+    },
+    readModels: {},
+  });
+
+  it("refuses one named after the merged type, which would react to the event's every one, unless its on names the event", () => {
+    const handler = () => {};
+    expect(() =>
+      policiesOf(withPolicies({ archiveOnOrderImported: { module: { handler } } })),
+    ).toThrow(
+      'aggregates.order.policies.archiveOnOrderImported: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so a policy named after it would react to every OrderPlaced, not only those stored as OrderImported; fold it into the policy that does the same on OrderPlaced, if there is one, or make it tell them apart by the payload and export "on" naming "OrderPlaced"',
+    );
+    const kept = policiesOf(
+      withPolicies({
+        archiveOnOrderImported: { module: { on: "OrderPlaced", handler } },
+        notifyOnOrderPlaced: { module: { handler } },
+        remindOnOrderCreated: { module: { handler } },
+      }),
+    );
+    expect(kept.byEvent["order.OrderPlaced"]?.map(({ name }) => name)).toEqual([
+      "order.archiveOnOrderImported",
+      "order.notifyOnOrderPlaced",
+      "order.remindOnOrderCreated",
+    ]);
+  });
+
+  it("refuses an on that names the merged type, saying that naming the event would react to its every one", () => {
+    expect(() =>
+      policiesOf(
+        withPolicies({ archive: { module: { on: ["OrderPaid", "OrderImported"], handler() {} } } }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.archive: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", so naming "OrderPlaced" in "on" instead would react to every OrderPlaced, not only those stored as OrderImported; fold it into the policy that does the same on OrderPlaced, if there is one, or make it tell them apart by the payload and name "OrderPlaced"',
+    );
+    expect(() =>
+      policiesOf(
+        withPolicies({
+          archive: { module: { on: ["OrderPlaced", "OrderImported"], handler() {} } },
+        }),
+      ),
+    ).toThrow(
+      'aggregates.order.policies.archive: "OrderImported" was merged into "OrderPlaced" in the aggregate "order", and "on" names "OrderPlaced" already, so the policy reacts to every OrderPlaced, those stored as OrderImported too; take "OrderImported" out of it and make the policy tell them apart by the payload',
+    );
   });
 });
 

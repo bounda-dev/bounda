@@ -93,6 +93,7 @@ const readModelRegistry = {
       view: { fields: () => ({}) },
       projections: {},
       queries: {},
+      literals: {},
       ports: { rates: { live: { create: () => async () => 1 } } },
     },
   },

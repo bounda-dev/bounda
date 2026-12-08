@@ -46,6 +46,7 @@ import {
   TenantNotForgottenError,
 } from "../../testing/expect-forgotten.ts";
 import { expectRedacted } from "../../testing/expect-redacted.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type Adapter, isAdapter } from "../adapter.ts";
 import type { AdapterDefinition } from "../adapter-definition.ts";
 import {
@@ -116,7 +117,7 @@ type Builders = Readonly<Record<string, (payload?: unknown) => unknown>>;
 
 // Every handler that fails quotes the personal field it read, as a careless one does, so a dead
 // letter holds it.
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "restore-contract",
@@ -270,7 +271,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 interface SealedRow {
   readonly customerId: string;
@@ -291,7 +292,7 @@ interface ContactRow {
 }
 
 // The customers with their email kept in the clear, for SQL to sort and filter by.
-const clear = {
+const clear = stamped({
   ...registry,
   readModels: {
     contacts: {
@@ -335,11 +336,11 @@ const clear = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // Tallies that name nobody: an app that declares no personal data, which needs no forget ledger,
 // and whose restores are counted all the same.
-const unmarked = {
+const unmarked = stamped({
   aggregates: {
     tally: {
       stateFingerprint: "restore-contract-unmarked",
@@ -364,12 +365,12 @@ const unmarked = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The customers with their email sealed at rest, found by its blind index, and no projection of
 // the forgetting: nothing but the key forgets them; and a handle derived from the email, which
 // only a rebuild takes back once the email is redacted.
-const sealed = {
+const sealed = stamped({
   ...registry,
   readModels: {
     handles: {
@@ -441,11 +442,11 @@ const sealed = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // A newsletter address under a consent, a tax id kept by law for six years, and a name in the
 // default category.
-const categorized = {
+const categorized = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -508,7 +509,7 @@ const categorized = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,

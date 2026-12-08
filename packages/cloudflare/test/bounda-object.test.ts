@@ -986,7 +986,7 @@ describe("a Bounda Durable Object", () => {
     const status = await store.status();
     expect(status.schema).toEqual([
       { database: "storage", scope: "storage", version: 16, latest: 16 },
-      { database: "storage", scope: "checkpoints", version: 5, latest: 5 },
+      { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
     ]);
     expect(status.subscriberFailures).toContainEqual(
       expect.objectContaining({
@@ -1249,6 +1249,19 @@ describe("a Bounda Durable Object", () => {
     expect(await second.queries.getOrder({ orderId: "o-1" })).toBeNull();
     await second.commands.placeOrder({ orderId: "o-1", total: 2, customer: "grace" });
     expect(await first.queries.getOrder({ orderId: "o-1" })).toMatchObject({ total: 1 });
+  });
+});
+
+describe("a Bounda Durable Object on a registry an older bounda generate wrote", () => {
+  it("refuses to start, so that no module runs unchecked", async () => {
+    const stub = env.OLDER_STORE.get(env.OLDER_STORE.idFromName("older"));
+    await expect(
+      connect<typeof quietRegistry>(stub).commands.placeOrder({
+        orderId: "o-1",
+        total: 7,
+        customer: "ada",
+      }),
+    ).rejects.toThrow(".bounda/ was written by an older bounda generate: run bounda generate");
   });
 });
 

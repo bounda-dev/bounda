@@ -31,6 +31,7 @@ import {
 } from "./expect-forgotten.ts";
 import { expectRedacted, type NotRedactedError } from "./expect-redacted.ts";
 import { createTestApp } from "./index.ts";
+import { type HandBuiltRegistry, stamped } from "./stamped.ts";
 import { createWitness, testWitnessOf } from "./witness.ts";
 
 interface CustomerState {
@@ -51,7 +52,7 @@ interface Mailer {
 
 const sent: string[] = [];
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: { email: null } satisfies CustomerState },
@@ -156,7 +157,7 @@ const registry = {
       queries: {},
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 // Copies the email into a field it does not mark, and forgets only the one it marks.
 const leaky = {
@@ -203,7 +204,7 @@ const leaky = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // Logs the address it writes to, which no forgetting reaches.
 const chatty = {
@@ -241,7 +242,7 @@ const chatty = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // A mailer that refuses every address, quoting it in its error.
 const refusingRegistry = {
@@ -262,7 +263,7 @@ const refusingRegistry = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 // Keeps a handle made from the email in a field it marks, and in the greeting it keeps.
 const deriving = {
@@ -302,7 +303,7 @@ const deriving = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry;
 
 const ana = { customerId: "c-1", email: "ana@example.com", plan: "pro" };
 
@@ -1235,7 +1236,7 @@ describe("expectForgotten given an app built with a witness", () => {
 });
 
 describe("expectForgotten by categories", () => {
-  const categorized = {
+  const categorized = stamped({
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -1290,7 +1291,7 @@ describe("expectForgotten by categories", () => {
         },
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
 
   const billed = async () => {
     const { app } = await createTestApp({ registry: categorized });

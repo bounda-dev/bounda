@@ -106,8 +106,8 @@ export const createMemoryTenantFence: CreateMemoryTenantFenceFunction = () => {
   return {
     store: {
       read: async () => fence,
-      set: async (asked) => {
-        fence = nextFence(fence, asked);
+      set: async (asked, options) => {
+        fence = nextFence(fence, asked, options);
         const set = fence;
         if (running > 0) await new Promise<void>((resume) => drained.push(resume));
         return set;
@@ -129,9 +129,14 @@ export const createMemoryTenantFence: CreateMemoryTenantFenceFunction = () => {
         },
       });
     },
-    rows: () =>
-      fence.state === "open"
-        ? []
-        : [{ scope: "app", tenant: fence.tenant, state: fence.state, since: fence.since }],
+    rows: () => {
+      const token = fence.token ?? null;
+      if (fence.state !== "open") {
+        return [
+          { scope: "app", tenant: fence.tenant, state: fence.state, since: fence.since, token },
+        ];
+      }
+      return token === null ? [] : [{ scope: "app", tenant: "", state: "open", since: "", token }];
+    },
   };
 };

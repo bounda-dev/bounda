@@ -12,6 +12,7 @@ export const registry = {
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {},

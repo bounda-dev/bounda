@@ -298,47 +298,64 @@ describe("readTenantExport", () => {
     // One written before a freeze cut it, which its header does not say.
     const earlier = { kind: "header", header: { ...header.header, version: 1 } };
     await expect(read(bytes(linesOf(earlier, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 1, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 1, not bounda.tenant-export version 11",
     );
     // One whose transfers do not name the legal regime they go to.
     const unnamed = { kind: "header", header: { ...header.header, version: 3 } };
     await expect(read(bytes(linesOf(unnamed, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 3, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 3, not bounda.tenant-export version 11",
     );
     // One that does not count the recipients of persons forgotten before it.
     const uncounted = { kind: "header", header: { ...header.header, version: 4 } };
     await expect(read(bytes(linesOf(uncounted, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 4, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 4, not bounda.tenant-export version 11",
     );
     // One whose transfers do not name the partial adequacy decision they rest on.
     const unscoped = { kind: "header", header: { ...header.header, version: 5 } };
     await expect(read(bytes(linesOf(unscoped, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 5, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 5, not bounda.tenant-export version 11",
     );
     // One whose forget ledger's disclosures do not name the transfer they rested on.
     const untransferred = { kind: "header", header: { ...header.header, version: 6 } };
     await expect(read(bytes(linesOf(untransferred, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 6, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 6, not bounda.tenant-export version 11",
     );
     // One whose recipients name the transfer derived when it was written, not the one recorded.
     const derived = { kind: "header", header: { ...header.header, version: 7 } };
     await expect(read(bytes(linesOf(derived, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 7, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 7, not bounda.tenant-export version 11",
     );
     // One whose forget ledger's entries do not name what an application by hand applied.
     const unapplied = { kind: "header", header: { ...header.header, version: 8 } };
     await expect(read(bytes(linesOf(unapplied, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 8, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 8, not bounda.tenant-export version 11",
     );
     // One whose categories do not say which the app retired.
     const unretired = { kind: "header", header: { ...header.header, version: 9 } };
     await expect(read(bytes(linesOf(unretired, end())))).rejects.toThrow(
-      "The tenant export is in format bounda.tenant-export version 9, not bounda.tenant-export version 10",
+      "The tenant export is in format bounda.tenant-export version 9, not bounda.tenant-export version 11",
     );
     const foreign = { kind: "header", header: { ...header.header, format: "other" } };
     await expect(read(bytes(linesOf(foreign, end())))).rejects.toThrow(
-      "in format other version 10",
+      "in format other version 11",
     );
+  });
+
+  it("reads an export of version 10, whose redactions name no schema version, as this version", async () => {
+    const redacted = {
+      kind: "event",
+      event: {
+        type: "PersonalDataRedacted",
+        payload: { events: [{ id: "e-1", fields: ["email"] }] },
+      },
+    };
+    const before = { kind: "header", header: { ...header.header, version: 10 } };
+
+    expect(await read(bytes(linesOf(before, redacted, end({ events: 1 }))))).toEqual([
+      header,
+      redacted,
+      end({ events: 1 }),
+    ]);
   });
 
   it("hands each part out as it reads it, before it knows the rest", async () => {

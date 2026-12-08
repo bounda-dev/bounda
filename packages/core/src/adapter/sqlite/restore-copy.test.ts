@@ -177,7 +177,7 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     const since = "2026-03-01T00:00:00.000Z";
     const frozenCopy = fresh("frozen-copy");
     (await seeded(frozenCopy, 5)).db.exec(
-      `INSERT INTO bounda_tenant_fence VALUES ('app', 'acme', 'frozen', '${since}')`,
+      `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since") VALUES ('app', 'acme', 'frozen', '${since}')`,
     );
     const live = await seeded(fresh("live"), 1);
     await live.adapter.restore?.({ copy: frozenCopy });
@@ -185,15 +185,26 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     expect(rowsOf(live.db, "SELECT count(*) AS n FROM notes")).toEqual([{ n: 2 }]);
     const forgotten = await seeded(fresh("forgotten"), 1);
     forgotten.db.exec(
-      `INSERT INTO bounda_tenant_fence VALUES ('app', 'acme', 'forgotten', '${since}')`,
+      `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since") VALUES ('app', 'acme', 'forgotten', '${since}')`,
     );
     const open = fresh("open-copy");
     await seeded(open, 6);
     await forgotten.adapter.restore?.({ copy: open });
     expect(fence(forgotten.db)).toEqual([{ tenant: "acme", state: "forgotten", since }]);
     expect(rowsOf(forgotten.db, "SELECT count(*) AS n FROM notes")).toEqual([{ n: 3 }]);
+    // Open under the token an unfreeze left, which the copy's open fence lacks.
+    const reopened = await seeded(fresh("reopened"), 1);
+    reopened.db.exec(
+      `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since", "token") VALUES ('app', '', 'open', '', 'unfrozen')`,
+    );
+    await reopened.adapter.restore?.({ copy: open });
+    expect(rowsOf(reopened.db, 'SELECT "state", "token" FROM bounda_tenant_fence')).toEqual([
+      { state: "open", token: "unfrozen" },
+    ]);
     const frozen = await seeded(fresh("frozen"), 4);
-    frozen.db.exec(`INSERT INTO bounda_tenant_fence VALUES ('app', 'acme', 'frozen', '${since}')`);
+    frozen.db.exec(
+      `INSERT INTO bounda_tenant_fence ("scope", "tenant", "state", "since") VALUES ('app', 'acme', 'frozen', '${since}')`,
+    );
     const before = schemaOf(frozen.db);
     await expect(frozen.adapter.restore?.({ copy: open })).rejects.toMatchObject({
       code: "TENANT_FROZEN",

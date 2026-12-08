@@ -13,6 +13,7 @@ const entry = (overrides: Partial<ReadModelEntry> = {}): ReadModelEntry => ({
     order: { orderPlaced: { project: placed }, orderPaid: { project: paid, on: "OrderPaid" } },
   },
   queries: {},
+  literals: {},
   ...overrides,
 });
 

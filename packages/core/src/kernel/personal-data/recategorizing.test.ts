@@ -8,6 +8,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 
@@ -15,7 +16,7 @@ const START = new Date("2026-05-01T00:00:00.000Z");
 
 // The email is in `category`; the default one when it is `undefined`.
 const registryOf = (category: "marketing" | "billing" | undefined): Registry =>
-  ({
+  stamped({
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -75,7 +76,7 @@ const registryOf = (category: "marketing" | "billing" | undefined): Registry =>
         },
       },
     },
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 let starts = 0;
 

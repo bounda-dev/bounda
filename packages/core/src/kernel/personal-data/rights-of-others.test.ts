@@ -11,6 +11,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 interface MemberState {
   readonly name: string | null;
@@ -31,7 +32,7 @@ let givingUp: { shared: Error | null } = { shared: null };
 
 // A member refers another: the policy thanks the one referred, whose state refuses it, quoting their
 // name, and gives up quoting the refusal; the projection fails quoting the row of the one referred.
-const registry = {
+const registry = stamped({
   aggregates: {
     member: {
       state: { initialState: { name: null } satisfies MemberState },
@@ -151,7 +152,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
 

@@ -24,6 +24,7 @@ import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../mo
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
@@ -42,7 +43,7 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -117,7 +118,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 interface CustomerRow {
   readonly customerId: string;

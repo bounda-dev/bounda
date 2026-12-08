@@ -165,7 +165,10 @@ dead letter with `errorType: "retriable_exhausted"`.
   code reads or of a type it has no module for
   ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)): `SchemaAheadError`,
   with `eventId`, `aggregateType`, `aggregateId`, `type`, `position`, `schemaVersion`, and `known`,
-  the version this code reads, `null` when it has no module for the type. Or a forget would take
+  the version this code reads, `null` when it has no module for the type; `freezeTenant` rejects
+  with it too while the forget ledger holds a redaction that names an event's fields in such a
+  version ([across releases](/guides/personal-data/#redactions-across-releases)), `redaction` its
+  id, `null` otherwise, which this code leaves for newer code to apply. Or a forget would take
   keys newer code gave in a personal-data category this code does not declare
   ([changing a category](/guides/personal-data/#changing-a-category)): `CategoryAheadError`, with
   `category`. A command, a forget of a person as a whole or a tenant's forget fails with it; a

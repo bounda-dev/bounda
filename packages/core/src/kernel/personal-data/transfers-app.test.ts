@@ -5,6 +5,7 @@ import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { orderAggregateEntry } from "../test-support.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
@@ -20,7 +21,7 @@ const project = ({
   table: Table<{ orderId: string; total: number }>;
 }) => table.upsert({ orderId: event.aggregateId, total: event.payload.total });
 
-const registry = {
+const registry = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: {
     // Holds personal data: its transfer concerns every person.
@@ -47,7 +48,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const MASTER = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
 

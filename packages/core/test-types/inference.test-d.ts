@@ -262,6 +262,8 @@ import type { Event as OrderPlaced } from "./fixtures/order-app/app/domain/order
 import type { Command as CancelOrder } from "./fixtures/order-app/app/domain/order/commands/+types/cancel-order.ts";
 import type { Command as PayOrder } from "./fixtures/order-app/app/domain/order/commands/+types/pay-order.ts";
 import type { Command as PlaceOrder } from "./fixtures/order-app/app/domain/order/commands/+types/place-order.ts";
+import type { Policy as ArchiveOnOrderCreated } from "./fixtures/order-app/app/domain/order/policies/+types/archive-on-order-created.ts";
+import type { Policy as AuditSettlement } from "./fixtures/order-app/app/domain/order/policies/+types/audit-settlement.ts";
 import type { Policy as NotifyOnOrderPlaced } from "./fixtures/order-app/app/domain/order/policies/+types/notify-on-order-placed.ts";
 import type { Policy as SendReceipt } from "./fixtures/order-app/app/domain/order/policies/+types/send-receipt-on-order-paid.ts";
 import type { Policy as AuditOnPersonalDataForgotten } from "./fixtures/order-app/app/domain/order/policies/bounda/+types/audit-on-personal-data-forgotten.ts";
@@ -270,12 +272,16 @@ import type { Policy as GreetOnCustomerRegistered } from "./fixtures/order-app/a
 import type { Process as AtNextReminder } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/at-next-reminder.ts";
 import type { Process as AtTimeout } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/at-timeout.ts";
 import type { Process as OrderPayment } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/index.ts";
+import type { Process as OnOrderCreated } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/on-order-created.ts";
 import type { Process as OnOrderPaid } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/on-order-paid.ts";
 import type { Process as OnCustomerRegistered } from "./fixtures/order-app/app/domain/order/processes/order-payment/customer/+types/on-customer-registered.ts";
 import type { Projection as ProjectCustomerRegistered } from "./fixtures/order-app/app/read/customer-directory/projections/customer/+types/customer-registered.ts";
+import type { Projection as ProjectOrderCreated } from "./fixtures/order-app/app/read/customer-directory/projections/order/+types/order-created.ts";
+import type { Projection as ProjectOrderSubmitted } from "./fixtures/order-app/app/read/customer-directory/projections/order/+types/order-submitted.ts";
 import type { Query as GetCustomer } from "./fixtures/order-app/app/read/customer-directory/queries/+types/get-customer.ts";
 import type { Projection as ProjectForgotten } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/personal-data-forgotten.ts";
 import type { Projection as ProjectRestricted } from "./fixtures/order-app/app/read/order-summary/projections/bounda/+types/processing-restricted.ts";
+import type { Projection as ProjectOrderClosed } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-closed.ts";
 import type { Projection as ProjectOrderPaid } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-paid.ts";
 import type { Query as CustomerOverview } from "./fixtures/order-app/app/read/order-summary/queries/+types/customer-overview.ts";
 import type { Query as GetOrder } from "./fixtures/order-app/app/read/order-summary/queries/+types/get-order.ts";
@@ -473,6 +479,35 @@ describe("ports", () => {
     expectTypeOf<Registry["aggregates"]["customer"]["stateFingerprint"]>().toBeString();
     expectTypeOf<Registry["aggregates"]["order"]["stateFingerprint"]>().not.toEqualTypeOf<
       string | undefined
+    >();
+  });
+
+  it("carries what the generator read of on, formerly and merged beside the modules, as written", () => {
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["upcasts"]["orderPlaced"]
+    >().toEqualTypeOf<{
+      readonly formerly: readonly ["OrderCreated"];
+      readonly merged: readonly ["OrderSubmitted"];
+    }>();
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["upcasts"]["orderNoteAdded"]["merged"]
+    >().toEqualTypeOf<null>();
+    expectTypeOf<
+      Registry["aggregates"]["order"]["literals"]["policies"]["auditSettlement"]["on"]
+    >().toEqualTypeOf<readonly ["OrderPaid", "OrderCancelled"]>();
+    expectTypeOf<
+      Registry["readModels"]["customerDirectory"]["literals"]["projections"]["order"]["orderSubmitted"]["on"]
+    >().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<
+      NonNullable<AnyRegistry["aggregates"][string]["literals"]>["policies"]
+    >().toEqualTypeOf<
+      Readonly<Record<string, { readonly on: string | readonly string[] | null }>> | undefined
+    >();
+    expectTypeOf<{ readonly on: 1 }>().not.toExtend<
+      NonNullable<NonNullable<AnyRegistry["aggregates"][string]["literals"]>["policies"]>[string]
+    >();
+    expectTypeOf<{ readonly formerly: "OrderCreated"; readonly merged: null }>().not.toExtend<
+      NonNullable<NonNullable<AnyRegistry["aggregates"][string]["literals"]>["upcasts"]>[string]
     >();
   });
 
@@ -807,7 +842,7 @@ describe("personal data", () => {
     >().toEqualTypeOf<true>();
     expectTypeOf<
       ForgetsPersonalData<"customers", never, false, typeof clearView>
-    >().toEqualTypeOf<"Read model customers keeps fields marked .personal({ clear: true }), so it needs projections/bounda/personal-data-forgotten.ts">();
+    >().toEqualTypeOf<"Read model customers keeps fields marked .personal({ clear: true }), so it needs a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts">();
     const unidentified = {
       fields: ({ f }: FieldsArgs) => ({
         id: f.string().primaryKey(),
@@ -1170,7 +1205,7 @@ describe("personal data", () => {
     >().toEqualTypeOf<true>();
     expectTypeOf<
       ForgetsPersonalData<"orderSummary", OrderPaidModule | OrderPlacedModule, false>
-    >().toEqualTypeOf<"Read model orderSummary projects personal data, so it needs fields marked .personal() or projections/bounda/personal-data-forgotten.ts">();
+    >().toEqualTypeOf<"Read model orderSummary projects personal data, so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts">();
   });
 
   it("types the runtime's event for the projections and policies that handle it", () => {
@@ -2426,6 +2461,9 @@ describe("operations", () => {
     expectTypeOf<AppStatus["forgetLedger"]>().toEqualTypeOf<
       ForgetLedgerReconciliationStatus | null | UnreadableStatus
     >();
+    // Nothing counted before this instance's first reconciliation.
+    expectTypeOf<ForgetLedgerReconciliationStatus["waiting"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<ForgetLedgerReconciliationStatus["blocked"]>().toEqualTypeOf<number | null>();
     expectTypeOf<AppStatus["personalDataBackfill"]>().toEqualTypeOf<
       PersonalDataBackfillLag | null | UnreadableStatus
     >();
@@ -2543,5 +2581,62 @@ describe("fields that hold no personal data", () => {
       readonly note?: string;
     }>();
     expectTypeOf<ForgetsPersonalData<"totals", never, false, typeof view>>().toEqualTypeOf<true>();
+  });
+});
+
+describe("reactions typed by what triggers them", () => {
+  it("hands a policy and a projection that export on each event it names, told apart by type", () => {
+    expectTypeOf<AuditSettlement.HandlerArgs["event"]["type"]>().toEqualTypeOf<
+      "OrderPaid" | "OrderCancelled"
+    >();
+    expectTypeOf<ProjectOrderClosed.Args["event"]["type"]>().toEqualTypeOf<
+      "OrderPaid" | "OrderCancelled"
+    >();
+    type Paid = Extract<AuditSettlement.HandlerArgs["event"], { readonly type: "OrderPaid" }>;
+    expectTypeOf<Paid["payload"]["method"]>().toEqualTypeOf<"card" | "transfer">();
+    type Cancelled = Extract<ProjectOrderClosed.Args["event"], { readonly type: "OrderCancelled" }>;
+    expectTypeOf<Cancelled["aggregateId"]>().toEqualTypeOf<string>();
+  });
+
+  it("hands a policy, a projection and a process handler named after a former name the event it became", () => {
+    expectTypeOf<ProjectOrderCreated.Args["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<
+      ArchiveOnOrderCreated.HandlerArgs["event"]["type"]
+    >().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<ArchiveOnOrderCreated.HandlerArgs["event"]["payload"]>().toEqualTypeOf<
+      NotifyOnOrderPlaced.HandlerArgs["event"]["payload"]
+    >();
+    expectTypeOf<OnOrderCreated.HandlerArgs["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<
+      OnOrderCreated.HandlerArgs["event"]["payload"]["customerId"]
+    >().toEqualTypeOf<string>();
+  });
+
+  it("hands a reaction named after a merged name what its on names, which is the event it was merged into", () => {
+    expectTypeOf<ProjectOrderSubmitted.Args["event"]["type"]>().toEqualTypeOf<"OrderPlaced">();
+    expectTypeOf<ProjectOrderSubmitted.Args["event"]["payload"]>().toEqualTypeOf<
+      ProjectOrderCreated.Args["event"]["payload"]
+    >();
+    expectTypeOf<
+      keyof Registry["readModels"]["customerDirectory"]["projections"]["order"]
+    >().toEqualTypeOf<"orderCreated" | "orderSubmitted">();
+  });
+
+  it("registers them under the names of their files", () => {
+    expectTypeOf<keyof Registry["aggregates"]["order"]["policies"]>().toEqualTypeOf<
+      | "archiveOnOrderCreated"
+      | "auditSettlement"
+      | "boundaAuditOnPersonalDataForgotten"
+      | "boundaAuditOnProcessingRestrictionLifted"
+      | "customerGreetOnCustomerRegistered"
+      | "notifyOnOrderPlaced"
+      | "sendReceiptOnOrderPaid"
+    >();
+    expectTypeOf<
+      keyof Registry["aggregates"]["order"]["processes"]["orderPayment"]["handlers"]["order"]
+    >().toEqualTypeOf<"orderCreated" | "orderPaid">();
+    expectTypeOf<
+      keyof Registry["readModels"]["orderSummary"]["projections"]["order"]
+    >().toEqualTypeOf<"orderClosed" | "orderPaid" | "orderPlaced">();
   });
 });

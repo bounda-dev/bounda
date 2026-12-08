@@ -10,6 +10,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
 
@@ -23,7 +24,7 @@ let gate: { readonly reached: () => void; readonly opened: Promise<void> } | und
 let notesDown = false;
 let mailingDown = false;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -229,7 +230,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const adapters: readonly (readonly [string, () => Adapter])[] = [
   ["in memory", () => memory()],

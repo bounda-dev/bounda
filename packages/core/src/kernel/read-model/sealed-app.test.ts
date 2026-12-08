@@ -9,6 +9,7 @@ import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 const DAY = 86_400_000;
 
@@ -29,7 +30,7 @@ type Events = Record<string, (payload: unknown) => unknown>;
 // Written through the driver, around the runtime, as a projection that takes `client.raw` may.
 let rawNote: string | null = null;
 
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -203,7 +204,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const adapters: readonly (readonly [string, () => Adapter])[] = [
   ["in memory", () => memory()],

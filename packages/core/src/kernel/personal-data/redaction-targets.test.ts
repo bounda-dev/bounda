@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { checkReachable } from "./redaction.ts";
-import { checkRedactionTargets, redactionReach, unsealedFor } from "./redaction-targets.ts";
+import { checkReachable, redactionSeals } from "./redaction.ts";
+import {
+  checkRedactionTargets,
+  entryUnderCurrentNames,
+  redactionReach,
+  targetsUnderCurrentNames,
+  unsealedFor,
+} from "./redaction-targets.ts";
 
 const registry = {
   aggregates: {
@@ -37,6 +43,11 @@ const registry = {
         },
       },
       retired: { customerNoted: { retired: true } },
+      // `CustomerMoved` was `CustomerRelocated`; `CustomerNoted` was `CustomerCommented`.
+      upcasts: {
+        customerMoved: { formerly: ["CustomerRelocated"] },
+        customerNoted: { formerly: ["CustomerCommented"] },
+      },
       commands: {},
       policies: {},
       processes: {},
@@ -143,7 +154,7 @@ describe("checkRedactionTargets", () => {
     }
   });
 
-  it("takes any field of every event type the app has, one that marks nothing now included, which the stored event's envelopes decide", () => {
+  it("takes any field of every event type the app has, one that marks nothing now included, which the stored event's envelopes decide, named in the schema version of an aggregate's type now", () => {
     const targets = [
       { ...registered, fields: ["email", "plan"] },
       { ...registered, id: "e-2", type: "CustomerPaid", fields: ["total"] },
@@ -156,7 +167,10 @@ describe("checkRedactionTargets", () => {
         fields: ["note"],
       },
     ];
-    expect(checkRedactionTargets({ aggregates, processes, events: targets })).toEqual(targets);
+    expect(checkRedactionTargets({ aggregates, processes, events: targets })).toEqual([
+      ...targets.slice(0, 3).map((target) => ({ ...target, schemaVersion: 1 })),
+      targets[3],
+    ]);
   });
 
   it("takes any field of a retired type, which the stored event's envelopes decide, and refuses one another aggregate retired", () => {
@@ -186,8 +200,8 @@ describe("checkRedactionTargets", () => {
         ],
       }),
     ).toEqual([
-      { ...registered, fields: ["email", "phone"] },
-      { ...registered, id: "e-2" },
+      { ...registered, fields: ["email", "phone"], schemaVersion: 1 },
+      { ...registered, id: "e-2", schemaVersion: 1 },
       {
         aggregateType: "process:customer.onboarding",
         aggregateId: "c-1",
@@ -209,6 +223,161 @@ describe("checkRedactionTargets", () => {
       ]);
       expect(error.issues).toEqual([{ path: ["events", 1], message }]);
     }
+  });
+});
+
+describe("checkRedactionTargets of renamed types", () => {
+  const moved = {
+    aggregateType: "customer",
+    aggregateId: "c-1",
+    type: "CustomerRelocated",
+    id: "e-4",
+    fields: ["address"],
+  };
+
+  it("names a target under a former name as its event reads now, a retired one's too, and takes it with one named as now as one event", () => {
+    const noted = { ...registered, id: "e-5", type: "CustomerCommented", fields: ["text"] };
+    expect(
+      checkRedactionTargets({
+        aggregates,
+        processes,
+        events: [moved, { ...moved, type: "CustomerMoved", fields: ["address", "street"] }, noted],
+      }),
+    ).toEqual([
+      { ...moved, type: "CustomerMoved", fields: ["address", "street"], schemaVersion: 1 },
+      { ...noted, type: "CustomerNoted" },
+    ]);
+    expect(refusal([{ ...moved, aggregateType: "member" }]).message).toBe(
+      "redact cannot reach member.CustomerRelocated: the app has no such event type",
+    );
+  });
+
+  it("names each target and a ledger's redaction as their events read now, handing back what names none under a former name as it is", () => {
+    const targets = [registered, moved];
+    expect(targetsUnderCurrentNames(aggregates, targets)).toEqual([
+      registered,
+      { ...moved, type: "CustomerMoved" },
+    ]);
+    const current = [registered];
+    expect(targetsUnderCurrentNames(aggregates, current)).toBe(current);
+    const entry = {
+      personId: "c-1",
+      categories: null,
+      eventId: "r-1",
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      reason: "requested" as const,
+    };
+    expect(
+      entryUnderCurrentNames(aggregates, { ...entry, redaction: { events: targets } }),
+    ).toEqual({
+      ...entry,
+      redaction: { events: [registered, { ...moved, type: "CustomerMoved" }] },
+    });
+    const named = { ...entry, redaction: { events: current } };
+    expect(entryUnderCurrentNames(aggregates, named)).toBe(named);
+    expect(entryUnderCurrentNames(aggregates, entry)).toBe(entry);
+  });
+
+  it("reaches, under a former name, the event a read names as it is now", async () => {
+    const storage = await memory().createStorage();
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 1,
+          type: "CustomerMoved",
+          id: "e-4",
+          person: "ana",
+          payload: { address: "Bilbao" },
+        }),
+      ],
+    });
+    await expect(
+      checkReachable({
+        eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets: [moved],
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      checkReachable({
+        eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets: [{ ...moved, type: "CustomerRegistered" }],
+      }),
+    ).rejects.toThrow("it is a CustomerMoved, not a CustomerRegistered");
+  });
+});
+
+describe("a redaction of an event newer code wrote", () => {
+  // In schema version 2 of its type, which this code reads up to version 1, named in version 1.
+  const writtenByNewer = async () => {
+    const storage = await memory().createStorage();
+    const event = pendingEvent({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      version: 1,
+      type: "CustomerRegistered",
+      id: "e-1",
+      person: "ana",
+      payload: { email: "ana@example.com" },
+    });
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [{ ...event, metadata: { ...event.metadata, schemaVersion: 2 } }],
+    });
+    return { storage, targets: [{ ...registered, schemaVersion: 1 }] };
+  };
+
+  it("is refused as that code's to apply, not as naming fields no upcaster reads back", async () => {
+    const { storage, targets } = await writtenByNewer();
+    const refused = await checkReachable({
+      eventStore: storage.eventStore,
+      checkpoints: storage.checkpointStore,
+      keys: { opened: async () => null },
+      rewrites: async () => false,
+      aggregates,
+      processes,
+      personId: "ana",
+      targets,
+    }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(SchemaAheadError);
+    expect((refused as Error).message).toBe(
+      "Event e-1 (customer.CustomerRegistered of customer:c-1, position 1) was written with schema version 2 by newer code, and this code reads customer.CustomerRegistered up to schema version 1. Deploy that code on every instance; roll forward, never back",
+    );
+  });
+
+  it("still applies, as that code decides, rather than being one no code applies", async () => {
+    const { storage, targets } = await writtenByNewer();
+
+    expect(
+      await redactionSeals({
+        eventStore: storage.eventStore,
+        keys: storage.personalKeys,
+        aggregates,
+        processes,
+        personId: "ana",
+        targets,
+        redaction: null,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -258,6 +427,17 @@ describe("unsealedFor", () => {
     expect(unsealedFor(holder, "clear", "c-1")).toBe('it holds "clear" in the clear');
     expect(unsealedFor(holder, "gone", "c-1")).toBe('it holds no "gone"');
   });
+
+  it("names the field stored with the field asked, where the value comes from a field stored otherwise", () => {
+    const holder = { theirs: sealed("c-2"), clear: "text" };
+    expect(unsealedFor(holder, "theirs", "c-1", "address")).toBe(
+      'it holds "theirs", which "address" comes from, sealed for another person',
+    );
+    expect(unsealedFor(holder, "clear", "c-1", "address")).toBe(
+      'it holds "clear", which "address" comes from, in the clear',
+    );
+    expect(unsealedFor(holder, "missing", "c-1", "address")).toBe('it holds no "address"');
+  });
 });
 
 describe("checkReachable", () => {
@@ -299,6 +479,9 @@ describe("checkReachable", () => {
     const reach = (id: string) =>
       checkReachable({
         eventStore: storage.eventStore,
+        checkpoints: storage.checkpointStore,
+        keys: { opened: async () => null },
+        rewrites: async () => false,
         aggregates,
         processes,
         personId: "ana",

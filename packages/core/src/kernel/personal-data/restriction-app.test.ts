@@ -12,6 +12,7 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 
 type Events = Record<string, (payload?: unknown) => unknown>;
 
@@ -130,7 +131,7 @@ const callProcess = (seen: string[], restricted?: RestrictionBasis) => ({
 });
 
 const registryWith = ({ reportBasis }: { readonly reportBasis?: RestrictionBasis } = {}) =>
-  ({
+  stamped({
     personalData: {
       automatedDecisions: {},
       categories: {
@@ -451,7 +452,7 @@ const registryWith = ({ reportBasis }: { readonly reportBasis?: RestrictionBasis
         },
       },
     },
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const setup = async ({
   adapter = memory(),
@@ -803,7 +804,7 @@ describe.each(adapters)("restriction of processing on %s", (_name, adapterOf) =>
     };
     const registry = registryWith();
     const { app } = await createTestApp({
-      registry: {
+      registry: stamped({
         ...registry,
         readModels: {
           ...registry.readModels,
@@ -817,7 +818,7 @@ describe.each(adapters)("restriction of processing on %s", (_name, adapterOf) =>
             queries: {},
           },
         },
-      },
+      }),
       adapter: watched,
     });
     await app.runUntilIdle();

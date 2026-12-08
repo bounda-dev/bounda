@@ -13,6 +13,7 @@ import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
+import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { createForgottenRunner, forgottenApp } from "./forgotten-app.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
@@ -21,7 +22,7 @@ import { tracer } from "./telemetry.ts";
 import { createRecordingLogger, readingAll } from "./test-support.ts";
 
 // One personal field, and a command that writes it.
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -50,7 +51,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -310,6 +311,7 @@ describe("the runner of a forgotten tenant", () => {
     let lowered = false;
     const recording = createRecordingLogger();
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -364,6 +366,7 @@ describe("the runner of a forgotten tenant", () => {
     const counted: unknown[] = [];
     let discharged = 0;
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: {
         ...storage,
@@ -436,6 +439,7 @@ describe("the runner of a forgotten tenant", () => {
     );
     let discharged = 0;
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -478,6 +482,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     const retained: string[] = [];
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -536,6 +541,7 @@ describe("the runner of a forgotten tenant", () => {
     const records: (Date | null)[] = [at("00:00:30"), at("00:02:00"), null];
     const tried: string[] = [];
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -588,6 +594,7 @@ describe("the runner of a forgotten tenant", () => {
     const adapter = memory();
     const storage = await adapter.createStorage();
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -625,6 +632,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     let retains = 0;
     const runner = createForgottenRunner({
+      aggregates: { byName: {} },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),

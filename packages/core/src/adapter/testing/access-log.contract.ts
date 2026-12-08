@@ -15,6 +15,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 import type { TenantKeyStore } from "../storage/tenant-key-store.ts";
 
@@ -30,7 +31,7 @@ export interface AccessLogContractFunction {
   (args: AccessLogContractArgs): void;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "access-log-contract",
@@ -61,7 +62,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const DAY = 86_400_000;
 const START = new Date("2026-05-01T00:00:00.000Z");

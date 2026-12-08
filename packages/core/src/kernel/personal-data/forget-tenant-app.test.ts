@@ -28,6 +28,7 @@ import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../mo
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten, expectTenantForgotten } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { HOST_REJECTED } from "../host-log.ts";
 import { LEASE_MS } from "../shared/lease.ts";
@@ -50,7 +51,7 @@ interface CustomerRow {
 
 type Builders = Readonly<Record<string, (payload?: unknown) => unknown>>;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       stateFingerprint: "forget-tenant",
@@ -154,7 +155,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const snapshotted = { runtime: { overrides: { customer: { snapshot: { every: 1 } } } } };
 
@@ -341,7 +342,7 @@ describe("forgetTenant", () => {
   });
 
   it("raises the ledger's mark for an app without keys, which no forgetting of a tenant can reach", async () => {
-    const keyless = {
+    const keyless = stamped({
       aggregates: {
         counter: {
           events: {
@@ -365,7 +366,7 @@ describe("forgetTenant", () => {
         },
       },
       readModels: {},
-    } as unknown as Registry;
+    } as unknown as Registry);
     const directory = mkdtempSync(join(tmpdir(), "bounda-keyless-ledger-"));
     const ledgers = memory();
     const app = await createApp({

@@ -33,7 +33,7 @@ describe("a retired event type", () => {
   });
 
   it("is retired only by a module that exports retired as true", () => {
-    const entry = { events: {}, commands: {}, policies: {}, processes: {} };
+    const entry = { events: {}, commands: {}, policies: {}, processes: {}, literals: {} };
     const retiring = {
       aggregates: { order: { ...entry, retired: { orderNoteAdded: { retired: true } } } },
       readModels: {},

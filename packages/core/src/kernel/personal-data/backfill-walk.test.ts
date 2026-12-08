@@ -20,12 +20,17 @@ import {
   BACKFILL_PREFIX,
   createBackfillLease,
   createPersonalDataBackfill,
+  othersRunningIn,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
+import { waitsRowOf } from "./redaction-waits.ts";
 import { currentMarkSets, NO_STORED_MARKS } from "./stored-marks.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
+
+// `CustomerRegistered` was `CustomerSignedUp`.
+const signedUp = { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" };
 
 const aggregates = {
   byName: {
@@ -33,6 +38,10 @@ const aggregates = {
       name: "customer",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map([
+        ["CustomerSignedUp", signedUp],
+        ["CustomerRegistered", signedUp],
+      ]),
       eventsByType: {
         CustomerRegistered: { personal: { person: null, fields: ["email"], categories: {} } },
       },
@@ -41,6 +50,7 @@ const aggregates = {
       name: "order",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map(),
       eventsByType: {
         OrderPlaced: { personal: { person: "customerId", fields: ["address"], categories: {} } },
       },
@@ -50,6 +60,7 @@ const aggregates = {
       name: "contact",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map(),
       eventsByType: {
         ContactAdded: {
           personal: { person: null, fields: ["email"], categories: {} },
@@ -115,6 +126,7 @@ interface WalkerArgs {
   readonly logger?: Logger;
   readonly eventStore?: GuardedEventStore;
   readonly code?: AggregatesRuntime;
+  readonly settle?: (after: number) => Promise<boolean>;
   // What the walk takes of the lease of its marks, the lease itself unless a test says otherwise.
   readonly leased?: (lease: Lease) => Lease;
 }
@@ -126,6 +138,7 @@ const walker = ({
   logger = silentLogger,
   eventStore = readingAll(storage.eventStore),
   code = aggregates,
+  settle,
   leased = (lease) => lease,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
@@ -145,6 +158,7 @@ const walker = ({
     clock,
     logger,
     errorText: "omit",
+    ...(settle === undefined ? {} : { settle }),
   });
   return { backfill, clock };
 };
@@ -474,6 +488,50 @@ describe("the backfill's walk", () => {
     expect(await backfill.nextDueAt()).toEqual(new Date(taken));
   });
 
+  it("goes through no store after the one it was listing when another instance took the walk", async () => {
+    const taken = START.getTime() + BACKFILL_LEASE_MS - 1;
+    const handOver = async <Listed>(base: Storage, list: () => Promise<Listed>) => {
+      await base.checkpointStore.set(`${BACKFILL_PREFIX}m1:lease`, taken);
+      return list();
+    };
+    const cases: readonly ((base: Storage) => Storage)[] = [
+      (base) => ({
+        ...base,
+        scheduler: {
+          ...base.scheduler,
+          list: (args) => handOver(base, () => base.scheduler.list(args)),
+        },
+      }),
+      (base) => ({
+        ...base,
+        deadLetterStore: {
+          ...base.deadLetterStore,
+          list: (args) => handOver(base, () => base.deadLetterStore.list(args)),
+        },
+      }),
+    ];
+    for (const handingOver of cases) {
+      const base = await memory().createStorage();
+      let answersListed = 0;
+      const storage = handingOver({
+        ...base,
+        idempotencyStore: {
+          ...base.idempotencyStore,
+          list: (args) => {
+            answersListed += 1;
+            return base.idempotencyStore.list(args);
+          },
+        },
+      });
+      const { backfill } = walker({ storage });
+
+      expect(await backfill.sweep(START)).toBe(0);
+
+      expect(answersListed).toBe(0);
+      expect(await rows(base)).not.toHaveProperty("m1:stores");
+    }
+  });
+
   it.each([
     ["the scheduled commands", []],
     ["the dead letters", ["commands"]],
@@ -665,6 +723,38 @@ describe("the backfill's walk", () => {
     expect(await backfill.sweep(START)).toBe(0);
     expect((await rows(storage))["m1:stores"]).toBeUndefined();
     expect(await backfill.nextDueAt()).toEqual(START);
+  });
+
+  it("walks back to an event it left no further once another instance moved the position, keeping it to walk back to", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["stores", earlier],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    const moving: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...storage.checkpointStore,
+        compareAndSet: async (subscriber, expected, position) =>
+          subscriber.endsWith(":position")
+            ? false
+            : storage.checkpointStore.compareAndSet(subscriber, expected, position),
+      },
+    };
+    const { backfill } = walker({ storage: moving });
+
+    expect(await backfill.sweep(START)).toBe(0);
+
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata,
+    ).toMatchObject({ schemaVersion: 1 });
   });
 
   it("holds the walk on a failure for every instance, waiting for another's hold, and clears it once it succeeds", async () => {
@@ -1181,6 +1271,20 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
   });
 
+  it("counts as running only an instance on other marks by its lease, never by its other rows", () => {
+    const at = START.getTime();
+    const row = (name: string) => ({ subscriber: `${BACKFILL_PREFIX}m2:${name}`, position: at });
+    expect(
+      othersRunningIn({
+        checkpoints: [row("started"), row("held-until"), row("stores")],
+        marks: "m1",
+        at,
+      }),
+    ).toBe(false);
+    expect(othersRunningIn({ checkpoints: [row("lease")], marks: "m1", at })).toBe(true);
+    expect(othersRunningIn({ checkpoints: [row("lease")], marks: "m2", at })).toBe(false);
+  });
+
   it("counts as running an instance whose walk is held, which renews its lease through the hold", async () => {
     const storage = await memory().createStorage();
     await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
@@ -1239,6 +1343,39 @@ describe("the backfill's walk beside an instance on other marks", () => {
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await backfill.sweep(clock.now());
     expect(await sealed()).toEqual({ own: 1, older: null });
+  });
+
+  it("tells the set of its type sealed furthest among those of every name it had, and records its own again once a former name's is", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    const former = { ...own, type: "CustomerSignedUp", fingerprint: "former", marks: null };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: null, CustomerRegistered: 1 });
+
+    // A walk of code from before the rename, stalled until now, sealed as far under its own set
+    // since: as far is not further, and this one's set was recorded after, so it stays the last.
+    await storage.eventStore.recordSealed({ sets: [former], through: 1 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 1, CustomerRegistered: 1 });
+
+    // Then further, over an event written meanwhile: this walk follows and records its own again.
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    await storage.eventStore.recordSealed({ sets: [former], through: 2 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 2, CustomerRegistered: 2 });
   });
 
   it("records its set again while another of its type is recorded sealed as far, which leaves its own the one sealed last", async () => {
@@ -1334,6 +1471,97 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect(await sealed()).toEqual({ own: 2, older: null });
   });
 
+  it("records its own set no further while it is the last sealed, though a former name's recorded before it is sealed as far", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    const former = { ...own, type: "CustomerSignedUp", fingerprint: "former", marks: null };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    await storage.eventStore.recordSealed({ sets: [former], through: 1 });
+
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toEqual({ position: 2, caughtUp: true });
+    expect(await sealed()).toEqual({ CustomerSignedUp: 1, CustomerRegistered: 1 });
+  });
+
+  it("records its own set again once a former name's set of the same marks is sealed further", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { code, own } = sealingCode();
+    // A rename that changed no mark: the set under the former name has the same fingerprint.
+    const former = { ...own, type: "CustomerSignedUp" };
+    await storage.eventStore.recordMarks({ marks: [former], at: START.toISOString() });
+    await storage.eventStore.recordMarks({ marks: [own], at: START.toISOString() });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: null, CustomerRegistered: 1 });
+
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    await storage.eventStore.recordSealed({ sets: [former], through: 2 });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerSignedUp: 2, CustomerRegistered: 2 });
+  });
+
+  it("tells the set sealed last of each type apart from those of its other types", async () => {
+    const storage = await memory().createStorage();
+    const { code: one } = sealingCode();
+    const customer = one.byName.customer as AggregatesRuntime["byName"][string];
+    const registered = customer.eventsByType.CustomerRegistered;
+    const code = {
+      ...one,
+      byName: {
+        customer: {
+          ...customer,
+          eventsByType: {
+            CustomerRegistered: registered,
+            CustomerVerified: { ...registered, type: "CustomerVerified" },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    await storage.eventStore.recordMarks({
+      marks: currentMarkSets(code),
+      at: START.toISOString(),
+    });
+    const sealed = async () =>
+      Object.fromEntries(
+        (await storage.eventStore.marksOf()).map(({ type, sealedThrough }) => [
+          type,
+          sealedThrough,
+        ]),
+      );
+    const { backfill, clock } = walker({ storage, code });
+    await backfill.sweep(clock.now());
+    expect(await sealed()).toEqual({ CustomerRegistered: 0, CustomerVerified: 0 });
+
+    // Each is the last sealed of its type: neither is recorded further.
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await backfill.status()).toEqual({ position: 1, caughtUp: true });
+    expect(await sealed()).toEqual({ CustomerRegistered: 0, CustomerVerified: 0 });
+  });
+
   it("records no set sealed once a walk on other marks took its lease after the pass read none running, and does once that lease lapsed", async () => {
     const storage = await memory().createStorage();
     await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
@@ -1395,6 +1623,199 @@ describe("the backfill's walk beside an instance on other marks", () => {
     expect((await base.eventStore.marksOf()).map(({ sealedThrough }) => sealedThrough)).toEqual([
       1,
     ]);
+  });
+
+  it("leaves an event a waiting redaction holds back in its older shape, writes the rest, and walks back to it once the redaction waits no more", async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("contact", "c-1", "ContactAdded", { mail: "a" }),
+      pending("contact", "c-2", "ContactAdded", { mail: "b" }),
+    );
+    const held = waitsRowOf({ eventId: "r-1", forgottenAt: START.toISOString() }, "e-1");
+    await storage.checkpointStore.set(held, 1);
+    const { backfill, clock } = walker({ storage });
+    const versions = async () =>
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ metadata }) => metadata.schemaVersion,
+      );
+
+    expect(await backfill.sweep(clock.now())).toBe(2);
+    expect(await versions()).toEqual([1, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:rewrite": 1 });
+    expect(await backfill.status()).toMatchObject({ caughtUp: false });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await versions()).toEqual([1, 2]);
+
+    await storage.checkpointStore.remove(held);
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(await versions()).toEqual([2, 2]);
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
+  });
+
+  it("runs the reconciliation it is given before it writes any event in its current shape once an instance on other marks stopped, and writes none while that fails", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      START.getTime() + BACKFILL_LEASE_MS,
+    );
+    await storage.checkpointStore.set(`${BACKFILL_PREFIX}m0:started`, START.getTime() - 1);
+    const version = async () =>
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))[0]?.metadata
+        .schemaVersion;
+    const settled: (number | undefined)[] = [];
+    // After when a run of it settles the walk: the first pass that no longer saw that instance.
+    const afters: number[] = [];
+    let reads = false;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async (after) => {
+        settled.push(await version());
+        afters.push(after);
+        return reads;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([]);
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(settled).toEqual([1]);
+    const gone = clock.now().getTime();
+    expect(afters).toEqual([gone]);
+    expect(await version()).toBe(1);
+    // It rests a follow interval before it tries again.
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(settled).toEqual([1]);
+
+    reads = true;
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1]);
+    expect(afters).toEqual([gone, gone]);
+    expect(await version()).toBe(2);
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1]);
+    // A copy restored may hold what that code left again: it runs the reconciliation once more.
+    await backfill.restored(false);
+    await backfill.sweep(clock.now());
+    expect(settled).toEqual([1, 1, 2]);
+  });
+
+  it("ends a pass whose walk back another instance moved first, and walks back on the next", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    let raced = false;
+    const racing: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...storage.checkpointStore,
+        compareAndSet: async (subscriber, expected, next) => {
+          if (raced || subscriber !== `${BACKFILL_PREFIX}m1:position`) {
+            return storage.checkpointStore.compareAndSet(subscriber, expected, next);
+          }
+          raced = true;
+          return false;
+        },
+      },
+    };
+    const { backfill, clock } = walker({ storage: racing });
+
+    expect(await backfill.sweep(clock.now())).toBe(0);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+    expect(await rows(storage)).not.toHaveProperty("m1:stores");
+    expect(await backfill.sweep(clock.now())).toBe(1);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 1 }))[0]?.metadata,
+    ).toMatchObject({
+      schemaVersion: 2,
+    });
+  });
+
+  it("runs the reconciliation once an instance on other marks stopped, though it left no event in an older shape", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, {
+      ...pending("contact", "c-1", "ContactAdded", { mail: "a" }),
+      metadata: { ...metadata, schemaVersion: 2 },
+    });
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      START.getTime() + BACKFILL_LEASE_MS,
+    );
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(0);
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(1);
+  });
+
+  it("runs the reconciliation before it walks back to an event an earlier walk left in an older shape, with no instance on other marks seen", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 1],
+      ["stores", earlier],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async () => {
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    expect(settled).toBe(1);
+  });
+
+  it("runs the reconciliation once before its first pass, though it saw no instance on other marks and nothing was left in an older shape", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("contact", "c-1", "ContactAdded", { mail: "a" }));
+    let settled = 0;
+    const { backfill, clock } = walker({
+      storage,
+      settle: async (after) => {
+        // Any run since this instance started settles it.
+        expect(after).toBe(Number.NEGATIVE_INFINITY);
+        settled += 1;
+        return true;
+      },
+    });
+
+    await backfill.sweep(clock.now());
+    await append(storage, pending("contact", "c-2", "ContactAdded", { mail: "b" }));
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await backfill.sweep(clock.now());
+
+    expect(settled).toBe(1);
+    expect(await backfill.status()).toMatchObject({ caughtUp: true });
   });
 
   it("is not caught up while a rewrite is left, and goes through the stores again after walking back", async () => {

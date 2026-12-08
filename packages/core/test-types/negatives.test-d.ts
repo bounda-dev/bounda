@@ -15,6 +15,7 @@ import {
   type ProcessDeadlineField,
   type ProcessHandlerReturnCheck,
   type ProcessStateOf,
+  type Registry,
   type Table,
 } from "@bounda-dev/core";
 import type { Adapter, AdapterDefinition } from "@bounda-dev/core/adapter";
@@ -32,6 +33,7 @@ import type { Process as OnOrderPaid } from "./fixtures/order-app/app/domain/ord
 import type { Projection as ProjectCustomerRegistered } from "./fixtures/order-app/app/read/customer-directory/projections/customer/+types/customer-registered.ts";
 import type { Query as GetCustomer } from "./fixtures/order-app/app/read/customer-directory/queries/+types/get-customer.ts";
 
+import type { Projection as ProjectOrderClosed } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-closed.ts";
 import type { Projection as ProjectOrderPlaced } from "./fixtures/order-app/app/read/order-summary/projections/order/+types/order-placed.ts";
 
 type OrderPaymentModule =
@@ -1034,5 +1036,36 @@ describe("what does not compile", () => {
       // @ts-expect-error: .person() comes only on a column no other mark took
       customerId: f.string().notPersonal().person(),
     });
+  });
+});
+
+describe("a projection that exports on", () => {
+  it("is handed none of the events its on leaves out", () => {
+    expectTypeOf<"OrderPlaced">().not.toExtend<ProjectOrderClosed.Args["event"]["type"]>();
+    const project = ({ event }: ProjectOrderClosed.Args) =>
+      // @ts-expect-error OrderPlaced is not in on, so no event it is handed has a customerId.
+      event.payload.customerId;
+    expectTypeOf(project).toBeFunction();
+  });
+});
+
+describe("a registry entry without the generator's literals", () => {
+  const aggregate = { events: {}, commands: {}, policies: {}, processes: {} };
+  const readModel = { view: { fields: () => ({}) }, projections: {}, queries: {} };
+
+  it("is no registry entry, so an unstamped registry fails to compile", () => {
+    // @ts-expect-error an aggregate needs the literals bounda generate stamps
+    const unstampedAggregate: Registry = { aggregates: { order: aggregate }, readModels: {} };
+    // @ts-expect-error a read model needs the literals bounda generate stamps
+    const unstampedReadModel: Registry = { aggregates: {}, readModels: { orders: readModel } };
+    void [unstampedAggregate, unstampedReadModel];
+  });
+
+  it("is a registry once it carries literals, however empty", () => {
+    const stamped = {
+      aggregates: { order: { ...aggregate, literals: {} } },
+      readModels: { orders: { ...readModel, literals: {} } },
+    };
+    expectTypeOf(stamped).toExtend<Registry>();
   });
 });

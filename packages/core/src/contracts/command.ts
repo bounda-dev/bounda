@@ -118,7 +118,8 @@ export interface CommandRejection extends RejectedDispatch {
 
 /**
  * A command dispatched without `delay`, once stored: the aggregate's version after the append and
- * the ids and types of the persisted events, in order. `position` is the global position of the
+ * the ids and types of the persisted events, in order, the types under their current names even
+ * when a remembered answer is replayed after a rename. `position` is the global position of the
  * last one, 0 when the command stored none; a read model projected up to it reflects the command.
  */
 export interface StoredDispatch {

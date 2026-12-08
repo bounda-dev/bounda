@@ -13,6 +13,7 @@ import { memory } from "../../memory/index.ts";
 import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, landedRowFor } from "../test-support.ts";
@@ -24,7 +25,7 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 const START = new Date("2026-03-01T00:00:00.000Z");
 const DAY = 24 * 60 * 60_000;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -54,7 +55,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

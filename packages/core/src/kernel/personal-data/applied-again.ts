@@ -34,12 +34,19 @@ export interface AppliedAgain {
    * `applied` when it was applied again now, which the forget ledger the configuration names then
    * holds a record of, made now. `held` when the database holds it already.
    * `reconciled` when the forget ledger the configuration names holds it where the reconciliation
-   * reads it, which applies it, and counts the restore its loss tells. `inapplicable` when nothing
-   * of it applies to the database as it stands, as the reconciliation decides it: the person holds
-   * no key the forgetting covers and names, or the retention would not forget them now; a later
-   * change of the person's restrictions is held, or the restrictions held are already what it left;
-   * no field the redaction names holds a value the person's keys open, or the redaction was
-   * refused when it was asked; the disclosure's category was forgotten since.
+   * reads it, which applies it, and counts the restore its loss tells; so too a redaction it
+   * cannot apply whole while an instance of the previous code, which reads an event it names in an
+   * older shape, runs beside this one: the record made now waits there until that instance stops,
+   * and is applied then as the event is written in its current shape; one with a target this code
+   * can never apply, whose other targets it applied, kept there until code that can apply it runs
+   * or that target's event holds nothing of the person's, as the reconciliation logs and
+   * `status().forgetLedger.blocked` counts; and a redaction that names an event's fields in a
+   * schema version only newer code reads, which waits there for that code. `inapplicable` when
+   * nothing of it applies to the database as it stands, as the reconciliation decides it: the
+   * person holds no key the forgetting covers and names, or the retention would not forget them
+   * now; a later change of the person's restrictions is held, or the restrictions held are already
+   * what it left; no field the redaction names holds a value the person's keys open, or the
+   * redaction was refused when it was asked; the disclosure's category was forgotten since.
    */
   readonly outcome: "applied" | "held" | "reconciled" | "inapplicable";
 }
@@ -129,7 +136,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       told(entry, { ...of, outcome: "reconciled" });
       continue;
     }
-    const applied = await applyEntryAgain({
+    const kind = await applyEntryAgain({
       ...applying,
       intentions: records.intentions,
       redactions:
@@ -139,13 +146,17 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       record: true,
       actor,
     });
-    await records.settle(applied !== null);
-    if (applied === "forgetting") forgotten(entry.personId);
+    const left = (kind !== null && typeof kind === "object") || kind === "blocked";
+    await records.settle(kind !== null && !left);
+    if (kind === "forgetting") forgotten(entry.personId);
+    // Recorded first in the ledger in force, which every app that redacts keeps.
+    if (left) {
+      told(entry, { ...of, outcome: "reconciled" });
+      continue;
+    }
     told(
       entry,
-      applied === null
-        ? { ...of, outcome: "inapplicable" }
-        : { ...of, kind: applied, outcome: "applied" },
+      kind === null ? { ...of, outcome: "inapplicable" } : { ...of, kind, outcome: "applied" },
     );
   }
   return done;

@@ -17,6 +17,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { withUpcasting } from "../aggregate/upcasting.ts";
@@ -34,7 +35,7 @@ import {
 } from "./event-store.ts";
 import { personOfEvent } from "./persons.ts";
 
-const registry: Registry = {
+const registry: Registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -77,7 +78,7 @@ const registry: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 const setup = async () => {
   const storage = await memory().createStorage();

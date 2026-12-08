@@ -3,11 +3,12 @@ import { testKeyedPerson as held, pendingEvent } from "../../adapter/testing/fix
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { personOfCommand, personOfEvent, personsOf, personTouchedByEvent } from "./persons.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 
-const registry: Registry = {
+const registry: Registry = stamped({
   aggregates: {
     order: {
       events: {
@@ -97,7 +98,7 @@ const registry: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 const aggregates = buildAggregates({ registry, ports: {} });
 const aggregate = aggregates.byName.order;

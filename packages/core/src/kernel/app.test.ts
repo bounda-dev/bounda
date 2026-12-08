@@ -14,6 +14,7 @@ import type { CreateArgs } from "../modules/port.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
@@ -35,7 +36,7 @@ interface Row {
   readonly total: number;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       ...orderAggregateEntry(),
@@ -133,7 +134,7 @@ const registry = {
       },
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 interface CountingAdapter {
   readonly adapter: Adapter;
@@ -249,7 +250,7 @@ describe("createApp", () => {
 
   it("reports the rejections of the commands its reactions dispatched from runUntilIdle", async () => {
     const app = await createApp({
-      registry: {
+      registry: stamped({
         aggregates: {
           order: {
             ...orderAggregateEntry(),
@@ -271,7 +272,7 @@ describe("createApp", () => {
           },
         },
         readModels: {},
-      },
+      }),
       config: { storage: memory(), ports: { order: { notifier: "memory" } } },
     });
     await app.commands.placeOrder({ orderId: "o-1", total: 42 });
@@ -295,7 +296,7 @@ describe("createApp", () => {
   it("reports a rejection once from a reaction that is retried, from the attempt that commits", async () => {
     let attempts = 0;
     const { app } = await createTestApp({
-      registry: {
+      registry: stamped({
         aggregates: {
           order: {
             ...orderAggregateEntry(),
@@ -319,7 +320,7 @@ describe("createApp", () => {
           },
         },
         readModels: {},
-      },
+      }),
       ports: { order: { notifier: "memory" } },
     });
     await app.commands.placeOrder({ orderId: "o-1", total: 42 });
@@ -522,12 +523,12 @@ describe("createApp", () => {
   it("validates the registry and requires a real adapter", async () => {
     await expect(
       createApp({
-        registry: {
+        registry: stamped({
           aggregates: {
             order: { events: { broken: {} as never }, commands: {}, policies: {}, processes: {} },
           },
           readModels: {},
-        },
+        }),
         config: { storage: memory() },
       }),
     ).rejects.toBeInstanceOf(ConfigurationError);
@@ -537,6 +538,27 @@ describe("createApp", () => {
         config: { storage: { kind: "bounda-adapter", name: "sqlite", options: {} } },
       }),
     ).rejects.toThrow(/without factories/);
+  });
+
+  it("refuses a registry an older bounda generate wrote, and starts it once stamped", async () => {
+    const older = {
+      aggregates: {
+        tally: {
+          events: { counted: { evolve: ({ state }: { state: object }) => state } },
+          commands: {},
+          policies: {},
+          processes: {},
+        },
+      },
+      readModels: {},
+    } as unknown as Registry;
+    await expect(createApp({ registry: older, config: { storage: memory() } })).rejects.toThrow(
+      new ConfigurationError(
+        ".bounda/ was written by an older bounda generate: run bounda generate",
+      ),
+    );
+    const app = await createApp({ registry: stamped(older), config: { storage: memory() } });
+    await app.stop();
   });
 
   it("refuses a policy and a process of one aggregate that share a name", async () => {
@@ -584,7 +606,7 @@ describe("implementations built by create", () => {
       send: (message) => log.push(`${String(Reflect.get(env, "FROM"))}: ${message}`),
       [Symbol.asyncDispose]: async () => void log.push("notifier closed"),
     }));
-    const app = {
+    const app = stamped({
       aggregates: {
         order: {
           ...orderAggregateEntry(),
@@ -592,7 +614,7 @@ describe("implementations built by create", () => {
         },
       },
       readModels: registry.readModels,
-    } as const satisfies Registry;
+    } as const satisfies HandBuiltRegistry);
     return { create, app };
   };
 
@@ -737,7 +759,7 @@ describe("implementations built by create", () => {
     const twoReadModels = {
       ...lifecycleRegistry,
       readModels: { ...lifecycleRegistry.readModels, broken: registry.readModels.orderSummary },
-    } as const satisfies Registry;
+    } as const satisfies HandBuiltRegistry;
     await expect(
       createApp({ registry: twoReadModels, config: { storage: adapter } }),
     ).rejects.toThrow("read model database is down");
@@ -918,7 +940,7 @@ describe("implementations built by create", () => {
   it("opens no storage when a create fails", async () => {
     const counting = countingAdapter();
     const createStorage = vi.spyOn(counting.adapter, "createStorage");
-    const failing = {
+    const failing = stamped({
       aggregates: {
         order: {
           ...orderAggregateEntry(),
@@ -934,7 +956,7 @@ describe("implementations built by create", () => {
         },
       },
       readModels: {},
-    } as const satisfies Registry;
+    } as const satisfies HandBuiltRegistry);
     await expect(
       createApp({ registry: failing, config: { storage: counting.adapter } }),
     ).rejects.toThrow("SMTP_URL is not set");
@@ -954,10 +976,10 @@ describe("implementations built by create", () => {
   });
 });
 
-const quiet = {
+const quiet = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: registry.readModels,
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 const open = <R extends Registry>(app: R, storage: Adapter) =>
   createApp({
@@ -1050,7 +1072,7 @@ describe("policies and processes follow the stream from when they are deployed",
   it("keeps no freeze for an app without a tenant key record, and logs nothing of it", async () => {
     const recording = createRecordingLogger();
     // Nothing personal and no keys: no record of the tenant's key to read.
-    const plain = {
+    const plain = stamped({
       aggregates: {
         counter: {
           state: { initialState: {} },
@@ -1079,7 +1101,7 @@ describe("policies and processes follow the stream from when they are deployed",
         },
       },
       readModels: {},
-    } as unknown as Registry;
+    } as unknown as Registry);
     const app = await createApp({
       registry: plain,
       // On a file: no keys a database in memory would bring for the test.

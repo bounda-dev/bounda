@@ -5,8 +5,8 @@ import { DomainError, ValidationError } from "../contracts/errors.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
 import type { PayloadArgs } from "../modules/payload.ts";
-import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { PROCESS_DEADLINE_COMMAND } from "./process/deadlines.ts";
@@ -17,7 +17,7 @@ import { type OrderProcessConfigArgs, orderAggregateEntry } from "./test-support
 
 let policyMode: "ok" | "domain" = "ok";
 
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       ...orderAggregateEntry(),
@@ -78,7 +78,7 @@ const registry = {
       },
     },
   },
-} satisfies Registry;
+} satisfies HandBuiltRegistry);
 
 const setUp = async () => {
   const telemetry = installFakeTelemetry();

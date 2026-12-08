@@ -205,6 +205,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     notices: createRecipientNotices({
       tracer: tracer,
       recipients: NO_RECIPIENTS,
+      aggregates,
       storage,
       config,
       clock,

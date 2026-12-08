@@ -91,6 +91,15 @@ const isRestriction = (value: unknown, personId: string): value is LedgerRestric
   );
 };
 
+const isVersion = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0;
+
+const isSchemaVersion = (value: unknown): boolean => value === undefined || isVersion(value);
+
+// The fields named in the current shape, beside those named as stored.
+const isCurrentNaming = (value: unknown): boolean =>
+  value === undefined ||
+  (isVersion(fieldOf(value, "schemaVersion")) && isNames(fieldOf(value, "fields")));
+
 // A redaction names an event, but for the withdrawal of a refused one, which names none under the
 // id of the intention it withdraws followed by `:refused`.
 const isRedaction = (value: unknown, eventId: string): value is LedgerRedaction => {
@@ -102,7 +111,10 @@ const isRedaction = (value: unknown, eventId: string): value is LedgerRedaction 
       (event) =>
         ["id", "aggregateType", "aggregateId", "type"].every((name) =>
           isName(fieldOf(event, name)),
-        ) && isNames(fieldOf(event, "fields")),
+        ) &&
+        isNames(fieldOf(event, "fields")) &&
+        isSchemaVersion(fieldOf(event, "schemaVersion")) &&
+        isCurrentNaming(fieldOf(event, "current")),
     )
   );
 };

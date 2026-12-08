@@ -12,6 +12,7 @@ import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
+import { typeOfStored } from "./lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
@@ -33,8 +34,9 @@ export interface KnownVersionFunction {
 /**
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
- * version the runtime writes them in. The aggregate type and the type alone tell whose a kind is,
- * as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`.
+ * version the runtime writes them in, and a type stored under a former or merged name in its
+ * event's. The aggregate type and the type alone tell whose a kind is, as the catalogue keeps it,
+ * since no event of the app can be named `ScheduledCommandFailed`, nor formerly or merged.
  */
 export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
@@ -44,7 +46,8 @@ export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType
     return PROCESS_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
   if (type === SCHEDULED_COMMAND_FAILED_EVENT) return RUNTIME_SCHEMA_VERSION;
-  return aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion ?? null;
+  const current = typeOfStored({ aggregates, aggregateType, type });
+  return aggregates.byName[aggregateType]?.eventsByType[current]?.schemaVersion ?? null;
 };
 
 /**
@@ -134,14 +137,18 @@ export const retiredOpenerProblem: RetiredOpenerFunction = ({
     ? `${aggregateType}.${type} is retired, but it opened streams of "${aggregateType}", whose state begin sets up: a fold skips a retired event, so their state would lack what it began with. Keep a module that reads it, as its own does, instead of retiring it`
     : null;
 
+// The file an event type's modules are named after: `OrderPlaced` is `order-placed`.
+const fileOf = (type: string): string => toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
+
 const problemOf = (
   aggregates: AggregatesRuntime,
   { aggregateType, type, versions, opened }: StoredKind,
 ): string | null => {
   const aggregate = aggregates.byName[aggregateType];
   const qualified = `${aggregateType}.${type}`;
-  // A retired type is read as stored in whatever version wrote it, but a fold skips it.
-  if (aggregate?.retired.has(type) === true) {
+  // A retired type, or one a retired type was formerly or merged in, is read as stored in whatever
+  // version wrote it, but a fold skips it.
+  if (aggregate?.lineage.get(type)?.retired === true) {
     return opened
       ? retiredOpenerProblem({
           aggregate,
@@ -157,13 +164,23 @@ const problemOf = (
     if (runtime) {
       return `${qualified} is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it`;
     }
-    const file = toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
     return aggregate === undefined
       ? null
-      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${file}.ts to the aggregate, exporting only \`export const retired = true\``;
+      : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${fileOf(type)}.ts to the aggregate, exporting only \`export const retired = true\`; or, if it was renamed, add "${type}" to \`formerly\` in the <event>.upcast.ts of the event it became, or to \`merged\` in that of the event it was merged into`;
   }
   const ahead = versions.filter((version) => version > known);
   if (ahead.length === 0) return null;
+  const lineage = aggregate?.lineage.get(type);
+  // A former or merged name's versions are the event's: its upcasters were left behind, not code
+  // ahead. Those of a merged type, carried as they were, would read the event's own too.
+  if (lineage !== undefined && lineage.type !== type) {
+    const current = lineage.type;
+    return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} ${current}, the event it is now, reads: the schema version counts on across a rename or a merge, so the upcasters of ${current} must reach it. ${
+      lineage.merged
+        ? `It was merged in, so they read ${current}'s own events too: make those in ${fileOf(current)}.upcast.ts tell the payloads apart by the context's type`
+        : `Carry those ${type} had into ${fileOf(current)}.upcast.ts`
+    }`;
+  }
   return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
 };
 
@@ -203,18 +220,32 @@ export interface CheckRetiredMarksFunction {
 }
 
 /**
- * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of but
- * no marks for: no start recorded what it marked, so its values written in the clear could never
- * be sealed. A start records the marks of every type it has a module for, unless the tenant is
- * frozen, until it thaws. Refuses too a retired type whose recorded marks give a field different
- * categories that no walk settled, as `unsettledFields` names them: which one a value left in the
- * clear is sealed under would depend on the order instances started in, and one whose recorded
- * marks name a category `bounda.personal-data.ts` neither declares nor retires, which no retention
- * or exemption would keep what is sealed under it by.
+ * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of, under
+ * any name it had, but no marks for, under any of them: no start recorded what it marked, so its
+ * values written in the clear could never be sealed. A start records the marks of every type it
+ * has a module for, unless the tenant is frozen, until it thaws. Refuses too a retired type whose
+ * recorded marks give a field different categories that no walk settled, as `unsettledFields`
+ * names them: which one a value left in the clear is sealed under would depend on the order
+ * instances started in, and one whose recorded marks name a category `bounda.personal-data.ts`
+ * neither declares nor retires, which no retention or exemption would keep what is sealed under it
+ * by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
-  const problems = kindsOf(types)
-    .filter(({ aggregateType, type }) => aggregates.byName[aggregateType]?.retired.has(type))
+  // Each retired type once, under the name it was retired as, whichever of its names the store
+  // holds events under: the sets of every one of them are its.
+  const retired = new Map<string, { readonly aggregateType: string; readonly type: string }>();
+  for (const { aggregateType, type } of kindsOf(types)) {
+    const lineage = aggregates.byName[aggregateType]?.lineage.get(type);
+    if (lineage?.retired !== true) continue;
+    retired.set(JSON.stringify([aggregateType, lineage.type]), {
+      aggregateType,
+      type: lineage.type,
+    });
+  }
+  const problems = [...retired.values()]
+    .sort(
+      (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
+    )
     .flatMap(({ aggregateType, type }) => {
       const qualified = `${aggregateType}.${type}`;
       const sets = aggregates.storedMarks.of(aggregateType, type);

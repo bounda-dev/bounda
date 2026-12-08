@@ -10,6 +10,7 @@ import type {
   LedgerKeeper,
   LedgerMovedStore,
   MovedStore,
+  OlderStore,
   ProcessStore,
   QuietStore,
   RegionStore,
@@ -55,6 +56,7 @@ declare global {
         InstanceType<typeof FormerLedgerKeeper>
       >;
       readonly LEDGER_KEEPER: DurableObjectNamespace<InstanceType<typeof LedgerKeeper>>;
+      readonly OLDER_STORE: DurableObjectNamespace<InstanceType<typeof OlderStore>>;
       readonly STORE_REGION: string;
       readonly BOUNDA_MASTER_KEY: string;
     }

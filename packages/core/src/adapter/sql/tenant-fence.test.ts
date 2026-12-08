@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { SqlDatabase, SqlTransaction } from "./database.ts";
 import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
-import { createSqlTenantFence, tenantFenceTableStatement } from "./tenant-fence.ts";
+import {
+  createSqlTenantFence,
+  tenantFenceTableStatement,
+  tenantFenceTokenStatement,
+} from "./tenant-fence.ts";
 
 // Every statement, and whether it ran in a transaction, as `write` opens one.
 const recording = (rows: readonly Record<string, unknown>[] = []) => {
@@ -36,6 +40,15 @@ describe("the SQL tenant fence", () => {
     );
   });
 
+  it("adds the token column, if missing on PostgreSQL, which SQLite checks before", () => {
+    expect(tenantFenceTokenStatement('"fence"', postgresqlDialect)).toBe(
+      'ALTER TABLE "fence" ADD COLUMN IF NOT EXISTS "token" TEXT',
+    );
+    expect(tenantFenceTokenStatement('"fence"', sqliteDialect)).toBe(
+      'ALTER TABLE "fence" ADD COLUMN "token" TEXT',
+    );
+  });
+
   it("lets a read or a pragma through as it is, and runs every other statement behind the fence", async () => {
     const { db, statements } = recording();
     const guarded = createSqlTenantFence({ table: '"fence"', dialect: sqliteDialect }).guard(db);
@@ -47,11 +60,11 @@ describe("the SQL tenant fence", () => {
     expect(statements).toEqual([
       ['SELECT "x" FROM "t"', [], false],
       ["  pragma table_info(t)", [], false],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ['INSERT INTO "t" ("x") VALUES (?)', [1], true],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ['DELETE FROM "t" RETURNING "x"', [], true],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = ?', ["app"], true],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = ?', ["app"], true],
       ["WITH x AS (SELECT 1) DELETE FROM t", [], true],
     ]);
   });
@@ -71,15 +84,15 @@ describe("the SQL tenant fence", () => {
         "SELECT pg_advisory_xact_lock_shared(hashtext($1), hashtext($2))",
         ["bounda:s.checkpoints", "bounda:tenant-fence"],
       ],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = $1', ["t-1"]],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = $1', ["t-1"]],
       [
         "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
         ["bounda:s.checkpoints", "bounda:tenant-fence"],
       ],
-      ['SELECT "tenant", "state", "since" FROM "fence" WHERE "scope" = $1', ["t-1"]],
+      ['SELECT "tenant", "state", "since", "token" FROM "fence" WHERE "scope" = $1', ["t-1"]],
       [
-        'INSERT INTO "fence" ("scope", "tenant", "state", "since") VALUES ($1, $2, $3, $4) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since"',
-        ["t-1", "acme", "frozen", FROZEN.since],
+        'INSERT INTO "fence" ("scope", "tenant", "state", "since", "token") VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since", "token" = excluded."token"',
+        ["t-1", "acme", "frozen", FROZEN.since, null],
       ],
     ]);
   });
@@ -124,5 +137,17 @@ describe("the SQL tenant fence", () => {
     expect(statements.filter(([sql]) => !sql.startsWith("SELECT"))).toEqual([]);
     expect(await store.set({ state: "open" })).toEqual({ state: "open" });
     expect(statements.at(-1)).toEqual(['DELETE FROM "fence" WHERE "scope" = ?', ["app"], true]);
+  });
+
+  it("keeps an open fence with a token as a row with no tenant and no time, read back open", async () => {
+    const { db, statements } = recording([{ ...FROZEN, state: "open", token: "opened" }]);
+    const store = createSqlTenantFence({ table: '"fence"', dialect: sqliteDialect }).store(db);
+    expect(await store.read()).toEqual({ state: "open", token: "opened" });
+    await store.set({ state: "open", token: "reopened" }, { expected: await store.read() });
+    expect(statements.at(-1)).toEqual([
+      'INSERT INTO "fence" ("scope", "tenant", "state", "since", "token") VALUES (?, ?, ?, ?, ?) ON CONFLICT ("scope") DO UPDATE SET "tenant" = excluded."tenant", "state" = excluded."state", "since" = excluded."since", "token" = excluded."token"',
+      ["app", "", "open", "", "reopened"],
+      true,
+    ]);
   });
 });

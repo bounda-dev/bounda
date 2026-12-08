@@ -3,10 +3,12 @@ import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forg
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { createRecordingLogger } from "../test-support.ts";
+import { blockedRowOf } from "./redaction-parts.ts";
+import { waitsRowOf } from "./redaction-waits.ts";
 import {
   isWithdrawal,
   refusalRowOf,
-  tidyRefusalRows,
+  tidyRedactionRows,
   withdrawalOf,
   withdrawn,
   withdrawnAmong,
@@ -183,7 +185,7 @@ describe("withdrawnAmong", () => {
   });
 });
 
-describe("tidyRefusalRows", () => {
+describe("tidyRedactionRows", () => {
   const EARLIER = "2026-02-28T00:00:00.000Z";
   const rowsOf = (entries: readonly (readonly [string, number])[]) => {
     const rows = new Map(entries);
@@ -224,7 +226,7 @@ describe("tidyRefusalRows", () => {
     );
 
     expect(
-      await tidyRefusalRows({
+      await tidyRedactionRows({
         checkpoints,
         inForce: inForce.ledger,
         formers: formersOf(former.ledger),
@@ -242,7 +244,7 @@ describe("tidyRefusalRows", () => {
     expect([inForce.reads.pages, former.reads.pages]).toEqual([3, 4]);
 
     expect(
-      await tidyRefusalRows({
+      await tidyRedactionRows({
         checkpoints,
         inForce: null,
         formers: formersOf(former.ledger),
@@ -255,27 +257,50 @@ describe("tidyRefusalRows", () => {
       "forget-ledger:landed",
     ]);
     expect(
-      await tidyRefusalRows({ checkpoints, inForce: inForce.ledger, formers: undefined, logger }),
+      await tidyRedactionRows({ checkpoints, inForce: inForce.ledger, formers: undefined, logger }),
     ).toBe(1);
     expect([...rows.keys()]).toEqual([refusalRowOf("4"), "forget-ledger:landed"]);
+  });
+
+  it("removes the rows of a redaction applied in part and of one that waits, by the intention they name, and keeps any other", async () => {
+    const waiting = (eventId: string) => waitsRowOf({ eventId, forgottenAt: AT }, "e-1");
+    const { rows, checkpoints } = rowsOf([
+      [blockedRowOf("1"), Date.parse(AT)],
+      [blockedRowOf("2"), Date.parse(AT)],
+      [waiting("1"), 7],
+      [waiting("2"), 7],
+      ["redaction-waits:not named", 7],
+      ["redaction-waits:[1,2,3]", 7],
+    ]);
+    const inForce = await ledgerWith([intention("1")]);
+
+    expect(await tidyRedactionRows({ checkpoints, inForce, formers: undefined, logger })).toBe(2);
+    expect([...rows.keys()]).toEqual([
+      blockedRowOf("1"),
+      waiting("1"),
+      "redaction-waits:not named",
+      "redaction-waits:[1,2,3]",
+    ]);
   });
 
   it("keeps every row while a former store cannot be opened, or a ledger cannot be read, and says so for the latter", async () => {
     const { rows, checkpoints } = rowsOf([[refusalRowOf("1"), Date.parse(AT)]]);
     const failing = async () => ({ ledgers: [], failure: { error: new Error("down") } });
 
-    expect(await tidyRefusalRows({ checkpoints, inForce: null, formers: failing, logger })).toBe(0);
+    expect(await tidyRedactionRows({ checkpoints, inForce: null, formers: failing, logger })).toBe(
+      0,
+    );
     expect(rows.size).toBe(1);
     expect(logged).toEqual([]);
     const unreadable = { read: () => Promise.reject(new Error("ledger down")) };
     expect(
-      await tidyRefusalRows({ checkpoints, inForce: unreadable, formers: undefined, logger }),
+      await tidyRedactionRows({ checkpoints, inForce: unreadable, formers: undefined, logger }),
     ).toBe(0);
     expect(rows.size).toBe(1);
     expect(logged).toEqual([
       {
         level: "error",
-        message: "refused redactions' rows could not be tidied",
+        message: "rows of redactions could not be tidied",
         fields: expect.objectContaining({ errorName: "Error" }),
       },
     ]);

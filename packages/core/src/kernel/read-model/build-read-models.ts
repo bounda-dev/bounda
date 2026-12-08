@@ -3,8 +3,9 @@ import { isAdapter } from "../../adapter/adapter.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { projectionTriggers } from "../../modules/projection.ts";
+import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
+import { lineageOf } from "../../modules/lineage.ts";
+import { projectedTypes } from "../../modules/projection.ts";
 import type { QueryModule } from "../../modules/query.ts";
 import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
@@ -56,14 +57,16 @@ export interface ReadModelsRuntime {
 
 const groupByEvent = (
   projections: ReadModelEntry["projections"],
+  aggregates: Registry["aggregates"],
 ): Record<string, readonly ProjectionRuntime[]> => {
   const grouped: Record<string, ProjectionRuntime[]> = {};
   for (const [aggregate, modules] of Object.entries(projections)) {
+    const lineage = lineageOf(aggregates, aggregate);
     for (const [key, module] of Object.entries(modules)) {
       const runtime: ProjectionRuntime = {
         key: `${aggregate}.${key}`,
         aggregate,
-        on: projectionTriggers(key, module),
+        on: projectedTypes(key, module, lineage),
         project: module.project as ProjectionRuntime["project"],
       };
       for (const type of runtime.on) {
@@ -100,20 +103,23 @@ export const adapterForReadModel: AdapterForReadModelFunction = ({ name, config 
 export interface CompileProjectionsArgs {
   readonly name: string;
   readonly entry: ReadModelEntry;
+  // Whose lineage tells the event a projection named after a former name is handed.
+  readonly aggregates: Registry["aggregates"];
 }
 
 export interface CompileProjectionsFunction {
   (args: CompileProjectionsArgs): Pick<ReadModelRuntime, "name" | "projectionsByEvent">;
 }
 
-export const compileProjections: CompileProjectionsFunction = ({ name, entry }) => ({
+export const compileProjections: CompileProjectionsFunction = ({ name, entry, aggregates }) => ({
   name,
-  projectionsByEvent: groupByEvent(entry.projections),
+  projectionsByEvent: groupByEvent(entry.projections, aggregates),
 });
 
 export interface PersonalDataOfArgs {
   readonly name: string;
   readonly entry: ReadModelEntry;
+  readonly aggregates: Registry["aggregates"];
   readonly fields: FieldsRecord;
 }
 
@@ -121,12 +127,17 @@ export interface PersonalDataOfFunction {
   (args: PersonalDataOfArgs): ReadModelPersonalData | null;
 }
 
-const FORGOTTEN_PROJECTION = "personalDataForgotten";
+const FORGOTTEN = qualifiedEventType(BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT);
+
+// Whether a projection of the read model is handed bounda's `PersonalDataForgotten`, whatever its
+// file is named, as `.bounda/types.ts` decides it too.
+const projectsForgetting = (entry: ReadModelEntry, aggregates: Registry["aggregates"]): boolean =>
+  groupByEvent(entry.projections, aggregates)[FORGOTTEN] !== undefined;
 
 /**
  * Throws `ConfigurationError` for the marks `.bounda/types.ts` also fails to compile on.
  */
-export const personalDataOf: PersonalDataOfFunction = ({ name, entry, fields }) => {
+export const personalDataOf: PersonalDataOfFunction = ({ name, entry, aggregates, fields }) => {
   const marked = (mark: string) =>
     Object.entries(fields)
       .filter(([, field]) => field.mark === mark)
@@ -145,12 +156,9 @@ export const personalDataOf: PersonalDataOfFunction = ({ name, entry, fields }) 
     );
   }
   const clear = personal.filter((field) => fields[field]?.clear === true);
-  if (
-    clear.length > 0 &&
-    entry.projections[BOUNDA_AGGREGATE]?.[FORGOTTEN_PROJECTION] === undefined
-  ) {
+  if (clear.length > 0 && !projectsForgetting(entry, aggregates)) {
     throw new ConfigurationError(
-      `Read model "${name}" keeps fields marked .personal({ clear: true }) (${clear.join(", ")}), so it needs projections/bounda/personal-data-forgotten.ts`,
+      `Read model "${name}" keeps fields marked .personal({ clear: true }) (${clear.join(", ")}), so it needs a projection of ${PERSONAL_DATA_FORGOTTEN_EVENT}, such as projections/bounda/personal-data-forgotten.ts`,
     );
   }
   if (person === undefined) return null;
@@ -183,61 +191,39 @@ export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry,
       continue;
     }
     if (marks.includes("person")) continue;
-    const personal = Object.entries(entry.projections).flatMap(([aggregate, events]) =>
-      Object.keys(events)
-        .filter(
-          (event) =>
-            (aggregates.byName[aggregate]?.events[event]?.personal?.fields.length ?? 0) > 0,
-        )
-        .map((event) => `${aggregate}.${event}`),
+    // By the events its projections are handed: a file may be named after a former name, or
+    // export `on`.
+    const personal = new Set(
+      Object.entries(entry.projections).flatMap(([aggregate, projections]) => {
+        const lineage = lineageOf(registry.aggregates, aggregate);
+        return Object.entries(projections).flatMap(([key, module]) =>
+          projectedTypes(key, module, lineage)
+            .flatMap((type) => aggregates.byName[aggregate]?.eventsByType[type] ?? [])
+            .filter((event) => (event.personal?.fields.length ?? 0) > 0)
+            .map((event) => `${aggregate}.${event.key}`),
+        );
+      }),
     );
-    if (personal.length > 0) {
+    if (personal.size > 0) {
       throw new ConfigurationError(
-        `Read model "${name}" projects events with personal fields (${personal.join(", ")}), so it needs a field marked .person(), the id of the person each row is about, or export const holdsPersonalData = false from its view.ts when it keeps nothing derived from that data`,
+        `Read model "${name}" projects events with personal fields (${[...personal].join(", ")}), so it needs a field marked .person(), the id of the person each row is about, or export const holdsPersonalData = false from its view.ts when it keeps nothing derived from that data`,
       );
     }
   }
 };
 
-interface CompileReadModelArgs {
-  readonly name: string;
-  readonly entry: ReadModelEntry;
-  readonly fields: FieldsRecord;
-  readonly layout: SealedLayout;
-  readonly personalData: ReadModelPersonalData | null;
-  readonly storage: ReadModelStorage;
-}
-
-interface CompileReadModelFunction {
-  (args: CompileReadModelArgs): ReadModelRuntime;
-}
-
-const compileReadModel: CompileReadModelFunction = ({
-  name,
-  entry,
-  fields,
-  layout,
-  personalData,
-  storage,
-}) => ({
-  ...compileProjections({ name, entry }),
-  fields,
-  layout,
-  personalData,
-  storage,
-  queries: entry.queries,
-});
-
 const buildReadModel = async (
   name: string,
   entry: ReadModelEntry,
+  aggregates: Registry["aggregates"],
   config: ResolvedConfig,
   logger: Logger,
   categories: readonly string[],
 ): Promise<ReadModelRuntime> => {
   const fields = entry.view.fields({ f: fieldBuilder });
-  const personalData = personalDataOf({ name, entry, fields });
+  const personalData = personalDataOf({ name, entry, aggregates, fields });
   const layout = sealedLayoutOf({ readModel: name, fields, categories });
+  const projections = compileProjections({ name, entry, aggregates });
   const storage = await adapterForReadModel({ name, config }).createReadModel<
     Record<string, unknown>
   >({
@@ -245,12 +231,7 @@ const buildReadModel = async (
     fields: layout.stored,
     logger,
   });
-  try {
-    return compileReadModel({ name, entry, fields, layout, personalData, storage });
-  } catch (error) {
-    await storage.close().catch(() => undefined);
-    throw error;
-  }
+  return { ...projections, fields, layout, personalData, storage, queries: entry.queries };
 };
 
 export interface BuildReadModelsArgs {
@@ -272,7 +253,14 @@ export const buildReadModels: BuildReadModelsFunction = async ({ registry, confi
       async ([name, entry]) =>
         [
           name,
-          await buildReadModel(name, entry, config, logger, categoryNamesOf(registry)),
+          await buildReadModel(
+            name,
+            entry,
+            registry.aggregates,
+            config,
+            logger,
+            categoryNamesOf(registry),
+          ),
         ] as const,
     ),
   );
@@ -299,6 +287,10 @@ export interface ReadModelsMarkPersonalFunction {
   (registry: Pick<Registry, "readModels">): boolean;
 }
 
+export interface ReadModelsProjectForgettingFunction {
+  (registry: Pick<Registry, "aggregates" | "readModels">): boolean;
+}
+
 /**
  * Whether any read model of the registry marks a field `.personal()`, which then needs keys.
  */
@@ -317,7 +309,7 @@ export const readModelsMarkPersonalData: ReadModelsMarkPersonalFunction = (regis
 
 // Whether any read model projects bounda's `PersonalDataForgotten`, removing what it keeps of a
 // person: what a restore would bring back without a forget ledger, whatever it marks.
-export const readModelsProjectForgetting: ReadModelsMarkPersonalFunction = (registry) =>
-  Object.values(registry.readModels).some(
-    (entry) => entry.projections.bounda?.personalDataForgotten !== undefined,
+export const readModelsProjectForgetting: ReadModelsProjectForgettingFunction = (registry) =>
+  Object.values(registry.readModels).some((entry) =>
+    projectsForgetting(entry, registry.aggregates),
   );

@@ -4,9 +4,19 @@ import {
   BOUNDA_EVENTS,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
+import { checkedLiterals } from "./checked-literals.ts";
+import { checkGeneratedRegistry } from "./generated.ts";
+import {
+  formerNameProblem,
+  type LineageExport,
+  lineageOf,
+  lineageProblems,
+  mergedNameProblem,
+  mergedReactionProblem,
+} from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
-import { projectionTriggers } from "./projection.ts";
+import { projectedTypes, projectionTriggers } from "./projection.ts";
 import type { Registry } from "./registry.ts";
 
 interface Problem {
@@ -30,6 +40,44 @@ const optionalFunction = (problems: Problem[], owner: object, path: string, name
   if (value !== undefined && !isFunction(value)) {
     problems.push({ path, message: `export "${name}" must be a function` });
   }
+};
+
+const json = (value: unknown): string => {
+  try {
+    return JSON.stringify(value) ?? typeof value;
+  } catch {
+    return typeof value;
+  }
+};
+
+// A value a module exports, as a message shows it: an array as the generator writes one.
+const shown = (value: unknown): string =>
+  Array.isArray(value) ? `[${value.map(json).join(", ")}]` : json(value);
+
+// What the generator typed the app by, and checked, holds only while each module exports what it
+// read: a module changed since, or that changes what it declares, would run as nothing typed it.
+const requireAsRead = (
+  problems: Problem[],
+  path: string,
+  name: string,
+  exported: unknown,
+  read: string | readonly string[] | null,
+): void => {
+  const same =
+    read === null
+      ? exported === undefined
+      : typeof read === "string"
+        ? exported === read
+        : Array.isArray(exported) &&
+          exported.length === read.length &&
+          read.every((value, index) => exported[index] === value);
+  if (same) return;
+  // The start cannot tell a module changed since the generator ran from one that changes what it
+  // declares, or declares it in a form the generator does not read, so it names both.
+  problems.push({
+    path,
+    message: `${exported === undefined ? `exports no ${name}` : `exports ${name} = ${shown(exported)}`} but bounda generate read ${read === null ? "none" : shown(read)}: run bounda generate again if the module changed since it ran; otherwise declare ${name} alone, as a literal of what the module exports, and change it nowhere`,
+  });
 };
 
 const requireFolding = (problems: Problem[], event: object, path: string): void => {
@@ -105,23 +153,53 @@ const validateAggregate = (
       problems.push({ path, message: 'export "retired" must be true' });
     }
   }
+  const declared: Record<string, Partial<Record<LineageExport, unknown>>> = {};
   for (const [key, module] of Object.entries(aggregate.upcasts ?? {})) {
     const path = `${base}.upcasts.${key}`;
+    const upcasts: unknown = Reflect.get(module, "upcasts");
+    const formerly: unknown = Reflect.get(module, "formerly");
+    const merged: unknown = Reflect.get(module, "merged");
+    const hasNames = formerly !== undefined || merged !== undefined;
+    declared[key] = { formerly, merged };
+    const read = aggregate.literals?.upcasts?.[key];
+    if (read !== undefined) {
+      requireAsRead(problems, path, "formerly", formerly, read.formerly);
+      requireAsRead(problems, path, "merged", merged, read.merged);
+    }
     if (key in (aggregate.retired ?? {})) {
-      problems.push({
-        path,
-        message: `"${key}" is retired, and a retired event is read as stored`,
-      });
-    } else if (!(key in aggregate.events)) {
+      if (upcasts !== undefined) {
+        problems.push({
+          path,
+          message: `"${key}" is retired, and a retired event is read as stored: its upcast module exports only "formerly" and "merged"`,
+        });
+      } else if (!hasNames) {
+        problems.push({ path, message: 'missing export "formerly" or "merged"' });
+      }
+      continue;
+    }
+    if (!(key in aggregate.events)) {
       problems.push({ path, message: `there is no event "${key}" to upcast` });
     }
-    const upcasts: unknown = Reflect.get(module, "upcasts");
-    if (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction)) {
+    if (upcasts === undefined && !hasNames) {
+      problems.push({ path, message: 'missing export "upcasts", "formerly" or "merged"' });
+    } else if (
+      upcasts !== undefined &&
+      (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction))
+    ) {
       problems.push({
         path,
         message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
       });
     }
+  }
+  for (const { key, message } of lineageProblems({
+    aggregate: name,
+    declared,
+    events: Object.keys(aggregate.events),
+    retired: Object.keys(aggregate.retired ?? {}),
+    reserved: [SCHEDULED_COMMAND_FAILED_EVENT],
+  })) {
+    problems.push({ path: `${base}.upcasts.${key}`, message });
   }
   requireImplementations(problems, aggregate.ports, `${base}.ports`);
   for (const [key, entry] of Object.entries(aggregate.commands)) {
@@ -137,7 +215,10 @@ const validateAggregate = (
     }
   }
   for (const [key, policy] of Object.entries(aggregate.policies)) {
-    requireFunction(problems, policy.module, `${base}.policies.${key}`, "handler");
+    const path = `${base}.policies.${key}`;
+    const read = aggregate.literals?.policies?.[key];
+    if (read !== undefined) requireAsRead(problems, path, "on", policy.module.on, read.on);
+    requireFunction(problems, policy.module, path, "handler");
   }
   for (const [key, process] of Object.entries(aggregate.processes)) {
     // A reaction's qualified name is its identity in the inbox: sharing it, the policy and the
@@ -167,6 +248,19 @@ const validateAggregate = (
   }
 };
 
+export interface OnProblemsFunction {
+  (triggers: readonly string[]): readonly string[];
+}
+
+// A reaction to no event never runs, and one that names a type twice would run twice for each.
+export const onProblems: OnProblemsFunction = (triggers) => {
+  if (triggers.length === 0) {
+    return ['"on" names no event, so nothing ever triggers it; name at least one'];
+  }
+  const repeated = triggers.filter((trigger, index) => triggers.indexOf(trigger) !== index);
+  return [...new Set(repeated)].map((trigger) => `"on" names "${trigger}" more than once`);
+};
+
 export interface EventTypesOfFunction {
   (aggregates: Registry["aggregates"], aggregate: string): readonly string[];
 }
@@ -178,16 +272,6 @@ export const eventTypesOf: EventTypesOfFunction = (aggregates, aggregate) =>
   aggregate === BOUNDA_AGGREGATE
     ? Object.values(BOUNDA_EVENTS)
     : Object.keys(aggregates[aggregate]?.events ?? {}).map(capitalize);
-
-export interface RetiredTypesOfFunction {
-  (aggregates: Registry["aggregates"], aggregate: string): ReadonlySet<string>;
-}
-
-/**
- * The event types an aggregate of the registry retired; none for the runtime's own.
- */
-export const retiredTypesOf: RetiredTypesOfFunction = (aggregates, aggregate) =>
-  new Set(Object.keys(aggregates[aggregate]?.retired ?? {}).map(capitalize));
 
 const validateReadModel = (
   problems: Problem[],
@@ -206,20 +290,73 @@ const validateReadModel = (
       });
     }
     const events = new Set<string>(eventTypesOf(aggregates, aggregate));
-    const retired = retiredTypesOf(aggregates, aggregate);
+    const lineage = lineageOf(aggregates, aggregate);
+    // By event, the key of the first projection named after one of its names.
+    const named = new Map<string, string>();
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
+      const read = readModel.literals?.projections?.[aggregate]?.[key];
+      if (read !== undefined) requireAsRead(problems, path, "on", projection.on, read.on);
       requireFunction(problems, projection, path, "project");
       if (!known) continue;
-      for (const trigger of projectionTriggers(key, projection).filter(
-        (type) => !events.has(type),
-      )) {
-        problems.push({
-          path,
-          message: retired.has(trigger)
-            ? `"${trigger}" is a retired event of the aggregate "${aggregate}", which nothing projects`
-            : `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
-        });
+      const triggers = projectionTriggers(key, projection);
+      for (const message of onProblems(triggers)) problems.push({ path, message });
+      for (const trigger of new Set(triggers)) {
+        if (events.has(trigger)) continue;
+        const of = lineage.get(trigger);
+        if (of === undefined) {
+          problems.push({
+            path,
+            message: `"${trigger}" is not an event of the aggregate "${aggregate}"; name the file after one or export "on"`,
+          });
+        } else if (of.retired) {
+          problems.push({
+            path,
+            message:
+              of.type === trigger
+                ? `"${trigger}" is a retired event of the aggregate "${aggregate}", which nothing projects`
+                : `"${trigger}" is now "${of.type}", a retired event of the aggregate "${aggregate}", which nothing projects`,
+          });
+        } else if (projection.on !== undefined) {
+          // A file named after a former name projects the current event; "on" names it.
+          const naming = {
+            name: trigger,
+            type: of.type,
+            aggregate,
+            reaction: "projection",
+            named: triggers.includes(of.type),
+          } as const;
+          problems.push({
+            path,
+            message: of.merged ? mergedNameProblem(naming) : formerNameProblem(naming),
+          });
+        } else if (of.merged) {
+          problems.push({
+            path,
+            message: mergedReactionProblem({
+              name: trigger,
+              type: of.type,
+              aggregate,
+              reaction: "projection",
+            }),
+          });
+        }
+      }
+      // Files named after two names of one event both project it, which a rename left behind; an
+      // "on" stays the way to project an event twice on purpose. One named after a merged name
+      // is refused above.
+      if (projection.on !== undefined || lineage.get(capitalize(key))?.merged === true) continue;
+      for (const type of projectedTypes(key, projection, lineage)) {
+        if (!events.has(type)) continue;
+        const other = named.get(type);
+        if (other === undefined) {
+          named.set(type, key);
+        } else {
+          problems.push({
+            path,
+            message: `"${type}" is projected by ${base}.projections.${aggregate}.${other} too, named after another of its names; keep one of them`,
+          });
+        }
       }
     }
   }
@@ -232,10 +369,16 @@ const validateReadModel = (
 };
 
 export interface ValidateRegistryFunction {
-  (registry: Registry): void;
+  <R extends Registry>(registry: R): R;
 }
 
-export const validateRegistry: ValidateRegistryFunction = (registry) => {
+// Refuses a registry the app cannot run, first one without the generator's stamp, since every start
+// passes through here; returns it with a frozen copy of the `on`, `formerly` and `merged` it
+// compared, which every later build takes. The copy is what it compares: a module's value read
+// again, through its iterator or a getter, may give other names.
+export const validateRegistry: ValidateRegistryFunction = (given) => {
+  checkGeneratedRegistry(given);
+  const registry = checkedLiterals(given);
   const problems: Problem[] = [];
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
     validateAggregate(problems, name, aggregate);
@@ -251,4 +394,5 @@ export const validateRegistry: ValidateRegistryFunction = (registry) => {
     const details = problems.map((problem) => `  ${problem.path}: ${problem.message}`).join("\n");
     throw new ConfigurationError(`Invalid registry:\n${details}`);
   }
+  return registry;
 };

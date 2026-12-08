@@ -131,6 +131,7 @@ describe("readAppStatus", () => {
 
   it("says a failure is current only while its subscriber is behind it, unresolved and still run", async () => {
     const status = await readAppStatus({
+      failureUnderCurrentName: async (failure) => failure,
       config: tableless,
       logger: silentLogger,
       lag: async () =>
@@ -169,6 +170,7 @@ describe("readAppStatus", () => {
 
   it("says an unresolved failure may be current while the lag cannot be read, and a resolved one is not", async () => {
     const status = await readAppStatus({
+      failureUnderCurrentName: async (failure) => failure,
       config: tableless,
       logger: silentLogger,
       lag: down("the event store"),
@@ -191,6 +193,7 @@ describe("readAppStatus", () => {
     const config = resolveConfig({ storage, readModels: { reports: brokenReports } });
     const { logger, entries } = createRecordingLogger();
     const status = await readAppStatus({
+      failureUnderCurrentName: async (failure) => failure,
       config,
       logger,
       lag: down("the event store"),
@@ -344,6 +347,7 @@ describe("readAppStatus", () => {
 
   it("reads each part through its store, `null` or empty for one the app does not have", async () => {
     const status = await readAppStatus({
+      failureUnderCurrentName: async (failure) => failure,
       config: tableless,
       logger: silentLogger,
       lag: async () => lagOf([]),
@@ -362,6 +366,7 @@ describe("readAppStatus", () => {
     });
     expect(unreadableParts(status)).toEqual([]);
     const backfilled = await readAppStatus({
+      failureUnderCurrentName: async (failure) => failure,
       config: tableless,
       logger: silentLogger,
       lag: async () => lagOf([]),

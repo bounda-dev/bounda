@@ -9,6 +9,7 @@ import type { ReactionForgetFunction } from "../../modules/policy.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { PERSONAL_DATA_ACCESS_UNRECORDED } from "./access.ts";
 import { RETENTION_SUBSCRIBER } from "./retention.ts";
@@ -35,7 +36,7 @@ const customerCommand = (event: string) => ({
   },
 });
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -100,9 +101,9 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
-const categorized = {
+const categorized = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -143,7 +144,7 @@ const categorized = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const retention: Omit<Config, "storage" | "ports"> = {
   runtime: { personalData: { retention: "30d" } },

@@ -166,6 +166,8 @@ describe("the tenant key store in keeper objects", () => {
       `${prefix}a`,
       `${prefix}b`,
     ]);
+    // A page of no tenant at all is the last.
+    expect(await store.list({ cursor: null, limit: 0 })).toEqual({ tenants: [], cursor: null });
   });
 
   it("is kept where its storage says, and in the keeper it names", async () => {
@@ -1140,7 +1142,11 @@ describe("a Durable Object whose keys and ledger the keeper holds", () => {
       env,
       tenant,
     });
-    expect(await ledger.fence.read()).toEqual({ state: "frozen", tenant, since: frozen.frozenAt });
+    expect(await ledger.fence.read()).toMatchObject({
+      state: "frozen",
+      tenant,
+      since: frozen.frozenAt,
+    });
     await expect(
       ledger.append([
         {

@@ -56,6 +56,7 @@ export interface SubscriberFailures {
 
 export interface CreateSubscriberFailuresArgs {
   readonly store: SubscriberFailureStore;
+  readonly underCurrentName: (failure: StoredSubscriberFailure) => Promise<StoredSubscriberFailure>;
   readonly keys: PersonalKeys;
   readonly persons: Pick<PersonStore, "restrictions">;
   readonly actor: string | undefined;
@@ -79,6 +80,7 @@ const personsOf = (failures: readonly StoredSubscriberFailure[]): string[] =>
 
 export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
   store,
+  underCurrentName,
   keys,
   persons,
   actor,
@@ -123,7 +125,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
         const holds = await Promise.all(sealedUnder.map((person) => restricted(person)));
         const held = sealedUnder.filter((_, index) => holds[index]);
         if (opens) letThrough.push(...held);
-        return opened(failure, open, held.length > 0 && !opens);
+        return opened(await underCurrentName(failure), open, held.length > 0 && !opens);
       }),
     );
   };

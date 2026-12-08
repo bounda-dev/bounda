@@ -250,6 +250,37 @@ export const tenantFenceContract: TenantFenceContractFunction = ({ create, concu
       for (const [, write] of writesOf(other)) await write();
     });
 
+    it("sets with `expected` only while the fence stands as expected, token included, for every storage over the database", async () => {
+      const adapter = await create();
+      const storage = await storageOf(adapter);
+      await seed(storage);
+      const other = await storageOf(adapter);
+      const raised: TenantFence = { ...FROZEN, token: "raised" };
+      const opened: TenantFence = { state: "open", token: "opened" };
+      expect(await storage.fence.set(raised, { expected: { state: "open" } })).toEqual(raised);
+      expect(await other.fence.read()).toEqual(raised);
+      // Read before the raise, or without its token: left as it stands.
+      expect(await other.fence.set(opened, { expected: { state: "open" } })).toEqual(raised);
+      expect(await other.fence.set(opened, { expected: FROZEN })).toEqual(raised);
+      expect(await other.fence.set(opened, { expected: raised })).toEqual(opened);
+      expect(await storage.fence.read()).toEqual(opened);
+      // Open under a token, it takes every write.
+      for (const [, write] of writesOf(storage)) await write();
+      const later: TenantFence = { ...FROZEN, since: at(60).toISOString(), token: "later" };
+      expect(await storage.fence.set(later, { expected: { state: "open" } })).toEqual(opened);
+      // Without `expected`, a state set again keeps the fence as it stands, its token included.
+      expect(await storage.fence.set({ state: "open" })).toEqual(opened);
+      // With it, the fence asked for as it is, its time included.
+      expect(await storage.fence.set(later, { expected: opened })).toEqual(later);
+      expect(await other.fence.read()).toEqual(later);
+      expect(await storage.fence.set({ state: "open" }, { expected: later })).toEqual({
+        state: "open",
+      });
+      expect(await other.fence.read()).toEqual({ state: "open" });
+      await storage.fence.set(FORGOTTEN);
+      expect(await storage.fence.set(opened, { expected: FORGOTTEN })).toEqual(FORGOTTEN);
+    });
+
     it("stays forgotten for good, frozen or not before, and takes the writes of `forgotten()` alone", async () => {
       const adapter = await create();
       const storage = await storageOf(adapter);

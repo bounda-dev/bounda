@@ -3,6 +3,8 @@ import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts"
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { carryOpening, retainedHidden } from "../personal-data/event-store.ts";
+import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { currentNamesIn } from "./lineage.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
 import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
 
@@ -15,6 +17,17 @@ export interface UpcastPayloadFunction {
   ): unknown;
 }
 
+// The type each event read under a former name was stored as, by the event read.
+const storedTypes = new WeakMap<StoredEvent, string>();
+
+export interface StoredTypeOfFunction {
+  (event: StoredEvent): string;
+}
+
+// The type `event` was stored under: a former name when a read handed it out under its current
+// one, else its `type`.
+export const storedTypeOf: StoredTypeOfFunction = (event) => storedTypes.get(event) ?? event.type;
+
 export interface ContextOfFunction {
   (event: StoredEvent): UpcastContext;
 }
@@ -23,6 +36,7 @@ export interface ContextOfFunction {
 // next one is handed.
 export const contextOf: ContextOfFunction = (event) =>
   Object.freeze({
+    type: storedTypeOf(event),
     aggregateId: event.aggregateId,
     timestamp: event.timestamp,
     version: event.version,
@@ -81,6 +95,8 @@ export interface WithUpcastingArgs {
    * The kinds of event the catalogue held when the app started.
    */
   readonly stored: StoredTypes;
+  // Whose sources tell the aggregate of the event a `ProcessHandled` names, for its current name.
+  readonly processes?: Pick<ProcessesRuntime, "byName">;
 }
 
 export interface WithUpcastingFunction {
@@ -96,29 +112,62 @@ interface GuardArgs extends WithUpcastingArgs {
   readonly current: boolean;
 }
 
-const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): GuardedEventStore => {
+// What `change` makes of an event read, and of its variant that reads what a forgetting kept as
+// `null`, each carrying what the personal-data store knew of the event and the name it was stored
+// under.
+const rewritten = (event: StoredEvent, change: (held: StoredEvent) => StoredEvent): StoredEvent => {
+  const changed = change(event);
+  if (changed === event) return event;
+  const held = retainedHidden(event);
+  const hidden = held === null ? undefined : change(held);
+  for (const each of [changed, hidden]) {
+    if (each !== undefined) storedTypes.set(each, storedTypeOf(event));
+  }
+  return carryOpening(event, changed, hidden);
+};
+
+const guarded = ({
+  eventStore,
+  aggregates,
+  stored,
+  current,
+  processes,
+}: GuardArgs): GuardedEventStore => {
   const reading = (event: StoredEvent): Reading => {
-    const { aggregateType, type, metadata } = event;
-    // No module reads a retired type, so it is read as stored, whatever version wrote it.
-    if (aggregates.byName[aggregateType]?.retired.has(type) === true) return { event };
+    const { aggregateType, type: storedType, metadata } = event;
+    const lineage = aggregates.byName[aggregateType]?.lineage.get(storedType);
+    const type = lineage?.type ?? storedType;
+    const named = (held: StoredEvent): StoredEvent =>
+      held.type === type ? held : { ...held, type };
+    // No module reads a retired type, so it is read as stored, whatever version wrote it, under
+    // its current name.
+    if (lineage?.retired === true) return { event: rewritten(event, named) };
     const known = knownVersionOf({ aggregates, aggregateType, type });
     const from = metadata.schemaVersion;
     // A kind the catalogue held at the start that no module reads any more is read as stored.
-    if (known === null && stored.has({ aggregateType, type, schemaVersion: from })) {
+    if (known === null && stored.has({ aggregateType, type: storedType, schemaVersion: from })) {
       return { event };
     }
     if (known === null || from > known) return { unreadable: event, known };
-    // The runtime's own events have no module, and only ever one version.
+    if (!current) return { event: rewritten(event, named) };
+    // The runtime's own events have no module, and only ever one version; what they copied of the
+    // app's types reads as those read.
     const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
-    if (!current || runtime === undefined || from === known) return { event };
-    const upcast = (held: StoredEvent): StoredEvent => ({
-      ...held,
-      payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
-      metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
-    });
-    const hidden = retainedHidden(event);
+    if (runtime === undefined) {
+      return {
+        event: rewritten(event, (held) => {
+          const payload = currentNamesIn(held, { aggregates, processes });
+          return payload === held.payload ? held : { ...held, payload };
+        }),
+      };
+    }
+    if (from === known) return { event: rewritten(event, named) };
     return {
-      event: carryOpening(event, upcast(event), hidden === null ? undefined : upcast(hidden)),
+      event: rewritten(event, (held) => ({
+        ...named(held),
+        payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
+        metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
+      })),
     };
   };
   // Asked of the catalogue only once an event cannot be read, through the store that read it, so a
@@ -198,16 +247,20 @@ const guarded = ({ eventStore, aggregates, stored, current }: GuardArgs): Guarde
 
 /**
  * So `evolve`, policies, processes, projections and everything else that reads only ever see
- * current payloads. An event newer code wrote after the app started, a schema version past the one
- * this code reads or a kind it has no module for, rejects every read that meets it with
+ * current names and payloads. An event stored under a former name is read under its current one,
+ * upcast from the version it was stored in, and the types the runtime's own events copied read as
+ * theirs do. An event newer code wrote after the app started, a schema version past the one this
+ * code reads or a kind it has no module for, rejects every read that meets it with
  * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
- * catalogue held at the start, and a retired type in any version, is read as stored. Writes pass
- * through untouched, since the pipeline stamps them with the current version.
+ * catalogue held at the start, and a retired type in any version, is read as stored, the latter
+ * under its current name. Writes pass through untouched, since the pipeline stamps them with the
+ * current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });
 
 /**
- * As `withUpcasting`, but every event comes out as stored, never upcast: for what writes events
- * again in place, which must never rewrite one newer code wrote.
+ * As `withUpcasting`, but every event comes out as stored, never upcast, only under its current
+ * name: for what writes events again in place, which must never rewrite one newer code wrote, and
+ * never writes the type.
  */
 export const withReadGuard: WithUpcastingFunction = (args) => guarded({ ...args, current: false });

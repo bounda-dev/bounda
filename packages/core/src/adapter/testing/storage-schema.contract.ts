@@ -62,6 +62,7 @@ const LATEST = [
   { scope: "checkpoints", version: 3 },
   { scope: "checkpoints", version: 4 },
   { scope: "checkpoints", version: 5 },
+  { scope: "checkpoints", version: 6 },
   { scope: "storage", version: 1 },
   { scope: "storage", version: 2 },
   { scope: "storage", version: 3 },
@@ -77,6 +78,9 @@ const LATEST = [
   { scope: "storage", version: 13 },
   { scope: "storage", version: 14 },
 ];
+
+const CHECKPOINTS_LATEST = 6;
+const FORGET_LEDGER_LATEST = 16;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
@@ -302,21 +306,21 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       const versions = await target.adapter.schemaVersions();
       expect(versions).toEqual([
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
-        { scope: "checkpoints", version: 0, latest: 5 },
-        { scope: "forget-ledger", version: 0, latest: 15 },
+        { scope: "checkpoints", version: 0, latest: CHECKPOINTS_LATEST },
+        { scope: "forget-ledger", version: 0, latest: FORGET_LEDGER_LATEST },
         { scope: "tenant-keys", version: 0, latest: 2 },
       ]);
       expect(await shapeOf(target, dialect)).toEqual([]);
       expect(await target.adapter.migrate(["checkpoints"])).toEqual([
         { scope: "storage", version: 0, latest: STORAGE_LATEST[dialect] },
-        { scope: "checkpoints", version: 5, latest: 5 },
-        { scope: "forget-ledger", version: 0, latest: 15 },
+        { scope: "checkpoints", version: CHECKPOINTS_LATEST, latest: CHECKPOINTS_LATEST },
+        { scope: "forget-ledger", version: 0, latest: FORGET_LEDGER_LATEST },
         { scope: "tenant-keys", version: 0, latest: 2 },
       ]);
       expect(await target.adapter.migrate(["storage", "forget-ledger", "tenant-keys"])).toEqual([
         { scope: "storage", version: STORAGE_LATEST[dialect], latest: STORAGE_LATEST[dialect] },
-        { scope: "checkpoints", version: 5, latest: 5 },
-        { scope: "forget-ledger", version: 15, latest: 15 },
+        { scope: "checkpoints", version: CHECKPOINTS_LATEST, latest: CHECKPOINTS_LATEST },
+        { scope: "forget-ledger", version: FORGET_LEDGER_LATEST, latest: FORGET_LEDGER_LATEST },
         { scope: "tenant-keys", version: 2, latest: 2 },
       ]);
       const shape = await shapeOf(target, dialect);
@@ -340,7 +344,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await target.adapter.schemaVersions()).toContainEqual({
         scope: "checkpoints",
         version: 999,
-        latest: 5,
+        latest: CHECKPOINTS_LATEST,
       });
     });
 
@@ -1285,7 +1289,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       });
       expect(
         (await versionsOf(target)).filter(({ scope }) => scope === "checkpoints"),
-      ).toHaveLength(5);
+      ).toHaveLength(CHECKPOINTS_LATEST);
     });
 
     it("adds, at migration 11, whom else a letter's and a failure's work read, naming nobody there before", async () => {
@@ -1423,6 +1427,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 13 },
         { scope: "forget-ledger", version: 14 },
         { scope: "forget-ledger", version: 15 },
+        { scope: "forget-ledger", version: 16 },
       ]);
     });
 
@@ -1607,7 +1612,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at") VALUES ('t-1', 'e-1', 'p-1', '2026-01-01T00:00:01.000Z')`,
       );
       await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" = 15`,
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 15`,
       );
       const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
       try {
@@ -1988,6 +1993,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "checkpoints", version: 3 },
         { scope: "checkpoints", version: 4 },
         { scope: "checkpoints", version: 5 },
+        { scope: "checkpoints", version: 6 },
       ]);
     });
   });
