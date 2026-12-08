@@ -205,7 +205,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   store recorded for any name of the event, is `null`, alone or with the others, as forgetting the
   person or redacting the field leaves it, where it reads any other value of the field:
   `customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored
-  in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
+  in version 1`; and a state's upcaster so, for a field its process's `state` marks personal or one
+  it carries into such a field, under the name the stored state holds it by: `the state of the
+  process order.orderPayment: its upcaster from version 1 throws when "email" is null in a state
+  stored in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
   does. `rebuildReadModel` and the forget ledger's prune refuse it too. The start tries each
   upcaster on values that take any read, and one that throws on those, as one that checks it reads
   a string does, on plain text, then on a plain number. One that throws on all of them, as one

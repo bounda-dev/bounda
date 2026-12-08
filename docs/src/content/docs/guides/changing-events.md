@@ -563,6 +563,9 @@ It works as an event's chain does:
   ([what the types check](#what-the-types-check)), with `satisfies Process.StateUpcasts`.
 - [The context](#what-an-upcaster-knows-about-the-event) is the lifecycle event's: `type` is
   `ProcessStarted` or another of the four, `aggregateId` the instance's id.
+- The upcasters run after the state is decrypted, so one that reads a field marked personal takes
+  `null` there, as forgetting the person leaves it, and boot refuses one it can tell does not
+  ([personal data in a process's state](/guides/personal-data/#in-a-processs-state)).
 - `upcasts` is all the module exports: the lifecycle events are the runtime's, so there is nothing
   to rename, merge or retire, and the generator refuses `formerly`, `merged` and `retired` there.
   Boot refuses a `state.upcast.ts` for a process without `state`.
