@@ -443,7 +443,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   const advance = async (row: string, to: number): Promise<void> => {
     for (;;) {
       const at = await checkpoints.get(row);
-      if (await checkpoints.compareAndSet(row, at, Math.max(at, to))) return;
+      if (at >= to || (await checkpoints.compareAndSet(row, at, to))) return;
     }
   };
 

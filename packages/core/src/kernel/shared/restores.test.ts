@@ -862,6 +862,36 @@ describe("createRestoreWatch, declaring a restore", () => {
     },
   );
 
+  it("finishes a declaration though its tenant is frozen while its count is told to the ledger", async () => {
+    let frozen = false;
+    const { checkpointStore, watchOver } = await setUp({
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (frozen) {
+            throw fenceError({
+              state: "frozen",
+              tenant: DEFAULT_TENANT,
+              since: at(0).toISOString(),
+            });
+          }
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+      ledger: (inner) => ({
+        readMark: (name) => inner.readMark(name),
+        raiseMark: async (name, mark) => {
+          await inner.raiseMark(name, mark);
+          frozen ||= name === RESTORE_COUNT_MARK;
+        },
+      }),
+    });
+    // The generation moved before the declaration took its row: there already, it is not written.
+    expect(await watchOver().declare()).toEqual({ first: true, counted: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+  });
+
   it("moves the generation past the mark, which it raises to the same", async () => {
     const { checkpointStore, ledger, watchOver } = await setUp();
     await raiseTo(ledger, RESTORE_MARK, 9);
@@ -1987,18 +2017,25 @@ describe("createRestoreWatch, at start and at stop", () => {
   });
 
   it("moves no generation at a stop after a declaration that failed before it read the newest event", async () => {
-    let reads = 0;
+    let down = false;
     const { checkpointStore, ledger, watchOver } = await setUp({
       head: () => {
-        reads += 1;
-        // Read to tell where the last restore handled left the stream, then once it is counted.
-        if (reads === 2) throw new Error("store is down");
+        if (down) throw new Error("store is down");
         return 0;
       },
+      // Down once the count is told: the declaration reads the newest event after that.
+      ledger: (inner) => ({
+        readMark: (name) => inner.readMark(name),
+        raiseMark: async (name, mark) => {
+          await inner.raiseMark(name, mark);
+          down ||= name === RESTORE_COUNT_MARK;
+        },
+      }),
     });
     const watch = watchOver();
     await expect(watch.declare()).rejects.toThrow("store is down");
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    down = false;
     await watch.flush();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
     expect(await highestOf(ledger, RESTORE_MARK)).toBe(1);
