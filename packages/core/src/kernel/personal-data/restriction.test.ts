@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
-import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage/forget-ledger.ts";
 import type { PersonStore } from "../../adapter/storage/person-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
@@ -12,7 +12,12 @@ import {
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
-import type { RestrictOptions, UnrestrictOptions } from "../../modules/personal-data.ts";
+import type {
+  ProcessingRestriction,
+  RestrictionGround,
+  RestrictOptions,
+  UnrestrictOptions,
+} from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import {
@@ -53,11 +58,11 @@ const categories = buildPersonalCategories({
   retention: null,
 });
 
-const setup = async (storage?: Storage, known = categories) => {
+const setup = async (storage?: Storage, known = categories, prefix = "id") => {
   const live = storage ?? (await memory().createStorage());
   const { logger, entries: logs } = createRecordingLogger();
   const clock = createFixedClock();
-  const ids = createSequentialIdGenerator();
+  const ids = createSequentialIdGenerator({ prefix });
   const recorded: ForgetLedgerEntry[] = [];
   const intentions = {
     record: async (entry: ForgetLedgerEntry) => {
@@ -523,6 +528,105 @@ describe("a change of restrictions planned on rows that changed before it commit
       "ProcessingRestrictionLifted",
       "ProcessingRestricted",
     ]);
+  });
+
+  // Another instance, its clock `apart` from the one that changed `live`, planning on rows read
+  // before those changes committed.
+  const overtaken = async (
+    live: Storage,
+    stale: Parameters<typeof staleOnce>[1],
+    apart: number,
+  ) => {
+    const other = await setup(staleOnce(live, stale), categories, "other");
+    other.clock.advance(apart);
+    return other;
+  };
+
+  // What the reconciliation commits of the one intention the instance left behind, read as the
+  // ledger reads one whose commit it never saw.
+  const committedAgain = (
+    live: Storage,
+    { ids, clock, recorded }: Awaited<ReturnType<typeof setup>>,
+  ) => {
+    expect(recorded).toHaveLength(1);
+    return restrictAgain({
+      storage: live,
+      ids,
+      clock,
+      concurrencyRetries: 1,
+      entry: { ...recorded[0], committed: false } as Parameters<typeof restrictAgain>[0]["entry"],
+      portOf: (port) => port,
+    });
+  };
+
+  it("leaves behind an intention nothing commits again, when another instance had restricted the person the same already, whichever clock was read first", async () => {
+    for (const options of [
+      { ground: "legal-claims" },
+      { ground: "legal-claims", categories: ["invoices"] },
+    ] satisfies RestrictOptions[]) {
+      for (const apart of [1_000, 0, -1_000]) {
+        const live = await memory().createStorage();
+        await (await setup(live)).restrict("c-1", options);
+        const held = await live.persons.restrictions("c-1");
+        const other = await overtaken(live, [], apart);
+        expect((await other.restrict("c-1", options)).eventIds).toEqual([]);
+        expect(await committedAgain(live, other)).toBeNull();
+        expect(await live.persons.restrictions("c-1")).toEqual(held);
+        expect(held).toEqual([expect.objectContaining({ since: "2026-01-01T00:00:00.000Z" })]);
+        expect(await events(live)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("leaves behind an intention nothing commits again, when a change dated before it left the person's restrictions other than it was planned on", async () => {
+    const since = "2026-01-01T00:00:00.000Z";
+    const claims = { ground: "legal-claims", category: null, since } as const;
+    const pending = { ...claims, ground: "objection-pending" } as const;
+    for (const [changes, stale, change] of [
+      // A restriction of a category, planned before they were restricted on its ground as a whole.
+      [
+        [(first) => first.restrict("c-1", { ground: "legal-claims" })],
+        [],
+        (other) => other.restrict("c-1", { ground: "legal-claims", categories: ["invoices"] }),
+      ],
+      // A lift of one ground that left another, planned before both were lifted.
+      [
+        [
+          (first) => first.restrict("c-1", { ground: "legal-claims" }),
+          (first) => first.restrict("c-1", { ground: "objection-pending" }),
+          (first) => first.unrestrict("c-1"),
+        ],
+        [claims, pending],
+        (other) => other.unrestrict("c-1", { notice: "given", ground: "legal-claims" }),
+      ],
+      // The announcement of a lift, planned before the restriction was lifted.
+      [
+        [
+          (first) => first.restrict("c-1", { ground: "legal-claims" }),
+          (first) => first.unrestrict("c-1"),
+        ],
+        [claims],
+        (other) => other.unrestrict("c-1", { notice: "7d" }),
+      ],
+    ] satisfies [
+      ((first: Awaited<ReturnType<typeof setup>>) => Promise<unknown>)[],
+      Parameters<typeof staleOnce>[1],
+      (
+        other: Awaited<ReturnType<typeof setup>>,
+      ) => Promise<{ readonly eventIds: readonly string[] }>,
+    ][]) {
+      const live = await memory().createStorage();
+      const first = await setup(live);
+      for (const commit of changes) await commit(first);
+      const held = await live.persons.restrictions("c-1");
+      const scheduled = await live.scheduler.list();
+      const other = await overtaken(live, stale, 1_000);
+      expect((await change(other)).eventIds).toEqual([]);
+      expect(await committedAgain(live, other)).toBeNull();
+      expect(await live.persons.restrictions("c-1")).toEqual(held);
+      expect(await live.scheduler.list()).toEqual(scheduled);
+      expect(await events(live)).toHaveLength(changes.length);
+    }
   });
 });
 
@@ -1147,6 +1251,7 @@ describe("refuseRestrictedRead", () => {
 describe("restrictAgain", () => {
   const T1 = "2026-01-01T00:00:00.000Z";
   const T2 = "2026-01-02T00:00:00.000Z";
+  const T3 = "2026-01-03T00:00:00.000Z";
   const again = async (storage: Storage, entry: Parameters<typeof restrictAgain>[0]["entry"]) =>
     restrictAgain({
       storage,
@@ -1236,6 +1341,176 @@ describe("restrictAgain", () => {
     expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
       liftRestrictionKey("c-1", "accuracy-contested", "orders"),
     ]);
+  });
+
+  // An entry as the ledger reads one whose commit it never saw.
+  const intention = <Entry extends object>(entry: Entry) => ({
+    ...entry,
+    committed: false as const,
+  });
+  const changeEntry = (eventId: string, at: string, restriction: LedgerRestriction) => ({
+    personId: "c-1",
+    eventId,
+    forgottenAt: at,
+    categories: null,
+    reason: "requested" as const,
+    restriction,
+  });
+  const liftedEntry = (
+    eventId: string,
+    at: string,
+    grounds: readonly RestrictionGround[],
+    restrictions: readonly ProcessingRestriction[],
+  ) =>
+    changeEntry(eventId, at, {
+      type: "ProcessingRestrictionLifted",
+      payload: { personId: "c-1", grounds, categories: null, restrictions },
+    });
+  const announcedEntry = (eventId: string, at: string, grounds: readonly RestrictionGround[]) =>
+    changeEntry(eventId, at, {
+      type: "ProcessingRestrictionLiftAnnounced",
+      payload: {
+        personId: "c-1",
+        grounds,
+        categories: null,
+        liftsAt: "2026-01-10T00:00:00.000Z",
+      },
+    });
+
+  it("commits an intention whose commit never happened while it would still change the person's restrictions", async () => {
+    const storage = await memory().createStorage();
+    expect(await again(storage, intention(restrictedEntry("e-1", T1)))).toMatchObject({
+      id: "e-1",
+      timestamp: T1,
+    });
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: null, since: T1 },
+    ]);
+    // Beside two other grounds, of which the changes below lift one.
+    const contested: ProcessingRestriction = {
+      ground: "accuracy-contested",
+      categories: null,
+      since: T1,
+    };
+    const pending: ProcessingRestriction = { ...contested, ground: "objection-pending" };
+    for (const beside of [contested, pending]) {
+      await storage.persons.restrict("c-1", { ...beside, since: new Date(T1) });
+    }
+    const announced = await again(storage, intention(announcedEntry("e-2", T1, ["legal-claims"])));
+    expect(announced?.type).toBe("ProcessingRestrictionLiftAnnounced");
+    expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
+      liftRestrictionKey("c-1", "legal-claims", null),
+    ]);
+    // A restriction that adds nothing, and calls that lift off.
+    const calledOff = await again(
+      storage,
+      intention(
+        changeEntry("e-3", T2, {
+          type: "ProcessingRestricted",
+          payload: {
+            personId: "c-1",
+            ground: "legal-claims",
+            categories: null,
+            restrictions: [contested, { ...contested, ground: "legal-claims" }, pending],
+          },
+        }),
+      ),
+    );
+    expect(calledOff).toMatchObject({ id: "e-3", type: "ProcessingRestricted" });
+    expect(await storage.scheduler.list()).toEqual([]);
+    const lifted = await again(
+      storage,
+      intention(liftedEntry("e-4", T3, ["legal-claims", "objection-pending"], [contested])),
+    );
+    expect(lifted).toMatchObject({ id: "e-4", type: "ProcessingRestrictionLifted" });
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "accuracy-contested", category: null, since: T1 },
+    ]);
+  });
+
+  // What a restore of a copy taken before them leaves to the reconciliation: each entry applied
+  // again in the ledger's order, the first `seen` as the ledger read their commits.
+  const replayed = async (entries: readonly ForgetLedgerEntry[], seen: number) => {
+    const copy = await memory().createStorage();
+    for (const [index, entry] of entries.entries()) {
+      const read = (index < seen ? entry : intention(entry)) as Parameters<
+        typeof restrictAgain
+      >[0]["entry"];
+      expect(await again(copy, read)).toMatchObject({ id: entry.eventId });
+    }
+    return copy.persons.restrictions("c-1");
+  };
+
+  it("commits again, on a copy from before them, a lift of one category of a ground and the restriction of another ground after it, though the ledger never saw them commit", async () => {
+    const { storage, clock, restrict, unrestrict, recorded } = await setup();
+    const day = 24 * 60 * 60_000;
+    await restrict("c-1", { ground: "legal-claims", categories: ["invoices"] });
+    clock.advance(day);
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] });
+    clock.advance(day);
+    await unrestrict("c-1", { notice: "given", categories: ["invoices"] });
+    clock.advance(day);
+    await restrict("c-1", { ground: "accuracy-contested" });
+    // The restrictions the ledger saw committed leave the ground one `since` when applied again,
+    // which is not the one the lift recorded for what it left.
+    expect(await replayed(recorded, 2)).toEqual(await storage.persons.restrictions("c-1"));
+  });
+
+  it("commits again, on a copy from before them, an intention left behind and the changes that overtook it, though the ledger saw none commit", async () => {
+    // What an instance planned on rows read before another's commit, and never committed.
+    const left = await setup(undefined, categories, "left");
+    await left.restrict("c-1", { ground: "legal-claims" });
+    const live = await memory().createStorage();
+    const overtaking = await setup(live);
+    overtaking.clock.advance(1_000);
+    await overtaking.restrict("c-1", { ground: "accuracy-contested" });
+    const plannedAgain = await setup(live, categories, "again");
+    plannedAgain.clock.advance(2_000);
+    await plannedAgain.restrict("c-1", { ground: "legal-claims" });
+    expect(
+      await replayed([...left.recorded, ...overtaking.recorded, ...plannedAgain.recorded], 0),
+    ).toEqual(await live.persons.restrictions("c-1"));
+  });
+
+  it("commits no intention that would no longer change the person's restrictions, though the change that left it so is dated before it", async () => {
+    const storage = await memory().createStorage();
+    await again(storage, restrictedEntry("e-1", T1));
+    const restricting = (
+      eventId: string,
+      ground: RestrictionGround,
+      categories: ProcessingRestriction["categories"],
+    ) =>
+      changeEntry(eventId, T2, {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground,
+          categories,
+          restrictions: [{ ground, categories, since: T2 }],
+        },
+      });
+    for (const left of [
+      // The restriction the person holds already, asked again.
+      restricting("e-2", "legal-claims", null),
+      // One of a category of the ground they are restricted on as a whole.
+      restricting("e-3", "legal-claims", ["invoices"]),
+      // A lift of a ground they no longer hold, which left another they no longer hold either.
+      liftedEntry(
+        "e-4",
+        T2,
+        ["accuracy-contested"],
+        [{ ground: "objection-pending", categories: null, since: T1 }],
+      ),
+      // The announcement of a lift of a ground they no longer hold.
+      announcedEntry("e-5", T2, ["accuracy-contested"]),
+    ]) {
+      expect(await again(storage, intention(left))).toBeNull();
+    }
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: null, since: T1 },
+    ]);
+    expect(await storage.scheduler.list()).toEqual([]);
+    expect(await storage.eventStore.lastPosition()).toBe(1);
   });
 
   it("commits nothing a later change superseded, nor what the store already holds", async () => {

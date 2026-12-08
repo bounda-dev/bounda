@@ -191,7 +191,8 @@ moment than the other.
   once more with the id and time the ledger recorded before it first committed, in order: their
   rows leave the queries, their commands are refused, and a lift announced is scheduled again. A
   change whose commit never happened is committed at the restored start too, unless a later change
-  of that person's restrictions is in the copy.
+  of that person's restrictions is in the copy, or it would change nothing of their restrictions
+  there.
 - **What a port disclosed after the copy is recorded again,** from the first disclosure of each
   category of a person to a [recipient](/guides/personal-data/#recipients), under each identity and
   transfer, the ledger holds, unless
