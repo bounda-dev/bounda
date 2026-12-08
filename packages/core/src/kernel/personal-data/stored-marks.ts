@@ -160,9 +160,7 @@ export interface MarkSetArgs {
   readonly type: string;
   readonly marks: PersonalMarks | null;
   readonly begins: boolean;
-  /**
-   * The top-level fields of the payload schema; left out where the schema is not at hand.
-   */
+  // The top-level fields of the payload schema; left out where the schema is not at hand.
   readonly holds?: readonly string[];
 }
 

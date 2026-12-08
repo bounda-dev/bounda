@@ -104,10 +104,8 @@ export interface WidenedHoldsFunction {
   ): RecordedPersonalMarks | null;
 }
 
-/**
- * The marks recorded, their `holds` taking those of the marks given it lacks, in code-point order;
- * `null` when that changes nothing, or when the marks recorded have no `holds` to widen.
- */
+// The marks recorded, their `holds` taking those of the marks given it lacks, in code-point order;
+// `null` when that changes nothing, or when the marks recorded have no `holds` to widen.
 export const widenedHolds: WidenedHoldsFunction = (recorded, given) => {
   if (recorded?.holds === undefined || given?.holds === undefined) return null;
   const held = new Set(recorded.holds);
