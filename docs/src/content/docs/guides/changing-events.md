@@ -231,16 +231,19 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
 `upcasts` when the payload changed too.
 
 - **Oldest first.** A type renamed twice lists both names, oldest first:
-  `["OrderCreated", "OrderSubmitted"]`. The first one names the event's
+  `["OrderCreated", "OrderSubmitted"]`. The store records every name of the event, with the
+  identity they share: the first name of `formerly` at the first start that records them, or the
+  event's own name without one. Every later start keeps it, and it names the event's
   [marks of personal data](/guides/personal-data/#renamed-event-types) for as long as the event
-  lives, so a rename, the first or a later one, never erases the answers remembered for
+  lives, so no rename erases the answers remembered for
   [idempotent commands](/guides/idempotent-commands/) nor sends the
-  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again. Reordering the
-  list names the marks otherwise, once, as a change of marks does, and so does renaming the event
-  back to a name it had: a name is current or former, never both, so `formerly` then starts with
-  the name it leaves, and the answers remembered before are erased once and the backfill walks
-  once more. `formerly` holds the event's own names only: a type merged into it goes in
-  [`merged`](#merging-event-types).
+  [backfill](/guides/personal-data/#marking-a-field-later) to walk the store again: not the first
+  or a later one, not reordering the list, not renaming the event back to a name it had. A name is
+  current or former, never both, so an event renamed back lists in `formerly` the name it leaves:
+  an `OrderPlaced` that is `OrderCreated` again exports `formerly = ["OrderPlaced"]`, and the start
+  refuses it without, since it cannot tell it from a new event that takes an old name
+  ([what a start refuses](#what-a-start-refuses)). `formerly` holds the event's own names only: a
+  type merged into it goes in [`merged`](#merging-event-types).
 - **The schema version counts on.** The version belongs to the event, not to its name: an
   `OrderCreated` stored in version 2 goes through the upcasters from version 2 on, as an
   `OrderPlaced` of version 2 does. Move the old type's upcasters into the new upcast module as they
@@ -257,7 +260,8 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
   written.
 - **A name stays as long as its events do.** Taken out of `formerly`, or `merged`, while the store
   holds events under it, it is a type no module names, and
-  [the start refuses the store](#what-a-start-refuses).
+  [the start refuses the store](#what-a-start-refuses). Taken out with no event under it, it
+  stays the event's in the store: no other event takes it, as its name or in its `formerly`.
 - **Reactions keep their names.** A policy, a projection or a process handler whose file is named
   after the old name, `notify-on-order-created.ts`, reacts to the event it became under its own
   name, so a policy keeps its place in the stream, and the files named after the event stay as
@@ -281,7 +285,9 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
 
 During a rolling deploy, an instance of the earlier code that meets an event written under the new
 name cannot tell it was renamed: it answers [`SCHEMA_AHEAD`](#what-the-runtime-checks), as for
-any type newer code wrote, and its restart is refused. Roll forward
+any type newer code wrote. Its restart is refused once an instance of the new code has started,
+whether or not it wrote anything: that start records the rename, and the earlier code declares
+what a new event under the old name would. Roll forward
 ([deploying a change to events](/guides/deployment/#deploying-a-change-to-events)). The new code
 reads what earlier instances still write under the old name, in any version its upcasters cover,
 and a backup taken before the rename restores as it is: its events are read by their names.
@@ -332,9 +338,9 @@ events list between them. As `formerly` does, it folds the aggregate's
   // and the same upcasts
   ```
 
-  The marks name the event by the first name in `formerly`, never by a merged one, so the answers
-  remembered before stay as long as the merge changes no mark: `OrderPhoneSet` marked nothing
-  personal, and `OrderContactSet` marks what `OrderAddressSet` did.
+  The marks name the event by the identity the store recorded for `OrderAddressSet`, never by a
+  merged name, so the answers remembered before stay as long as the merge changes no mark:
+  `OrderPhoneSet` marked nothing personal, and `OrderContactSet` marks what `OrderAddressSet` did.
 - **Into a type that stays.** Delete the module of the type taken in and list it in the upcast
   module of the one that stays, which keeps its name and its identity. `OrderRejected`, a
   `{ reason }`, taken into `OrderCancelled`, a `{ reason }` too:
@@ -373,6 +379,12 @@ events list between them. As `formerly` does, it folds the aggregate's
   projection, which keeps its file's name, and a policy its place in the stream and its letters
   with it; in the name of a process handler's file, which leaves its process as it was; in a
   process's `config` and `correlate`.
+- **A merge takes in a whole event, for good.** The start that runs it records every name the type
+  taken in was stored under as merged into the event, those no module lists any more too. From
+  then on a start refuses a merged name back as a type of its own or listed in `formerly`, and a
+  name of the event's own moved to `merged`. Listing in `merged` a former name of another event
+  without its current or retired name is refused too, saying to list that one as well
+  ([what a start refuses](#what-a-start-refuses)).
 - **The backfill walks once.** When the event marks personal data, the backfill walks the store
   once more after a merge, and while code from before it runs, neither the walk nor a redaction
   writes an event in its current shape, since that code reads each merged type in its own
@@ -449,7 +461,10 @@ have left that field in the clear, as [marks that disagree](#what-a-start-refuse
 keeps the category it was sealed in.
 
 Taking a retired type back under another name is a rename as well: delete its retired module, and
-list its name in the `formerly` of the event that takes it. If it was itself renamed before it was
+list its name in the `formerly` of the event that takes it. Under its own name it never comes back:
+once a start recorded it retired, the start refuses an event named as it, which would read the
+retired events as its own. This holds the code from before the retirement as well, which declares
+the same: roll forward. If it was itself renamed before it was
 retired, its upcast module holds its own `formerly`: move those names too, oldest first and ahead
 of its name, and its `merged` into that event's `merged`, and delete that module. Every fold
 applies its events again, so the aggregate's snapshots are folded again; the marks of today seal
@@ -493,6 +508,42 @@ instance that retires it started: a command on that stream fails with the same
 `ConfigurationError`, whether it folds the stream from its first event or from a
 [snapshot](/concepts/long-streams/#snapshots), instead of letting another event open the stream
 again.
+
+The store also records every name of each event, with the identity of the event it names and
+its role there: current, former, merged or retired. A start records what changed once every check
+passed: on a tenant open to writes, a frozen tenant's after the thaw, on its instance's first pass
+since, and a forgotten tenant's never. A name it recorded never names another event, even one no
+event was ever written under, so the list starts with every name this code gives otherwise:
+
+```
+- order.OrderCreated, order.OrderPlaced: the store holds "OrderCreated" and "OrderPlaced" as names of one event, so two events cannot take them: keep each in formerly or merged of one event, and give a new event a name the store never held; if this code is older than a rename or a merge of them, deploy the newer code: roll forward, never back
+- order.OrderCreated: it takes "OrderCreated", which the store holds as a name of the event "OrderPlaced", which this code does not declare: if OrderCreated is that event renamed back, list "OrderPlaced" in its formerly; if it is a new event, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back
+- order.OrderContactSet: the store holds "OrderAddressSet" and "OrderPhoneSet" as names of different events: list in merged the names of an event it takes in, and in formerly only those it had itself
+- order.OrderCancelled: merged takes in "OrderRejected", which the store holds as a name of the event "OrderDeclined": list "OrderDeclined" in merged too, since a merge takes in a whole event
+- order.OrderNoted: "OrderNoted" was retired, so no event takes its name again: give the event another, with "OrderNoted" in its formerly if it reads the events retired under it
+- order.OrderPaid: the store holds "OrderSettled" as merged into "OrderPaid", so it stays in merged: list it there, never in formerly nor as an event's name
+- order.OrderPaid: the store holds "OrderPaidOut" as a name of this event itself, not of one merged into it: list it in formerly, not in merged
+```
+
+- **One event's names in two.** A name taken out of `formerly` or `merged` and given to a new
+  event, or code from before a rename or a merge, which declares as two events what the store holds
+  as one.
+- **A name of an event left out.** An event that takes a name of another without declaring that
+  one's current or retired name: a new event under a name a rename left, an event
+  [renamed back](#renaming-an-event-type) without the name it leaves in `formerly`, or code from
+  before the rename, which none of them can tell apart.
+- **Two events in one.** `formerly` lists the names of another event: a type taken in goes in
+  `merged`.
+- **Part of an event merged.** `merged` lists a former name of another event without its current
+  or retired one.
+- **A retired name back.** An event named as a type the store recorded retired, which would read
+  the retired events as its own: [take it back](#retiring-a-renamed-type) under another name.
+- **A name moved between `merged` and `formerly`.** A merged name stays merged, and the event's own
+  names stay its own.
+
+During a rolling deploy, code from before a rename, a retirement or a merge is refused this way as
+soon as an instance of the new code has started, which records the change, whether or not it wrote
+anything: roll forward. A deploy that adds an event leaves it be.
 
 A retired type whose events the store holds is then checked against the marks the store recorded:
 
