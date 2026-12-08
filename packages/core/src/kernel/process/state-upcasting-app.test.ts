@@ -304,6 +304,9 @@ describe.each([
       [PROCESS_EVENTS.handled, 2],
       [PROCESS_EVENTS.deadlineReached, 2],
     ]);
+    // Seeded as the runtime writes its own, as the steps after them are.
+    const { events } = await (await adapter.createStorage()).eventStore.load(INSTANCE);
+    expect(events.map(({ metadata }) => metadata.system)).toEqual([true, true, true, true]);
   });
 
   it("refuses to boot on a seed whose state is in a version past the state's", async () => {

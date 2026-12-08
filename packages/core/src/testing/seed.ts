@@ -70,8 +70,8 @@ export interface SeededEvent {
    */
   readonly timestamp?: Date;
   /**
-   * The rest of the event's metadata, `actor` among it; the ids default to the event's own and
-   * the depth to 0.
+   * The rest of the event's metadata, `actor` among it; the ids default to the event's own, the
+   * depth to 0, and `system` to whether the stream is a process's, whose events the runtime writes.
    */
   readonly metadata?: Partial<Omit<EventMetadata, "schemaVersion">>;
   /**
@@ -248,7 +248,7 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
             correlationId: seeded.metadata?.correlationId ?? id,
             causationId: seeded.metadata?.causationId ?? id,
             depth: seeded.metadata?.depth ?? 0,
-            system: seeded.metadata?.system ?? false,
+            system: seeded.metadata?.system ?? processOfStream(aggregateType) !== null,
             schemaVersion: seeded.schemaVersion ?? 1,
           },
           person: personOfSeed(seeded),
