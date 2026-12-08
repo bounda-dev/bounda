@@ -9,6 +9,7 @@ import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
   createRestoreWatch,
+  type Declared,
   GENERATION_INTERVAL_MS,
   RESTORE_COUNT_MARK,
   RESTORE_COVERED,
@@ -32,6 +33,10 @@ const raiseTo = (ledger: Pick<ForgetLedger, "raiseMark">, name: string, value: n
 const setUp = async (
   options: {
     readonly marks?: boolean;
+    // The milliseconds the clock reads, `0` unless given.
+    readonly now?: () => number;
+    // The position of the stream's newest event, the `stream` returned unless given.
+    readonly head?: () => number;
     readonly wrap?: (store: CheckpointStore) => CheckpointStore;
     readonly ledger?: (ledger: ForgetLedger) => Pick<ForgetLedger, "readMark" | "raiseMark">;
   } = {},
@@ -43,9 +48,12 @@ const setUp = async (
   const watchOver = () =>
     createRestoreWatch({
       checkpoints: options.wrap?.(checkpointStore) ?? checkpointStore,
-      events: { lastPosition: async () => stream.head, readAll: async () => [] },
+      events: {
+        lastPosition: async () => options.head?.() ?? stream.head,
+        readAll: async () => [],
+      },
       marks: options.marks === false ? null : (options.ledger?.(ledger) ?? ledger),
-      clock: { now: () => at(0) },
+      clock: { now: () => at(options.now?.() ?? 0) },
       logger,
     });
   return { checkpointStore, ledger, entries, stream, watchOver };
@@ -67,6 +75,14 @@ describe("createRestoreWatch", () => {
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
     await watch.check(at(GENERATION_INTERVAL_MS));
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(2);
+  });
+
+  it("moves no generation without activity, at a first check as at any other", async () => {
+    const { checkpointStore, watchOver } = await setUp({ marks: false });
+    const watch = watchOver();
+    await watch.check(at(0));
+    await watch.check(at(GENERATION_INTERVAL_MS));
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(0);
   });
 
   it("moves the generation past the mark on a restore found while running, so the next start counts it no more", async () => {
@@ -220,6 +236,60 @@ describe("createRestoreWatch", () => {
     expect(await highestOf(ledger, RESTORE_MARK)).toBe(2);
   });
 
+  it("keeps raising a mark it could not raise, though it raised a lower one at a stop since", async () => {
+    let refusing = false;
+    const { checkpointStore, ledger, watchOver } = await setUp({
+      ledger: (store) => ({
+        readMark: (name) => store.readMark(name),
+        raiseMark: async (name, mark) => {
+          if (refusing && mark.value === 2) throw new Error("ledger is down");
+          await store.raiseMark(name, mark);
+        },
+      }),
+    });
+    const watch = watchOver();
+    await watch.start();
+    await watch.check(at(0), { active: true });
+    refusing = true;
+    await watch.check(at(GENERATION_INTERVAL_MS), { active: true });
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(2);
+    // Another instance counted a copy from before that move, which the stop raises the mark to.
+    await checkpointStore.set(RESTORE_GENERATION, 1);
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await checkpointStore.set(RESTORE_COVERED, 100);
+    await watch.flush();
+    refusing = false;
+    await watch.check(at(2 * GENERATION_INTERVAL_MS));
+    expect(await highestOf(ledger, RESTORE_MARK)).toBe(2);
+  });
+
+  it("raises again a mark the ledger did not take at the time it first raised it, though a stop tried it since", async () => {
+    const state = { now: 0, refusing: false };
+    const { ledger, watchOver } = await setUp({
+      now: () => state.now,
+      ledger: (store) => ({
+        readMark: (name) => store.readMark(name),
+        raiseMark: async (name, mark) => {
+          if (state.refusing) throw new Error("ledger is down");
+          await store.raiseMark(name, mark);
+        },
+      }),
+    });
+    const watch = watchOver();
+    await watch.start();
+    state.refusing = true;
+    state.now = 1_000;
+    await watch.check(at(state.now), { active: true });
+    state.now = 2_000;
+    await watch.flush();
+    state.refusing = false;
+    state.now = 3_000;
+    await watch.check(at(state.now));
+    expect((await ledger.readMark(RESTORE_MARK)).filter(({ value }) => value === 1)).toEqual([
+      { value: 1, raisedAt: at(1_000).toISOString() },
+    ]);
+  });
+
   it("counts a restore made in place past every restore the ledger counted, found at start or while running, once", async () => {
     for (const where of ["start", "check"] as const) {
       const { checkpointStore, ledger, watchOver } = await setUp();
@@ -329,6 +399,7 @@ describe("createRestoreWatch", () => {
     await checkpointStore.set(RESTORE_UNCLAIMED, 1);
     expect(await watch.check(at(1))).toEqual({ first: false });
     expect(await checkpointStore.get(RESTORE_UNCLAIMED)).toBe(1);
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(0);
   });
 
   it("takes nothing a copy of an older count left behind", async () => {
@@ -398,7 +469,7 @@ describe("createRestoreWatch", () => {
 
   it("compares with the mark later when the ledger could not be read at start, moving nothing meanwhile", async () => {
     let down = true;
-    const { checkpointStore, ledger, watchOver } = await setUp({
+    const { checkpointStore, ledger, entries, watchOver } = await setUp({
       ledger: (inner) => ({
         readMark: (name) => (down ? Promise.reject(new Error("down")) : inner.readMark(name)),
         raiseMark: (name, mark) => inner.raiseMark(name, mark),
@@ -407,6 +478,9 @@ describe("createRestoreWatch", () => {
     await raiseTo(ledger, RESTORE_MARK, 5);
     const watch = watchOver();
     expect(await watch.start()).toBeNull();
+    expect(entries.map(({ message }) => message)).toEqual([
+      "the forget ledger's mark could not be read",
+    ]);
     expect(await watch.check(at(1), { active: true })).toBeNull();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(0);
     await watch.flush();
@@ -426,10 +500,12 @@ describe("createRestoreWatch", () => {
     const watch = watchOver();
     expect(await watch.start()).toBeNull();
     await watch.flush();
-    expect(entries.map(({ message }) => message)).toEqual([
-      "the forget ledger's mark could not be raised",
-      "the forget ledger's mark could not be raised",
-    ]);
+    const refused = {
+      level: "error",
+      message: "the forget ledger's mark could not be raised",
+      fields: expect.objectContaining({ errorName: "Error" }),
+    };
+    expect(entries).toEqual([refused, refused]);
   });
 
   it("declares a restore, the first, and raises the mark past it", async () => {
@@ -507,8 +583,12 @@ describe("createRestoreWatch", () => {
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
     down = true;
     await watch.flush();
-    expect(entries.map(({ message }) => message)).toEqual([
-      "the database could not be checked for a restore",
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the database could not be checked for a restore",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
     ]);
   });
 
@@ -563,8 +643,12 @@ describe("createRestoreWatch", () => {
   it("covers at start a restore counted in place it found without a ledger, before it is settled", async () => {
     const { checkpointStore, watchOver } = await setUp({ marks: false });
     await restoredInPlace(checkpointStore, 1);
-    expect(await watchOver().start()).toEqual({ first: true });
+    const watch = watchOver();
+    expect(await watch.start()).toEqual({ first: true });
     expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
+    // The time it covered it at reads as its own.
+    await watch.settled();
+    expect(await watch.check(at(0))).toBeNull();
   });
 });
 
@@ -778,6 +862,36 @@ describe("createRestoreWatch, declaring a restore", () => {
     },
   );
 
+  it("finishes a declaration though its tenant is frozen while its count is told to the ledger", async () => {
+    let frozen = false;
+    const { checkpointStore, watchOver } = await setUp({
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (frozen) {
+            throw fenceError({
+              state: "frozen",
+              tenant: DEFAULT_TENANT,
+              since: at(0).toISOString(),
+            });
+          }
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+      ledger: (inner) => ({
+        readMark: (name) => inner.readMark(name),
+        raiseMark: async (name, mark) => {
+          await inner.raiseMark(name, mark);
+          frozen ||= name === RESTORE_COUNT_MARK;
+        },
+      }),
+    });
+    // The generation moved before the declaration took its row: there already, it is not written.
+    expect(await watchOver().declare()).toEqual({ first: true, counted: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+  });
+
   it("moves the generation past the mark, which it raises to the same", async () => {
     const { checkpointStore, ledger, watchOver } = await setUp();
     await raiseTo(ledger, RESTORE_MARK, 9);
@@ -835,6 +949,46 @@ describe("createRestoreWatch, declaring a restore", () => {
       expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
     },
   );
+
+  it("finishes, declared again on another instance, a declaration that stopped once it was counted, counting the restore once", async () => {
+    const { checkpointStore, ledger, watchOver } = await setUp();
+    await raiseTo(ledger, RESTORE_MARK, 1);
+    await checkpointStore.set(RESTORE_GENERATION, 1);
+    await checkpointStore.set(RESTORE_DECLARING, 1);
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    expect(await watchOver().declare()).toEqual({ first: true, counted: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("raises the count of a declaration it finishes at the time it was counted", async () => {
+    const state = { now: 1_000, failing: true };
+    const { ledger, watchOver } = await setUp({
+      now: () => state.now,
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (state.failing && subscriber === RESTORES_FOUND) throw new Error("store is down");
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+    });
+    await expect(watchOver().declare()).rejects.toThrow("store is down");
+    state.failing = false;
+    state.now = 5_000;
+    await watchOver().declare();
+    expect(await ledger.readMark(RESTORE_COUNT_MARK)).toEqual([
+      { value: 1, raisedAt: at(1_000).toISOString() },
+    ]);
+  });
+
+  it("raises the count of a declaration that stopped before its time was kept at the time it finishes it", async () => {
+    const { checkpointStore, ledger, watchOver } = await setUp({ now: () => 5_000 });
+    await checkpointStore.set(RESTORE_DECLARING, 1);
+    expect(await watchOver().start()).toEqual({ first: true });
+    expect(await ledger.readMark(RESTORE_COUNT_MARK)).toEqual([
+      { value: 1, raisedAt: at(5_000).toISOString() },
+    ]);
+  });
 
   it("leaves a declaration of an older count a copy held to the next, which counts past it", async () => {
     const { checkpointStore, watchOver } = await setUp({ marks: false });
@@ -1161,19 +1315,25 @@ describe("createRestoreWatch, declaring a restore", () => {
     await watch.check(at(0));
     await restoredInPlace(checkpointStore, 1);
     expect(await watch.check(at(1))).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
     await watch.settled();
     expect(await checkpointStore.get(RESTORE_HANDLED)).not.toBe(0);
     expect(await watch.declare()).toEqual({ first: true, counted: false });
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
   });
 
-  it("moves nothing on settling a restore whose handling committed nothing", async () => {
-    const { checkpointStore, watchOver } = await setUp();
+  it("moves nothing on settling a restore whose handling committed nothing, and covers or counts nothing more of one not counted in place", async () => {
+    const state = { now: 0 };
+    const { checkpointStore, ledger, watchOver } = await setUp({ now: () => state.now });
     const watch = watchOver();
     await watch.start();
     await watch.declare();
+    const counts = await ledger.readMark(RESTORE_COUNT_MARK);
+    state.now = 1_000;
     await watch.settled();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(at(0).getTime());
+    expect(await ledger.readMark(RESTORE_COUNT_MARK)).toEqual(counts);
   });
 
   it("handles a restore counted in place that a start found though the ledger's mark could not be read, moving nothing on settling it", async () => {
@@ -1202,6 +1362,28 @@ describe("createRestoreWatch, declaring a restore", () => {
     await raiseTo(ledger, RESTORE_MARK, 5);
     expect(await watchOver().start()).toEqual({ first: true });
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("handles a restore counted in place that a start found though the store failed before it covered it", async () => {
+    const { checkpointStore, entries, watchOver } = await setUp({
+      marks: false,
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (subscriber === RESTORE_COVERED) throw new Error("store is down");
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+    });
+    await restoredInPlace(checkpointStore, 1);
+    expect(await watchOver().start()).toEqual({ first: true });
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the database could not be compared with the forget ledger's mark",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
+    ]);
   });
 
   it("counts a later restore declared on the instance that settled the last, of a copy behind the mark", async () => {
@@ -1385,6 +1567,8 @@ describe("createRestoreWatch, with the count of restores in the ledger", () => {
       await checkpointStore.set(RESTORE_GENERATION, 2);
       // Raised by a stop, as a raise given up for its timeout lands, once the count went past it.
       await ledger.raiseMark(RESTORE_MARK, { value: 5, raisedAt: raisedAt.toISOString() });
+      // A lower value raised earlier tells nothing of when the highest was.
+      await ledger.raiseMark(RESTORE_MARK, { value: 3, raisedAt: at(-1).toISOString() });
       await ledger.raiseMark(RESTORE_COUNT_MARK, { value: 1, raisedAt: at(0).toISOString() });
       expect(await watchOver().start()).toEqual(found);
       expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(generation);
@@ -1392,6 +1576,30 @@ describe("createRestoreWatch, with the count of restores in the ledger", () => {
       const watch = watchOver();
       await watch.start();
       expect(await watch.check(at(1))).toBeNull();
+    }
+  });
+
+  it("takes its move past a mark left behind as that check's: nothing more moves until a write, and then from where it moved to", async () => {
+    for (const then of ["check", "stop"] as const) {
+      const { checkpointStore, ledger, stream, watchOver } = await setUp();
+      await checkpointStore.set(RESTORES_FOUND, 1);
+      await checkpointStore.set(RESTORE_COVERED, at(0).getTime());
+      await checkpointStore.set(RESTORE_GENERATION, 2);
+      const watch = watchOver();
+      await watch.start();
+      // A raise given up for its timeout lands, above the count that went past it.
+      await raiseTo(ledger, RESTORE_MARK, 5);
+      expect(await watch.check(at(GENERATION_INTERVAL_MS), { active: true })).toBeNull();
+      expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(6);
+      if (then === "check") {
+        expect(await watch.check(at(2 * GENERATION_INTERVAL_MS))).toBeNull();
+        expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(6);
+      } else {
+        stream.head += 1;
+        await watch.flush();
+        expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(7);
+        expect(await highestOf(ledger, RESTORE_MARK)).toBe(7);
+      }
     }
   });
 
@@ -1606,6 +1814,54 @@ describe("createRestoreWatch, with the count of restores in the ledger", () => {
     ]);
   });
 
+  it.each([2, 3])(
+    "raises again a count the ledger did not take at the time it counted it, though it joined since the count %i another instance made",
+    async (joined) => {
+      let refusing = false;
+      const { checkpointStore, ledger, watchOver } = await setUp({
+        ledger: (store) => ({
+          readMark: (name) => store.readMark(name),
+          raiseMark: async (name, mark) => {
+            if (refusing && name === RESTORE_COUNT_MARK && mark.value === 3) {
+              throw new Error("ledger is down");
+            }
+            await store.raiseMark(name, mark);
+          },
+        }),
+        wrap: (store) => ({
+          ...store,
+          compareAndSet: async (name, expected, next) => {
+            // Another instance counts first, from the copy, which knew nothing of the count of 3.
+            if (name === RESTORES_FOUND && expected === 1 && next === 4) {
+              await store.set(RESTORES_FOUND, joined);
+              await store.set(RESTORE_COVERED, at(50).getTime());
+              return false;
+            }
+            return store.compareAndSet(name, expected, next);
+          },
+        }),
+      });
+      await checkpointStore.set(RESTORES_FOUND, 2);
+      const watch = watchOver();
+      await watch.start();
+      await watch.check(at(0), { active: true });
+      refusing = true;
+      await checkpointStore.set(RESTORE_GENERATION, 0);
+      expect(await watch.check(at(1))).toEqual({ first: true });
+      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(3);
+      // A copy from before that count is put back.
+      await checkpointStore.set(RESTORE_GENERATION, 0);
+      await checkpointStore.set(RESTORES_FOUND, 1);
+      await checkpointStore.set(RESTORE_COVERED, 0);
+      expect(await watch.check(at(2))).toEqual({ first: false });
+      refusing = false;
+      await watch.check(at(3));
+      expect(
+        (await ledger.readMark(RESTORE_COUNT_MARK)).filter(({ value }) => value === 3),
+      ).toEqual([{ value: 3, raisedAt: at(0).toISOString() }]);
+    },
+  );
+
   it("counts a restore made in place past a ledger's count that equals its own", async () => {
     const { checkpointStore, ledger, watchOver } = await setUp();
     await raiseTo(ledger, RESTORE_COUNT_MARK, 2);
@@ -1635,6 +1891,31 @@ describe("createRestoreWatch, with the count of restores in the ledger", () => {
     down = true;
     await watch.check(at(3));
     expect(said()).toHaveLength(2);
+  });
+
+  it("takes a declaration's reading of the mark as one that could be read: moves past what handling it committed, and says the next it cannot read", async () => {
+    let down = false;
+    const { checkpointStore, entries, stream, watchOver } = await setUp({
+      ledger: (inner) => ({
+        readMark: (name) => (down ? Promise.reject(new Error("down")) : inner.readMark(name)),
+        raiseMark: (name, mark) => inner.raiseMark(name, mark),
+      }),
+    });
+    const watch = watchOver();
+    await watch.start();
+    down = true;
+    await watch.check(at(1));
+    down = false;
+    await watch.declare();
+    stream.head += 1;
+    await watch.settled();
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(2);
+    down = true;
+    await watch.check(at(2));
+    expect(entries.map(({ message }) => message)).toEqual([
+      "the forget ledger's mark could not be read",
+      "the forget ledger's mark could not be read",
+    ]);
   });
 
   it("declares a restore past the count the ledger holds", async () => {
@@ -1735,6 +2016,40 @@ describe("createRestoreWatch, at start and at stop", () => {
     expect(await watchOver().start()).toEqual({ first: true });
   });
 
+  it("moves no generation at a stop after a declaration that failed before it read the newest event", async () => {
+    let down = false;
+    const { checkpointStore, ledger, watchOver } = await setUp({
+      head: () => {
+        if (down) throw new Error("store is down");
+        return 0;
+      },
+      // Down once the count is told: the declaration reads the newest event after that.
+      ledger: (inner) => ({
+        readMark: (name) => inner.readMark(name),
+        raiseMark: async (name, mark) => {
+          await inner.raiseMark(name, mark);
+          down ||= name === RESTORE_COUNT_MARK;
+        },
+      }),
+    });
+    const watch = watchOver();
+    await expect(watch.declare()).rejects.toThrow("store is down");
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    down = false;
+    await watch.flush();
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+    expect(await highestOf(ledger, RESTORE_MARK)).toBe(1);
+  });
+
+  it("moves at stop the generation after a write, without a ledger", async () => {
+    const { checkpointStore, stream, watchOver } = await setUp({ marks: false });
+    const watch = watchOver();
+    await watch.start();
+    stream.head += 1;
+    await watch.flush();
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+  });
+
   it("moves at stop past the mark a restore it counted while it could not read the mark", async () => {
     let down = false;
     const { checkpointStore, ledger, watchOver } = await setUp({
@@ -1758,21 +2073,33 @@ describe("createRestoreWatch, at start and at stop", () => {
 });
 
 describe("createRestoreWatch, on a ledger that keeps every count", () => {
-  // The memory ledger, its reads of each mark counted and failing while `down`, beside a clock
-  // the test moves.
+  // The memory ledger, its reads of each mark counted and failing while `down`, its raises of the
+  // marks `refused` failing and each waiting for `raising`, beside a clock the test moves.
   const setUpKeeping = async () => {
     const { checkpointStore } = await memory().createStorage();
     const store = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
     const { logger, entries } = createRecordingLogger("omit");
-    const state = { down: false, now: 0, reads: new Map<string, number>() };
+    const state = {
+      down: false,
+      now: 0,
+      reads: new Map<string, number>(),
+      refused: new Set<string>(),
+      reading: async (_name: string): Promise<void> => undefined,
+      raising: async (_name: string): Promise<void> => undefined,
+    };
     const stream = { head: 0 };
     const ledger = {
       readMark: async (name: string) => {
         state.reads.set(name, (state.reads.get(name) ?? 0) + 1);
         if (state.down) throw new Error("ledger is down");
+        await state.reading(name);
         return store.readMark(name);
       },
-      raiseMark: (name: string, mark: ForgetLedgerMark) => store.raiseMark(name, mark),
+      raiseMark: async (name: string, mark: ForgetLedgerMark) => {
+        if (state.refused.has(name)) throw new Error("ledger is down");
+        await state.raising(name);
+        await store.raiseMark(name, mark);
+      },
       pruneMarks: (name: string, before: string) =>
         (store.pruneMarks as NonNullable<ForgetLedger["pruneMarks"]>).call(store, name, before),
     };
@@ -1801,7 +2128,154 @@ describe("createRestoreWatch, on a ledger that keeps every count", () => {
     await checkpointStore.set(RESTORES_FOUND, 1);
     await checkpointStore.set(RESTORE_COVERED, at(4_000).getTime());
     state.now = 5_000;
+    const counts = await store.readMark(RESTORE_COUNT_MARK);
     expect(await watchOver().check(at(state.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    // Nothing counted again since that recount: it tells the ledger nothing more.
+    expect(await store.readMark(RESTORE_RECOUNTED_MARK)).toEqual([
+      { value: 2, raisedAt: at(2_000).toISOString() },
+    ]);
+    expect(await store.readMark(RESTORE_COUNT_MARK)).toEqual(counts);
+  });
+
+  it.each([
+    ["counts no restore", [], null, 2],
+    ["counts one by another number raised at the recount's time", [[5, 2_000]], { first: true }, 6],
+    ["counts one by the recount's number raised again later", [[2, 3_000]], { first: true }, 3],
+  ] as const)(
+    "in a copy taken before a recount, which lacks no restore by the recount's own count, %s",
+    async (_, more, found, restores) => {
+      const { checkpointStore, store, state, watchOver, count } = await setUpKeeping();
+      await count(1, 0);
+      await count(1, 1_000);
+      await store.raiseMark(RESTORE_RECOUNTED_MARK, {
+        value: 2,
+        raisedAt: at(2_000).toISOString(),
+      });
+      await count(2, 2_000);
+      for (const [value, ms] of more) await count(value, ms);
+      // The copy's latest restore was counted before the second count of 1.
+      await checkpointStore.set(RESTORES_FOUND, 1);
+      await checkpointStore.set(RESTORE_COVERED, at(500).getTime());
+      state.now = 5_000;
+      expect(await watchOver().check(at(state.now))).toEqual(found);
+      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(restores);
+    },
+  );
+
+  // The count of restores a check leaves a database that held 2.
+  const recounted = async ({
+    checkpointStore,
+    state,
+    watchOver,
+  }: Awaited<ReturnType<typeof setUpKeeping>>) => {
+    await checkpointStore.set(RESTORES_FOUND, 2);
+    state.now = 2_000;
+    const watch = watchOver();
+    await watch.start();
+    expect(await watch.check(at(state.now))).toBeNull();
+    return checkpointStore.get(RESTORES_FOUND);
+  };
+
+  it("counts one restore more for a count below one raised before it", async () => {
+    const kept = await setUpKeeping();
+    await kept.count(2, 0);
+    await kept.count(1, 1_000);
+    expect(await recounted(kept)).toBe(3);
+  });
+
+  it("counts nothing more for a count below one raised at its own time", async () => {
+    const kept = await setUpKeeping();
+    await kept.count(2, 1_000);
+    await kept.count(1, 1_000);
+    expect(await recounted(kept)).toBe(2);
+  });
+
+  it("counts nothing more for a count raised by the time of the last recount", async () => {
+    const kept = await setUpKeeping();
+    await kept.count(1, 0);
+    await kept.count(1, 1_000);
+    await kept.store.raiseMark(RESTORE_RECOUNTED_MARK, {
+      value: 2,
+      raisedAt: at(1_000).toISOString(),
+    });
+    await kept.count(2, 1_000);
+    expect(await recounted(kept)).toBe(2);
+  });
+
+  it.each([
+    ["counts it, its own move of the count telling no other instance's", false, true, 3],
+    ["joins a count another instance made meanwhile, as what it read tells", true, false, 2],
+  ] as const)(
+    "declares a restore the ledger tells while it recounts: %s",
+    async (_, counted, first, restores) => {
+      const { checkpointStore, store, state, watchOver, count } = await setUpKeeping();
+      await checkpointStore.set(RESTORES_FOUND, 1);
+      await count(1, 0);
+      await count(1, 1_000);
+      state.now = 2_000;
+      const watch = watchOver();
+      await watch.start();
+      const told: Declared[] = [];
+      state.raising = async (name) => {
+        if (name !== RESTORE_RECOUNTED_MARK) return;
+        // Counted while the ledger could not say the latest count, it took the number recounted to.
+        if (counted) await checkpointStore.set(RESTORE_COVERED, at(1_500).getTime());
+        told.push(await watch.declare({ reconciled: true }));
+      };
+      expect(await watch.check(at(state.now))).toBeNull();
+      expect(told).toEqual([{ first, counted: true }]);
+      expect(await checkpointStore.get(RESTORES_FOUND)).toBe(restores);
+      expect(await highestOf(store, RESTORE_COUNT_MARK)).toBe(restores);
+    },
+  );
+
+  it("takes a count already where its recount moves to as another instance's, which a restore the ledger tells meanwhile joins", async () => {
+    const { checkpointStore, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await count(1, 0);
+    await count(1, 1_000);
+    state.now = 2_000;
+    const watch = watchOver();
+    await watch.start();
+    // Another instance recounts first: the count is there before this one moves it.
+    state.reading = async (name) => {
+      if (name === RESTORE_RECOUNTED_MARK) await checkpointStore.set(RESTORES_FOUND, 2);
+    };
+    const told: Declared[] = [];
+    state.raising = async (name) => {
+      if (name === RESTORE_RECOUNTED_MARK) told.push(await watch.declare({ reconciled: true }));
+    };
+    expect(await watch.check(at(state.now))).toBeNull();
+    expect(told).toEqual([{ first: false, counted: true }]);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+  });
+
+  it("raises no count a recount moved to while the ledger does not take the recount, which the next check tells again", async () => {
+    const { checkpointStore, store, entries, state, watchOver, count } = await setUpKeeping();
+    await checkpointStore.set(RESTORES_FOUND, 1);
+    await count(1, 0);
+    await count(1, 1_000);
+    state.now = 2_000;
+    state.refused.add(RESTORE_RECOUNTED_MARK);
+    const watch = watchOver();
+    await watch.start();
+    expect(await watch.check(at(state.now))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the forget ledger's recount of restores could not be raised",
+        fields: expect.objectContaining({ errorName: "Error" }),
+      },
+    ]);
+    expect(await highestOf(store, RESTORE_COUNT_MARK)).toBe(1);
+    state.refused.clear();
+    state.now += GENERATION_INTERVAL_MS;
+    expect(await watch.check(at(state.now))).toBeNull();
+    const recounted = { value: 2, raisedAt: at(state.now).toISOString() };
+    expect(await store.readMark(RESTORE_RECOUNTED_MARK)).toEqual([recounted]);
+    expect((await store.readMark(RESTORE_COUNT_MARK))[0]).toEqual(recounted);
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(2);
   });
 
