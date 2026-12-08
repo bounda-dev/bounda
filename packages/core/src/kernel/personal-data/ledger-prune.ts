@@ -1,5 +1,5 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
-import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import type { LineageName, StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -20,6 +20,7 @@ import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedLineageOf } from "../aggregate/stored-lineage.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
 import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
@@ -141,12 +142,18 @@ export interface DatabaseRulesOfFunction {
 
 // The rules of one database, built from what it recorded: the categories it holds keys in, of which
 // a category recorded since is one only newer code declares, and the marks a redaction of a
-// retired type reads.
-export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, recorded }) =>
-  withRecordedMarks(
-    reconciliationRulesOf({ registry, config, recorded: recorded.categories }),
+// retired type reads, by the identity it recorded for each event's lineage.
+export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, recorded }) => {
+  const rules = reconciliationRulesOf({ registry, config, recorded: recorded.categories });
+  return withRecordedMarks(
+    {
+      ...rules,
+      aggregates: storedLineageOf({ aggregates: rules.aggregates, names: recorded.lineage })
+        .aggregates,
+    },
     recorded.marks,
   );
+};
 
 // The rules with the marks the database recorded, which a redaction of a retired type reads.
 export const withRecordedMarks: WithRecordedMarksFunction = (rules, marks) => ({
@@ -956,6 +963,7 @@ const tenantRecordOf = async ({
 export interface RecordedByDatabase {
   readonly marks: readonly StoredEventTypeMarks[];
   readonly categories: readonly string[];
+  readonly lineage: readonly LineageName[];
 }
 
 export interface WithTenantStorageArgs<T> {
@@ -1010,12 +1018,18 @@ export const withTenantStorage: WithTenantStorageFunction = ({
             ...pendingCategories(pending ?? []),
           ]),
         ];
+        const lineage = await created.eventStore.lineageNames();
         const { aggregates: built, categories } = rules({
           marks: await created.eventStore.marksOf(),
           categories: recorded,
+          lineage,
         });
         const types = await created.eventStore.types();
-        const stored = checkStoredTypes({ types, aggregates: built });
+        const stored = checkStoredTypes({
+          types,
+          aggregates: built,
+          lineage: storedLineageOf({ aggregates: built, names: lineage }),
+        });
         // A forgotten tenant's start records no marks: nothing of it is sealed again.
         if ((await created.fence.read()).state !== "forgotten") {
           checkRetiredMarks({ types, aggregates: built });

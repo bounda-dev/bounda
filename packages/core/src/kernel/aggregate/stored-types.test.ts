@@ -37,6 +37,9 @@ const aggregates = buildAggregates({
 
 const PROCESS = processAggregateType("order.payment");
 
+// What the store's record of the lineages refuses of a store that recorded none.
+const NO_PROBLEMS = { problems: [] };
+
 const kind = (aggregateType: string, type: string, schemaVersion = 1, opened = false) => ({
   aggregateType,
   type,
@@ -126,6 +129,7 @@ describe("knownVersionOf", () => {
 describe("checkStoredTypes", () => {
   it("accepts every kind this code reads at or below its version, a retired type in any version, and any type of an aggregate it does not know", () => {
     const stored = checkStoredTypes({
+      lineage: NO_PROBLEMS,
       aggregates,
       types: [
         kind("order", "OrderPlaced"),
@@ -147,6 +151,7 @@ describe("checkStoredTypes", () => {
   it("refuses the start for a type of an aggregate of the app that no module names, naming each and how to retire it", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates,
         types: [
           kind("order", "OrderLost", 7),
@@ -165,9 +170,32 @@ describe("checkStoredTypes", () => {
     );
   });
 
+  it("refuses the start in the same list, first, for what the store's record of the lineages refuses", () => {
+    const check = () =>
+      checkStoredTypes({
+        lineage: { problems: ["order.OrderPlaced: the lineage"] },
+        aggregates,
+        types: [kind("order", "OrderLost")],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      "The store holds events this code does not account for:\n- order.OrderPlaced: the lineage\n- order.OrderLost: no module",
+    );
+    expect(() =>
+      checkStoredTypes({
+        lineage: { problems: ["order.OrderPlaced: the lineage"] },
+        aggregates,
+        types: [],
+      }),
+    ).toThrow(
+      "The store holds events this code does not account for:\n- order.OrderPlaced: the lineage",
+    );
+  });
+
   it("refuses the start, naming in code-point order every kind newer code wrote, each version past the one this code reads in order", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates,
         types: [
           kind("order", "OrderPlaced", 3),
@@ -198,6 +226,7 @@ describe("checkStoredTypes", () => {
   it("refuses retiring a type that opened streams of an aggregate whose state begin sets up, naming it and keeping its module as the way out", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [
           kind("order", "OrderOpened", 1, false),
@@ -216,10 +245,15 @@ describe("checkStoredTypes", () => {
 
   it("accepts retiring a type that opened streams of an aggregate without begin, or that opened none of one with it", () => {
     expect(() =>
-      checkStoredTypes({ aggregates, types: [kind("order", "OrderNoteAdded", 1, true)] }),
+      checkStoredTypes({
+        lineage: NO_PROBLEMS,
+        aggregates,
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
     ).not.toThrow();
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [kind("order", "OrderOpened", 1, false), kind("order", "OrderImported", 1, true)],
       }),
@@ -238,6 +272,7 @@ describe("checkStoredTypes", () => {
     });
     const check = (begins: boolean) => () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)], aggregates) },
         types: [kind("order", "OrderNoteAdded", 1, true)],
       });
@@ -249,9 +284,11 @@ describe("checkStoredTypes", () => {
   });
 
   it("accepts an empty catalogue", () => {
-    expect(checkStoredTypes({ aggregates, types: [] }).has(kind("order", "OrderPlaced"))).toBe(
-      false,
-    );
+    expect(
+      checkStoredTypes({ lineage: NO_PROBLEMS, aggregates, types: [] }).has(
+        kind("order", "OrderPlaced"),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -302,6 +339,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("accepts former and merged names in any version their current event reads, and those of a retired event in any", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
           kind("order", "OrderCreated", 1, true),
@@ -318,6 +356,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code, which a merge must tell apart", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
           kind("order", "OrderCopied", 3),
@@ -339,6 +378,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former name of a retired event that opened streams whose state begin sets up", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, true)],
       }),
@@ -347,6 +387,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, false)],
       }),
@@ -370,6 +411,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a retired event that opened streams by a set of a former name that said its module exported begin", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked", true)),
         types: [kind("order", "OrderNoteAdded", 1, true)],
       }),
@@ -378,6 +420,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked")),
         types: [kind("order", "OrderNoteAdded", 1, true)],
       }),

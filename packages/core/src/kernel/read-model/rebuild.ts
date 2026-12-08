@@ -20,6 +20,7 @@ import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedLineageOf } from "../aggregate/stored-lineage.ts";
 import {
   checkRetiredMarks,
   checkStoredTypes,
@@ -374,8 +375,9 @@ const checkedTypes = async (
   pending: readonly PendingRecipientDeclaration[],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
-  const recordedMarks = withStoredMarks(aggregates, await storage.eventStore.marksOf());
-  const stored = checkStoredTypes({ types, aggregates: recordedMarks });
+  const lineage = storedLineageOf({ aggregates, names: await storage.eventStore.lineageNames() });
+  const recordedMarks = withStoredMarks(lineage.aggregates, await storage.eventStore.marksOf());
+  const stored = checkStoredTypes({ types, aggregates: recordedMarks, lineage });
   checkRetiredMarks({ types, aggregates: recordedMarks });
   checkNullReads({ aggregates: recordedMarks });
   const recorded = [

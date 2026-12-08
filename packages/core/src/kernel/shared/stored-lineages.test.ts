@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+import type { LineageName, LineageRole } from "../../adapter/storage/event-store.ts";
+import { type DeclaredLineage, resolveLineages } from "./stored-lineages.ts";
+
+// A lineage of `order` events: its current name, then the names it lists with their roles.
+const declared = (
+  head: string,
+  others: Readonly<Record<string, LineageRole>> = {},
+  { role = "current", scope = "order" }: { role?: LineageRole; scope?: string } = {},
+): DeclaredLineage => ({
+  kind: "event",
+  scope,
+  names: [
+    { name: head, role },
+    ...Object.entries(others).map(([name, other]) => ({ name, role: other })),
+  ],
+});
+
+const row = (
+  name: string,
+  identity: string,
+  role: LineageRole,
+  { kind = "event", scope = "order" }: { kind?: string; scope?: string } = {},
+): LineageName => ({ kind, scope, name, identity, role });
+
+const resolve = (lineages: readonly DeclaredLineage[], stored: readonly LineageName[] = []) =>
+  resolveLineages({ declared: lineages, stored });
+
+describe("resolveLineages", () => {
+  it("gives a lineage the store holds nothing of its oldest former name, or its own, and records every name it declares", () => {
+    const resolved = resolve([
+      declared("C", { A: "former", B: "former", M: "merged" }),
+      declared("D"),
+      declared("R", { Q: "former" }, { role: "retired" }),
+    ]);
+    expect(resolved.identities).toEqual(["A", "D", "Q"]);
+    expect(resolved.conflicts).toEqual([]);
+    expect(resolved.changes).toEqual([
+      row("A", "A", "former"),
+      row("B", "A", "former"),
+      row("C", "A", "current"),
+      row("D", "D", "current"),
+      row("M", "A", "merged"),
+      row("Q", "Q", "former"),
+      row("R", "Q", "retired"),
+    ]);
+  });
+
+  it("keeps the identity the store recorded across a rename back and a reorder, recording only the roles that changed", () => {
+    // A, renamed B, renamed back A.
+    const back = resolve(
+      [declared("A", { B: "former" })],
+      [row("A", "A", "former"), row("B", "A", "current")],
+    );
+    expect(back.identities).toEqual(["A"]);
+    expect(back.conflicts).toEqual([]);
+    expect(back.changes).toEqual([row("A", "A", "current"), row("B", "A", "former")]);
+    const reordered = resolve(
+      [declared("C", { B: "former", A: "former" })],
+      [row("A", "A", "former"), row("B", "A", "former"), row("C", "A", "current")],
+    );
+    expect(reordered).toEqual({ identities: ["A"], conflicts: [], changes: [] });
+  });
+
+  it("records nothing when the store holds the lineages as declared, nor reads names of another kind or scope", () => {
+    const stored = [
+      row("A", "A", "current"),
+      row("B", "B", "current", { kind: "process" }),
+      row("B", "B", "current", { scope: "invoice" }),
+      row("C", "C", "current", { scope: "invoice" }),
+    ];
+    expect(resolve([declared("A")], stored)).toEqual({
+      identities: ["A"],
+      conflicts: [],
+      changes: [],
+    });
+    expect(resolve([declared("B"), declared("C", { A: "former" })], stored)).toEqual({
+      identities: ["B", "A"],
+      conflicts: [],
+      changes: [row("A", "A", "former"), row("B", "B", "current"), row("C", "A", "current")],
+    });
+  });
+
+  it("refuses two lineages that hold names of one the store recorded, as when a former name is taken out of formerly and declared anew", () => {
+    const stored = [row("X", "X", "former"), row("Y", "X", "current")];
+    const resolved = resolve([declared("Y"), declared("X")], stored);
+    expect(resolved.conflicts).toEqual([
+      {
+        kind: "event",
+        scope: "order",
+        head: "Y",
+        conflict: "split",
+        heads: ["X", "Y"],
+        names: ["X", "Y"],
+      },
+    ]);
+    // A merged name counts as much as any other.
+    expect(
+      resolve(
+        [declared("B", { A: "merged" }), declared("A2")],
+        [row("A", "A", "current"), row("A2", "A", "former"), row("B", "B", "current")],
+      ).conflicts,
+    ).toEqual([
+      {
+        kind: "event",
+        scope: "order",
+        head: "B",
+        conflict: "split",
+        heads: ["A2", "B"],
+        names: ["A", "A2"],
+      },
+    ]);
+  });
+
+  it("refuses names a lineage does not merge in that the store recorded as two lineages", () => {
+    const resolved = resolve(
+      [declared("B", { A: "former" })],
+      [row("A", "A", "current"), row("B", "B", "current")],
+    );
+    expect(resolved.conflicts).toEqual([
+      { kind: "event", scope: "order", head: "B", conflict: "joined", names: ["A", "B"] },
+    ]);
+    expect(
+      resolve(
+        [declared("B", { A: "merged" })],
+        [row("A", "A", "current"), row("B", "B", "current")],
+      ).conflicts,
+    ).toEqual([]);
+  });
+
+  it("refuses a lineage that leaves out the current or retired name of one it touches, which no lineage declares", () => {
+    // Y renamed from X, which comes back with Y deleted, or Y renamed back to X without listing Y.
+    const renamed = [row("X", "X", "former"), row("Y", "X", "current")];
+    const headless = {
+      kind: "event",
+      scope: "order",
+      head: "X",
+      conflict: "headless",
+      names: ["X"],
+      missing: ["Y"],
+      absorbed: false,
+    };
+    expect(resolve([declared("X")], renamed).conflicts).toEqual([headless]);
+    expect(resolve([declared("X", { Z: "former" })], renamed).conflicts).toEqual([headless]);
+    expect(resolve([declared("X", { Y: "former" })], renamed).conflicts).toEqual([]);
+    // Retired as Y, the same.
+    expect(
+      resolve([declared("X")], [row("X", "X", "former"), row("Y", "X", "retired")]).conflicts,
+    ).toEqual([headless]);
+    // A merge takes in a whole lineage, its current name too.
+    expect(
+      resolve([declared("C", { A: "merged" })], [row("A", "B", "former"), row("B", "B", "current")])
+        .conflicts,
+    ).toEqual([
+      {
+        kind: "event",
+        scope: "order",
+        head: "C",
+        conflict: "headless",
+        names: ["A"],
+        missing: ["B"],
+        absorbed: true,
+      },
+    ]);
+  });
+
+  it("refuses a name the store recorded as retired that comes back as a current name, but not as another's former one", () => {
+    const stored = [row("X", "X", "retired")];
+    expect(resolve([declared("X")], stored).conflicts).toEqual([
+      { kind: "event", scope: "order", head: "X", conflict: "unretired", name: "X" },
+    ]);
+    expect(resolve([declared("X", {}, { role: "retired" })], stored).conflicts).toEqual([]);
+    const unretired = resolve([declared("Z", { X: "former" })], stored);
+    expect(unretired.conflicts).toEqual([]);
+    expect(unretired.identities).toEqual(["X"]);
+    expect(unretired.changes).toEqual([row("X", "X", "former"), row("Z", "X", "current")]);
+  });
+
+  it("refuses, within the lineage's own identity, a merged name that is no longer merged, and one that was not and is now", () => {
+    const merged = [row("A", "B", "merged"), row("B", "B", "current")];
+    const remerged = (head: string, name: string, stored: LineageRole) => ({
+      kind: "event",
+      scope: "order",
+      head,
+      conflict: "remerged",
+      name,
+      stored,
+      into: "B",
+    });
+    expect(resolve([declared("B", { A: "former" })], merged).conflicts).toEqual([
+      remerged("B", "A", "merged"),
+    ]);
+    expect(resolve([declared("A", { B: "former" })], merged).conflicts).toEqual([
+      remerged("A", "A", "merged"),
+    ]);
+    expect(resolve([declared("A", { B: "merged" })], merged).conflicts).toEqual([
+      remerged("A", "A", "merged"),
+      remerged("A", "B", "current"),
+    ]);
+    const renamed = [row("A", "B", "former"), row("B", "B", "current")];
+    expect(resolve([declared("B", { A: "merged" })], renamed).conflicts).toEqual([
+      remerged("B", "A", "former"),
+    ]);
+  });
+
+  it("moves to the identity of a lineage every name of one it merges in whole, those it no longer declares too", () => {
+    const stored = [
+      row("A0", "A0", "former"),
+      row("A", "A0", "current"),
+      row("Gone", "A0", "former"),
+      row("B", "B", "current"),
+    ];
+    const resolved = resolve([declared("B", { A: "merged", A0: "merged" })], stored);
+    expect(resolved.identities).toEqual(["B"]);
+    expect(resolved.conflicts).toEqual([]);
+    expect(resolved.changes).toEqual([
+      row("A", "B", "merged"),
+      row("A0", "B", "merged"),
+      row("Gone", "B", "merged"),
+    ]);
+    // Into a new event, merging both, it keeps the identity of neither.
+    const fresh = resolve([declared("C", { A: "merged", A0: "merged", B: "merged" })], stored);
+    expect(fresh.identities).toEqual(["C"]);
+    expect(fresh.conflicts).toEqual([]);
+    expect(fresh.changes).toEqual([
+      row("A", "C", "merged"),
+      row("A0", "C", "merged"),
+      row("B", "C", "merged"),
+      row("C", "C", "current"),
+      row("Gone", "C", "merged"),
+    ]);
+  });
+});

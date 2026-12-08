@@ -740,10 +740,11 @@ describe("a retired event type's personal data", () => {
   it("is redacted again when an instance not yet upgraded writes an old value after the redaction", async () => {
     const at = deployment();
     await writeHistory(at);
+    // Started before the upgrade, which it could not start after.
+    const old = await start(at, before);
     const upgraded = await start(at, retired);
     const [message] = await messages(upgraded.app);
     await upgraded.app.redact("ana", { events: [targetOf(message, ["body"])] } as never);
-    const old = await start(at, before);
     await send(old.app, "postMessage", {
       conversationId: "c-1",
       authorId: "ana",

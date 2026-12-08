@@ -14,6 +14,7 @@ import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { typeOfStored } from "./lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
+import type { StoredLineage } from "./stored-lineage.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -104,6 +105,10 @@ export interface CheckStoredTypesArgs {
    * With the marks the store recorded, which say which types exported `begin`.
    */
   readonly aggregates: AggregatesRuntime;
+  /**
+   * The lineages of the aggregates' events against those the store recorded.
+   */
+  readonly lineage: Pick<StoredLineage, "problems">;
 }
 
 export interface CheckStoredTypesFunction {
@@ -192,13 +197,17 @@ const problemOf = (
  * an aggregate of the app that no module names, neither an event nor a retired one, refuses it
  * too, since everything that reads would skip its events, and so does a retired type that opened
  * a stream, as `retiredOpenerProblem` tells; one of an aggregate this code does not know is left
- * alone. Resolves to the kinds it checked, which tell an event read later that no
- * start met from one this one did.
+ * alone. Refuses too, first, what `lineage` says the store's record of each event's lineage
+ * refuses. Resolves to the kinds it checked, which tell an event read later that no start met from
+ * one this one did.
  */
-export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates }) => {
-  const problems = kindsOf(types)
-    .map((kind) => problemOf(aggregates, kind))
-    .filter((problem) => problem !== null);
+export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates, lineage }) => {
+  const problems = [
+    ...lineage.problems,
+    ...kindsOf(types)
+      .map((kind) => problemOf(aggregates, kind))
+      .filter((problem) => problem !== null),
+  ];
   if (problems.length > 0) {
     throw new ConfigurationError(
       `The store holds events this code does not account for:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,

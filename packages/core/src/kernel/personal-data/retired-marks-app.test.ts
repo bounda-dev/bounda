@@ -39,7 +39,8 @@ const START = new Date("2026-03-01T00:00:00.000Z");
 // invoice of the agent who took it, the note's field dropped from its schema by an upcast that keeps
 // it, or the note's type retired. The email is always marked, so every note names its customer, or
 // its agent.
-type Deploy = "clear" | "default" | "invoices" | "agent" | "dropped" | "retired";
+// `earlier` knows nothing of notes, as an app before them.
+type Deploy = "earlier" | "clear" | "default" | "invoices" | "agent" | "dropped" | "retired";
 
 const personalData = {
   automatedDecisions: {},
@@ -143,7 +144,7 @@ const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =
               z.object({ name: notPersonal(z.string()) }),
             evolve: same,
           },
-          ...(deploy === "retired" ? {} : { noteTaken: noteTaken(deploy) }),
+          ...(deploy === "retired" || deploy === "earlier" ? {} : { noteTaken: noteTaken(deploy) }),
         },
         retired: {
           reminderSent: { retired: true },
@@ -152,7 +153,10 @@ const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =
         ...(deploy === "dropped"
           ? { upcasts: { noteTaken: { upcasts: [(payload: object) => ({ ...payload })] } } }
           : {}),
-        commands: { registerCustomer, ...(deploy === "retired" ? {} : { takeNote }) },
+        commands: {
+          registerCustomer,
+          ...(deploy === "retired" || deploy === "earlier" ? {} : { takeNote }),
+        },
         policies: {},
         processes: {},
       },
@@ -632,7 +636,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
   it("refuses to retire a type whose module only a start on the frozen tenant ran, saying so, until that instance's first pass since the thaw records its marks", async () => {
     const adapter = adapterOf();
     // Events an earlier Bounda wrote, which recorded no marks.
-    const first = await start(adapter, "retired");
+    const first = await start(adapter, "earlier");
     await (await storageOf(adapter)).eventStore.append({
       aggregateType: "customer",
       aggregateId: "c-1",
@@ -966,12 +970,15 @@ describe.each(adapters)(
         ...silentLogger,
         error: (message, fields) => errors.push([message, fields]),
       };
+      // Code that marks no note, started before the retirement, which it could not start after.
+      const other = await start(adapter, "clear", clock);
       const retired = await start(adapter, "retired", clock, { logger });
 
       // It walks nothing for longer than its lease and a follow interval, while code that marks no
       // note catches up alone.
       clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
-      await deploy("clear", walked);
+      await walked(other.app);
+      await other.stop();
       expect(await sealedLast(adapter)).toEqual([false, false, true]);
 
       await retired.app.runUntilIdle();
