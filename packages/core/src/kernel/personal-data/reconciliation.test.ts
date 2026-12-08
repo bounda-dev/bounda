@@ -1635,6 +1635,38 @@ describe("what the reconciliation commits again", () => {
       expect(told).toEqual([]);
     }
   });
+
+  it("commits no intention of a restriction the person was restricted under before it could commit", async () => {
+    const since = new Date(Date.parse(at(0)) - 1_000);
+    const { reconciliation, storage } = await setUp({
+      entries: [
+        {
+          ...entry("c-1", "r-1", at(0)),
+          restriction: {
+            type: "ProcessingRestricted",
+            payload: {
+              personId: "c-1",
+              ground: "accuracy-contested",
+              categories: null,
+              restrictions: [{ ground: "accuracy-contested", categories: null, since: at(0) }],
+            },
+          },
+          committed: false,
+        },
+      ],
+      persons: ["c-1"],
+    });
+    await storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: null,
+      since,
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "accuracy-contested", category: null, since: since.toISOString() },
+    ]);
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+  });
 });
 
 describe("forgetAgain", () => {

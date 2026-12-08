@@ -2826,20 +2826,20 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "commits at the restored start a restriction the ledger recorded before a commit that never happened, and not one a later change superseded",
+      "commits at the restored start a restriction the ledger recorded before a commit that never happened, and not one a later change superseded or the person was restricted under already",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
         const { definition, opened } = faultyLedger(target.forgetLedger);
         const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
-        await write(first, "ana");
-        await write(first, "bob");
+        for (const person of ["ana", "bob", "cy"]) await write(first, person);
         const intention = (personId: string, eventId: string, minute: number) => ({
           personId,
           categories: null,
           eventId,
           forgottenAt: new Date(START.getTime() + minute * 60_000).toISOString(),
           reason: "requested" as const,
+          committed: false as const,
           restriction: {
             type: "ProcessingRestricted" as const,
             payload: {
@@ -2857,21 +2857,34 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           },
         });
         // Ana's was left alone by a process that stopped in between; bob's was superseded by a
-        // restriction and a lift committed after it, which the copy holds.
+        // restriction and a lift committed after it, which the copy holds; cy's was overtaken by
+        // the same restriction, which another instance dated before it and the copy holds too.
         await opened[0]?.append([
           intention("ana", "019a6b1e-0000-7000-8000-00000000a7a1", -2),
           intention("bob", "019a6b1e-0000-7000-8000-00000000a7a2", -2),
+          intention("cy", "019a6b1e-0000-7000-8000-00000000a7a3", 1),
         ]);
         await first.app.restrict("bob", { ground: "objection-pending" });
         await first.app.unrestrict("bob", { notice: "given" });
+        const cyRestricted = (await first.app.restrict("cy", { ground: "accuracy-contested" }))
+          .eventIds;
         await target.backUp();
         await first.app.stop();
+        clock.advance(5 * 60_000);
 
         const storage = await target.restore();
         const restored = await start(storage, definition, BEFORE_ROTATION, clock);
         await restored.app.runUntilIdle();
         expect(await restored.queries.getCustomer?.({ customerId: "ana" })).toBeNull();
         await expectReadable(restored, "bob");
+        expect((await restored.app.exportPersonalData("cy")).restrictions).toEqual([
+          { ground: "accuracy-contested", categories: null, since: START.toISOString() },
+        ]);
+        expect(
+          (await restored.app.events.read({ limit: 1_000 }))
+            .filter((event) => event.aggregateType === "bounda" && event.aggregateId === "cy")
+            .map(({ id }) => id),
+        ).toEqual(cyRestricted);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

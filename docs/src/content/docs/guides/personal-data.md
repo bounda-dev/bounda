@@ -2420,7 +2420,9 @@ Every change of a person's restrictions is in the [forget ledger](#backups) befo
 forgetting is: a restore of a copy taken before a restriction restricts the person
 again, and one taken before a lift lifts them again, each change with its id and time, in order.
 A change the ledger holds whose commit never happened is committed by the next reconciliation,
-unless a later change of the person's restrictions is in the store.
+unless a later change of the person's restrictions is in the store, or their restrictions changed
+under it: it is committed only while it would still leave what it recorded, which is what its own
+transaction checks, so one that another change overtook restricts, narrows or lifts nothing later.
 
 ### From the command line
 

@@ -1079,7 +1079,8 @@ lacks written by the time the latest restore it counted was, that nothing can ap
 reconciliation decides them, with the registry: the database stands where the intention was
 written or further, and the person holds no key it covers and
 names, as the app's categories read them, or, for a forgetting for inactivity, the retention would
-not forget them now; for a change of restrictions, the database holds a later one; for a
+not forget them now; for a change of restrictions, the database holds a later one, or the
+person's restrictions no longer plan it; for a
 redaction, no field it names holds a value the person's keys still open. It stops at the oldest
 entry older than `keepFor` the database has yet to apply, as one a copy restored while the app was
 stopped lacks, and keeps it and every later one, so that copy is forgotten again at its next start;

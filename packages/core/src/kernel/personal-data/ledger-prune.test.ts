@@ -918,10 +918,15 @@ describe("pruning intentions nothing applies, with no app running", () => {
   it("removes a change of restrictions' intention the database holds a later change after", async () => {
     const change = (type: string, id: string, timestamp: string) =>
       ({ type, id, timestamp }) as unknown as StoredEvent;
-    const restriction = {
+    const restriction: LedgerRestriction = {
       type: PROCESSING_RESTRICTED_EVENT,
-      payload: {},
-    } as unknown as LedgerRestriction;
+      payload: {
+        personId: "p-1",
+        ground: "accuracy-contested",
+        categories: null,
+        restrictions: [{ ground: "accuracy-contested", categories: null, since: at(3) }],
+      },
+    };
     for (const [events, expected] of [
       [[], KEPT],
       [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-later", at(2))], REMOVED],
@@ -936,24 +941,38 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a change of restrictions' intention when the restrictions held are already what it left", async () => {
-    const since = at(4);
-    const left = [{ ground: "accuracy-contested", categories: null, since }];
-    const restriction = (type: string) =>
-      ({ type, payload: { restrictions: left } }) as unknown as LedgerRestriction;
-    const row: StoredRestriction = { ground: "accuracy-contested", category: null, since };
-    for (const [type, rows, expected] of [
-      [PROCESSING_RESTRICTED_EVENT, [], KEPT],
-      [PROCESSING_RESTRICTED_EVENT, [row], REMOVED],
-      [PROCESSING_RESTRICTION_LIFTED_EVENT, [row], REMOVED],
-      // An announced lift changes no row: it is due until a later change is held.
-      [PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT, [row], KEPT],
+  it("removes a change of restrictions' intention once the restrictions held no longer plan it", async () => {
+    const ground = "accuracy-contested";
+    const lifting = { personId: "p-1", grounds: [ground], categories: null } as const;
+    const restricted: LedgerRestriction = {
+      type: PROCESSING_RESTRICTED_EVENT,
+      payload: {
+        personId: "p-1",
+        ground,
+        categories: null,
+        restrictions: [{ ground, categories: null, since: at(3) }],
+      },
+    };
+    const lifted: LedgerRestriction = {
+      type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+      payload: { ...lifting, restrictions: [] },
+    };
+    const announced: LedgerRestriction = {
+      type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+      payload: { ...lifting, liftsAt: at(-7) },
+    };
+    // Held since before the intention, by a change it was not planned on.
+    const row: StoredRestriction = { ground, category: null, since: at(4) };
+    for (const [restriction, rows, expected] of [
+      [restricted, [], KEPT],
+      [restricted, [row], REMOVED],
+      [lifted, [row], KEPT],
+      [lifted, [], REMOVED],
+      [announced, [row], KEPT],
+      [announced, [], REMOVED],
     ] as const) {
       expect(
-        await pruneIntention(
-          { restriction: restriction(type), fingerprints: undefined },
-          { restrictions: rows },
-        ),
+        await pruneIntention({ restriction, fingerprints: undefined }, { restrictions: rows }),
       ).toEqual(expected);
     }
   });
