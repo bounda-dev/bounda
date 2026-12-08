@@ -19,7 +19,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { checkedString, createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
@@ -121,7 +121,7 @@ const namedBefore = registryOf({
   processes: {},
 });
 
-// The name joined since, trimmed by an upcast that cannot read `null`.
+// The name joined since, trimmed by an upcast that cannot read `null`, which checks what it reads.
 const joinedAfter = registryOf({
   state: { initialState: {} },
   events: {
@@ -134,7 +134,7 @@ const joinedAfter = registryOf({
     customerNamed: {
       upcasts: [
         ({ firstName, lastName }: { firstName: string; lastName: string }) => ({
-          fullName: `${firstName.trim()} ${lastName.trim()}`,
+          fullName: `${checkedString(firstName).trim()} ${checkedString(lastName).trim()}`,
         }),
       ],
     },
@@ -170,7 +170,8 @@ const emailedBefore = registryOf(
   account,
 );
 
-// The email normalised since, by an upcast that cannot read `null`, field for field.
+// The email normalised since, by an upcast that cannot read `null`, which checks what it reads,
+// field for field.
 const emailedAfter = registryOf(
   {
     state: { initialState: {} },
@@ -182,7 +183,9 @@ const emailedAfter = registryOf(
     },
     upcasts: {
       emailGiven: {
-        upcasts: [({ email }: { email: string }) => ({ email: email.toLowerCase() })],
+        upcasts: [
+          ({ email }: { email: string }) => ({ email: checkedString(email).toLowerCase() }),
+        ],
       },
     },
     commands: {},

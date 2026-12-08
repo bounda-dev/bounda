@@ -757,6 +757,14 @@ export const landedRowFor = async (
   return landedRowOf(7);
 };
 
+// What an upcast that checks what it reads takes of a string, throwing on any other value, `null`
+// included. The values a start tries an upcast with are no strings, so it cannot tell such an
+// upcast does not read `null` and starts it: a redaction meets its events with a refusal of its own.
+export const checkedString = (value: unknown): string => {
+  if (typeof value !== "string") throw new TypeError("not a string");
+  return value;
+};
+
 const ledgers = new WeakMap<Adapter, Adapter>();
 
 // The forget ledger of every app a test starts over one adapter, apart from its database, as a

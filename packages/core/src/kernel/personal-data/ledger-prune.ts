@@ -18,6 +18,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { validateRegistry } from "../../modules/validate.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
@@ -999,6 +1000,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
         if ((await created.fence.read()).state !== "forgotten") {
           checkRetiredMarks({ types, aggregates: built });
         }
+        checkNullReads({ aggregates: built });
         checkRecordedCategories({ categories, recorded });
         return await work(withEventGuard({ storage: created, aggregates: built, stored }));
       } finally {

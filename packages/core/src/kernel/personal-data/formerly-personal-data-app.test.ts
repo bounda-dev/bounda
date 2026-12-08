@@ -735,7 +735,9 @@ describe.each([
 
     const { app, adapter } = await start(store, merged);
     await app.runUntilIdle();
-    expect(new Set(contexts.map(({ type }) => type))).toEqual(new Set(["AddressSet", "PhoneSet"]));
+    // The start's probe of the chain aside, which reads no stored event.
+    const read = contexts.filter(({ aggregateId }) => aggregateId === "c-1");
+    expect(new Set(read.map(({ type }) => type))).toEqual(new Set(["AddressSet", "PhoneSet"]));
     const contact = (await storedOf(adapter)).filter(
       ({ aggregateType }) => aggregateType === "customer",
     );

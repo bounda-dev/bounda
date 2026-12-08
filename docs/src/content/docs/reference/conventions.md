@@ -197,6 +197,15 @@ Some rules need the modules themselves, so the app checks them when it is create
   with `person`, and a process `state` that starts with a `personal` or `person` field set; a
   field given two of `personal`, `person` and `notPersonal`; a field or a column that can hold
   text and has none of them, and a payload or a state that holds text out of a mark's reach;
+- an upcaster that throws once a field marked personal, by its event's `payload` or by marks the
+  store recorded for any name of the event, is `null`, alone or with the others, as forgetting the
+  person or redacting the field leaves it, where it reads any other value of the field:
+  `customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored
+  in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
+  does. `rebuildReadModel` and the forget ledger's prune refuse it too. The start tries each
+  upcaster on values that take any read, so one that throws on those as well, as one that checks
+  it reads a string does, is not judged: a [redaction](/guides/personal-data/#correcting-a-persons-data)
+  meets its events with a refusal of its own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an

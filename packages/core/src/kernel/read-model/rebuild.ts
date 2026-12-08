@@ -18,6 +18,7 @@ import { validateRegistry } from "../../modules/validate.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   checkRetiredMarks,
@@ -339,6 +340,7 @@ const checkedTypes = async (
   const recordedMarks = withStoredMarks(aggregates, await storage.eventStore.marksOf());
   const stored = checkStoredTypes({ types, aggregates: recordedMarks });
   checkRetiredMarks({ types, aggregates: recordedMarks });
+  checkNullReads({ aggregates: recordedMarks });
   const recorded = [
     ...new Set([
       ...(await storage.personalKeys.recordedCategories()),

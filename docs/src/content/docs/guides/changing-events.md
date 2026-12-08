@@ -174,6 +174,22 @@ A database written before the catalogue has it filled from its events when it mi
 An event of a type its aggregate [retired](#retiring-an-event-type) is read as stored, in whatever
 schema version wrote it.
 
+An upcaster reads `null` where a field marked personal was forgotten or redacted. An app, a
+rebuild and the forget ledger's prune try every upcaster of an event that marks personal data,
+under each name it may be stored under and from each schema version, and refuse with a
+`ConfigurationError` one that throws once such a field is `null` where it reads the field's other
+values, naming the event, the upcaster and the field:
+
+```text
+An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:
+- customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1
+```
+
+Read `null` there, as `email?.toLowerCase() ?? null` does. A field counts as personal where the
+event marks it today or code that ran on the store marked it, so one personal in one version and
+not in another is tried in both. [What boot refuses](/reference/conventions/#what-boot-refuses)
+says which upcasters the start cannot judge.
+
 ## When to write one, and when not to
 
 - **A field renamed, split, merged or re-typed**: an upcaster.

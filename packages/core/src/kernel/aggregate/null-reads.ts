@@ -1,0 +1,226 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
+import type { AggregateRuntime, AggregatesRuntime, EventRuntime } from "./runtime.ts";
+
+// The field of the probed payload each value of a probe came from, whatever was read or called on
+// it since.
+const origins = new WeakMap<object, string>();
+
+const EMPTY_ITERATOR = (): Iterator<never> => ({ next: () => ({ done: true, value: undefined }) });
+
+// A value that takes any read, call or conversion and gives another such value, so the upcasts run
+// over it as over any value the field could hold. Never a thenable, so awaiting a shape that holds
+// one settles.
+const tolerantOf = (origin: string): unknown => {
+  const tolerant: object = new Proxy(function probe() {}, {
+    get: (_target, property) => {
+      if (property === Symbol.toPrimitive) {
+        return (hint: string) => (hint === "number" ? 0 : "0");
+      }
+      if (property === Symbol.iterator) return EMPTY_ITERATOR;
+      if (typeof property === "symbol" || property === "then") return undefined;
+      return tolerantOf(origin);
+    },
+    apply: () => tolerantOf(origin),
+  });
+  origins.set(tolerant, origin);
+  return tolerant;
+};
+
+export interface ProbedFromFunction {
+  (value: unknown): string | null;
+}
+
+// The field of the probed payload a value of a probe's shape came from, as it is or as what was
+// read or called on it; `null` for any other value, a primitive made of one included.
+export const probedFrom: ProbedFromFunction = (value) => origins.get(value as object) ?? null;
+
+// Unlike the values it holds, the payload is a plain object to what its prototype gives, as
+// `toString`.
+const payloadOf = (fields: readonly string[], nulled: ReadonlySet<string>): object =>
+  new Proxy(
+    Object.fromEntries(
+      fields.map((field) => [field, nulled.has(field) ? null : tolerantOf(field)]),
+    ),
+    {
+      get: (held, property, receiver) =>
+        typeof property === "symbol" || property in held
+          ? Reflect.get(held, property, receiver)
+          : tolerantOf(property),
+    },
+  );
+
+export interface ProbeUpcastsArgs {
+  readonly upcasts: readonly Upcast<never, unknown>[];
+  // The schema version the probed payload is stored in: the upcasts from index `from - 1` on run.
+  readonly from: number;
+  readonly context: UpcastContext;
+  // The payload's own fields; any other it is read for gives a value too.
+  readonly fields: readonly string[];
+  // Those of `fields` that hold `null`, as forgetting or redacting them leaves them.
+  readonly nulled: ReadonlySet<string>;
+}
+
+// What the upcasts made of the probe, or the index of the one that threw.
+export type UpcastProbe =
+  | { readonly shape: unknown; readonly threw?: never }
+  | { readonly threw: number; readonly shape?: never };
+
+export interface ProbeUpcastsFunction {
+  (args: ProbeUpcastsArgs): UpcastProbe;
+}
+
+// Runs the upcasts over a payload whose fields, but those `nulled`, hold a value that takes any
+// read, call or conversion. A probe that nulls a field against one that nulls nothing tells
+// whether the upcasts read that field's `null`; `probedFrom` tells which field each value of the
+// shape came from. A probe that throws with nothing nulled tells nothing.
+export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fields, nulled }) => {
+  let shape: unknown = payloadOf(fields, nulled);
+  for (let step = from - 1; step < upcasts.length; step += 1) {
+    try {
+      shape = (upcasts[step] as (payload: unknown, context: UpcastContext) => unknown)(
+        shape,
+        context,
+      );
+    } catch {
+      return { threw: step };
+    }
+  }
+  return { shape };
+};
+
+interface Throw {
+  readonly fields: readonly string[];
+  // The index of the upcast that threw.
+  readonly step: number;
+}
+
+interface NullRead extends Throw {
+  // The name the probed events are stored under.
+  readonly stored: string;
+  readonly from: number;
+}
+
+const PROBE_TIMESTAMP = "2000-01-01T00:00:00.000Z";
+
+type Nulling = (nulled: readonly string[]) => number | undefined;
+
+// Where the upcasts throw on every candidate alone, those; where they throw on none alone but on
+// all of them, the fewest they still throw on.
+const throwsOf = (candidates: readonly string[], threw: Nulling): readonly Throw[] => {
+  const alone = candidates.flatMap((field) => {
+    const step = threw([field]);
+    return step === undefined ? [] : [{ fields: [field], step }];
+  });
+  if (alone.length > 0 || threw(candidates) === undefined) return alone;
+  let fields = candidates;
+  for (const field of candidates) {
+    const without = fields.filter((other) => other !== field);
+    if (threw(without) !== undefined) fields = without;
+  }
+  return [{ fields, step: threw(fields) as number }];
+};
+
+// Every upcast that throws once fields of a probe read `null` but not before, each as the probes
+// of the names of the type's lineage and the schema versions it may be stored in find it first.
+const nullReadsOf = (
+  aggregate: AggregateRuntime,
+  event: EventRuntime,
+  candidates: readonly string[],
+): readonly NullRead[] => {
+  const names = [...aggregate.lineage.entries()]
+    .filter(([, lineage]) => lineage.type === event.type)
+    .map(([name]) => name)
+    .sort(codePointOrder);
+  const found = new Map<string, NullRead>();
+  for (const stored of names) {
+    const context: UpcastContext = Object.freeze({
+      type: stored,
+      aggregateId: "",
+      timestamp: PROBE_TIMESTAMP,
+      version: 1,
+    });
+    for (let from = 1; from <= event.upcasts.length; from += 1) {
+      const threw: Nulling = (nulled) =>
+        probeUpcasts({
+          upcasts: event.upcasts,
+          from,
+          context,
+          fields: candidates,
+          nulled: new Set(nulled),
+        }).threw;
+      if (threw([]) !== undefined) continue;
+      for (const { fields, step } of throwsOf(candidates, threw)) {
+        const key = JSON.stringify([fields, step]);
+        if (!found.has(key)) found.set(key, { stored, from, fields, step });
+      }
+    }
+  }
+  return [...found.values()];
+};
+
+// By the type's runtime, which a start builds once, and the fields probed.
+const probed = new WeakMap<EventRuntime, Map<string, readonly NullRead[]>>();
+
+const memoizedNullReadsOf = (
+  aggregate: AggregateRuntime,
+  event: EventRuntime,
+  candidates: readonly string[],
+): readonly NullRead[] => {
+  const key = JSON.stringify(candidates);
+  const byFields = probed.get(event) ?? new Map<string, readonly NullRead[]>();
+  probed.set(event, byFields);
+  const known = byFields.get(key);
+  if (known !== undefined) return known;
+  const reads = nullReadsOf(aggregate, event, candidates);
+  byFields.set(key, reads);
+  return reads;
+};
+
+const problemOf = (aggregate: string, type: string, read: NullRead): string => {
+  const fields = read.fields.map((field) => `"${field}"`).join(", ");
+  const stored = read.stored === type ? "" : ` as ${read.stored}`;
+  return `${aggregate}.${type}: its upcaster from version ${read.step + 1} throws when ${fields} ${read.fields.length > 1 ? "are" : "is"} null in an event stored in version ${read.from}${stored}`;
+};
+
+export interface CheckNullReadsArgs {
+  // With the marks the store recorded.
+  readonly aggregates: AggregatesRuntime;
+}
+
+export interface CheckNullReadsFunction {
+  (args: CheckNullReadsArgs): void;
+}
+
+// Refuses an event type whose upcasts read any value of a field marked personal, by its module or
+// by a set the store recorded for its lineage, but throw once it is `null`, alone or with the
+// others, as forgetting or redacting leaves it: every event they read would fail once forgotten.
+export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
+  const problems = Object.values(aggregates.byName)
+    .sort((a, b) => codePointOrder(a.name, b.name))
+    .flatMap((aggregate) =>
+      Object.values(aggregate.eventsByType)
+        .filter((event) => event.upcasts.length > 0)
+        .sort((a, b) => codePointOrder(a.type, b.type))
+        .flatMap((event) => {
+          const candidates = [
+            ...new Set([
+              ...(event.personal?.fields ?? []),
+              ...aggregates.storedMarks
+                .of(aggregate.name, event.type)
+                .flatMap((set) => set?.fields ?? []),
+            ]),
+          ].sort(codePointOrder);
+          if (candidates.length === 0) return [];
+          return memoizedNullReadsOf(aggregate, event, candidates).map((read) =>
+            problemOf(aggregate.name, event.type, read),
+          );
+        }),
+    );
+  if (problems.length > 0) {
+    throw new ConfigurationError(
+      `An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+    );
+  }
+};

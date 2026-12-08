@@ -21,7 +21,7 @@ import type { UpcastContext } from "../../modules/upcast.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { checkedString, createRecordingLogger } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
@@ -106,9 +106,15 @@ const registryOf = (customer: object) =>
 const before = registryOf(contactBefore);
 const after = registryOf(contactAfter);
 
+// What an upcast that cannot read `null` takes of a string: checking what it reads, which the start
+// cannot judge, or as it is, which the start refuses.
+const READS = { checked: checkedString, unchecked: (value: unknown) => value as string };
+
+type Careless = keyof typeof READS;
+
 // The address in capitals since: what the upcast makes of the value, which reads `null` as a
 // forgotten one does, or, `careless`, cannot.
-const shouting = (careless: boolean) =>
+const shouting = (careless: Careless | null) =>
   registryOf({
     ...contactAfter,
     upcasts: {
@@ -118,7 +124,12 @@ const shouting = (careless: boolean) =>
         upcasts: [
           ({ value }: { value: string | null }, context: UpcastContext) =>
             context.type === "AddressSet"
-              ? { address: careless || value !== null ? (value as string).toUpperCase() : null }
+              ? {
+                  address:
+                    careless === null
+                      ? (value?.toUpperCase() ?? null)
+                      : READS[careless](value).toUpperCase(),
+                }
               : { phone: value },
         ],
       },
@@ -396,7 +407,7 @@ describe("a redaction of an event stored in an older shape whose upcast makes a 
       const store = inMemory();
       await writtenBefore(store);
       const older = await start(store, before);
-      const { app, adapter } = await start(store, shouting(false), beside ? { beside: older } : {});
+      const { app, adapter } = await start(store, shouting(null), beside ? { beside: older } : {});
       const [stored] = await contactOf(adapter);
       expect(await contactData(app)).toMatchObject([{ data: { address: "BILBAO" } }]);
 
@@ -413,7 +424,7 @@ describe("a redaction of an event stored in an older shape whose upcast makes a 
     const store = inMemory();
     await writtenBefore(store);
     const older = await start(store, before);
-    const beside = await start(store, shouting(true), { beside: older });
+    const beside = await start(store, shouting("checked"), { beside: older });
     const [stored] = await contactOf(beside.adapter);
     await expect(beside.app.redact("c-1", { events: [address(stored)] } as never)).rejects.toThrow(
       `redact cannot reach the event ${stored?.id}: its upcasts cannot read "address" once what it comes from is gone`,
@@ -428,7 +439,7 @@ describe("a redaction of an event stored in an older shape whose upcast makes a 
     await beside.stop();
     await older.stop();
 
-    const { app, adapter } = await start(store, shouting(true));
+    const { app, adapter } = await start(store, shouting("checked"));
     await app.redact("c-1", { events: [address(stored)] } as never);
     const [rewritten] = await contactOf(adapter);
     expect(redactedIn(rewritten, "address")).toBe(true);
@@ -794,7 +805,7 @@ describe("a redaction of an event stored in an older shape, reached by its upcas
     const store = inMemory();
     await writtenBefore(store);
     const older = await start(store, before);
-    const { app, adapter } = await start(store, shouting(true), { beside: older });
+    const { app, adapter } = await start(store, shouting("checked"), { beside: older });
     const [stored] = await contactOf(adapter);
 
     await app.applyAgain([intended([address(stored)])]);
@@ -1415,8 +1426,8 @@ const anonymousNameAfter = registryOf({
   processes: {},
 });
 
-// A date of birth a consent guards then; only the year since, which the upcast cannot make of a
-// date it reads as `null`.
+// A date of birth a consent guards then; only the year since, which the upcast, `careless` as it
+// is, cannot make of a date it reads as `null`.
 const bornBefore = registryOf({
   state: { initialState: {} },
   events: {
@@ -1436,28 +1447,29 @@ const bornBefore = registryOf({
   processes: {},
 });
 
-const bornAfter = registryOf({
-  state: { initialState: {} },
-  events: {
-    birthGiven: {
-      payload: ({ z, personal }: EventPayloadArgs) =>
-        z.object({ born: personal(z.string()).nullable() }),
-      evolve: same,
+const bornAfterOf = (careless: Careless) =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      birthGiven: {
+        payload: ({ z, personal }: EventPayloadArgs) =>
+          z.object({ born: personal(z.string()).nullable() }),
+        evolve: same,
+      },
     },
-  },
-  upcasts: {
-    birthGiven: {
-      upcasts: [
-        ({ consent, dob }: { consent: boolean | null; dob: string }) => ({
-          born: consent ? dob.slice(0, 4) : null,
-        }),
-      ],
+    upcasts: {
+      birthGiven: {
+        upcasts: [
+          ({ consent, dob }: { consent: boolean | null; dob: string }) => ({
+            born: consent ? READS[careless](dob).slice(0, 4) : null,
+          }),
+        ],
+      },
     },
-  },
-  commands: {},
-  policies: {},
-  processes: {},
-});
+    commands: {},
+    policies: {},
+    processes: {},
+  });
 
 // An address of then in two parts beside the consent to use it; one value since, with that
 // consent, nested once or, `deep`, twice.
@@ -1565,8 +1577,8 @@ const greetedAfter = registryOf({
   processes: {},
 });
 
-// An address of then in two parts, joined since; the upcast reads either part as `null`, but,
-// counting them, not both.
+// An address of then in two parts, joined since; the upcast, which checks the first part it reads,
+// reads either part as `null`, but, counting them, not both.
 const partedBefore = registryOf({
   state: { initialState: {} },
   events: {
@@ -1600,7 +1612,7 @@ const partedAfter = registryOf({
     addressParted: {
       upcasts: [
         ({ first, second }: { first: string | null; second: string | null }) => ({
-          address: first === null ? (second ?? "") : `${first}${second ?? ""}`,
+          address: first === null ? (second ?? "") : `${checkedString(first)}${second ?? ""}`,
           parts: first === null && second === null ? (null as unknown as string).length : 2,
         }),
       ],
@@ -2040,10 +2052,39 @@ describe.each([
       ]);
     });
 
+    it("refuses to start beside it an upcast it can tell cannot read null, naming the type, the upcast and the field", async () => {
+      const cases = [
+        {
+          earlier: before,
+          later: shouting("unchecked"),
+          write: (then: BoundaApp<Registry>) =>
+            send(then, "setAddress", { customerId: "c-1", value: "Bilbao" }),
+          problem:
+            'customer.ContactSet: its upcaster from version 1 throws when "value" is null in an event stored in version 1 as AddressSet',
+        },
+        {
+          earlier: bornBefore,
+          later: bornAfterOf("unchecked"),
+          write: (then: BoundaApp<Registry>) =>
+            send(then, "giveBirth", { customerId: "c-1", consent: "yes", dob: "1990-05-01" }),
+          problem:
+            'customer.BirthGiven: its upcaster from version 1 throws when "dob" is null in an event stored in version 1',
+        },
+      ];
+      for (const { earlier, later, write, problem } of cases) {
+        await expect(writtenThen(storeOf(), earlier, later, write)).rejects.toThrow(
+          `Make these read null:\n- ${problem}`,
+        );
+      }
+    });
+
     it("refuses a year made of a date its upcast cannot read as null, though the consent that guards it reads so", async () => {
       const store = storeOf();
-      const { app, adapter, stored } = await writtenThen(store, bornBefore, bornAfter, (then) =>
-        send(then, "giveBirth", { customerId: "c-1", consent: "yes", dob: "1990-05-01" }),
+      const { app, adapter, stored } = await writtenThen(
+        store,
+        bornBefore,
+        bornAfterOf("checked"),
+        (then) => send(then, "giveBirth", { customerId: "c-1", consent: "yes", dob: "1990-05-01" }),
       );
 
       await expect(
@@ -2152,7 +2193,7 @@ describe.each([
       await first.app.runUntilIdle();
       await first.stop();
       const older = await start(store, before);
-      const { app, adapter } = await start(store, shouting(true), { beside: older });
+      const { app, adapter } = await start(store, shouting("checked"), { beside: older });
       const [addressSet, phoneSet] = await contactOf(adapter);
       // As code before it recorded it, naming the fields as that code names them.
       const targets = [
@@ -2165,7 +2206,7 @@ describe.each([
       ]);
       expect(await redactedOf(adapter)).toEqual([]);
       await older.stop();
-      const later = await start(store, shouting(true));
+      const later = await start(store, shouting("checked"));
 
       expect(await redactedOf(later.adapter)).toEqual([
         [
@@ -2178,7 +2219,7 @@ describe.each([
         { phone: null },
       ]);
       await later.stop();
-      const registry = shouting(true);
+      const registry = shouting("checked");
       const config: Config = {
         storage: store.open(),
         runtime: {
@@ -2404,7 +2445,9 @@ describe.each([
     const cases = [
       // As the code of then recorded it, naming the field as it names it.
       {
-        upcast: ({ email }: { email: string }) => ({ domain: email.split("@")[1] ?? null }),
+        upcast: ({ email }: { email: string }) => ({
+          domain: checkedString(email).split("@")[1] ?? null,
+        }),
         fields: ["email"],
         why: 'its upcasts cannot read "email" once what it comes from is gone',
       },
@@ -2500,7 +2543,7 @@ describe.each([
 );
 
 // The domain of the email, marked since, so the event is written in its current shape once no code
-// before it runs.
+// before it runs; the upcast, which checks the email it reads, cannot read it as `null`.
 const markedAfter = registryOf({
   state: { initialState: {} },
   events: {
@@ -2512,7 +2555,9 @@ const markedAfter = registryOf({
   },
   upcasts: {
     emailGiven: {
-      upcasts: [({ email }: { email: string }) => ({ domain: email.split("@")[1] ?? null })],
+      upcasts: [
+        ({ email }: { email: string }) => ({ domain: checkedString(email).split("@")[1] ?? null }),
+      ],
     },
   },
   commands: {},
@@ -2992,7 +3037,8 @@ describe("a redaction that names its fields in a shape older than the one its ev
   });
 });
 
-// `namedBefore`, its name joined since, trimmed by an upcast that cannot read `null`.
+// `namedBefore`, its name joined since, trimmed by an upcast that cannot read `null`, which checks
+// what it reads.
 const trimmedNameAfter = registryOf({
   state: { initialState: {} },
   events: {
@@ -3005,7 +3051,7 @@ const trimmedNameAfter = registryOf({
     customerNamed: {
       upcasts: [
         ({ firstName, lastName }: { firstName: string; lastName: string }) => ({
-          fullName: `${firstName.trim()} ${lastName.trim()}`,
+          fullName: `${checkedString(firstName).trim()} ${checkedString(lastName).trim()}`,
         }),
       ],
     },

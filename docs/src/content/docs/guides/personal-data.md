@@ -556,7 +556,8 @@ The `null` reaches the state too, so the `begin` above gives the customer an `em
 marked `.optional()` reads as `string | null | undefined`: absent, or forgotten.
 
 An [upcaster](/guides/changing-events/) runs on the payload after it is decrypted, so one that
-reads a personal field of an old shape must take `null` there too.
+reads a personal field of an old shape must take `null` there too: the start
+[refuses](/reference/conventions/#what-boot-refuses) one it can tell throws on it.
 
 ## Marking a field later
 

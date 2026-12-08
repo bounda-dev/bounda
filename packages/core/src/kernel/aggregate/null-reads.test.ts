@@ -1,0 +1,419 @@
+import { describe, expect, it } from "vitest";
+import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
+import { marksSetFingerprint, withStoredMarks } from "../personal-data/stored-marks.ts";
+import { buildAggregates } from "./build-aggregates.ts";
+import { checkNullReads, probedFrom, probeUpcasts } from "./null-reads.ts";
+
+type Shape = Readonly<Record<string, unknown>>;
+
+interface Person {
+  readonly email: string;
+  readonly name: string;
+}
+
+const CONTEXT: UpcastContext = {
+  type: "EmailGiven",
+  aggregateId: "c-1",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  version: 1,
+};
+
+const probe = (
+  upcasts: readonly Upcast<never, unknown>[],
+  { from = 1, nulled = [] }: { readonly from?: number; readonly nulled?: readonly string[] } = {},
+) =>
+  probeUpcasts({
+    upcasts,
+    from,
+    context: CONTEXT,
+    fields: ["email", "name"],
+    nulled: new Set(nulled),
+  });
+
+describe("probeUpcasts", () => {
+  it("runs the upcasts from the stored version on, each value of the shape telling the field it came from", () => {
+    const upcasts = [
+      (payload: Person) => ({ ...payload, checked: true }),
+      ({ email, name, checked }: Person & { readonly checked: boolean }) => ({
+        mail: email.trim().toLowerCase(),
+        size: email.length,
+        name,
+        checked,
+      }),
+    ];
+
+    const { shape } = probe(upcasts) as { shape: Shape };
+    expect(probedFrom(shape.mail)).toBe("email");
+    expect(probedFrom(shape.size)).toBe("email");
+    expect(probedFrom(shape.name)).toBe("name");
+    expect(shape.checked).toBe(true);
+    // Past the first, read for a field it never held.
+    expect(probedFrom((probe(upcasts, { from: 2 }) as { shape: Shape }).shape.checked)).toBe(
+      "checked",
+    );
+    expect(probedFrom("email")).toBeNull();
+    expect(probedFrom({})).toBeNull();
+  });
+
+  it("hands a field nulled as null, and names the upcast that throws on it", () => {
+    const upcasts = [
+      ({ email, name }: Person) => ({ email: email ?? "none", name }),
+      ({ email, name }: Person) => ({ email, name: name.trim() }),
+    ];
+
+    expect(probe(upcasts, { nulled: ["email"] })).toEqual({
+      shape: { email: "none", name: expect.anything() },
+    });
+    expect(probe(upcasts, { nulled: ["name"] })).toEqual({ threw: 1 });
+    expect(probe(upcasts.slice(1), { nulled: ["name"] })).toEqual({ threw: 0 });
+  });
+
+  it("gives every value as one of the kind it is read as, iterates none, and never awaits one, the payload a plain object to its prototype", () => {
+    const { shape } = probe([
+      (payload: Person & { readonly count: number; readonly items: readonly string[] }) => ({
+        text: `${payload.name}`,
+        twice: payload.count * 2,
+        items: [...payload.items],
+        joined: ([] as unknown[]).concat(payload.name).length,
+        tag: Object.prototype.toString.call(payload.name),
+        thenable: typeof (payload.name as unknown as PromiseLike<string>).then,
+        whole: String(payload),
+      }),
+    ]);
+
+    expect(shape).toEqual({
+      text: "0",
+      twice: 0,
+      items: [],
+      joined: 1,
+      tag: "[object Function]",
+      thenable: "undefined",
+      whole: "[object Object]",
+    });
+  });
+});
+
+const same = ({ state }: { readonly state: object }) => state;
+
+const aggregatesOf = (
+  aggregates: Readonly<Record<string, object>>,
+  sets: readonly StoredEventTypeMarks[] = [],
+) =>
+  withStoredMarks(
+    buildAggregates({
+      registry: { aggregates, readModels: {} } as unknown as Registry,
+      ports: {},
+    }),
+    sets,
+  );
+
+const aggregateOf = (events: object, upcasts: object) => ({
+  events,
+  upcasts,
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+// The email and the consent to use it, each marked or not.
+const emailGiven = (marked: readonly string[] = ["consent", "email"]) => ({
+  payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+    z.object({
+      consent: (marked.includes("consent") ? personal : notPersonal)(z.boolean()),
+      email: (marked.includes("email") ? personal : notPersonal)(z.string()).nullable(),
+    }),
+  evolve: same,
+});
+
+interface Given {
+  readonly consent: boolean | null;
+  readonly email: string | null;
+}
+
+const customerOf = (upcasts: readonly unknown[], marked?: readonly string[]) =>
+  aggregateOf({ emailGiven: emailGiven(marked) }, { emailGiven: { upcasts } });
+
+// Exactly so: a message that holds more fails too.
+const refusalOf = (...problems: readonly string[]) =>
+  new ConfigurationError(
+    `An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+  );
+
+const check = (aggregates: ReturnType<typeof aggregatesOf>) => () => checkNullReads({ aggregates });
+
+const setOf = (type: string, fields: readonly string[]): StoredEventTypeMarks => {
+  const marks = {
+    person: null,
+    fields,
+    categories: Object.fromEntries(fields.map((field) => [field, "default"])),
+  };
+  return {
+    aggregateType: "customer",
+    type,
+    fingerprint: marksSetFingerprint(marks),
+    marks,
+    begins: false,
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    sealedThrough: null,
+  };
+};
+
+describe("checkNullReads", () => {
+  it("refuses an upcast that reads a personal field it cannot read as null, naming the type, the upcast and the field", () => {
+    const careless = aggregatesOf({
+      customer: customerOf([
+        ({ consent, email }: { consent: boolean | null; email: string }) => ({
+          consent,
+          email: consent ? email.toLowerCase() : null,
+        }),
+      ]),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+      ),
+    );
+  });
+
+  it("starts an upcast that reads null where it reads a value", () => {
+    const careful = aggregatesOf({
+      customer: customerOf([
+        ({ consent, email }: { consent: boolean | null; email: string | null }) => ({
+          consent,
+          email: consent ? (email?.toLowerCase() ?? null) : null,
+        }),
+      ]),
+    });
+
+    expect(check(careful)).not.toThrow();
+  });
+
+  it("probes a field only a set the store recorded marks, and never runs the upcasts of a type nothing marks", () => {
+    let runs = 0;
+    const trimming = customerOf(
+      [
+        ({ consent, email }: { consent: boolean; email: string }) => {
+          runs += 1;
+          return { consent, email: email.trim() };
+        },
+      ],
+      [],
+    );
+
+    expect(check(aggregatesOf({ customer: trimming }))).not.toThrow();
+    expect(runs).toBe(0);
+    expect(check(aggregatesOf({ customer: trimming }, [setOf("EmailGiven", ["email"])]))).toThrow(
+      refusalOf(
+        'customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+      ),
+    );
+  });
+
+  it("names every upcast that throws on a field, by the earliest version that reaches it", () => {
+    const kept = ({ consent, email }: { consent: boolean; email: string | null }) => ({
+      consent,
+      email,
+    });
+    const trimmed = ({ consent, email }: { consent: boolean; email: string }) => ({
+      consent,
+      email: email.trim(),
+    });
+    const lowered = ({ consent, email }: { consent: boolean; email: string | null }) => ({
+      consent,
+      email: email?.toLowerCase() ?? null,
+    });
+    const shouted = ({ consent, email }: { consent: boolean; email: string }) => ({
+      consent,
+      email: email.toUpperCase(),
+    });
+
+    expect(check(aggregatesOf({ customer: customerOf([kept, trimmed, lowered]) }))).toThrow(
+      refusalOf(
+        'customer.EmailGiven: its upcaster from version 2 throws when "email" is null in an event stored in version 1',
+      ),
+    );
+    expect(check(aggregatesOf({ customer: customerOf([trimmed, lowered, shouted]) }))).toThrow(
+      refusalOf(
+        'customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+        'customer.EmailGiven: its upcaster from version 3 throws when "email" is null in an event stored in version 2',
+      ),
+    );
+  });
+
+  // Stored as `AddressSet` before it was renamed, and as `PhoneSet` before it was merged in.
+  const contactOf = (careless: (type: string) => boolean) =>
+    aggregatesOf({
+      customer: aggregateOf(
+        {
+          contactSet: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({
+                address: personal(z.string()).nullable().optional(),
+                phone: personal(z.string()).nullable().optional(),
+              }),
+            evolve: same,
+          },
+        },
+        {
+          contactSet: {
+            formerly: ["AddressSet"],
+            merged: ["PhoneSet"],
+            upcasts: [
+              ({ value }: { value: string | null }, { type }: UpcastContext) =>
+                careless(type)
+                  ? { phone: (value as string).trim() }
+                  : { address: value?.trim() ?? null },
+            ],
+          },
+        },
+      ),
+    });
+
+  it.each([
+    ["one", (type: string) => type === "PhoneSet", " as PhoneSet"],
+    ["the first of", (type: string) => type !== "AddressSet", ""],
+  ])("names %s the names of its lineage an upcast throws on", (_which, careless, as) => {
+    const contact = withStoredMarks(contactOf(careless), [setOf("AddressSet", ["value"])]);
+
+    expect(() => checkNullReads({ aggregates: contact })).toThrow(
+      refusalOf(
+        `customer.ContactSet: its upcaster from version 1 throws when "value" is null in an event stored in version 1${as}`,
+      ),
+    );
+  });
+
+  it("refuses fields an upcast cannot read as null together, though it reads each alone, and only those alone where it cannot", () => {
+    const parted = (trimmed: boolean) =>
+      aggregatesOf({
+        customer: aggregateOf(
+          {
+            addressParted: {
+              payload: ({ z, personal }: EventPayloadArgs) =>
+                z.object({ address: personal(z.string()) }),
+              evolve: same,
+            },
+          },
+          {
+            addressParted: {
+              upcasts: [
+                ({ first, second }: { first: string | null; second: string | null }) => ({
+                  address: trimmed
+                    ? `${(first as string).trim()}${(second as string).trim()}`
+                    : (first ?? second ?? (null as unknown as string).trim()),
+                }),
+              ],
+            },
+          },
+        ),
+      });
+    const parts = [setOf("AddressParted", ["first", "second"])];
+
+    expect(() => checkNullReads({ aggregates: withStoredMarks(parted(false), parts) })).toThrow(
+      refusalOf(
+        'customer.AddressParted: its upcaster from version 1 throws when "first", "second" are null in an event stored in version 1',
+      ),
+    );
+    expect(() => checkNullReads({ aggregates: withStoredMarks(parted(true), parts) })).toThrow(
+      refusalOf(
+        'customer.AddressParted: its upcaster from version 1 throws when "first" is null in an event stored in version 1',
+        'customer.AddressParted: its upcaster from version 1 throws when "second" is null in an event stored in version 1',
+      ),
+    );
+  });
+
+  it.each([
+    [
+      "checks what it reads",
+      ({ consent, email }: { consent: boolean; email: string }) => {
+        if (typeof email !== "string") throw new TypeError("not an email");
+        return { consent, email: email.trim() };
+      },
+    ],
+    [
+      "writes to its context",
+      ({ consent, email }: { consent: boolean; email: string }, context: UpcastContext) => {
+        (context as { type: string }).type = "EmailGiven";
+        return { consent, email: email.trim() };
+      },
+    ],
+  ])(
+    "starts an upcast that throws on whatever it is tried with, as one that %s does",
+    (_does, upcast) => {
+      expect(check(aggregatesOf({ customer: customerOf([upcast]) }))).not.toThrow();
+    },
+  );
+
+  it("lists every type it refuses, by aggregate and type", () => {
+    const trimming = ({ email }: { email: string }) => ({ email: email.trim() });
+    const careless = aggregatesOf({
+      order: aggregateOf(
+        { emailGiven: emailGiven(["email"]) },
+        { emailGiven: { upcasts: [trimming] } },
+      ),
+      customer: aggregateOf(
+        { emailGiven: emailGiven(["email"]), contactGiven: emailGiven(["email"]) },
+        { emailGiven: { upcasts: [trimming] }, contactGiven: { upcasts: [trimming] } },
+      ),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'customer.ContactGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+        'customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+        'order.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+      ),
+    );
+  });
+
+  it("hands the upcasts a frozen context that names no stored event", () => {
+    const seen: UpcastContext[] = [];
+    checkNullReads({
+      aggregates: aggregatesOf({
+        customer: customerOf([
+          (payload: Given, context: UpcastContext) => {
+            seen.push(context);
+            return payload;
+          },
+        ]),
+      }),
+    });
+
+    expect(seen.length).toBeGreaterThan(0);
+    for (const context of seen) {
+      expect(context).toEqual({
+        type: "EmailGiven",
+        aggregateId: "",
+        timestamp: "2000-01-01T00:00:00.000Z",
+        version: 1,
+      });
+      expect(Object.isFrozen(context)).toBe(true);
+    }
+  });
+
+  it("probes a type once for the fields it probes, and again once a set the store recorded since marks more", () => {
+    let runs = 0;
+    const customer = customerOf(
+      [
+        ({ consent, email }: { consent: boolean; email: string | null }) => {
+          runs += 1;
+          return { consent, email };
+        },
+      ],
+      ["consent"],
+    );
+    const started = aggregatesOf({ customer });
+
+    checkNullReads({ aggregates: started });
+    const once = runs;
+    checkNullReads({ aggregates: started });
+    expect(once).toBeGreaterThan(0);
+    expect(runs).toBe(once);
+    checkNullReads({ aggregates: withStoredMarks(started, [setOf("EmailGiven", ["email"])]) });
+    expect(runs).toBeGreaterThan(once);
+  });
+});

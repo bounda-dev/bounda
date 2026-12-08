@@ -9,6 +9,7 @@ import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts"
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
@@ -823,8 +824,9 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
           upcasts: {
             customerRegistered: {
               upcasts: [
-                (payload: { email: string | null }) => {
-                  upcastRead.push(payload.email);
+                (payload: { email: string | null }, { aggregateId }: UpcastContext) => {
+                  // The start's probe of the upcast aside, which reads no stored event.
+                  if (aggregateId === "ana") upcastRead.push(payload.email);
                   return payload;
                 },
               ],
