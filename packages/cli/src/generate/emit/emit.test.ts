@@ -92,6 +92,7 @@ const model: ProjectModel = {
           relativePath: "app/domain/order/processes/follow-up/index.ts",
           handlers: [],
           deadlines: [],
+          stateUpcasts: null,
         },
       ],
     },
@@ -334,6 +335,57 @@ describe("emitRegistry", () => {
     );
     expect(typesOf(model)).not.toContain("UpcastsCheck");
     expect(typesOf(model)).not.toContain("UpcastModule");
+  });
+
+  it("types the state's upcasts in the +types of a process's index.ts, checks their chain only where it has a state.upcast.ts, and lists that under stateUpcasts", () => {
+    const order = model.aggregates[0] as ProjectModel["aggregates"][number];
+    const followUp = order.processes[0] as ProjectModel["aggregates"][number]["processes"][number];
+    const withStateUpcasts: ProjectModel = {
+      ...model,
+      aggregates: [
+        {
+          ...order,
+          processes: [
+            {
+              ...followUp,
+              stateUpcasts: {
+                path: "/project/app/domain/order/processes/follow-up/state.upcast.ts",
+                relativePath: "app/domain/order/processes/follow-up/state.upcast.ts",
+              },
+            },
+          ],
+        },
+        ...model.aggregates.slice(1),
+      ],
+    };
+    const typesOf = (project: ProjectModel) =>
+      emitProject({ model: project }).find((file) =>
+        slashed(file.path).endsWith("follow-up/+types/index.ts"),
+      )?.content ?? "";
+    const content = typesOf(withStateUpcasts);
+    expect(content).toContain('type Module = typeof import("../index.ts");');
+    expect(content).toContain('type StateUpcastModule = typeof import("../state.upcast.ts");');
+    expect(content).toContain(
+      "  type StateUpcasts = core.Upcasts<core.ProcessStateInputOf<Module>>;",
+    );
+    expect(content).toContain(
+      [
+        "  type StateUpcastsCheck = core.StateUpcastsCheck<",
+        "    core.ProcessStateInputOf<Module>,",
+        "    StateUpcastModule",
+        "  >;",
+      ].join("\n"),
+    );
+    expect(typesOf(model)).toContain("type StateUpcasts = ");
+    expect(typesOf(model)).not.toContain("StateUpcastsCheck");
+    expect(typesOf(model)).not.toContain("StateUpcastModule");
+    const registryOf = (project: ProjectModel) =>
+      emitRegistry({ model: project, path: "/project/.bounda/registry.ts" }).content;
+    expect(registryOf(withStateUpcasts)).toContain(
+      'import * as followUpStateUpcasts from "../app/domain/order/processes/follow-up/state.upcast.ts";',
+    );
+    expect(registryOf(withStateUpcasts)).toContain("          stateUpcasts: followUpStateUpcasts,");
+    expect(registryOf(model)).not.toContain("stateUpcasts");
   });
 
   it("checks every implementation of every port against its interface, quoting file names that are not identifiers", () => {

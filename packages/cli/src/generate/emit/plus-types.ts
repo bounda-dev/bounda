@@ -217,14 +217,34 @@ const processFiles = (
   typesPath: string,
 ): GeneratedFile[] =>
   aggregate.processes.flatMap((process) => {
+    const indexTypes = plusTypesPath(process.path);
+    const { stateUpcasts } = process;
     const files = [
-      render(plusTypesPath(process.path), typesPath, {
-        imports: { generated: true, module: null },
+      render(indexTypes, typesPath, {
+        imports: { generated: true, module: process.path },
+        extraTypes:
+          stateUpcasts === null
+            ? []
+            : [
+                `type StateUpcastModule = typeof import("${importPath({ from: indexTypes, to: stateUpcasts.path })}");`,
+              ],
         namespace: "Process",
         members: [
           ["ConfigArgs", "core.ProcessConfigArgs<generated.Events>"],
           ["StateArgs", "core.ProcessStateArgs"],
           ["CorrelateArgs", "core.ProcessCorrelateArgs<generated.Events>"],
+          ["StateUpcasts", "core.Upcasts<core.ProcessStateInputOf<Module>>"],
+          ...(stateUpcasts === null
+            ? []
+            : ([
+                [
+                  "StateUpcastsCheck",
+                  generic("core.StateUpcastsCheck", [
+                    "core.ProcessStateInputOf<Module>",
+                    "StateUpcastModule",
+                  ]),
+                ],
+              ] as const)),
         ],
       }),
       ...process.handlers.map((handler) =>

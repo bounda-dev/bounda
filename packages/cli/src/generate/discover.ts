@@ -79,6 +79,7 @@ const VIEW = "view";
 const INDEX = "index";
 const RENAMED_TIMEOUT_HANDLER = "on-timeout";
 const UPCAST_SUFFIX = ".upcast";
+const STATE_UPCAST = `${STATE}${UPCAST_SUFFIX}`;
 
 interface Listing {
   readonly directories: readonly string[];
@@ -322,6 +323,33 @@ const handledEvent = (
   };
 };
 
+// A process's `state.upcast.ts`: the schema history of its state, and nothing else.
+const discoverStateUpcast = async (context: Context, path: string): Promise<ModuleRef | null> => {
+  const exports = readExports(await readFile(path, "utf8"));
+  if (exports.reExportsAll) {
+    context.problems.add(path, reExportProblem(UPCASTS_EXPORT));
+    return null;
+  }
+  const besides = [FORMERLY_EXPORT, MERGED_EXPORT, RETIRED_EXPORT].filter((name) =>
+    exports.names.has(name),
+  );
+  if (besides.length > 0) {
+    context.problems.add(
+      path,
+      `exports ${quoted(besides)}: state.upcast.ts exports only "${UPCASTS_EXPORT}", the schema history of the process's state`,
+    );
+    return null;
+  }
+  if (!exports.names.has(UPCASTS_EXPORT)) {
+    context.problems.add(
+      path,
+      `exports no "${UPCASTS_EXPORT}": state.upcast.ts holds the schema history of the process's state`,
+    );
+    return null;
+  }
+  return moduleRef(context, path);
+};
+
 const discoverProcess = async (
   context: Context,
   directory: string,
@@ -344,7 +372,7 @@ const discoverProcess = async (
         folder,
         keyOf(child) === aggregate
           ? `these are ${aggregate}'s own events; put their handlers in the process directory`
-          : "a process directory holds only index.ts, on-*.ts and at-*.ts handlers and folders named after other aggregates",
+          : "a process directory holds only index.ts, state.upcast.ts, on-*.ts and at-*.ts handlers, and folders named after other aggregates",
       );
       continue;
     }
@@ -373,12 +401,17 @@ const discoverProcess = async (
     }
   }
   const deadlines: ProcessDeadlineModel[] = [];
+  let stateUpcasts: ModuleRef | null = null;
   const ownHandlers = listing.modules
     .map((module) => processHandlerEventOf(module))
     .filter((eventKey) => eventKey !== null);
   for (const module of listing.modules) {
     if (module === INDEX) continue;
     const path = join(directory, `${module}.ts`);
+    if (module === STATE_UPCAST) {
+      stateUpcasts = await discoverStateUpcast(context, path);
+      continue;
+    }
     if (rejectPortFile(context, path, module)) continue;
     if (module === RENAMED_TIMEOUT_HANDLER && !lineage.has(typeNameOf("timeout"))) {
       context.problems.add(path, "the timeout handler is at-timeout.ts now; rename the file");
@@ -418,6 +451,7 @@ const discoverProcess = async (
         compareNames(a.eventKey, b.eventKey),
     ),
     deadlines,
+    stateUpcasts,
   };
 };
 

@@ -112,6 +112,7 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
         handler.relativePath,
       ]),
       deadlines: process.deadlines.map((deadline) => [deadline.field, deadline.relativePath]),
+      stateUpcasts: process.stateUpcasts?.relativePath ?? null,
     })),
   })),
   readModels: model.readModels.map((readModel) => ({
@@ -304,6 +305,7 @@ describe("discoverProject on the order-app fixture", () => {
                 ["nextReminder", "app/domain/order/processes/order-payment/at-next-reminder.ts"],
                 ["timeout", "app/domain/order/processes/order-payment/at-timeout.ts"],
               ],
+              stateUpcasts: "app/domain/order/processes/order-payment/state.upcast.ts",
             },
           ],
         },
@@ -1901,6 +1903,47 @@ describe("discoverProject convention problems", () => {
     ]);
   });
 
+  it("takes a process's state.upcast.ts as its state's schema history, and refuses one that exports anything but upcasts", async () => {
+    const chain = "export const upcasts = [(state) => state];\n";
+    const valid = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/payment/index.ts",
+      ["app/domain/order/processes/payment/state.upcast.ts", chain],
+      "app/domain/order/processes/refund/index.ts",
+    ]);
+    const model = await discoverProject({ root: valid });
+    expect(
+      model.aggregates[0]?.processes.map((process) => [
+        process.key,
+        process.stateUpcasts?.relativePath ?? null,
+      ]),
+    ).toEqual([
+      ["payment", "app/domain/order/processes/payment/state.upcast.ts"],
+      ["refund", null],
+    ]);
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/processes/audit/index.ts",
+      ["app/domain/order/processes/audit/state.upcast.ts", 'export * from "./history.ts";\n'],
+      "app/domain/order/processes/payment/index.ts",
+      [
+        "app/domain/order/processes/payment/state.upcast.ts",
+        `${chain}export const formerly = ["Checkout"];\nexport const retired = true;\n`,
+      ],
+      "app/domain/order/processes/refund/index.ts",
+      ["app/domain/order/processes/refund/state.upcast.ts", 'export const merged = ["Payout"];\n'],
+      "app/domain/order/processes/review/index.ts",
+      ["app/domain/order/processes/review/state.upcast.ts", "export const steps = [];\n"],
+    ]);
+    const only = `state.upcast.ts exports only "upcasts", the schema history of the process's state`;
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/order/processes/audit/state.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" by name',
+      `app/domain/order/processes/payment/state.upcast.ts: exports "formerly", "retired": ${only}`,
+      `app/domain/order/processes/refund/state.upcast.ts: exports "merged": ${only}`,
+      `app/domain/order/processes/review/state.upcast.ts: exports no "upcasts": state.upcast.ts holds the schema history of the process's state`,
+    ]);
+  });
+
   it("rejects process handlers that do not match an event of the aggregate", async () => {
     const root = await project([
       "app/domain/order/order-placed.ts",
@@ -1916,7 +1959,7 @@ describe("discoverProject convention problems", () => {
     expect(await problemsOf(root)).toEqual([
       "app/domain/order/processes/loose.ts: a process is a directory with an index.ts",
       "app/domain/order/processes/empty: a process directory needs an index.ts with its config",
-      "app/domain/order/processes/payment/steps: a process directory holds only index.ts, on-*.ts and at-*.ts handlers and folders named after other aggregates",
+      "app/domain/order/processes/payment/steps: a process directory holds only index.ts, state.upcast.ts, on-*.ts and at-*.ts handlers, and folders named after other aggregates",
       'app/domain/order/processes/payment/on-order-shipped.ts: "orderShipped" is not an event of this aggregate',
       "app/domain/order/processes/payment/on-timeout.ts: the timeout handler is at-timeout.ts now; rename the file",
       "app/domain/order/processes/payment/order-paid.ts: process handlers are named on-<event>.ts or at-<deadline>.ts",

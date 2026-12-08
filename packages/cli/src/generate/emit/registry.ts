@@ -72,6 +72,9 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
       for (const deadline of process.deadlines) {
         add(joinKeys(process.key, "at", deadline.field), aggregate.name, deadline.path);
       }
+      if (process.stateUpcasts !== null) {
+        add(joinKeys(process.key, "state", "upcasts"), aggregate.name, process.stateUpcasts.path);
+      }
     }
   }
   for (const readModel of model.readModels) {
@@ -208,6 +211,9 @@ const emitProcesses = (aggregate: AggregateModel, aliases: Aliases, indent: stri
               process.deadlines.map((deadline) => [deadline.field, aliases.of(deadline.path)]),
             )},`,
           ]),
+      ...(process.stateUpcasts === null
+        ? []
+        : [`${inner}  stateUpcasts: ${aliases.of(process.stateUpcasts.path)},`]),
       `${inner}},`,
     ].join("\n");
   });
