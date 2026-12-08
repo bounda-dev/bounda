@@ -3665,3 +3665,83 @@ describe.each([
     });
   },
 );
+
+// `namedBefore`, which also holds since the full name the two parts make, with a policy that hears
+// of every redaction.
+const fullNamedAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        customerNamed: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({
+              firstName: personal(z.string()).nullable(),
+              lastName: personal(z.string()).nullable(),
+              fullName: personal(z.string()),
+            }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        customerNamed: {
+          upcasts: [
+            (payload: { firstName: string | null; lastName: string | null }) => ({
+              ...payload,
+              fullName: `${payload.firstName} ${payload.lastName}`,
+            }),
+          ],
+        },
+      },
+      commands: {},
+      policies: {
+        boundaHeardOnPersonalDataRedacted: {
+          module: { handler: heardBy("policy") },
+          source: "bounda",
+        },
+      },
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
+
+describe("a redaction code before it recorded of fields the current shape makes another marked field of", () => {
+  it("is handed out naming that field too, as the read of its event lists it", async () => {
+    heard.length = 0;
+    const store = inMemory();
+    const first = await start(store, namedBefore);
+    await send(first.app, "nameCustomer", { customerId: "c-1", firstName: "Ann", lastName: "Lee" });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const older = await start(store, namedBefore);
+    const { app, adapter } = await start(store, fullNamedAfter, { beside: older });
+    const [stored] = await contactOf(adapter);
+
+    await older.app.redact("c-1", {
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "CustomerNamed",
+          id: stored?.id,
+          fields: ["firstName", "lastName"],
+        },
+      ],
+    } as never);
+    await app.runUntilIdle();
+
+    const fields = ["firstName", "lastName", "fullName"];
+    expect(heard).toEqual([
+      { by: "policy", events: [{ type: "CustomerNamed", fields, schemaVersion: 2 }] },
+    ]);
+    expect(await exportedRedactions(app)).toEqual([[fields]]);
+    expect(await contactData(app)).toEqual([
+      {
+        type: "CustomerNamed",
+        data: { firstName: null, lastName: null, fullName: null },
+        redacted: fields,
+      },
+    ]);
+  });
+});

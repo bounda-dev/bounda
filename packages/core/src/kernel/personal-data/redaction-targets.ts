@@ -16,6 +16,7 @@ import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
+import { differing } from "./older-shapes.ts";
 
 export interface RedactionReachArgs {
   readonly aggregates: AggregatesRuntime;
@@ -111,9 +112,11 @@ export interface HandedOutFunction {
 }
 
 // The fields of the shape `event` reads that `fields`, named in its shape of schema version `from`,
-// give, as a probe of the upcasts tells them. `null` where one gives none, where the upcasts throw,
-// and where they read what the probe cannot know: another field, or of the context anything but
-// the name the event is stored under, when `stored` is that name.
+// give, as probes of the upcasts tell them: each that holds what was read of one, and each the type
+// marks that reads otherwise once they are `null`, as text joined of them does. `null` where one
+// gives none, where the upcasts throw, and where they read what the probe cannot know: another
+// field, or of the context anything but the name the event is stored under, when `stored` is that
+// name.
 const carriedOnto = (
   event: EventRuntime,
   from: number,
@@ -121,23 +124,33 @@ const carriedOnto = (
   stored: string | null,
 ): readonly string[] | null => {
   const strays = new Set<string>();
-  const probe = probeUpcasts({
-    upcasts: event.upcasts,
-    from,
-    context: probeContext(stored ?? event.type, strays),
-    fields,
-    nulled: new Set(),
-  });
+  const context = probeContext(stored ?? event.type, strays);
+  const probe = (nulled: ReadonlySet<string>) =>
+    probeUpcasts({ upcasts: event.upcasts, from, context, fields, nulled });
+  const held = probe(new Set());
+  const gone = probe(new Set(fields));
   if (stored !== null) strays.delete("type");
-  if (probe.threw !== undefined || probe.strays.size > 0 || strays.size > 0) return null;
-  if (!isRecord(probe.shape)) return null;
+  if (
+    held.threw !== undefined ||
+    gone.threw !== undefined ||
+    held.strays.size > 0 ||
+    gone.strays.size > 0 ||
+    strays.size > 0
+  ) {
+    return null;
+  }
+  if (!isRecord(held.shape) || !isRecord(gone.shape)) return null;
   const onto = new Set<string>();
   const given = new Set<string>();
-  for (const [field, value] of Object.entries(probe.shape)) {
+  for (const [field, value] of Object.entries(held.shape)) {
     const origin = probedFrom(value);
     if (origin === null) continue;
     onto.add(field);
     given.add(origin);
+  }
+  const marked = event.personal?.fields ?? [];
+  for (const field of differing(held.shape, gone.shape)) {
+    if (marked.includes(field)) onto.add(field);
   }
   return fields.every((field) => given.has(field)) ? [...onto] : null;
 };
@@ -182,28 +195,44 @@ export const handedOut: HandedOutFunction = (aggregates, target) => {
     : { ...recorded, fields, schemaVersion: read };
 };
 
-export interface HandedOutEntryFunction {
-  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
-}
+// Each target as `as` gives it; the same array when none changes.
+const targetsAs = (
+  targets: readonly RedactedEvent[],
+  as: (target: RedactedEvent) => RedactedEvent,
+): readonly RedactedEvent[] => {
+  const given = targets.map(as);
+  return given.every((target, index) => target === targets[index]) ? targets : given;
+};
 
-// A forget ledger's entry as it is handed out: a redaction's targets as `handedOut` hands them out;
-// the entry itself when none changes.
-export const handedOutEntry: HandedOutEntryFunction = (aggregates, entry) => {
+// A forget ledger's entry with a redaction's targets as `as` gives them; the entry itself when none
+// changes.
+const entryAs = (
+  entry: ForgetLedgerEntry,
+  as: (target: RedactedEvent) => RedactedEvent,
+): ForgetLedgerEntry => {
   if (entry.redaction === undefined) return entry;
-  const events = handedOutTargets(aggregates, entry.redaction.events);
+  const events = targetsAs(entry.redaction.events, as);
   return events === entry.redaction.events
     ? entry
     : { ...entry, redaction: { ...entry.redaction, events } };
 };
 
-// Each target as `handedOut` hands it out; the same array when none changes.
-const handedOutTargets = (
-  aggregates: Pick<AggregatesRuntime, "byName">,
-  targets: readonly RedactedEvent[],
-): readonly RedactedEvent[] => {
-  const handed = targets.map((target) => handedOut(aggregates, target));
-  return handed.every((target, index) => target === targets[index]) ? targets : handed;
-};
+export interface HandedOutEntryFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+}
+
+// A forget ledger's entry as it is handed out: a redaction's targets as `handedOut` hands them out.
+export const handedOutEntry: HandedOutEntryFunction = (aggregates, entry) =>
+  entryAs(entry, (target) => handedOut(aggregates, target));
+
+export interface EntryUnderCurrentNamesFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+}
+
+// A forget ledger's entry as the ledger keeps it, but a redaction's targets under their current
+// names, as `targetUnderCurrentName` names them.
+export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (aggregates, entry) =>
+  entryAs(entry, (target) => targetUnderCurrentName(aggregates, target));
 
 export interface HandedOutPayloadFunction {
   (event: StoredEvent, args: CurrentNamesArgs): unknown;
@@ -218,7 +247,7 @@ export const handedOutPayload: HandedOutPayloadFunction = (event, args) => {
   }
   const redacted = event.payload as PersonalDataRedactedPayload;
   if (!Array.isArray(redacted.events)) return event.payload;
-  const events = handedOutTargets(args.aggregates, redacted.events);
+  const events = targetsAs(redacted.events, (target) => handedOut(args.aggregates, target));
   return events === redacted.events ? event.payload : { ...redacted, events };
 };
 

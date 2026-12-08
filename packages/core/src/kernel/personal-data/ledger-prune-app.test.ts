@@ -1925,7 +1925,7 @@ describe("an entry that names an event as it was stored before a rename", () => 
     ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
   });
 
-  it("is listed as stranded in the shape the code of now reads, as its upcasts carry the fields it names", async () => {
+  it("is listed as stranded as the ledger keeps it, under the name of now, though the code of now reads its fields in another shape", async () => {
     const left = memory();
     const target = {
       id: "e-ana",
@@ -1950,14 +1950,7 @@ describe("an entry that names an event as it was stored before a rename", () => 
           tenants: ["holder"],
         })
       ).entries,
-    ).toEqual([
-      {
-        ...asked,
-        redaction: {
-          events: [{ ...target, type: "CustomerJoined", fields: ["fullName"], schemaVersion: 2 }],
-        },
-      },
-    ]);
+    ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
   });
 
   it("is applied by hand", async () => {

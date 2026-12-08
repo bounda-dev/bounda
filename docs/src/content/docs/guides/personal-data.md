@@ -1559,14 +1559,16 @@ whichever shape of the event holds them, by any code.
 
 What the app hands out of a redaction names each event as its code reads it: a
 `PersonalDataRedacted` as policies, projections and [recipients](#recipients) receive it, the
-`redactions` of a person's export, a tenant's export and
-[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
-Each names the [current type](#renamed-event-types), and, where that code reads a shape the
-redaction named the fields in, `fields` and `schemaVersion` in the shape it reads: as `current`
-names them when that is its shape, or as the upcasters carry them there, each to a field of that
-shape, reading nothing else of the event but the type it was stored under, or else in the newest
-shape the redaction named them in that it reads; `current` is left out then. The store and the
-ledger keep them as recorded, so code from before reads them in its own shape.
+`redactions` of a person's export and a tenant's export. Each names the
+[current type](#renamed-event-types), and, where that code reads a shape the redaction named the
+fields in, `fields` and `schemaVersion` in the shape it reads: as `current` names them when that is
+its shape, or as the upcasters carry them there, each to a field of that shape, with every field
+the type marks that they make of them otherwise, as `fullName` of `` `${firstName} ${lastName}` ``,
+reading nothing else of the event but the type it was stored under, or else in the newest shape the
+redaction named them in that it reads; `current` is left out then. The store and the ledger keep
+them as recorded, so code from before reads them in its own shape, and
+[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
+prints each entry as the ledger keeps it, only its types under their current names.
 
 ## Personal data in read models
 

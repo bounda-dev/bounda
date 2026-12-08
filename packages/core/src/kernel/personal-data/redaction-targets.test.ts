@@ -595,6 +595,58 @@ describe("handedOut", () => {
     expect(handedOut(copied, addressSet)).toEqual({ ...street, fields: ["street", "copy"] });
   });
 
+  it("hands out beside the fields it carries every field the type marks that the upcasts make of them otherwise, and no field it does not mark", () => {
+    const joined = buildAggregates({
+      registry: {
+        aggregates: {
+          customer: {
+            state: { initialState: {} },
+            events: {
+              customerJoined: {
+                payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+                  z.object({
+                    firstName: personal(z.string()).nullable(),
+                    lastName: personal(z.string()).nullable(),
+                    fullName: personal(z.string()),
+                    named: notPersonal(z.boolean()),
+                  }),
+                evolve: () => ({}),
+              },
+            },
+            upcasts: {
+              customerJoined: {
+                upcasts: [
+                  (payload: { firstName: string | null; lastName: string | null }) => ({
+                    ...payload,
+                    fullName: `${payload.firstName} ${payload.lastName}`,
+                    named: payload.firstName !== null,
+                  }),
+                ],
+              },
+            },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports: {},
+    });
+    const target = {
+      ...registered,
+      type: "CustomerJoined",
+      fields: ["firstName", "lastName"],
+      schemaVersion: 1,
+    };
+
+    expect(handedOut(joined, target)).toEqual({
+      ...target,
+      fields: ["firstName", "lastName", "fullName"],
+      schemaVersion: 2,
+    });
+  });
+
   it("hands out the latest naming it reads, with its schema version, where the upcasts do not tell where the fields go", () => {
     const later = (last: Upcast) =>
       buildAggregates({ registry: contactRegistry(undefined, last), ports: {} });

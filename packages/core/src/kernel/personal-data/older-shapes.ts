@@ -191,12 +191,13 @@ const asItIs = (before: string, held: unknown, other: unknown, after: string): b
   return false;
 };
 
-// A field one reading holds as `null` and the other lacks differs too, though `textOf` reads both
-// alike.
-const differing = (
-  before: Readonly<Record<string, unknown>>,
-  after: Readonly<Record<string, unknown>>,
-): string[] =>
+export interface DifferingFunction {
+  (before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string[];
+}
+
+// The fields whose value differs between two readings of a shape. A field one holds as `null` and
+// the other lacks differs too, though `textOf` reads both alike.
+export const differing: DifferingFunction = (before, after) =>
   [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
     (field) =>
       (before[field] === undefined) !== (after[field] === undefined) ||
