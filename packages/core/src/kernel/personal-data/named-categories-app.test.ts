@@ -6,7 +6,7 @@ import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
+import { CategoryAheadError, ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -16,6 +16,7 @@ import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { createRecordingLogger, landedRowFor, ledgerFor } from "../test-support.ts";
@@ -36,7 +37,7 @@ interface Deploy {
 const told = async () => undefined;
 
 const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
-  ({
+  stamped({
     personalData: {
       automatedDecisions: {},
       categories: {
@@ -127,7 +128,7 @@ const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
         queries: {},
       },
     },
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -433,6 +434,30 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
 
     expect(await recorded(adapter)).not.toContain("marketing");
     await expect(started(adapter, { marketing: false })).rejects.toThrow(UNREAD);
+  });
+
+  it("refuses to freeze, in a running app of code that dropped it, while a restriction naming it that newer code wrote waits, the database left open, once it committed what else the ledger holds", async () => {
+    const adapter = adapterOf();
+    await (await noted(adapter, { marketing: true })).stop();
+    starts += 1;
+    const app = await createApp({
+      registry: registryOf({ marketing: false }),
+      config: configOf(adapter),
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+    });
+    stops.push(() => app.stop());
+    await appended(adapter, restricting);
+    await appended(adapter, { ...intention, categories: null, eventId: "forgetting" });
+
+    await expect(app.freezeTenant(DEFAULT_TENANT)).rejects.toThrow(
+      new CategoryAheadError("marketing"),
+    );
+    expect((await app.status()).frozenTenant).toBeNull();
+    expect(await recorded(adapter)).not.toContain("marketing");
+    const storage = await adapter.createStorage();
+    expect(await storage.personalKeys.get("c-1", "contact")).toBeNull();
+    await storage.close();
   });
 
   it("reads past, in a running app of code that dropped it, an entry naming it that newer code committed", async () => {

@@ -1,3 +1,4 @@
+import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
 import type { DeadLetterKind } from "../../adapter/storage/dead-letter-store.ts";
 import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import type { ErrorText, ResolvedConfig } from "../../config/types.ts";
@@ -13,6 +14,7 @@ import type { RecordAccess } from "../personal-data/access.ts";
 import {
   type CreatePersonalDataBackfillArgs,
   createPersonalDataBackfill,
+  othersRunningIn,
   type PersonalDataBackfill,
 } from "../personal-data/backfill.ts";
 import type { DatabaseKey } from "../personal-data/blind-index.ts";
@@ -94,6 +96,8 @@ export interface Upkeep {
   readonly backfill: PersonalDataBackfill | undefined;
   // Whether a category's retention counts from each person's last activity.
   readonly recordsActivity: boolean;
+  // Whether code of other marks runs now, as in a rolling deploy, as the backfill's walk tells it.
+  readonly othersRunning: () => Promise<boolean>;
 }
 
 export interface CreateUpkeepFunction {
@@ -168,6 +172,8 @@ export const createUpkeep: CreateUpkeepFunction = ({
     logger,
     recordAccess,
   });
+  const othersRunningOf = (checkpoints: readonly Checkpoint[]): boolean =>
+    othersRunningIn({ checkpoints, marks: walked, at: clock.now().getTime() });
   const redactions: Redactions = {
     storage: written,
     wrapping,
@@ -180,6 +186,7 @@ export const createUpkeep: CreateUpkeepFunction = ({
     concurrencyRetries,
     portOf: currentPort(recipients),
     ledgered: forgetLedger !== null,
+    rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
     onRedacted,
   };
   const retentionDue = appRetentionDue({
@@ -291,6 +298,11 @@ export const createUpkeep: CreateUpkeepFunction = ({
           clock,
           logger,
           errorText,
+          ...(reconciliation === undefined
+            ? {}
+            : {
+                settle: (after) => reconciliation.settle(clock.now(), after),
+              }),
         });
   return {
     retention,
@@ -302,5 +314,6 @@ export const createUpkeep: CreateUpkeepFunction = ({
     rotation,
     backfill,
     recordsActivity,
+    othersRunning: async () => othersRunningOf(await written.checkpointStore.list()),
   };
 };

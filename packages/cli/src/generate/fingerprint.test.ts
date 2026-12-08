@@ -31,7 +31,9 @@ const project = async (files: Readonly<Record<string, string>>): Promise<Project
         key: "event",
         typeName: "Event",
         upcasts:
-          `${path.slice(0, -3)}.upcast.ts` in files ? ref(`${path.slice(0, -3)}.upcast.ts`) : null,
+          `${path.slice(0, -3)}.upcast.ts` in files
+            ? { ...ref(`${path.slice(0, -3)}.upcast.ts`), chain: true, formerly: [], merged: [] }
+            : null,
       })),
     retired: [],
     ports: [],
@@ -63,6 +65,18 @@ const base = {
 
 const fingerprint = async (files: Readonly<Record<string, string>>): Promise<string> =>
   fingerprintStates({ sources: await readStateSources(await project(files)) }).order ?? "";
+
+// The fingerprint of the order aggregate of a project discovered as `bounda generate` does.
+const discovered = async (files: Readonly<Record<string, string>>): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), "bounda-fingerprint-"));
+  temporary.push(root);
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  const model = await discoverProject({ root });
+  return fingerprintStates({ sources: await readStateSources(model) }).order ?? "";
+};
 
 describe("readStateSources", () => {
   it("collects the state's modules and what they import through relative paths, by path", async () => {
@@ -229,16 +243,6 @@ describe("fingerprintStates", () => {
   });
 
   it("changes when an event of the aggregate is retired, and not with a retired event alone", async () => {
-    const discovered = async (files: Readonly<Record<string, string>>): Promise<string> => {
-      const root = await mkdtemp(join(tmpdir(), "bounda-fingerprint-"));
-      temporary.push(root);
-      for (const [path, content] of Object.entries(files)) {
-        await mkdir(dirname(join(root, path)), { recursive: true });
-        await writeFile(join(root, path), content);
-      }
-      const model = await discoverProject({ root });
-      return fingerprintStates({ sources: await readStateSources(model) }).order ?? "";
-    };
     const placed = {
       "app/domain/order/state.ts": "export const initialState = { total: 0, note: '' };\n",
       "app/domain/order/order-placed.ts": "export const evolve = () => ({ total: 1 });\n",
@@ -253,6 +257,43 @@ describe("fingerprintStates", () => {
     };
     expect(await discovered(retired)).not.toBe(await discovered(noted));
     expect(await discovered(retired)).toBe(await discovered(placed));
+  });
+
+  it("changes when an event takes former names, alone or next to its upcasts, and not with a retired event's", async () => {
+    const placed = {
+      "app/domain/order/state.ts": "export const initialState = { total: 0 };\n",
+      "app/domain/order/order-placed.ts": "export const evolve = () => ({ total: 1 });\n",
+      "app/domain/order/order-noted.ts": "export const retired = true;\n",
+    };
+    const renamed = {
+      ...placed,
+      "app/domain/order/order-placed.upcast.ts": 'export const formerly = ["OrderCreated"];\n',
+    };
+    const renamedTwice = {
+      ...placed,
+      "app/domain/order/order-placed.upcast.ts":
+        'export const formerly = ["OrderCreated", "OrderSubmitted"];\n',
+    };
+    const upcast = {
+      ...placed,
+      "app/domain/order/order-placed.upcast.ts":
+        "export const upcasts = [(payload: unknown) => payload];\n",
+    };
+    const upcastAndRenamed = {
+      ...placed,
+      "app/domain/order/order-placed.upcast.ts":
+        'export const upcasts = [(payload: unknown) => payload];\nexport const formerly = ["OrderCreated"];\n',
+    };
+    const fingerprints = await Promise.all(
+      [placed, renamed, renamedTwice, upcast, upcastAndRenamed].map(discovered),
+    );
+    expect(new Set(fingerprints).size).toBe(fingerprints.length);
+    expect(
+      await discovered({
+        ...placed,
+        "app/domain/order/order-noted.upcast.ts": 'export const formerly = ["OrderCommented"];\n',
+      }),
+    ).toBe(fingerprints[0]);
   });
 
   it("takes the inferred state type in, for the aggregates that have one", async () => {

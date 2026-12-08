@@ -7,6 +7,7 @@ import { memory } from "../../memory/index.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "../personal-data/access.ts";
 import { GENERATION_INTERVAL_MS } from "../shared/restores.ts";
@@ -18,7 +19,7 @@ interface Row {
   readonly total: number;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: {
     orderSummary: {
@@ -51,7 +52,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const SUBSCRIBER = "projection:orderSummary";
 

@@ -13,6 +13,7 @@ import {
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, type FixedClock } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import type { BoundaApp } from "../app.ts";
 import { createRecordingLogger, type Race, type RacedRead, racedAdapter } from "../test-support.ts";
 import { RESEAL_SWITCH_MS } from "./reseal.ts";
@@ -26,7 +27,7 @@ const registryOf = (version: 1 | 2 | 3, marked = true): Registry => {
     (old: { mail: string }) => ({ email: old.mail }),
     (old: { email: string }) => old,
   ].slice(0, version - 1);
-  return {
+  return stamped({
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -58,7 +59,7 @@ const registryOf = (version: 1 | 2 | 3, marked = true): Registry => {
       },
     },
     readModels: {},
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 const register = (

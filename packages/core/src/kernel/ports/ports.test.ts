@@ -14,6 +14,7 @@ const aggregate = (ports: PortModules): Registry["aggregates"][string] => ({
   policies: {},
   processes: {},
   ports,
+  literals: {},
 });
 
 const registryOf = (aggregates: Registry["aggregates"]): Registry => ({
@@ -255,6 +256,7 @@ describe("createPorts", () => {
           projections: {},
           queries: {},
           ports: { rates: { fixed: { default: async () => 1 } }, index: closing("index", closed) },
+          literals: {},
         },
       },
     };
@@ -275,6 +277,7 @@ describe("createPorts", () => {
               ports: {
                 rates: { fixed: { default: async () => 1 }, live: { default: async () => 2 } },
               },
+              literals: {},
             },
           },
         },

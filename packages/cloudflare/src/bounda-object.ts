@@ -7,6 +7,7 @@ import {
   type Clock,
   ConfigurationError,
   type Consistency,
+  checkGeneratedRegistry,
   createApp,
   type DeadLetter,
   type DispatchOptions,
@@ -297,16 +298,13 @@ export const configForObject: ConfigForObjectFunction = (config, storage, discar
   };
 };
 
-// Only a facade's own members: a name such as `constructor` or `toString` reaches a Function of
-// `Object.prototype` through a plain lookup, and the Worker lets any identifier through.
+// Only a facade's own members, each a function: a name such as `constructor` or `toString` reaches
+// a Function of `Object.prototype` through a plain lookup, and the Worker lets any identifier
+// through.
 const ownFunction = <F extends (...args: never[]) => unknown>(
   target: object,
   name: string,
-): F | undefined => {
-  if (!Object.hasOwn(target, name)) return undefined;
-  const member: unknown = Reflect.get(target, name);
-  return typeof member === "function" ? (member as F) : undefined;
-};
+): F | undefined => (Object.hasOwn(target, name) ? (Reflect.get(target, name) as F) : undefined);
 
 /**
  * Builds the Durable Object class that runs one Bounda store: the app's events, ledgers and read
@@ -319,8 +317,9 @@ const ownFunction = <F extends (...args: never[]) => unknown>(
  * under `runtime.personalData.tenantKeys`, goes by the same. `BOUNDA_ERROR_TEXT`
  * in that `env`, such as `.dev.vars` sets in development, overrides `runtime.telemetry.errorText`;
  * any value but `"omit"` or `"include"` fails the object's start with `ConfigurationError`, as
- * does an object created in another jurisdiction than the one `cloudflare()` names, or in one
- * when it names none, before anything is stored in it. A call for a command or query it does not
+ * do a registry an older `bounda generate` wrote, and an object created in another jurisdiction
+ * than the one `cloudflare()` names, or in one when it names none, before anything is stored in
+ * it. A call for a command or query it does not
  * know, or with an actor `as` refuses, is recorded in the host log, the `onHostRejection` of the
  * registry's `bounda.audit.ts`, before it is refused.
  */
@@ -347,6 +346,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     }
 
     async #open(env: Cloudflare.Env): Promise<void> {
+      checkGeneratedRegistry(registry);
       const { binding, jurisdiction } = cloudflareStorageOf(config).options;
       checkObjectJurisdiction({
         id: this.ctx.id,

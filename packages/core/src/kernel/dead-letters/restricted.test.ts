@@ -12,6 +12,7 @@ import { memory } from "../../memory/index.ts";
 import type { RestrictionNotice } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { RETRY_RESTRICTED_COMMAND } from "../command/pipeline.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { noteReads } from "../personal-data/reads.ts";
@@ -48,7 +49,7 @@ const refused = (
 });
 
 // A policy with a placed order it has yet to see: the work a retry waits for.
-const registry: Registry = {
+const registry: Registry = stamped({
   ...orderRegistry,
   aggregates: {
     order: {
@@ -56,7 +57,7 @@ const registry: Registry = {
       policies: { noteOnOrderPlaced: { module: { handler: async () => {} } } },
     },
   },
-};
+});
 
 const setup = async (config?: Parameters<typeof createReactiveHarness>[0]["config"]) => {
   const { logger, entries } = createRecordingLogger("omit");

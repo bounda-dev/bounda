@@ -12,6 +12,7 @@ import {
 } from "../../contracts/errors.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { classifyFailure } from "../shared/retry.ts";
 import { HandlerTimeoutError } from "../shared/timeout.ts";
 import { ATTRIBUTES } from "../telemetry.ts";
@@ -29,7 +30,7 @@ import {
 } from "../test-support.ts";
 import { createUnitOfWork } from "../unit-of-work/unit-of-work.ts";
 
-const withTickets: Registry = {
+const withTickets: Registry = stamped({
   aggregates: {
     ...orderRegistry.aggregates,
     ticket: {
@@ -53,7 +54,7 @@ const withTickets: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 describe("command pipeline", () => {
   it("validates, runs the handler with ports and appends with the loaded version", async () => {
@@ -583,7 +584,7 @@ const emitting =
   ({ events }: { events: Builders }) =>
     keys.map((key) => events[key]?.());
 
-const withCases: Registry = {
+const withCases: Registry = stamped({
   aggregates: {
     case: {
       events: {
@@ -602,7 +603,7 @@ const withCases: Registry = {
     },
   },
   readModels: {},
-};
+});
 
 describe("an aggregate whose events open it with begin", () => {
   it("starts with an event that exports begin, and takes later events through evolve", async () => {

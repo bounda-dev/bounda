@@ -150,6 +150,24 @@ describe("createHost in Node", () => {
     expect(await booted[0]?.importConfig?.()).toEqual({});
   });
 
+  it("refuses at once a registry an older bounda generate wrote, booting nothing", () => {
+    expect(() =>
+      createHost({
+        registry: {
+          aggregates: {},
+          readModels: { orders: { view: { fields: () => ({}) }, projections: {}, queries: {} } },
+        } as unknown as Registry,
+        importConfig: async () => ({}),
+        consistency: "eventual",
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        ".bounda/ was written by an older bounda generate: run bounda generate",
+      ),
+    );
+    expect(booted).toEqual([]);
+  });
+
   it("leaves the root to boot without one", async () => {
     host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
     await served(host);

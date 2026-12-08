@@ -52,6 +52,8 @@ const status: AppStatus = {
     appliedThrough: "2026-04-30T00:00:00.000Z",
     lastRunAt: null,
     held: { until: "2026-05-01T00:05:00.000Z", attempts: 2 },
+    waiting: 2,
+    blocked: 1,
   },
   tenant: {
     tenant: "acme",
@@ -137,7 +139,7 @@ describe("formatStatus", () => {
       "    last failed, resolved 2026-05-02T00:00:00.000Z: Error on OrderPlaced at 7, 1 attempt since 2026-05-01T00:00:00.000Z",
       "  processes  at 9, 0 behind",
       "personal data backfill: sealed through position 9, not caught up yet",
-      "forget ledger: not reconciled since this instance started, applied through 2026-04-30T00:00:00.000Z, last run never, held until 2026-05-01T00:05:00.000Z after 2 failures",
+      "forget ledger: not reconciled since this instance started, applied through 2026-04-30T00:00:00.000Z, last run never, held until 2026-05-01T00:05:00.000Z after 2 failures, 2 entries waiting for other code, 1 redaction this code can never apply, see the logs",
       "tenant: acme, key t-2 (older t-1), 1 version left to rewrap under master key m-2",
       "database files",
       "  storage  data/acme.db  encrypted under the tenant's key in force",
@@ -171,15 +173,32 @@ describe("formatStatus", () => {
     );
   });
 
+  it("counts a single entry waiting for other code, and no redaction blocked", () => {
+    const forgetLedger = {
+      reconciled: true,
+      appliedThrough: null,
+      lastRunAt: null,
+      held: null,
+      waiting: 1,
+      blocked: 0,
+    };
+    expect(formatStatus({ status: { ...status, forgetLedger } })).toContain(
+      "forget ledger: reconciled, applied through nothing yet, last run never, 1 entry waiting for other code\n",
+    );
+  });
+
   it("says what is not configured, and a rotation that wrapped every key", () => {
     const bare: AppStatus = {
       ...status,
       personalDataBackfill: null,
+      // As before this instance's first reconciliation, which counts nothing it left.
       forgetLedger: {
-        reconciled: true,
+        reconciled: false,
         appliedThrough: null,
         lastRunAt: "2026-05-01T00:00:00.000Z",
         held: null,
+        waiting: null,
+        blocked: null,
       },
       tenant: null,
       forgottenTenant: null,
@@ -199,7 +218,7 @@ describe("formatStatus", () => {
     const lines = formatStatus({ status: bare }).split("\n");
     expect(lines.slice(-8)).toEqual([
       "personal data backfill: no personal data marked",
-      "forget ledger: reconciled, applied through nothing yet, last run 2026-05-01T00:00:00.000Z",
+      "forget ledger: not reconciled since this instance started, applied through nothing yet, last run 2026-05-01T00:00:00.000Z",
       "tenant: no keys: no personal data marked",
       "key rotation: under k-1, every key wrapped (checked 2026-05-01T00:00:00.000Z)",
       "retention: no personal data marked",

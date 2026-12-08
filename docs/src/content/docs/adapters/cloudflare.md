@@ -93,7 +93,9 @@ Object has no loop running between requests:
   the object catches every failure, logs it and arms itself again.
 
 `createBoundaObject` accepts `passesPerAlarm` (50 by default): how many rounds of work one alarm
-does before it yields and wakes itself again.
+does before it yields and wakes itself again. Its `registry` is `.bounda/registry.ts`: an object
+on one an older `bounda generate` wrote fails to start, with a `ConfigurationError` that says to
+run `bounda generate` ([what boot refuses](/reference/conventions/#what-boot-refuses)).
 
 The object and the Worker log one JSON line per entry, which Workers Logs parses into fields;
 `workersLogger` is that logger, and a `logger` option takes another. A failure is logged by its

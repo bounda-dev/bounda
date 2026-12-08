@@ -49,6 +49,7 @@ export interface CreateExportsArgs {
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly sealing: StreamPersonalDataArgs["sealing"];
+  readonly failureUnderCurrentName: StreamPersonalDataArgs["failureUnderCurrentName"];
   readonly categories: PersonalCategories;
   readonly recipients: RecipientsRuntime;
   readonly returningPorts: ReadonlyMap<string, readonly string[]>;
@@ -85,6 +86,7 @@ export const createExports: CreateExportsFunction = ({
   aggregates,
   processes: processDefinitions,
   sealing,
+  failureUnderCurrentName,
   categories: personalCategories,
   recipients,
   returningPorts,
@@ -135,6 +137,7 @@ export const createExports: CreateExportsFunction = ({
             storage,
             readModels,
             aggregates,
+            failureUnderCurrentName,
             processes: processDefinitions,
             sealing,
             clock,
@@ -207,6 +210,7 @@ export const createExports: CreateExportsFunction = ({
             },
             readModels,
             aggregates,
+            failureUnderCurrentName,
             processes: processDefinitions,
             sealing,
             clock,

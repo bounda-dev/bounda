@@ -86,6 +86,7 @@ export const appStorage: AppStorageFunction = ({
       }),
       aggregates,
       stored,
+      processes,
     }),
     // A key removed is dropped again once the removal commits: a read made before the commit, as
     // a projection's, may have unwrapped it again meanwhile.
@@ -114,6 +115,7 @@ export const appStorage: AppStorageFunction = ({
             }),
             aggregates,
             stored,
+            processes,
           }),
         });
       });

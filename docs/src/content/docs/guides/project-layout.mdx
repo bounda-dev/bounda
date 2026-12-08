@@ -135,6 +135,10 @@ aggregate that exists, throws `CreationOrderError` and stores nothing: a bug in 
 a reaction does not retry.
 When a payload changes shape after events are stored, `<event>.upcast.ts` next to it brings the
 old ones up to date as they are read: see [Changing an event's shape](/guides/changing-events/).
+The same module lists, in `formerly`, the names a renamed type was stored under, so its old events
+are read under the name it has now ([renaming an event type](/guides/changing-events/#renaming-an-event-type)),
+and, in `merged`, the types merged into it, whose events are read as its own
+([merging event types](/guides/changing-events/#merging-event-types)).
 
 ### State
 
@@ -340,9 +344,19 @@ remembers, or that someone else listens to, is an event instead: see
 ### Policies: `policies/`
 
 A policy reacts to an event with commands. `<action>-on-<event>.ts` names the event: the longest
-event the name ends with, so `put-on-hold-on-payment-failed.ts` reacts to `PaymentFailed`. A
-policy whose name ends with no event exports `on` with the event type names it reacts to, and
-`bounda generate` warns about one that has `-on-` but names no event, a misspelling most likely.
+event the name ends with, so `put-on-hold-on-payment-failed.ts` reacts to `PaymentFailed`, and a
+name in an event's [`formerly`](/guides/changing-events/#renaming-an-event-type) names the event
+it became, while one named after a name in its `merged` is refused, since it would react to every
+event of the type it was merged into ([merging event
+types](/guides/changing-events/#merging-event-types)). A policy whose name ends with no event
+exports `on` with the event type names it reacts to, a string or an array of strings written as
+literals and declared alone in a `const` statement of its own,
+`export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads to type its
+`event` with each event it names; it refuses an `on` it cannot read, and one that names an event
+the aggregate does not have, has retired, renamed or merged into another, and the start refuses a
+policy whose `on` is no longer what the generator read
+([conventions](/reference/conventions/#what-boot-refuses)). It warns about a
+policy that has `-on-` but names no event and exports no `on`, a misspelling most likely.
 
 ```ts
 // app/domain/order/policies/issue-invoice-on-order-paid.ts

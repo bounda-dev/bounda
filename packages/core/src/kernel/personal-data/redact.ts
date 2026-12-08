@@ -1,4 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
@@ -14,6 +15,8 @@ import {
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { knownVersionOf } from "../aggregate/stored-types.ts";
+import { storedTypeOf } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -24,9 +27,11 @@ import type { PersonalKey } from "./crypto.ts";
 import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
+import { olderShapeOf } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import {
   checkReachable,
+  currentNamingOf,
   quotingText,
   type Redacted,
   type RedactedValue,
@@ -34,12 +39,13 @@ import {
   type RedactOutcome,
   type RedactWithinArgs,
   type RefusedRedaction,
+  type RewritesFunction,
   redactedMatcher,
   redactWithin,
   scrubKeyHolders,
   scrubStores,
 } from "./redaction.ts";
-import { checkRedactionTargets } from "./redaction-targets.ts";
+import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -54,6 +60,7 @@ export interface Redactions {
     | "subscriberFailures"
     | "scheduler"
     | "deadLetterStore"
+    | "checkpointStore"
   >;
   readonly wrapping: PersonalKeyWrapping;
   readonly intentions: Pick<ForgetIntentions, "record">;
@@ -67,6 +74,7 @@ export interface Redactions {
   // Whether a forget ledger keeps the intentions, which only a refusal row stops a reconciliation
   // from applying.
   readonly ledgered: boolean;
+  readonly rewrites: RewritesFunction;
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -127,6 +135,28 @@ const withdrawRefused = async (
   throw new ForgetLedgerUnavailableError(failure, "refusal", refused.message);
 };
 
+// Each target named as the store holds its event, when it names it by any name of its lineage, as
+// the redaction itself names it: code from before a rename, beside this code while it deploys or on
+// a copy restored, reads the ledger's entry by the name it knows. Any other is left as asked, to be
+// refused or skipped as it is.
+const asStored = async (
+  eventStore: Pick<EventStore, "readOne">,
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  targets: readonly RedactedEvent[],
+): Promise<readonly RedactedEvent[]> => {
+  const named: RedactedEvent[] = [];
+  for (const target of targets) {
+    const event = await eventStore.readOne({
+      aggregateType: target.aggregateType,
+      aggregateId: target.aggregateId,
+      eventId: target.id,
+    });
+    const reads = event !== null && targetUnderCurrentName(aggregates, target).type === event.type;
+    named.push(reads ? { ...target, type: storedTypeOf(event) } : target);
+  }
+  return named;
+};
+
 // Unwraps, ahead of a transaction that redacts for the person or scrubs their stores, every key
 // it opens: theirs, one a reseal superseded too, and those of whoever else their scheduled
 // commands and dead letters are sealed under, so it never waits on a remote key service.
@@ -154,7 +184,7 @@ export const redactIntended: RedactIntendedFunction = async ({
       eventId: identity.id,
       forgottenAt: identity.timestamp,
       reason: "requested",
-      redaction: { events: targets },
+      redaction: { events: await asStored(storage.eventStore, aggregates, targets) },
     });
   }
   await unwrapAhead(redactions, personId);
@@ -177,7 +207,9 @@ export const redactIntended: RedactIntendedFunction = async ({
             context,
             strict,
             portOf: redactions.portOf,
-            refusals: record && redactions.ledgered,
+            // One the ledger holds already was read there, by a reconciliation that applies it again.
+            kept: !record || redactions.ledgered,
+            rewrites: redactions.rewrites,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.
@@ -200,6 +232,12 @@ export const redactIntended: RedactIntendedFunction = async ({
   }
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
+    if (outcome.widened.length > 0) {
+      redactions.logger.warn(
+        "a redaction sealed fields beside those it names, which this code cannot tell from them: an erasure seals what may hold the person's data rather than leave it readable",
+        { personId, eventId: outcome.event.id, events: outcome.widened },
+      );
+    }
     redactions.onRedacted?.(
       personId,
       outcome.values.map(({ value }) => value),
@@ -290,8 +328,11 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
   });
   await checkReachable({
     eventStore: redactions.storage.eventStore,
+    checkpoints: redactions.storage.checkpointStore,
+    keys: redactions.wrapping.over(redactions.storage.personalKeys),
     aggregates: redactions.aggregates,
     processes: redactions.processes,
+    rewrites: redactions.rewrites,
     personId,
     targets,
   });
@@ -308,7 +349,8 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     strict: true,
     record: true,
   });
-  if (outcome === null) {
+  // Strict, it never waits.
+  if (outcome === null || "waiting" in outcome) {
     const { version } = await redactions.storage.eventStore.load({
       aggregateType: BOUNDA_AGGREGATE,
       aggregateId: personId,
@@ -349,10 +391,49 @@ const openValues = async (
   return opened;
 };
 
+type Naming = Pick<RedactedEvent, "fields" | "schemaVersion" | "current">;
+
+// Of an event an instance not yet upgraded wrote in an older shape, the fields of its current shape
+// that hold an old value: the names a redaction reaches them by as an export gives them, whichever
+// shape it finds the event in, with the schema version of that shape.
+const currentHolding = (
+  aggregates: AggregatesRuntime,
+  event: StoredEvent,
+  opened: Readonly<Record<string, unknown>>,
+  equal: (value: unknown) => boolean,
+): Naming => {
+  const current = olderShapeOf({ event, aggregates })?.shapesOf(opened)?.at(-1);
+  const schemaVersion = knownVersionOf({
+    aggregates,
+    aggregateType: event.aggregateType,
+    type: event.type,
+  });
+  if (!isRecord(current) || schemaVersion === null) return { fields: [] };
+  return { fields: Object.keys(current).filter((field) => equal(current[field])), schemaVersion };
+};
+
+// The stored fields that hold an old value, where no field of the current shape holds it as it is,
+// as an upcast that trims or lowercases it leaves it: named as stored, for code before the change,
+// and as the current shape names what they give beside, for the walk writes the event so.
+const storedHolding = (
+  aggregates: AggregatesRuntime,
+  event: StoredEvent,
+  opened: Readonly<Record<string, unknown>>,
+  fields: readonly string[],
+): Naming => {
+  const current = currentNamingOf({ aggregates, event, payload: opened, fields });
+  return {
+    fields,
+    schemaVersion: event.metadata.schemaVersion,
+    ...(current === null ? {} : { current }),
+  };
+};
+
 // The person's events appended after the redaction whose sealed fields hold an old value: a
 // command or a reaction that read it just before the redaction committed wrote it after, or an
 // instance not yet upgraded wrote it in a type now retired, or of an aggregate or a process this
-// code no longer has. Each is reached by its envelopes, whatever its type marks.
+// code no longer has, or in an older shape. Each is reached by its envelopes, whatever its type
+// marks.
 const writtenSince = async (
   redactions: Redactions,
   keys: PersonalKeys,
@@ -360,7 +441,7 @@ const writtenSince = async (
   equal: (value: unknown) => boolean,
   batchSize: number,
 ): Promise<readonly RedactedEvent[]> => {
-  const { storage } = redactions;
+  const { storage, aggregates } = redactions;
   const found: RedactedEvent[] = [];
   const keyOf = sealedKeys(keys);
   for (let after = payload.position; ; ) {
@@ -375,20 +456,25 @@ const writtenSince = async (
           ? event.payload
           : lifecycleStateOf(event.payload);
       if (!isRecord(holder)) continue;
-      const fields: string[] = [];
+      const opened: Record<string, unknown> = { ...holder };
+      const holding: string[] = [];
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        if (key !== null && equal(await unseal({ key, sealed: stored }))) fields.push(field);
+        opened[field] = await unseal({ key, sealed: stored });
+        if (key !== null && equal(opened[field])) holding.push(field);
       }
-      if (fields.length > 0) {
+      const current = currentHolding(aggregates, event, opened, equal);
+      const named =
+        current.fields.length > 0 ? current : storedHolding(aggregates, event, opened, holding);
+      if (named.fields.length > 0) {
         found.push({
           id: event.id,
           aggregateType: event.aggregateType,
           aggregateId: event.aggregateId,
           type: event.type,
-          fields,
+          ...named,
         });
       }
     }
@@ -415,6 +501,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
   if (values.length > 0) {
     const matcher = redactedMatcher(personId, values);
     const since = await writtenSince(redactions, outside, payload, matcher.equal, batchSize);
+    // One that waits stays in the forget ledger, whose reconciliation applies it then.
     if (since.length > 0) {
       await redactIntended({
         redactions,

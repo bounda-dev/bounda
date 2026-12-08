@@ -17,6 +17,7 @@ import {
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
+  forgetLedgerFenceTableFor,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
@@ -52,7 +53,7 @@ import {
 } from "../sql/recipient-store.ts";
 import type { SqlExecutor } from "../sql/sql-table.ts";
 import { tenancyTableStatement } from "../sql/tenancy-store.ts";
-import { tenantFenceTableStatement } from "../sql/tenant-fence.ts";
+import { tenantFenceTableStatement, tenantFenceTokenStatement } from "../sql/tenant-fence.ts";
 import { markRetiredKeys, tenantKeysTableStatement } from "../sql/tenant-key-store.ts";
 import {
   checkpointTableStatement,
@@ -547,6 +548,14 @@ export const sqliteCheckpointsScope: SqliteCheckpointsScopeFunction = (tables) =
           [],
         ),
     },
+    // Each fence keeps the token of the set that wrote it.
+    {
+      version: 6,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, tables.tenantFence)).has("token")) return;
+        await tx.run(tenantFenceTokenStatement(tables.tenantFence, sqliteDialect), []);
+      },
+    },
   ],
 });
 
@@ -648,6 +657,14 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       migrate: async (tx) => {
         if ((await columnsOf(tx, table)).has("applied_again")) return;
         await tx.run(forgetLedgerAppliedAgainStatement(table, sqliteDialect), []);
+      },
+    },
+    {
+      version: 16,
+      migrate: async (tx) => {
+        const fence = forgetLedgerFenceTableFor(table);
+        if ((await columnsOf(tx, fence)).has("token")) return;
+        await tx.run(tenantFenceTokenStatement(fence, sqliteDialect), []);
       },
     },
   ],

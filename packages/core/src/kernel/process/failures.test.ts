@@ -50,6 +50,7 @@ const registry: Registry = {
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {},

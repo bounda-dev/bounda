@@ -656,6 +656,41 @@ span](/reference/observability/). When retention is configured, a person an even
 it is resealed has that event recorded as their last activity, so the [retention](#retention) forgets
 them in their time.
 
+### Renamed event types
+
+An event type [renamed](/guides/changing-events/#renaming-an-event-type), or one that
+[took others in](/guides/changing-events/#merging-event-types), is one type for its personal data,
+under every name in its `formerly` and its `merged`. Its events stored under any of them are read,
+sealed by the backfill, forgotten, exported, restricted and redacted as its events of today. The
+sets of marks a start recorded under any of its names are its own: the walk seals what a
+[retired](/guides/changing-events/#retiring-a-renamed-type) renamed type holds in the clear by
+every set of its names, and a renamed type keeps its upcast module, with only `formerly` and
+`merged`, when it is retired, or the sets recorded under its other names would belong to no type.
+
+The marks name an event by the first name of its `formerly`, or its own name without one, so a
+rename, the first or a later one, changes none of what is sealed under them: an answer
+[remembered](#remembered-answers) before the rename replays after it, even from an instance of the
+code before it, and the rename does not walk the store again, since that instance takes the same
+walk. A [merge](/guides/changing-events/#merging-event-types) walks the store once more, and while
+code from before it runs, neither the walk nor a redaction writes an event in its current shape:
+that code reads the events stored under each merged name as a type of its own, in its own
+versions. A merged name never names the marks. Reordering the `formerly` of a type that marks
+personal data, renaming it back to a name it had, which then leaves the first place of `formerly`
+to the name it leaves, or merging into it a type that marked personal data, names the
+marks otherwise, once: the answers remembered before are erased, as after any change of marks.
+Merging into a new name with `merged` alone names them after that name, so to keep the answers of
+one of the types, list it in `formerly` instead. A new upcaster walks again, as it always does.
+
+A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
+any name it was stored under: an export taken before a rename or a merge names it so, and `redact`
+reaches the event by it. What a redaction records names each event by the type it was stored
+under, so code from before the rename or the merge, an instance of a rolling deploy or one started
+on a backup, finds it: the `events` of its `PersonalDataRedacted`, the read models whose scrub it
+schedules and its entry in the ledger. What the app hands out names the current type: a
+`PersonalDataRedacted` as policies, projections and [recipients](#recipients) receive it, a
+tenant's export and
+[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
+
 ## Forgetting a person
 
 ```ts
@@ -1257,6 +1292,110 @@ field depends on what the stored event holds in it:
 | sealed for another person | refuses: `it holds "email" sealed for another person` |
 | not at all | refuses: `it holds no "note"` |
 
+A field is named as the export gives it, in the event's current shape, and an event the
+[backfill](#marking-a-field-later) has not yet written in that shape, stored in an older one its
+[upcasters](/guides/changing-events/) bring up to date, is reached all the same: in the same
+transaction `redact` first writes it in its current shape as the backfill would, then seals the
+field there, so it reads, and is listed in the export, as redacted under the name the export gave.
+While an instance on other marks runs, as one still running the previous code in a rolling deploy,
+which may not read the current shape, the backfill leaves such an event as it is, and so does
+`redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
+from, which the upcasters tell by what each reads as `null`, as after a forgetting. It takes the
+fewest: those sealed or marked first, one alone and then together, and only when the field still
+holds a value, a field held in the clear that nothing marks, as a whole value the field falls back
+to, `value ?? previous`, never as a part of one, as the title of `` `${title} ${name}` ``, nor one
+the current shape keeps as a field of its own. It seals the value, as it is stored or as the
+upcasters make it over, trimmed or lowercased, rather than a field that guards it, as `consent` in
+`consent ? email : null` or in `` consent ? `${first} ${last}` : "anonymous" ``, even where the
+value is held in the clear and the guard sealed or marked, every part of a value made of several, a
+`true` or `false` among them, and never a field held in the clear that only selects the value or
+holds an equal one, which keeps its category. A field that does not hold the value as such, as the
+score of `score > 5 ? "high" : "low"` or the code of `CITIES[code]`, is sealed only where nothing
+else the event holds moves the field; beside another that does, either may only guard what the
+other gives, as in `consent ? CITIES[code] : null`, so `redact` seals neither and refuses, `it
+cannot tell which of the fields "address" comes from holds its value`. Once it has the
+value, it never takes the guard of what is left, though that still reads as a value: of
+`` consent ? `${first} ${last}` : null `` it seals `first` and `last`, of
+`consent ? { home: { street, city } } : null` `street` and `city`, and of
+`` optIn ? `Hi ${name}` : null `` `name` alone, the guard kept as it was; a redaction that
+needs such a field is refused, naming it: `it holds "kind", which "address" comes from, in the
+clear`. Then it reads the whole current shape with those fields gone: when another field of it
+changes too, as when one stored field gives two, `redact` refuses, `redacting "address" would also
+change "phone"`; ask for both, or redact once the deploy has finished and the event is written in
+its current shape. A field the current shape marks is reached even where the value it comes from is
+still in the clear, and refused where the upcasters make it of nothing the event holds, `its
+upcasts make "address" of nothing it holds for the person`, since no seal would make it
+unreadable. A field named as an earlier shape held it, as a ledger's entry recorded then names it,
+is reached the same way, in that shape, as the [schema version](#redactions-across-releases) the
+entry records names it. An upcaster that cannot read as `null` a value sealed for the person
+cannot have that value sealed for good beside such an instance without leaving the event
+unreadable, so `redact` refuses there, though a guard beside it would empty the field, as
+`consent` in `consent ? dob.slice(0, 4) : null`, since sealing the guard would leave the value
+readable where it is stored: `its upcasts cannot read "address" once what it comes from is gone`;
+once that instance has stopped, the same call reaches it.
+
+A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
+and not the others, which would count it applied and leave the rest readable. One that would
+change another field so, meets an upcaster that cannot read as `null` what a field comes from, or
+cannot tell a field's value from its guard, applies none of them: `applyAgain` answers `reconciled`, and the reconciliation reads its entry
+again on every pass, so `bounda forget-ledger stranded` does not list it,
+[freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
+counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with
+every entry after it; a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its
+entries on its own still let it go then. This holds while an instance of the previous code
+reconciles beside it too: that code leaves the entry where it stands, applying none of it, as
+[below](#redactions-across-releases).
+Once that instance has stopped, the reconciliation writes the event in its current shape and seals
+it in that same write: the fields the entry names, when every one is of that shape, or, named in an
+earlier shape, as an entry the previous code recorded names them, the fields of the current shape
+they give, those another field gives too included, which it logs as a warning, `a redaction sealed
+fields beside those it names, which this code cannot tell from them ...`: an erasure seals what may
+hold the person's data rather than leave it readable. The backfill never writes such an event in
+its current shape first: it writes nothing until a reconciliation that ran since the instance
+started, and since no instance of the previous code runs, leaves no redaction younger than a
+minute, `FORGET_LEDGER_GRACE_MS`, which an instance of the previous code may have recorded just
+before it stopped, and runs another a minute later until one has. Nor does a redaction found
+refused when it was asked, or with nothing of the person's left, hold the backfill back. One whose
+fields give fields of the current shape this code cannot tell, it can never apply, as below.
+
+The backfill writes in its current shape only an event of a type that marks a field now. Of a type
+that marks none, an event stored in an older shape stays there for good, so a redaction applied
+again that would change another field of it, or meets an upcaster that cannot read as `null` what
+a field comes from, can never apply whole with this code. It applies the entry's other targets, and the
+reconciliation reads it again on every pass, so the prune keeps it as it keeps one that waits,
+until code that can settle it runs: code whose upcasters read that value as `null` and make no
+other field of it applies it, and code that marks a field of the type waits, as above, for its
+backfill to write the event in its current shape. Since nothing it waits for ends by itself, every
+reconciliation logs it as a warning, `a redaction the forget ledger holds names a target this code
+can never apply ...`, with the person, the entry's id and why, `redact cannot reach the event
+<id>: <why>`; `status().forgetLedger.blocked` counts it, and `bounda status` says it; and it does
+not hold a [freeze](#freezing-a-tenant).
+
+This code can never apply a target that names its fields in a schema version older than the one
+its event is stored in, as one recorded by older code before the backfill wrote its event and kept
+by a copy restored after: no upcaster reads the event back into the shape that names them, `it
+names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster
+reads back`. Nor one whose fields, named as an earlier shape held them, give fields of the current
+shape it cannot tell, `... and which fields of its current shape that gives cannot be told`. Nor one
+of a type this code has no module for, as one it retired, named in another schema version than its
+event is stored in, where no marks the store recorded tie a field of the event to the person: such
+a target is sealed wherever the marks tie the person's data, never by name, and where no marks speak
+of any field the event holds, nothing tells which of its values are the person's, so every one
+counts, held in the clear too. The reconciliation applies the entry's other targets and logs it as
+a warning, `a redaction the forget ledger holds names a target this code can never apply ...`;
+`status().forgetLedger.blocked` counts it, and both prunes, the app's and `bounda forget-ledger
+prune`, keep it, with every entry after it, while that target's event holds a value of the person's
+that a key they hold opens, or one counted so; it holds no freeze, and `applyAgain` answers
+`reconciled`. While another target of the entry waits, none of it applies, and it counts in
+`waiting` and holds the freeze until that wait ends. Redact those fields again by the names the
+export gives them now.
+
+`waiting` and `blocked` count what the last reconciliation of the instance asked left: `null`
+before its first, as on a [frozen](#freezing-a-tenant) tenant, where none runs. Each instance
+counts its own, and after its start only the one that takes the periodic round, one of the
+deployment at a time, reconciles again, so another's may be stale; the warnings come from whichever
+ran.
+
 A refusal is a `ValidationError`, `redact cannot reach the event <id>: <why>`, and so is an event
 the store does not hold, of another type or that does not name the person; a stream and type the app
 knows nothing of is refused as `redact cannot reach <aggregateType>.<type>: the app has no such event
@@ -1288,7 +1427,8 @@ In one transaction it opens each field under the person's key and seals the valu
 made for the redaction and let go at once, in place, so from then on the field reads as `null`, as
 a forgotten one does, in every event, under every key and in every copy of the database restored
 from then on; it appends `PersonalDataRedacted` to the stream `bounda:<personId>`, with the events
-and fields it reached, the categories of the values, and the scheduled commands and dead letters it
+and fields it reached, each with the [schema version](#redactions-across-releases) that names its
+fields, the categories of the values, and the scheduled commands and dead letters it
 removed, never a value. In the same transaction the
 [snapshots](/concepts/long-streams/#snapshots) of those streams go, as do the person's remembered
 rejections, which may quote the old value; a scheduled command whose payload holds an old value,
@@ -1340,9 +1480,14 @@ one under way, has projected the redaction and every read model to rebuild has b
 after it, each on its own database included; the worker then removes it, and makes unreadable what
 work that read the old value just before the redaction committed wrote of it after: an event of the
 person holding it sealed, whatever its type marks, one of a retired type or of an aggregate or a
-process this code no longer has included, gets a redaction of its own, a scheduled command or a dead letter goes as above,
+process this code no longer has included, gets a redaction of its own, by the names its current
+shape gives the fields where it was written in an older one, a scheduled command or a dead letter goes as above,
 and a subscriber's last failure on an event of theirs, or kept in the clear, that quotes it has its
-text sealed for good. The entry is part of the database, so a crash or a restart only pauses it; a
+text sealed for good. An instance whose code has no module for a type the redaction reached, as
+one still running the previous code while a deploy adds that type, leaves the entry to code that
+reads it, which rebuilds the read models that derive from it, as its reconciliation waits for what
+newer code wrote; a type of an aggregate this code dropped, which the store held when it started,
+waits only while an instance on other marks runs. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
 rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
 worker's log, show both.
@@ -1352,9 +1497,10 @@ while it is checked: `redact` is allowed then, as `forget` and the export are, a
 appends the correction names the person's consent, `app.commands.correctEmail(payload, {
 processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. A redaction
 is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
-for, and a restore of a copy taken before it, or a commit that never happened, redacts them again
+for and the [schema version](#redactions-across-releases) that names them, and a restore of a copy taken before it, or a commit that never happened, redacts them again
 at the next reconciliation, under its own id and time, reaching each field sealed for the person by
-its envelope, one its type no longer marks included. A redaction racing a
+its envelope, one its type no longer marks included, and an event the copy holds in an older shape
+than the one the redaction named its fields in, as before the backfill rewrote it, as above. A redaction racing a
 forgetting is settled by whichever commits first, the other finding nothing left to open. Every
 [recipient](#recipients) that received data of the person in a category redacted is told, and a
 read model may project the event from `projections/bounda/personal-data-redacted.ts`, typed
@@ -1362,6 +1508,29 @@ read model may project the event from `projections/bounda/personal-data-redacted
 
 From the command line, `bounda redact <person> --from <file>` reads the events, one a line as JSON
 (see [the CLI reference](/reference/cli/#bounda-redact)).
+
+### Redactions across releases
+
+A redaction's entry in the forget ledger, and each event its `PersonalDataRedacted` names, record
+with every event the `schemaVersion` of the event's type whose shape names its fields: the current
+one when `redact` names them as the export gives them, the stored one when the redaction sealed the
+fields of an event in the shape it is stored in. Code that reads the type only up to an earlier
+version, as the previous release while a deploy rolls out, or after a restore and a rollback,
+cannot tell what those names are in its own shape, so it applies none of the redaction: its
+reconciliation leaves the entry where it stands and counts it in `waiting`, reads no entry past it,
+its prune keeps it, and `freezeTenant` on it rejects with
+[`SchemaAheadError`](/reference/errors/#codes), whose `redaction` is the entry's id. Code that reads
+the type up to that version or further reads each field in the shape that version names, through the
+upcasters from there, so a field renamed since, or a name given to another field since, is the one
+the redaction meant: it seals the stored fields that field comes from, or, written in the current
+shape, the fields of it that field gives. A field sealed in the shape its event is stored in is
+named in the current shape too, where the code that sealed it can tell it, as `current`: that
+shape's `schemaVersion` and its fields, which code that reads the type that far reads once the
+event is stored at that version or past it, as once the backfill wrote it so. Roll forward: once
+every instance runs the code that recorded it, the next reconciliation applies every target of it
+that code can apply, and keeps one it can never apply, as above. An entry or a `PersonalDataRedacted`
+written before Bounda recorded the version names none, and its fields are read as before, in
+whichever shape of the event holds them, by any code.
 
 ## Personal data in read models
 
@@ -1471,8 +1640,9 @@ longer matches anything, nor tells two forgotten rows apart, and its key field t
 
 A column that SQL must sort or filter by range is kept in the clear with
 `.personal({ clear: true })`. It is stored as it is, so the read model must project
-`PersonalDataForgotten` from `projections/bounda/personal-data-forgotten.ts`, or
-`.bounda/types.ts` does not compile and the app does not start:
+`PersonalDataForgotten`, from `projections/bounda/personal-data-forgotten.ts` or from another
+projection of `projections/bounda/` whose `on` names it, or `.bounda/types.ts` does not compile and
+the app does not start:
 
 ```ts
 // app/read/customer-directory/projections/bounda/personal-data-forgotten.ts
@@ -3133,13 +3303,51 @@ status.
    is committed now, as a [reconciliation](#what-the-runtime-does-with-it) does, young entries
    included: a `forget`, `restrict` or `redact` whose intention landed before the freeze and whose
    own commit the freeze refuses resolves as committed. A committed entry among them says the
-   database went back, a [restore](#restores) counted then.
+   database went back, a [restore](#restores) counted then. An entry that cannot be committed yet
+   is not left behind: a redaction that [waits](#correcting-a-persons-data) to apply whole to an
+   event stored in an older shape, one that names an event's fields in a
+   [schema version](#redactions-across-releases) only newer code reads, or an entry naming a
+   category this code neither declares nor retires, which newer code wrote. `freezeTenant` commits
+   the rest, then rejects, with `ValidationError` for the first redaction, `The forget ledger holds
+   a redaction, <id>, that waits to apply to an event stored in an older shape, ...`, naming the
+   entry it applies where it was applied again by hand, `SchemaAheadError` for the second, and
+   `CategoryAheadError` for the category, freezing nothing: once the database's fence stands open,
+   it lowers the ledger's fence it raised, so the ledger takes every forgetting, restriction and
+   redaction again, as the database does. Call it again once the deploy has finished. A redaction
+   with a target this code can [never apply](#correcting-a-persons-data) is kept in the ledger,
+   warned of, and the freeze goes on, its other targets applied; one that waits for the previous
+   code rejects it, as above, until that code has stopped.
 3. The database's, and the tenant key store's record.
 4. Each read model's. A projection that had not caught up stays where it was, and the export says
    how far each one got.
 
 A copy of the database restored under the app is settled before any of it. Calling it again
 resolves to the same freeze, with the time it first took, and finishes one cut short.
+
+On one instance, freezes and unfreezes run one after the other. Beside another instance, as
+`bounda freeze-tenant` beside an admin route, or a call tried again on another node, each sets the
+ledger's fence and the database's by a compare-and-set, under a token of its own: a freeze raises
+the database's fence only over the one it read before it raised the ledger's, and a freeze or an
+unfreeze lowers the ledger's fence only from the one it read before it set the database's open. A
+call whose compare-and-set finds a fence changed meanwhile reads both again before it goes on. The
+tenant key record follows: a freeze writes it frozen only while it stands as the freeze read it
+before the database's fence, and an unfreeze lifts it before it opens the database's fence and
+again after, going round again when a freeze froze the database in between. So the database is
+never frozen while the ledger is open, whatever runs beside, and whatever stops or stalls between
+two steps:
+
+- A second freeze freezes over the first's fences, and both resolve to the same freeze.
+- Of two freezes whose drains differ, as in a deploy where an entry waits for one release and not
+  the other, the one that rejects leaves the ledger frozen once the other froze the database.
+- A freeze beside an unfreeze ends with every store and the key record frozen or every one open,
+  as whichever of the two set the database's fence last left them.
+- A call that stops between two steps leaves at most the ledger's fence raised with the database's
+  open, a freeze cut short, which the next freeze or unfreeze finishes, or the key record behind
+  the database's fence, which the next call, or the keeper of a freeze the record holds, settles.
+- A read model's fence follows the database's: each call sets it to the very fence it gave the
+  database, token included, and only while the database still holds that fence, so a delayed call
+  never leaves a read model frozen beside an open database, nor open beside a frozen one.
+
 `app.status().frozenTenant` is `{ frozenAt, whole }`, `whole` `false` while a store is not frozen
 yet, and `bounda status` prints `frozen tenant: since ...`; `null` while the tenant is not frozen.
 
@@ -3178,7 +3386,8 @@ declaration, or to the next pass of any instance.
 The record is the freeze's own account, kept apart from the database, so a copy restored by hand,
 which brings back the fence it held, does not lift it: while the record says the tenant is frozen,
 a start, each pass of an instance that runs a worker and each look of one that does not raise
-again the fence of any database of the tenant that shows it open, and log it. A forgotten tenant's
+again the fence of any database of the tenant that shows it open, the ledger's first, as a freeze
+raises them, and log it. A forgotten tenant's
 database is settled again the same way, from its fence. See
 [Limitations](/reference/limitations/) for the moments before.
 
@@ -3206,7 +3415,7 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`10`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`11`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
@@ -3218,6 +3427,9 @@ then hands out, in this order:
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
 | `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
+
+Every part names an event type by the name it has now, what was stored, filed or recorded before
+the type was [renamed](/guides/changing-events/#renaming-an-event-type) included.
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the
 controller, [article 15(4)](#someone-elses-data) keeps from one person what quotes another; between
@@ -3265,8 +3477,9 @@ and the [host log](#refused-requests) are not the runtime's to hand back: they w
 `tenantExportJsonLines(parts)` writes it as [JSON Lines](https://jsonlines.org/), one part per line,
 each a `{ kind, ... }` as the table names it: a format anything reads a line at a time, documented
 by these types (`TenantExportPart` and those it names). `readTenantExport(body)` reads such a file
-back, a part at a time, and checks it is whole: a header of this format and version first, every
-part in its place, and last an `end` that counts what came before it. It throws at the first thing
+back, a part at a time, and checks it is whole: a header of this format and version first, or of
+version 10, which the release before wrote and which it reads as version 11, every part in its
+place, and last an `end` that counts what came before it. It throws at the first thing
 out of place, so reaching its end without a throw means the file holds the whole export.
 
 The tenant is frozen, so the export is one cut of every store: the stream up to the header's
@@ -3592,7 +3805,10 @@ recipient told, and resolves `false` when it removed part only, so the runtime c
 its next pass, and leaves its fence as it is; its `fence`, a `TenantFenceStore`, is the tenant's
 [freeze](#freezing-a-tenant) or forgetting there: once raised, `append` and `raiseMark` reject
 with its error, which `fenceError` makes, and write nothing, and `set` resolves once the writes
-under way ended, `nextFence` saying what it leaves (`forgotten` is final). A ledger several
+under way ended, `nextFence` saying what it leaves (`forgotten` is final): given `{ expected }`,
+the fence asked for, its `token` kept, only while the fence stands as expected, token included,
+compared and set in one atomic step, which [freezes on several instances](#freezing-a-tenant) rest
+on. A ledger several
 instances write checks the fence in the same atomic step as the write, a transaction or a compare;
 one only the tenant's own writer writes may check it in that writer.
 `forgetLedgerContract` from `@bounda-dev/core/adapter/testing` is the test it has to pass, a write
@@ -3725,8 +3941,10 @@ that is removed: set it a little longer than your oldest restorable backup.
 forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db" }), keepFor: "35d" },
 ```
 
-The instance that takes a periodic round prunes after it, through the ledger's `prune`, and a
-forgetting older than `keepFor` is not appended at all. A ledger of your own without `prune`
+The instance that takes a periodic round prunes after it, through the ledger's `prune`, keeping
+the oldest entry the round left to apply later, as a [redaction that
+waits](#correcting-a-persons-data), and every one after it, and a forgetting older than `keepFor`
+is not appended at all. A ledger of your own without `prune`
 expires each entry on its own instead, `keepFor` after its forgetting, and never one before an
 entry of an earlier time, so the withdrawal of a [refused
 redaction](#correcting-a-persons-data), a millisecond after its intention, outlives it. A backup older than
@@ -3847,7 +4065,11 @@ restrictions is applied only while no later change is held, and a store left beh
 interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore; one
-nothing applies any more is refused. `--actor` names who does it in each event appended and its
+nothing applies any more is refused. A redaction that applies none of its fields while an instance of
+the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
+shape may, is left to the reconciliation too: the record of its application waits in the ledger
+until that instance stops, or, for a field it names as only that shape holds it, until the backfill
+writes the event in its current shape. `--actor` names who does it in each event appended and its
 log line. A backup taken between an entry's time and when it was applied again lacks it, and its
 cursor read past the entry's time: restored, its reconciliation reads the record of the application,
 made after, and applies the entry again, counting the restore its loss tells as it counts any

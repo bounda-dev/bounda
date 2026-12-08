@@ -9,6 +9,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectForgotten, expectRedacted } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { settledMark } from "../read-model/sealed-settle.ts";
 import { readPart } from "../test-support.ts";
 import { epochMark, epochNumber } from "./blind-index.ts";
@@ -24,7 +25,7 @@ type Events = Record<string, (payload: unknown) => unknown>;
 
 const DAY = 86_400_000;
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -133,7 +134,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const adapters: readonly (readonly [string, () => Adapter])[] = [
   ["in memory", () => memory()],

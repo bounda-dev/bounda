@@ -10,6 +10,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { expectForgotten } from "../../testing/expect-forgotten.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS, BACKFILL_LEASE_MS, BACKFILL_PREFIX } from "./backfill.ts";
@@ -28,7 +29,7 @@ interface Follow {
 // the name `email` an upcast gives it, and the agent of the process's state.
 const registryOf = (version: 1 | 2): Registry => {
   const marked = version === 2;
-  return {
+  return stamped({
     aggregates: {
       contact: {
         state: { initialState: {} },
@@ -165,7 +166,7 @@ const registryOf = (version: 1 | 2): Registry => {
       },
     },
     readModels: {},
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 const stops: (() => Promise<void>)[] = [];

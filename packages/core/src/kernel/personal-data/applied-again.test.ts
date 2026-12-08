@@ -23,7 +23,7 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 // What each entry applies is the reconciliation's, pinned where it decides it: here only the order
 // of the checks around it and what is told of it.
-const applied = vi.hoisted(() => new Map<string, string | null>());
+const applied = vi.hoisted(() => new Map<string, string | { readonly waits: Error } | null>());
 // What each call was given, in turn, and the entries it records first, by id.
 const calls = vi.hoisted(() => [] as ApplyEntryAgainArgs[]);
 const recording = vi.hoisted(() => new Set<string>());
@@ -103,6 +103,70 @@ describe("applying entries again", () => {
     ).toEqual([
       { applied: "nothing", committed: false },
       { applied: "forgot", committed: true },
+    ]);
+  });
+
+  it("tells each person it forgot, and leaves to the reconciliation, as intentions, the redactions that wait or that this code can never apply whole", async () => {
+    const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    const clock = createFixedClock(new Date(CURSOR));
+    const ids = createSequentialIdGenerator({ prefix: "w" });
+    const intentions = createForgetIntentions({
+      categories: unrecordedCategories,
+      ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+      ids,
+      clock,
+      logger: silentLogger,
+    });
+    const outcomes = {
+      "w-forgot": "forgetting",
+      "w-redacted": "redaction",
+      "w-waiting": { waits: new Error("it waits") },
+      "w-blocked": "blocked",
+    } as const;
+    for (const [id, outcome] of Object.entries(outcomes)) {
+      recording.add(id);
+      applied.set(id, outcome);
+    }
+    const lost = "2026-01-01T00:00:00.000Z";
+    const redaction = (id: string): ForgetLedgerEntry => ({
+      ...entry(id, lost),
+      redaction: { events: [] },
+    });
+    const forgotten: string[] = [];
+    const done = await applyEntriesAgain({
+      formers: async () => [],
+      storage,
+      ledger,
+      intentions,
+      ids,
+      clock,
+      logger: silentLogger,
+      entries: [
+        entry("w-forgot", lost),
+        redaction("w-redacted"),
+        redaction("w-waiting"),
+        redaction("w-blocked"),
+      ],
+      actor: undefined,
+      forgotten: (personId: string) => forgotten.push(personId),
+    } as unknown as ApplyEntriesAgainArgs);
+    expect(done.map(({ eventId, kind, outcome }) => [eventId, kind, outcome])).toEqual([
+      ["w-forgot", "forgetting", "applied"],
+      ["w-redacted", "redaction", "applied"],
+      ["w-waiting", "redaction", "reconciled"],
+      ["w-blocked", "redaction", "reconciled"],
+    ]);
+    expect(forgotten).toEqual(["p-w-forgot"]);
+    expect(
+      (await ledger.read({ limit: 10 })).map(({ appliedAgain, committed }) => [
+        appliedAgain?.eventId,
+        committed ?? true,
+      ]),
+    ).toEqual([
+      ["w-forgot", true],
+      ["w-redacted", true],
+      ["w-waiting", false],
+      ["w-blocked", false],
     ]);
   });
 

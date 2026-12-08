@@ -3,6 +3,13 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import {
+  formerNameProblem,
+  lineageOf,
+  mergedNameProblem,
+  mergedReactionProblem,
+  type NamingReaction,
+} from "../../modules/lineage.ts";
 import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
@@ -143,14 +150,60 @@ const compileDeadlines = (
   );
 };
 
-// The qualified event types of the app: those a process can name, and those the app retired.
+interface FormerName {
+  readonly now: string;
+  readonly aggregate: string;
+  // The current name, or that of the retired event it became, unqualified.
+  readonly type: string;
+  readonly retired: boolean;
+  readonly merged: boolean;
+}
+
+// The qualified event types of the app: those a process can name, those the app retired, and
+// the former and merged names of either, with what each is now.
 interface KnownEvents {
   readonly current: ReadonlySet<string>;
   readonly retired: ReadonlySet<string>;
+  readonly former: ReadonlyMap<string, FormerName>;
 }
 
 const retiredEvent = (path: string, qualified: string): ConfigurationError =>
   new ConfigurationError(`${path}: "${qualified}" is a retired event, which nothing reacts to`);
+
+// What a name a config or `correlate` gives is refused for, `null` for a current event: a typed
+// config never names a retired or former one, so it is told what that is now. `names` holds the
+// others its list of the config, or the `correlate`, gives.
+const refusalOf = (
+  path: string,
+  name: string,
+  known: KnownEvents,
+  reaction: Extract<NamingReaction, "process" | "correlate">,
+  names: readonly string[],
+): ConfigurationError | null => {
+  if (known.current.has(name)) return null;
+  if (known.retired.has(name)) return retiredEvent(path, name);
+  const former = known.former.get(name);
+  if (former === undefined) {
+    return new ConfigurationError(
+      `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
+    );
+  }
+  if (former.retired) {
+    return new ConfigurationError(
+      `${path}: "${name}" is now "${former.now}", a retired event, which nothing reacts to`,
+    );
+  }
+  const naming = {
+    name: name.slice(former.aggregate.length + 1),
+    type: former.type,
+    aggregate: former.aggregate,
+    reaction,
+    named: names.includes(former.now),
+  };
+  return new ConfigurationError(
+    `${path}: ${former.merged ? mergedNameProblem(naming) : formerNameProblem(naming)}`,
+  );
+};
 
 const knownEvents = (
   path: string,
@@ -158,37 +211,79 @@ const knownEvents = (
   known: KnownEvents,
 ): ReadonlySet<string> => {
   for (const name of names) {
-    if (known.retired.has(name)) throw retiredEvent(path, name);
-    if (!known.current.has(name)) {
-      throw new ConfigurationError(
-        `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
-      );
-    }
+    const refused = refusalOf(path, name, known, "process", names);
+    if (refused !== null) throw refused;
   }
   return new Set(names);
 };
 
+// The event key of the handler a process has for each current event of a source, named after it
+// or a former name of it.
+const handledBy = (
+  source: string,
+  byEvent: ProcessEntry["handlers"][string],
+  known: KnownEvents,
+): ReadonlyMap<string, string> => {
+  const keys = new Map<string, string>();
+  for (const eventKey of Object.keys(byEvent)) {
+    const named = qualifiedEventType(source, capitalize(eventKey));
+    const former = known.former.get(named);
+    if (former?.merged === true) continue;
+    const qualified = former?.now ?? named;
+    if (known.current.has(qualified) && !keys.has(qualified)) keys.set(qualified, eventKey);
+  }
+  return keys;
+};
+
+// A handler's file names the event it takes; one named after a former name takes the current
+// event, so renaming an event leaves its handlers as they are, but one named after a merged name
+// would take every event of the type it was merged into.
 const compileHandlers = (
   path: string,
   entry: ProcessEntry,
   known: KnownEvents,
-): ProcessRuntime["handlers"] =>
-  Object.fromEntries(
-    Object.entries(entry.handlers).flatMap(([source, handlers]) =>
-      Object.entries(handlers).map(([eventKey, handler]) => {
-        const qualified = qualifiedEventType(source, capitalize(eventKey));
-        if (known.retired.has(qualified)) {
-          throw retiredEvent(`${path}.handlers.${source}.${eventKey}`, qualified);
-        }
-        if (!known.current.has(qualified)) {
-          throw new ConfigurationError(
-            `${path}.handlers.${source}.${eventKey}: "${qualified}" is not an event of the app`,
-          );
-        }
-        return [qualified, handler.handler as ProcessRuntime["handlers"][string]];
-      }),
-    ),
-  );
+): ProcessRuntime["handlers"] => {
+  const handlers: Record<string, ProcessRuntime["handlers"][string]> = {};
+  const files: Record<string, string> = {};
+  for (const [source, byEvent] of Object.entries(entry.handlers)) {
+    const kept = handledBy(source, byEvent, known);
+    for (const [eventKey, handler] of Object.entries(byEvent)) {
+      const at = `${path}.handlers.${source}.${eventKey}`;
+      const named = qualifiedEventType(source, capitalize(eventKey));
+      const former = known.former.get(named);
+      if (known.retired.has(named)) throw retiredEvent(at, named);
+      if (former?.retired === true) {
+        throw new ConfigurationError(
+          `${at}: "${named}" is now "${former.now}", a retired event, which nothing reacts to`,
+        );
+      }
+      if (former?.merged === true) {
+        throw new ConfigurationError(
+          `${at}: ${mergedReactionProblem({
+            name: capitalize(eventKey),
+            type: former.type,
+            aggregate: source,
+            reaction: "handler",
+            handledBy: kept.get(former.now),
+          })}`,
+        );
+      }
+      const qualified = former?.now ?? named;
+      if (!known.current.has(qualified)) {
+        throw new ConfigurationError(`${at}: "${qualified}" is not an event of the app`);
+      }
+      const other = files[qualified];
+      if (other !== undefined) {
+        throw new ConfigurationError(
+          `${at}: "${qualified}" is handled by ${path}.handlers.${source}.${other} too; keep one of them`,
+        );
+      }
+      files[qualified] = eventKey;
+      handlers[qualified] = handler.handler as ProcessRuntime["handlers"][string];
+    }
+  }
+  return handlers;
+};
 
 const isCorrelation = (value: unknown): value is ProcessCorrelation =>
   typeof value === "object" &&
@@ -238,8 +333,10 @@ const compileCorrelate = (
     );
   }
   const correlators: Record<string, Correlator> = {};
+  const correlated = declared.map(({ event }) => event);
   for (const { event, correlate: correlator } of declared) {
-    if (known.retired.has(event)) throw retiredEvent(`${path}.correlate`, event);
+    const refused = refusalOf(`${path}.correlate`, event, known, "correlate", correlated);
+    if (refused !== null) throw refused;
     if (correlators[event] !== undefined) {
       throw new ConfigurationError(`${path}.correlate: "${event}" is correlated twice`);
     }
@@ -378,13 +475,29 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
     new Set(Object.values(events).flatMap((byType) => Object.values(byType)));
   const current = qualified((entry) => Object.keys(entry.events));
   const retired = qualified((entry) => Object.keys(entry.retired ?? {}));
-  const known: KnownEvents = { current: typesOf(current), retired: typesOf(retired) };
-  // A config that names a retired event, which typing keeps it from, is told it is retired rather
-  // than handed `undefined`.
+  const formerly: Record<string, Record<string, string>> = {};
+  const former = new Map<string, FormerName>();
+  for (const aggregate of Object.keys(registry.aggregates)) {
+    for (const [name, of] of lineageOf(registry.aggregates, aggregate)) {
+      if (name === of.type) continue;
+      const qualifiedName = qualifiedEventType(aggregate, name);
+      formerly[aggregate] = { ...formerly[aggregate], [name]: qualifiedName };
+      former.set(qualifiedName, {
+        now: qualifiedEventType(aggregate, of.type),
+        aggregate,
+        type: of.type,
+        retired: of.retired,
+        merged: of.merged,
+      });
+    }
+  }
+  const known: KnownEvents = { current: typesOf(current), retired: typesOf(retired), former };
+  // A config that names a retired or former event, which typing keeps it from, is told what it is
+  // now rather than handed `undefined`.
   const events: AppEvents = Object.fromEntries(
     Object.entries(current).map(([aggregate, byType]) => [
       aggregate,
-      { ...retired[aggregate], ...byType },
+      { ...formerly[aggregate], ...retired[aggregate], ...byType },
     ]),
   );
   const all = Object.entries(registry.aggregates).flatMap(([aggregate, entry]) =>

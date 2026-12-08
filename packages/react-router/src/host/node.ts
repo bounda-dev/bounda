@@ -1,6 +1,7 @@
 import {
   type AppRegistry,
   ConfigurationError,
+  checkGeneratedRegistry,
   type Registry,
   withErrorText,
 } from "@bounda-dev/core";
@@ -47,9 +48,10 @@ const explainWorkers =
 /**
  * The host the `bounda()` Vite plugin serves the app from: in Node, `createBounda` booting the
  * project; under the `workerd` condition, the one of `@bounda-dev/react-router/cloudflare`. Not
- * meant to be called by hand: call either `createBounda` instead. In Node the boot rejects with
- * `ConfigurationError` when the configuration needs the Workers runtime, as `cloudflare()` does;
- * otherwise it throws as `createBounda` does.
+ * meant to be called by hand: call either `createBounda` instead. Throws `ConfigurationError` for
+ * a registry an older `bounda generate` wrote. In Node the boot rejects with `ConfigurationError`
+ * when the configuration needs the Workers runtime, as `cloudflare()` does; otherwise it throws as
+ * `createBounda` does.
  */
 export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>({
   root,
@@ -58,8 +60,9 @@ export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>
   consistency,
   errorText,
   tenantApps,
-}: CreateHostArgs<R>): Bounda<R> =>
-  createBounda<R>({
+}: CreateHostArgs<R>): Bounda<R> => {
+  checkGeneratedRegistry(registry);
+  return createBounda<R>({
     boot: (args) =>
       boot<R>({
         ...(root === undefined ? {} : { root }),
@@ -72,3 +75,4 @@ export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>
     ...(tenantApps === undefined ? {} : { tenantApps }),
     registry,
   });
+};

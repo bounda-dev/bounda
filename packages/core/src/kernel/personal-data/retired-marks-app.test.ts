@@ -18,6 +18,7 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { ledgerFor } from "../test-support.ts";
@@ -131,7 +132,7 @@ const personalDataOf = (invoices: Invoices) =>
 // `ReminderSent` never had a module, and is retired in every deploy: only a store written past the
 // runtime holds one.
 const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =>
-  ({
+  stamped({
     ...personalDataOf(invoices),
     aggregates: {
       customer: {
@@ -157,7 +158,7 @@ const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =
       },
     },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 const directories: string[] = [];
@@ -557,7 +558,10 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     };
     await expect(
       rebuildReadModel({
-        registry: { ...registryOf("retired", "dropped"), readModels: { customers } } as never,
+        registry: stamped({
+          ...registryOf("retired", "dropped"),
+          readModels: { customers },
+        } as never),
         config: {
           storage: adapter,
           runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
@@ -1368,7 +1372,7 @@ describe("retiring a type that opened streams of an aggregate whose state begin 
   // `imported` is how `TicketImported` folds: opening a stream with `begin`, or after it with
   // `evolve`.
   const ticketRegistry = (retired: boolean, imported: "begin" | "evolve" = "begin") =>
-    ({
+    stamped({
       aggregates: {
         ticket: {
           state: { initialState: { status: "none" } },
@@ -1392,7 +1396,7 @@ describe("retiring a type that opened streams of an aggregate whose state begin 
         },
       },
       readModels: {},
-    }) as unknown as Registry;
+    } as unknown as Registry);
 
   it("is refused at start, naming the type and keeping its module as the way out", async () => {
     const adapter = memory();

@@ -56,10 +56,62 @@ describe("buildAggregates", () => {
     expect(byName.order?.events.orderPaid).toMatchObject({ upcasts: [], schemaVersion: 1 });
   });
 
+  it("reads every name an event was stored under, current, former and retired, as its current one", () => {
+    const upcast = (payload: unknown): unknown => payload;
+    const { byName } = buildAggregates({
+      registry: {
+        aggregates: {
+          order: {
+            ...orderRegistry.aggregates.order,
+            retired: { orderNoted: { retired: true } },
+            upcasts: {
+              orderPlaced: { formerly: ["OrderCreated"], upcasts: [upcast] },
+              orderNoted: { formerly: ["OrderRemarked"] },
+            },
+          },
+        } as Registry["aggregates"],
+        readModels: {},
+      },
+      ports,
+    });
+    const order = byName.order;
+    expect(Object.fromEntries(order?.lineage ?? [])).toEqual({
+      OrderCreated: {
+        type: "OrderPlaced",
+        retired: false,
+        identity: "OrderCreated",
+        merged: false,
+      },
+      OrderPlaced: { type: "OrderPlaced", retired: false, identity: "OrderCreated", merged: false },
+      OrderPaid: { type: "OrderPaid", retired: false, identity: "OrderPaid", merged: false },
+      OrderArchived: {
+        type: "OrderArchived",
+        retired: false,
+        identity: "OrderArchived",
+        merged: false,
+      },
+      OrderRemarked: {
+        type: "OrderNoted",
+        retired: true,
+        identity: "OrderRemarked",
+        merged: false,
+      },
+      OrderNoted: { type: "OrderNoted", retired: true, identity: "OrderRemarked", merged: false },
+    });
+    // What writes knows only the current names, and the version counts on across the rename.
+    expect(Object.keys(order?.eventsByType ?? {})).toEqual([
+      "OrderPlaced",
+      "OrderPaid",
+      "OrderArchived",
+    ]);
+    expect([...(order?.retired ?? [])]).toEqual(["OrderNoted"]);
+    expect(order?.events.orderPlaced?.schemaVersion).toBe(2);
+  });
+
   it("defaults the aggregate id field and the initial state without a state module", () => {
     const registry: Registry = {
       aggregates: {
-        customer: { events: {}, commands: {}, policies: {}, processes: {} },
+        customer: { events: {}, commands: {}, policies: {}, processes: {}, literals: {} },
       },
       readModels: {},
     };
@@ -109,6 +161,7 @@ describe("buildAggregates", () => {
           commands: {},
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},
@@ -123,6 +176,7 @@ describe("buildAggregates", () => {
           commands: { ship: { module: { payload: (() => "nope") as never, handler: () => [] } } },
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},
@@ -136,8 +190,20 @@ describe("buildAggregates", () => {
     const module = { payload: ({ z }: PayloadArgs) => z.object({}), handler: () => [] };
     const registry: Registry = {
       aggregates: {
-        order: { events: {}, commands: { archive: { module } }, policies: {}, processes: {} },
-        customer: { events: {}, commands: { archive: { module } }, policies: {}, processes: {} },
+        order: {
+          events: {},
+          commands: { archive: { module } },
+          policies: {},
+          processes: {},
+          literals: {},
+        },
+        customer: {
+          events: {},
+          commands: { archive: { module } },
+          policies: {},
+          processes: {},
+          literals: {},
+        },
       },
       readModels: {},
     };
@@ -214,6 +280,7 @@ describe("foldState", () => {
           commands: {},
           policies: {},
           processes: {},
+          literals: {},
         },
       },
       readModels: {},

@@ -115,6 +115,26 @@ export type {
   StoredEventOf,
   StoredEventUnion,
 } from "./event.ts";
+export type { CheckGeneratedRegistryFunction } from "./generated.ts";
+export { checkGeneratedRegistry } from "./generated.ts";
+export type {
+  LineageExport,
+  LineageProblem,
+  LineageProblemsArgs,
+  LineageProblemsFunction,
+  MergedReactionProblemArgs,
+  MergedReactionProblemFunction,
+  NamedReaction,
+  NameProblemArgs,
+  NameProblemFunction,
+  NamingReaction,
+} from "./lineage.ts";
+export {
+  formerNameProblem,
+  lineageProblems,
+  mergedNameProblem,
+  mergedReactionProblem,
+} from "./lineage.ts";
 export type {
   CapitalizeFunction,
   PolicyTriggerArgs,

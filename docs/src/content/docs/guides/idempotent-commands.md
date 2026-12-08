@@ -51,7 +51,9 @@ command nor brings back what the person had erased. The key is stored only as an
 database's key, its text sealed with the answer, so a key that quotes someone is never kept in the
 clear either. An answer sealed under other [personal-data marks](/guides/personal-data/#remembered-answers)
 than the app runs with is erased, and its key rejects the same way: a deploy that changes what is
-marked personal erases the answers remembered before it.
+marked personal erases the answers remembered before it. One that
+[renames an event type](/guides/changing-events/#renaming-an-event-type) changes no mark, so the
+answers remembered before it replay after it, their `eventTypes` under the current names.
 
 This is not the `idempotencyKey` a command handler receives: that one is the command's own id,
 for the provider the handler calls, the same across the runs a concurrency conflict causes

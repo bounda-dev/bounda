@@ -104,6 +104,7 @@ import {
   type ReadModelTransactArgs,
   type Storage,
   type TenantFence,
+  type TenantFenceSetOptions,
   type TenantFenceState,
   type TenantFenceStore,
 } from "@bounda-dev/core/adapter";
@@ -201,12 +202,18 @@ describe("the tenant's client calls", () => {
   it("put every store behind a fence its writes check in their own transaction", () => {
     expectTypeOf<TenantFenceState>().toEqualTypeOf<"open" | "frozen" | "forgotten">();
     expectTypeOf<TenantFence>().toEqualTypeOf<
-      | { readonly state: "open" }
-      | { readonly state: "frozen" | "forgotten"; readonly tenant: string; readonly since: string }
+      | { readonly state: "open"; readonly token?: string }
+      | {
+          readonly state: "frozen" | "forgotten";
+          readonly tenant: string;
+          readonly since: string;
+          readonly token?: string;
+        }
     >();
+    expectTypeOf<TenantFenceSetOptions>().toEqualTypeOf<{ readonly expected?: TenantFence }>();
     expectTypeOf<TenantFenceStore>().toEqualTypeOf<{
       read(): Promise<TenantFence>;
-      set(fence: TenantFence): Promise<TenantFence>;
+      set(fence: TenantFence, options?: TenantFenceSetOptions): Promise<TenantFence>;
     }>();
     expectTypeOf<Storage["fence"]>().toEqualTypeOf<TenantFenceStore>();
     expectTypeOf<Storage["forgotten"]>().toEqualTypeOf<() => Storage>();
@@ -217,6 +224,7 @@ describe("the tenant's client calls", () => {
     expectTypeOf<ForgetLedger["fence"]>().toEqualTypeOf<TenantFenceStore>();
     expectTypeOf(fenceError).toEqualTypeOf<FenceErrorFunction>();
     expectTypeOf(nextFence).returns.toEqualTypeOf<TenantFence>();
+    expectTypeOf(nextFence).parameter(2).toEqualTypeOf<TenantFenceSetOptions | undefined>();
     expectTypeOf(isFenceError).guards.toEqualTypeOf<TenantFrozenError | TenantForgottenError>();
   });
 

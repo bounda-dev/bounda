@@ -4,9 +4,16 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { discoverProject } from "../discover.ts";
 import { fingerprintStates, readStateSources } from "../fingerprint.ts";
-import type { ProjectModel } from "../model.ts";
+import type {
+  AggregateModel,
+  EventModel,
+  PolicyModel,
+  ProjectionModel,
+  ProjectModel,
+} from "../model.ts";
 import { emitProject } from "./index.ts";
 import { importPath } from "./paths.ts";
+import { emitRegister } from "./register.ts";
 import { emitRegistry } from "./registry.ts";
 import { emitTypes } from "./types.ts";
 
@@ -69,7 +76,8 @@ const model: ProjectModel = {
       policies: [
         {
           key: "audit",
-          triggerKey: null,
+          on: null,
+          triggerKeys: [],
           source: null,
           path: "/project/app/domain/order/policies/audit.ts",
           relativePath: "app/domain/order/policies/audit.ts",
@@ -139,6 +147,8 @@ const model: ProjectModel = {
         {
           aggregate: "shipment",
           eventKey: "created",
+          on: null,
+          triggerKeys: ["created"],
           path: "/project/app/read/shipments/projections/shipment/created.ts",
           relativePath: "app/read/shipments/projections/shipment/created.ts",
         },
@@ -178,7 +188,8 @@ const withPorts: ProjectModel = {
         ...(model.aggregates[0] as ProjectModel["aggregates"][number]).policies,
         {
           key: "notifyOnOrderPlaced",
-          triggerKey: "orderPlaced",
+          on: null,
+          triggerKeys: ["orderPlaced"],
           path: "/project/app/domain/order/policies/notify-on-order-placed.ts",
           relativePath: "app/domain/order/policies/notify-on-order-placed.ts",
           source: "shipment",
@@ -218,6 +229,9 @@ describe("emitRegistry", () => {
               upcasts: {
                 path: "/project/app/domain/shipment/created.upcast.ts",
                 relativePath: "app/domain/shipment/created.upcast.ts",
+                chain: true,
+                formerly: [],
+                merged: [],
               },
             },
           ],
@@ -256,6 +270,7 @@ describe("emitRegistry", () => {
               typeName: "Delayed",
               path: "/project/app/domain/shipment/delayed.ts",
               relativePath: "app/domain/shipment/delayed.ts",
+              upcasts: null,
             },
           ],
         },
@@ -298,6 +313,9 @@ describe("emitRegistry", () => {
               upcasts: {
                 path: "/project/app/domain/shipment/created.upcast.ts",
                 relativePath: "app/domain/shipment/created.upcast.ts",
+                chain: true,
+                formerly: [],
+                merged: [],
               },
             },
           ],
@@ -417,18 +435,23 @@ export const registry = {
           handlers: {},
         },
       },
+      literals: {
+        policies: { audit: { on: null } },
+      },
     },
     shipment: {
       events: { created: shipmentCreated },
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
     ticket: {
       events: { created: ticketCreated },
       commands: {},
       policies: {},
       processes: {},
+      literals: {},
     },
   },
   readModels: {
@@ -436,10 +459,115 @@ export const registry = {
       view: shipmentsView,
       projections: { shipment: { created: shipmentsOnShipmentCreated } },
       queries: {},
+      literals: {
+        projections: { shipment: { created: { on: null } } },
+      },
     },
   },
 } as const satisfies Registry;
 `);
+  });
+});
+
+describe("emitRegistry and what the generator read", () => {
+  const upcast = (key: string, formerly: readonly string[], merged: readonly string[]) => ({
+    path: `/project/app/domain/shipment/${key}.upcast.ts`,
+    relativePath: `app/domain/shipment/${key}.upcast.ts`,
+    chain: false,
+    formerly,
+    merged,
+  });
+
+  it("writes beside the modules each on, formerly and merged it read, and null for one a module does not export", () => {
+    const [order, shipment, ticket] = model.aggregates as [
+      AggregateModel,
+      AggregateModel,
+      AggregateModel,
+    ];
+    const shipments = model.readModels[0] as ProjectModel["readModels"][number];
+    const read: ProjectModel = {
+      ...model,
+      aggregates: [
+        {
+          ...order,
+          policies: [
+            ...order.policies,
+            { ...(order.policies[0] as PolicyModel), key: "settle", on: "OrderPaid" },
+          ],
+        },
+        {
+          ...shipment,
+          events: [
+            {
+              ...(shipment.events[0] as EventModel),
+              upcasts: upcast("created", [], ["Opened", "Raised"]),
+            },
+          ],
+          retired: [
+            {
+              key: "lost",
+              typeName: "Lost",
+              path: "/project/app/domain/shipment/lost.ts",
+              relativePath: "app/domain/shipment/lost.ts",
+              upcasts: upcast("lost", ["Missing"], []),
+            },
+          ],
+        },
+        ticket,
+      ],
+      readModels: [
+        {
+          ...shipments,
+          projections: [
+            {
+              ...(shipments.projections[0] as ProjectionModel),
+              on: ["Created", "Opened"],
+            },
+          ],
+        },
+        {
+          name: "archive",
+          directory: "/project/app/read/archive",
+          view: {
+            path: "/project/app/read/archive/view.ts",
+            relativePath: "app/read/archive/view.ts",
+          },
+          ports: [],
+          projections: [],
+          queries: [],
+        },
+      ],
+    };
+    const { content } = emitRegistry({ model: read, path: "/project/.bounda/registry.ts" });
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        policies: { audit: { on: null }, settle: { on: "OrderPaid" } },',
+        "      },",
+      ].join("\n"),
+    );
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        upcasts: { created: { formerly: null, merged: ["Opened", "Raised"] }, lost: { formerly: ["Missing"], merged: null } },',
+        "      },",
+      ].join("\n"),
+    );
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        projections: { shipment: { created: { on: ["Created", "Opened"] } } },',
+        "      },",
+      ].join("\n"),
+    );
+    // An aggregate with no upcast module and no policy, or a read model with no projection, has
+    // nothing to hold its modules to, and says so: a registry without them is an older
+    // generator's.
+    expect(content).toMatch(
+      /\n {4}archive: \{\n {6}view: \w+,\n {6}projections: \{\},\n {6}queries: \{\},\n {6}literals: \{\},\n {4}\},\n/,
+    );
+    expect(content.match(/literals: \{\n/g)).toHaveLength(3);
+    expect(content.match(/literals: \{\},/g)).toHaveLength(2);
   });
 });
 
@@ -546,6 +674,8 @@ type Expect<Check extends true> = Check;
 export type PersonalCategory = never;
 export type RetiredPersonalCategory = never;
 
+export type ForgettingReadModel = never;
+
 export type ShipmentsRow = core.RowOf<typeof import("../app/read/shipments/view.ts")>;
 export type ShipmentsFieldTypes = core.FieldTypesOf<typeof import("../app/read/shipments/view.ts")>;
 export type ShipmentsPorts = core.EmptyPayload;
@@ -565,9 +695,15 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
 
   it("checks every read model's marks and that one projecting personal data handles forgetting, over every module it projects", () => {
     const shipments = model.readModels[0] as ProjectModel["readModels"][number];
-    const projection = (aggregate: string, eventKey: string) => ({
+    const projection = (
+      aggregate: string,
+      eventKey: string,
+      triggerKeys: readonly string[] = [eventKey],
+    ) => ({
       aggregate,
       eventKey,
+      on: null,
+      triggerKeys,
       path: `/project/app/read/shipments/projections/${aggregate}/${eventKey}.ts`,
       relativePath: `app/read/shipments/projections/${aggregate}/${eventKey}.ts`,
     });
@@ -580,7 +716,7 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
       typesOf([
         projection("bounda", "personalDataForgotten"),
         projection("shipment", "created"),
-        projection("ticket", "byOn"),
+        projection("ticket", "byOn", []),
         projection("ticket", "created"),
         projection("nowhere", "created"),
       ]),
@@ -595,7 +731,10 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
   >
 >;`);
     expect(
-      typesOf([projection("shipment", "created"), projection("shipment", "personalDataForgotten")]),
+      typesOf([
+        projection("shipment", "created"),
+        projection("shipment", "personalDataForgotten", []),
+      ]),
     ).toContain(`    | typeof import("../app/domain/shipment/created.ts")
     | ShipmentEvents[keyof ShipmentEvents],
     false,
@@ -608,6 +747,43 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
     typeof import("../app/read/shipments/view.ts")
   >`);
     expect(typesOf([projection("bounda", "processingRestricted")])).toContain(`    never,
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
+    // What a projection is handed decides, its file name aside.
+    expect(
+      typesOf([
+        projection("bounda", "processingRestricted", [
+          "processingRestricted",
+          "personalDataForgotten",
+        ]),
+      ]),
+    ).toContain(`    never,
+    true,
+    typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([projection("bounda", "personalDataForgotten", ["processingRestricted"])]),
+    ).toContain(`    never,
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([
+        projection("bounda", "personalDataRedacted", [
+          "personalDataForgotten",
+          "personalDataRedacted",
+        ]),
+      ]),
+    ).toContain(`    never,
+    true,
+    typeof import("../app/read/shipments/view.ts")`);
+    expect(
+      typesOf([projection("bounda", "personalDataForgotten", ["personalDataRedacted"])]),
+    ).toContain(`    never,
+    false,
+    typeof import("../app/read/shipments/view.ts")`);
+    // Only the runtime's forgetting counts, whatever an aggregate names its events.
+    expect(
+      typesOf([projection("shipment", "personalDataForgotten", ["personalDataForgotten"])]),
+    ).toContain(`    ShipmentEvents[keyof ShipmentEvents],
     false,
     typeof import("../app/read/shipments/view.ts")`);
     expect(typesOf([])).toContain(`    never,
@@ -624,6 +800,52 @@ export type Queries = core.QueriesFacadeOf<Record<never, never>>;
         path: "/project/.bounda/types.ts",
       }).content,
     ).not.toContain("Expect");
+  });
+});
+
+describe("emitTypes and emitRegister for the read models that project the forgetting", () => {
+  const shipments = model.readModels[0] as ProjectModel["readModels"][number];
+  const readModel = (name: string, eventKey: string, triggerKeys: readonly string[]) => ({
+    ...shipments,
+    name,
+    projections: [
+      {
+        aggregate: "bounda",
+        eventKey,
+        on: null,
+        triggerKeys,
+        path: `/project/app/read/${name}/projections/bounda/${eventKey}.ts`,
+        relativePath: `app/read/${name}/projections/bounda/${eventKey}.ts`,
+      },
+    ],
+  });
+  const forgetting = (readModels: ProjectModel["readModels"]): string | undefined =>
+    emitTypes({ model: { ...model, readModels }, path: "/project/.bounda/types.ts" })
+      .content.split("\n")
+      .find((line) => line.startsWith("export type ForgettingReadModel "));
+
+  it("names those handed PersonalDataForgotten, by the values of on the generator read, for the types to decide by", () => {
+    expect(
+      forgetting([
+        readModel("shipments", "personalDataForgotten", ["personalDataForgotten"]),
+        readModel("returns", "personalDataRedacted", ["personalDataRedacted"]),
+        readModel("invoices", "personalDataRedacted", [
+          "personalDataRedacted",
+          "personalDataForgotten",
+        ]),
+        readModel("labels", "personalDataForgotten", ["processingRestricted"]),
+      ]),
+    ).toBe('export type ForgettingReadModel = "shipments" | "invoices";');
+    expect(
+      forgetting([readModel("returns", "personalDataRedacted", ["personalDataRedacted"])]),
+    ).toBe("export type ForgettingReadModel = never;");
+    expect(forgetting([])).toBe("export type ForgettingReadModel = never;");
+  });
+
+  it("registers them, beside the categories", () => {
+    expect(emitRegister({ path: "/project/.bounda/register.d.ts" }).content).toContain(
+      "    readonly forgettingReadModels: ForgettingReadModel;\n",
+    );
   });
 });
 
@@ -1009,6 +1231,179 @@ describe("emitProject with a port that says what its calls return", () => {
   });
 });
 
+describe("emitProject with renamed event types", () => {
+  const shipment = model.aggregates[1] as ProjectModel["aggregates"][number];
+  const created = shipment.events[0] as ProjectModel["aggregates"][number]["events"][number];
+  const upcast = (event: string, chain: boolean, formerly: readonly string[]) => ({
+    path: `/project/app/domain/shipment/${event}.upcast.ts`,
+    relativePath: `app/domain/shipment/${event}.upcast.ts`,
+    chain,
+    formerly,
+    merged: [],
+  });
+  const renamed: ProjectModel = {
+    ...model,
+    aggregates: [
+      model.aggregates[0] as ProjectModel["aggregates"][number],
+      {
+        ...shipment,
+        events: [{ ...created, upcasts: upcast("created", false, ["Registered"]) }],
+        retired: [
+          {
+            key: "delayed",
+            typeName: "Delayed",
+            path: "/project/app/domain/shipment/delayed.ts",
+            relativePath: "app/domain/shipment/delayed.ts",
+            upcasts: upcast("delayed", false, ["Held"]),
+          },
+        ],
+      },
+      model.aggregates[2] as ProjectModel["aggregates"][number],
+    ],
+  };
+
+  it("lists an upcast module that holds only formerly, a retired event's after the current ones, and checks no chain for it", () => {
+    const files = emitProject({ model: renamed });
+    const registry = files.find(
+      (file) => slashed(file.path) === "/project/.bounda/registry.ts",
+    )?.content;
+    expect(registry).toContain(
+      'import * as delayedUpcasts from "../app/domain/shipment/delayed.upcast.ts";',
+    );
+    expect(registry).toContain(
+      [
+        "    shipment: {",
+        "      events: { created: shipmentCreated },",
+        "      upcasts: { created: createdUpcasts, delayed: delayedUpcasts },",
+        "      retired: { delayed },",
+      ].join("\n"),
+    );
+    const types = files.find((file) =>
+      slashed(file.path).endsWith("shipment/+types/created.ts"),
+    )?.content;
+    expect(types).toContain("type Upcasts = core.Upcasts<core.PayloadOf<Module>>;");
+    expect(types).not.toContain("UpcastsCheck");
+    expect(types).not.toContain("UpcastModule");
+    expect(files.some((file) => slashed(file.path).endsWith("+types/delayed.ts"))).toBe(false);
+  });
+
+  it("types a policy and a projection with every event on names, a process handler named after a former name with the event it became", () => {
+    const order = model.aggregates[0] as ProjectModel["aggregates"][number];
+    const process = order.processes[0] as ProjectModel["aggregates"][number]["processes"][number];
+    const shipments = model.readModels[0] as ProjectModel["readModels"][number];
+    const files = emitProject({
+      model: {
+        ...model,
+        aggregates: [
+          {
+            ...order,
+            events: [
+              {
+                key: "orderPlaced",
+                typeName: "OrderPlaced",
+                path: "/project/app/domain/order/order-placed.ts",
+                relativePath: "app/domain/order/order-placed.ts",
+                upcasts: null,
+              },
+              {
+                key: "orderPaid",
+                typeName: "OrderPaid",
+                path: "/project/app/domain/order/order-paid.ts",
+                relativePath: "app/domain/order/order-paid.ts",
+                upcasts: null,
+              },
+            ],
+            policies: [
+              {
+                key: "settle",
+                on: null,
+                triggerKeys: ["orderPaid", "orderPlaced"],
+                source: null,
+                path: "/project/app/domain/order/policies/settle.ts",
+                relativePath: "app/domain/order/policies/settle.ts",
+              },
+              {
+                key: "notifyOnOrderShipped",
+                on: null,
+                triggerKeys: [],
+                source: null,
+                path: "/project/app/domain/order/policies/notify-on-order-shipped.ts",
+                relativePath: "app/domain/order/policies/notify-on-order-shipped.ts",
+              },
+              {
+                key: "boundaAudit",
+                on: null,
+                triggerKeys: ["personalDataForgotten", "processingRestricted"],
+                source: "bounda",
+                path: "/project/app/domain/order/policies/bounda/audit.ts",
+                relativePath: "app/domain/order/policies/bounda/audit.ts",
+              },
+            ],
+            processes: [
+              {
+                ...process,
+                handlers: [
+                  {
+                    aggregate: "order",
+                    eventKey: "orderCreated",
+                    triggerKey: "orderPlaced",
+                    path: "/project/app/domain/order/processes/follow-up/on-order-created.ts",
+                    relativePath: "app/domain/order/processes/follow-up/on-order-created.ts",
+                  },
+                ],
+              },
+            ],
+          },
+          ...model.aggregates.slice(1),
+        ],
+        readModels: [
+          {
+            ...shipments,
+            projections: [
+              {
+                aggregate: "order",
+                eventKey: "settled",
+                on: null,
+                triggerKeys: ["orderPaid", "orderPlaced"],
+                path: "/project/app/read/shipments/projections/order/settled.ts",
+                relativePath: "app/read/shipments/projections/order/settled.ts",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const ofFile = (suffix: string) =>
+      files.find((file) => slashed(file.path).endsWith(suffix))?.content;
+    const both =
+      'core.StoredEventOf<generated.OrderEvents, "orderPaid"> | core.StoredEventOf<generated.OrderEvents, "orderPlaced">';
+    expect(ofFile("policies/+types/settle.ts")).toContain(`core.PolicyHandlerArgs<\n    ${both},`);
+    expect(ofFile("projections/order/+types/settled.ts")).toContain(
+      `core.ProjectionArgs<\n    ${both},`,
+    );
+    // One whose name gives no event, which boot refuses, is typed with every event meanwhile.
+    expect(ofFile("policies/+types/notify-on-order-shipped.ts")).toContain(
+      "core.PolicyHandlerArgs<\n    core.StoredEventOf<generated.OrderEvents, keyof generated.OrderEvents>,",
+    );
+    expect(ofFile("policies/bounda/+types/audit.ts")).toContain(
+      "core.PolicyHandlerArgs<\n    core.PersonalDataForgottenEvent | core.ProcessingRestrictedEvent,",
+    );
+    expect(ofFile("follow-up/+types/on-order-created.ts")).toContain(
+      'core.ProcessHandlerArgs<\n    core.StoredEventOf<generated.OrderEvents, "orderPlaced">,',
+    );
+    const registry = ofFile("/.bounda/registry.ts");
+    expect(registry).toContain("handlers: { order: { orderCreated: followUpOnOrderCreated } },");
+    expect(registry).toContain("projections: { order: { settled: shipmentsOnOrderSettled } },");
+    expect(ofFile("/.bounda/types.ts")).toContain(
+      [
+        '    "shipments",',
+        '    | typeof import("../app/domain/order/order-placed.ts")',
+        '    | typeof import("../app/domain/order/order-paid.ts"),',
+      ].join("\n"),
+    );
+  });
+});
+
 describe("emitProject without a file-name trigger", () => {
   it("types a projection by the aggregate of its folder, though another has an event of that name", () => {
     const shipments = model.readModels[0] as ProjectModel["readModels"][number];
@@ -1023,6 +1418,8 @@ describe("emitProject without a file-name trigger", () => {
               {
                 aggregate: "ticket",
                 eventKey: "created",
+                on: null,
+                triggerKeys: ["created"],
                 path: "/project/app/read/shipments/projections/ticket/created.ts",
                 relativePath: "app/read/shipments/projections/ticket/created.ts",
               },
@@ -1049,7 +1446,8 @@ describe("emitProject without a file-name trigger", () => {
             policies: [
               {
                 key: "boundaAuditOnPersonalDataForgotten",
-                triggerKey: "personalDataForgotten",
+                on: null,
+                triggerKeys: ["personalDataForgotten"],
                 source: "bounda",
                 path: "/project/app/domain/order/policies/bounda/audit-on-personal-data-forgotten.ts",
                 relativePath:
@@ -1057,7 +1455,8 @@ describe("emitProject without a file-name trigger", () => {
               },
               {
                 key: "boundaAudit",
-                triggerKey: null,
+                on: null,
+                triggerKeys: [],
                 source: "bounda",
                 path: "/project/app/domain/order/policies/bounda/audit.ts",
                 relativePath: "app/domain/order/policies/bounda/audit.ts",
@@ -1073,6 +1472,8 @@ describe("emitProject without a file-name trigger", () => {
               {
                 aggregate: "bounda",
                 eventKey: "personalDataForgotten",
+                on: null,
+                triggerKeys: ["personalDataForgotten"],
                 path: "/project/app/read/shipments/projections/bounda/personal-data-forgotten.ts",
                 relativePath: "app/read/shipments/projections/bounda/personal-data-forgotten.ts",
               },
@@ -1114,7 +1515,8 @@ describe("emitProject without a file-name trigger", () => {
               {
                 ...(order.policies[0] as ProjectModel["aggregates"][number]["policies"][number]),
                 key: "notifyOnOrderShipped",
-                triggerKey: "orderShipped",
+                on: null,
+                triggerKeys: [],
                 path: "/project/app/domain/order/policies/notify-on-order-shipped.ts",
                 relativePath: "app/domain/order/policies/notify-on-order-shipped.ts",
               },

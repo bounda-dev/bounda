@@ -9,12 +9,13 @@ import { memory } from "../memory/index.ts";
 import type { EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createTestApp, type SeededEvent } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 const same = ({ state }: { readonly state: object }) => state;
 
 // The customer app today: a registration seals the email, an invoice seals its amount as an
 // invoice of the payer it names, and notes are retired.
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -51,7 +52,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const registered = (customerId: string, rest: Partial<SeededEvent> = {}): SeededEvent => ({
   aggregateType: "customer",
@@ -203,6 +204,40 @@ describe("createTestApp events with personal data", () => {
     );
     expect(await exported(app, "c-2")).toEqual([
       { type: "NoteTaken", data: { note: "call after five" } },
+    ]);
+    await app.stop();
+  });
+
+  it("records what the version marked of a seed stored under a former name of a retired type", async () => {
+    const adapter = memory();
+    const renamed = {
+      ...registry,
+      aggregates: {
+        customer: {
+          ...registry.aggregates.customer,
+          upcasts: { noteTaken: { formerly: ["NoteAdded"] } },
+        },
+      },
+    } as unknown as Registry;
+    const { app } = await createTestApp({
+      registry: renamed,
+      adapter,
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "NoteAdded",
+          payload: { note: "call after five" },
+        },
+      ],
+    });
+    const sets = await (await adapter.createStorage()).eventStore.marksOf({
+      aggregateType: "customer",
+      type: "NoteAdded",
+    });
+    expect(sets.map(({ fingerprint }) => fingerprint)).toEqual([
+      markSet({ aggregateType: "customer", type: "NoteAdded", marks: null, begins: false })
+        .fingerprint,
     ]);
     await app.stop();
   });

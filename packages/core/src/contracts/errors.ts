@@ -423,12 +423,19 @@ export interface SchemaAheadErrorArgs {
    * the type at all.
    */
   readonly known: number | null;
+  /**
+   * The id of the redaction whose forget ledger entry names the event's fields in
+   * `schemaVersion`, where the event itself is one this code reads.
+   */
+  readonly redaction?: string;
 }
 
 /**
  * Thrown when reading an event that newer code wrote after this app started: its schema version is
  * past the one this code knows, or its type is one this code has no module for, and a Bounda writer
- * recorded it in the store's catalogue of event types. It goes away once that code runs on every
+ * recorded it in the store's catalogue of event types; and what `freezeTenant` rejects with while
+ * the forget ledger holds a redaction that names an event's fields in such a version, `redaction`
+ * its id, which this code leaves for that code to apply. It goes away once that code runs on every
  * instance; roll forward, never back. A command that loads such a stream fails with it; a policy,
  * process, scheduled command or deadline waits with back-off and is never dead-lettered; a read
  * model, and every subscriber, stops right before the event; a rebuild pauses, to go on once that
@@ -442,6 +449,7 @@ export class SchemaAheadError extends BoundaError {
   readonly position: number;
   readonly schemaVersion: number;
   readonly known: number | null;
+  readonly redaction: string | null;
 
   constructor({
     eventId,
@@ -451,14 +459,20 @@ export class SchemaAheadError extends BoundaError {
     position,
     schemaVersion,
     known,
+    redaction,
   }: SchemaAheadErrorArgs) {
     const knows =
       known === null
         ? `this code has no module for ${aggregateType}.${type}`
         : `this code reads ${aggregateType}.${type} up to schema version ${known}`;
+    const event = `${eventId} (${aggregateType}.${type} of ${aggregateType}:${aggregateId}, position ${position})`;
+    const met =
+      redaction === undefined
+        ? `Event ${event} was written with schema version ${schemaVersion} by newer code`
+        : `The redaction ${redaction} names the fields of event ${event} in schema version ${schemaVersion} of newer code`;
     super(
       "SCHEMA_AHEAD",
-      `Event ${eventId} (${aggregateType}.${type} of ${aggregateType}:${aggregateId}, position ${position}) was written with schema version ${schemaVersion} by newer code, and ${knows}. Deploy that code on every instance; roll forward, never back`,
+      `${met}, and ${knows}. Deploy that code on every instance; roll forward, never back`,
     );
     this.eventId = eventId;
     this.aggregateType = aggregateType;
@@ -467,6 +481,7 @@ export class SchemaAheadError extends BoundaError {
     this.position = position;
     this.schemaVersion = schemaVersion;
     this.known = known;
+    this.redaction = redaction ?? null;
   }
 }
 

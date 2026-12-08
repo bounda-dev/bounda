@@ -13,6 +13,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { expectForgotten } from "../../testing/expect-forgotten.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 import {
@@ -37,7 +38,7 @@ interface Marks {
 const failing = { greet: false, remind: false };
 
 const registryOf = ({ email, name = false }: Marks): Registry =>
-  ({
+  stamped({
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -145,7 +146,7 @@ const registryOf = ({ email, name = false }: Marks): Registry =>
       },
     },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 

@@ -248,6 +248,7 @@ export type {
   IsFenceErrorFunction,
   NextFenceFunction,
   TenantFence,
+  TenantFenceSetOptions,
   TenantFenceState,
   TenantFenceStore,
 } from "./storage/tenant-fence.ts";

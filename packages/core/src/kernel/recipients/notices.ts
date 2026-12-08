@@ -20,6 +20,8 @@ import {
   RECIPIENT_HANDLERS,
   type RecipientHandlerName,
 } from "../../modules/recipient.ts";
+import { currentNamesIn } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
@@ -125,6 +127,9 @@ export interface RecipientNotices {
 
 export interface CreateRecipientNoticesArgs {
   readonly recipients: RecipientsRuntime;
+  // Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
+  // the store as written, which leaves payloads as stored.
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly storage: Pick<AppStorage, "eventStore" | "recipients" | "personalKeys">;
   /**
    * What the port's calls return of whom: read as the notice's, and never refused, since telling
@@ -197,8 +202,19 @@ const disclosedTo = (
     }
   };
 
+// The event as a recipient's handler is told of it: the types it copied under their current names,
+// as every event of the app reads.
+const underCurrentNames = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  event: StoredEvent,
+): StoredEvent => {
+  const payload = currentNamesIn(event, { aggregates });
+  return payload === event.payload ? event : { ...event, payload };
+};
+
 export const createRecipientNotices: CreateRecipientNoticesFunction = ({
   recipients,
+  aggregates,
   storage,
   config,
   tracer,
@@ -274,7 +290,7 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
             withTimeout({
               run: async (signal) => {
                 await (recipient.handlers[handler] as (args: unknown) => unknown)({
-                  event,
+                  event: underCurrentNames(aggregates, event),
                   categories: told.categories,
                   ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
                     ? { retained: told.retained }

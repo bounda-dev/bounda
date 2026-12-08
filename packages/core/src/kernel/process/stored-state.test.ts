@@ -7,6 +7,7 @@ import type { CommandPayloadArgs } from "../../modules/payload.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { isSealed } from "../personal-data/crypto.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 
@@ -53,7 +54,7 @@ const steps = (byKey: Readonly<Record<string, Step>>) =>
   Object.fromEntries(Object.entries(byKey).map(([key, handler]) => [key, { handler }]));
 
 const registryOf = ({ state, handlers = {}, deadlines }: Version): Registry =>
-  ({
+  stamped({
     aggregates: {
       order: {
         events: { orderPlaced: kept, orderPaid: kept, orderNoted: kept, orderArchived: kept },
@@ -86,7 +87,7 @@ const registryOf = ({ state, handlers = {}, deadlines }: Version): Registry =>
       },
     },
     readModels: {},
-  }) as unknown as Registry;
+  } as unknown as Registry);
 
 const HOUR_MS = 60 * 60 * 1000;
 const REMINDER_AT = "2026-01-01T01:00:00.000Z";

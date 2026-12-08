@@ -16,6 +16,9 @@ import {
   unsettledFields,
 } from "./stored-marks.ts";
 
+// The sets of types no rename joined, each named as recorded.
+const NO_LINEAGE = { byName: {} };
+
 const set = (
   person: string | null,
   categories: Readonly<Record<string, string>>,
@@ -56,18 +59,22 @@ describe("storedMarksOf", () => {
   it("keeps every set of a type in the order recorded, apart from another type's of the same name elsewhere", () => {
     const first = set(null, { body: "default" });
     const second = set("authorId", { body: "invoices" });
-    const marks = storedMarksOf([
-      stored("MessagePosted", first),
-      stored("MessagePosted", null, "inbox"),
-      stored("MessagePosted", second),
-    ]);
+    const marks = storedMarksOf(
+      [
+        stored("MessagePosted", first),
+        stored("MessagePosted", null, "inbox"),
+        stored("MessagePosted", second),
+      ],
+      NO_LINEAGE,
+    );
     expect(marks.of("conversation", "MessagePosted")).toEqual([first, second]);
     expect(marks.of("inbox", "MessagePosted")).toEqual([null]);
     expect(marks.of("conversation", "Other")).toEqual([]);
   });
 
   it("tells whether a set marks a field personal, or only whom its events name, or nothing", () => {
-    const of = (marks: PersonalMarks | null) => storedMarksOf([stored("MessagePosted", marks)]);
+    const of = (marks: PersonalMarks | null) =>
+      storedMarksOf([stored("MessagePosted", marks)], NO_LINEAGE);
     expect(of(set(null, { body: "default" }))).toMatchObject({
       personalFields: true,
       personalData: true,
@@ -88,13 +95,97 @@ describe("storedMarksOf", () => {
       begins: false,
     });
     const authority = (...sets: StoredEventTypeMarks[]) =>
-      storedMarksOf(sets).authority("conversation", "MessagePosted");
+      storedMarksOf(sets, NO_LINEAGE).authority("conversation", "MessagePosted");
     expect(authority(sealedAt(first, null), sealedAt(second, null))).toBeNull();
     expect(authority(sealedAt(first, 9), sealedAt(second, 4), sealedAt(third, null))).toBe(first);
     expect(authority(sealedAt(first, 4), sealedAt(second, 4))).toBe(second);
     expect(authority(sealedAt(first, 2), sealedAt(null, 4))).toBeNull();
-    expect(storedMarksOf([sealedAt(first, 9)]).authority("conversation", "Other")).toBeNull();
+    expect(
+      storedMarksOf([sealedAt(first, 9)], NO_LINEAGE).authority("conversation", "Other"),
+    ).toBeNull();
     expect(NO_STORED_MARKS.authority("conversation", "MessagePosted")).toBeNull();
+  });
+
+  describe("of a renamed type", () => {
+    // `MessagePosted` was `MessageSent`, then `MessageWritten`; `inbox.MessageSent` is another
+    // type of its own.
+    const of = { type: "MessagePosted", retired: false, identity: "MessageSent" };
+    const renamed = {
+      byName: {
+        conversation: {
+          lineage: new Map([
+            ["MessageSent", of],
+            ["MessageWritten", of],
+            ["MessagePosted", of],
+          ]),
+        },
+        inbox: {
+          lineage: new Map([
+            ["MessageSent", { type: "MessageSent", retired: false, identity: "MessageSent" }],
+          ]),
+        },
+      },
+    } as unknown as Pick<AggregatesRuntime, "byName">;
+    const sealedAt = (
+      type: string,
+      marks: PersonalMarks | null,
+      sealedThrough: number | null,
+      begins = false,
+      aggregateType = "conversation",
+    ): StoredEventTypeMarks => ({
+      ...stored(type, marks, aggregateType),
+      sealedThrough,
+      begins,
+    });
+    const first = set(null, { body: "default" });
+    const second = set(null, { body: "invoices" });
+    const third = set("authorId", { body: "contact" });
+
+    it("gives, under any of its names, every set of all of them, in the order recorded", () => {
+      const marks = storedMarksOf(
+        [
+          sealedAt("MessageSent", first, null),
+          sealedAt("MessageSent", null, null, false, "inbox"),
+          sealedAt("MessagePosted", third, null),
+          sealedAt("MessageWritten", second, null),
+        ],
+        renamed,
+      );
+      for (const name of ["MessageSent", "MessageWritten", "MessagePosted"]) {
+        expect(marks.of("conversation", name)).toEqual([first, third, second]);
+      }
+      expect(marks.of("inbox", "MessageSent")).toEqual([null]);
+    });
+
+    it("names as authority the set of any name sealed through the furthest, the newest of two as far", () => {
+      const authority = (...sets: StoredEventTypeMarks[]) =>
+        storedMarksOf(sets, renamed).authority("conversation", "MessagePosted");
+      expect(
+        authority(sealedAt("MessageSent", first, 9), sealedAt("MessagePosted", second, 4)),
+      ).toBe(first);
+      expect(
+        authority(sealedAt("MessageWritten", first, 4), sealedAt("MessagePosted", second, 4)),
+      ).toBe(second);
+      expect(
+        authority(sealedAt("MessagePosted", second, 4), sealedAt("MessageWritten", first, 4)),
+      ).toBe(first);
+      expect(
+        storedMarksOf([sealedAt("MessageSent", first, 9)], renamed).authority(
+          "conversation",
+          "MessageWritten",
+        ),
+      ).toBe(first);
+    });
+
+    it("begins when a set of any of its names says so, and not for another aggregate's type of a name it had", () => {
+      const marks = storedMarksOf(
+        [sealedAt("MessageSent", null, null, true), sealedAt("MessagePosted", first, null)],
+        renamed,
+      );
+      expect(marks.begins("conversation", "MessagePosted")).toBe(true);
+      expect(marks.begins("conversation", "MessageWritten")).toBe(true);
+      expect(marks.begins("inbox", "MessageSent")).toBe(false);
+    });
   });
 });
 
@@ -141,8 +232,8 @@ describe("marksAgree", () => {
     });
     const agree = (read: readonly StoredEventTypeMarks[], now: readonly StoredEventTypeMarks[]) =>
       marksAgree({
-        read: storedMarksOf(read),
-        now: storedMarksOf(now),
+        read: storedMarksOf(read, NO_LINEAGE),
+        now: storedMarksOf(now, NO_LINEAGE),
         aggregateType: "conversation",
         type: "MessagePosted",
       });
@@ -425,7 +516,10 @@ describe("eventMarksOf", () => {
         eventsByType: { ParticipantJoined: { personal: current } },
       },
     },
-    storedMarks: storedMarksOf([stored("MessagePosted", set(null, { body: "invoices" }))]),
+    storedMarks: storedMarksOf(
+      [stored("MessagePosted", set(null, { body: "invoices" }))],
+      NO_LINEAGE,
+    ),
   } as unknown as AggregatesRuntime;
 
   it("is the schema's marks for a current type, the stored sets' for a retired one, and none for a type or an aggregate the runtime does not know", () => {

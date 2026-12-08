@@ -218,6 +218,7 @@ export const createTenantForgetting: CreateTenantForgettingFunction = ({
     const toldNotices = createRecipientNotices({
       tracer: appTracer,
       recipients,
+      aggregates,
       storage: told,
       config,
       clock,
@@ -227,6 +228,7 @@ export const createTenantForgetting: CreateTenantForgettingFunction = ({
     return createForgottenRunner({
       tracer: appTracer,
       storage: told,
+      aggregates,
       config,
       notices: toldNotices,
       delivery: createRecipientDelivery({

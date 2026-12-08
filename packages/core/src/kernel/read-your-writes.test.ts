@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Table } from "../adapter/storage/table.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
-import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { type Consistency, checkConsistency, readYourWrites } from "./read-your-writes.ts";
 import { lagIn, orderAggregateEntry } from "./test-support.ts";
 
@@ -16,7 +16,7 @@ interface Archived {
   readonly orderId: string;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: { order: orderAggregateEntry() },
   readModels: {
     placedOrders: {
@@ -63,7 +63,7 @@ const registry = {
       queries: {},
     },
   },
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 describe("checkConsistency", () => {
   it("accepts the two consistencies and refuses anything else", () => {

@@ -25,6 +25,7 @@ import { type LogFields, type Logger, silentLogger } from "../../contracts/logge
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { appliedEntryOf } from "../personal-data/applied-record.ts";
 import { isSealed } from "../personal-data/crypto.ts";
@@ -109,7 +110,7 @@ const eventOf = (entry: ForgetLedgerEntry): string => appliedEntryOf(entry).even
 //
 // The ledger shows every write it took to the next read, as every forget ledger must.
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -139,7 +140,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const START = new Date("2026-04-01T00:00:00.000Z");
 const RECONCILE_EVERY_MS = 24 * 60 * 60_000;

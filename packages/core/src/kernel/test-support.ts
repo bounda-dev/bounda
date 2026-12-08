@@ -57,6 +57,7 @@ interface OrderState {
   readonly total: number;
 }
 
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 /**
  * The order aggregate with its precise types, for tests that extend it with policies or processes
  * and want typed facades.
@@ -65,7 +66,8 @@ import type { SubscriberLag, UnreadableSubscriberLag } from "./dispatch/dispatch
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
 import { isUnreadable } from "./status.ts";
-export const orderAggregate = {
+
+const unstampedOrderAggregate = {
   state: { initialState: { status: "new", total: 0 } satisfies OrderState },
   events: {
     orderPlaced: {
@@ -167,17 +169,23 @@ export const orderAggregate = {
       silent: { default: { send: () => {} } },
     },
   },
-} as const satisfies Registry["aggregates"][string];
+} as const satisfies HandBuiltRegistry["aggregates"][string];
+
+export const orderAggregate = { ...unstampedOrderAggregate, literals: {} } as const;
 
 export const orderAggregateEntry = (): typeof orderAggregate => orderAggregate;
+
+// The order aggregate as an older `bounda generate` wrote it: without `literals`.
+export const unstampedOrderAggregateEntry = (): typeof unstampedOrderAggregate =>
+  unstampedOrderAggregate;
 
 /**
  * The order aggregate used by kernel tests, written as a user would in module style.
  */
-export const orderRegistry: Registry = {
+export const orderRegistry: Registry = stamped({
   aggregates: { order: orderAggregate },
   readModels: {},
-};
+});
 
 export interface JobHandlerArgs {
   readonly signal: AbortSignal;
@@ -192,18 +200,19 @@ export interface WithJobFunction {
  * `base` plus a `job` aggregate whose one command, `RunJob` (`{ jobId }`), runs `handler`, and
  * whose one event is `JobDone`: for tests that decide when a command finishes.
  */
-export const withJob: WithJobFunction = (handler, base = { aggregates: {}, readModels: {} }) => ({
-  ...base,
-  aggregates: {
-    ...base.aggregates,
-    job: {
-      events: { jobDone: { evolve: ({ state }: { state: object }) => state } },
-      commands: { runJob: { module: { handler } } },
-      policies: {},
-      processes: {},
+export const withJob: WithJobFunction = (handler, base = { aggregates: {}, readModels: {} }) =>
+  stamped({
+    ...base,
+    aggregates: {
+      ...base.aggregates,
+      job: {
+        events: { jobDone: { evolve: ({ state }: { state: object }) => state } },
+        commands: { runJob: { module: { handler } } },
+        policies: {},
+        processes: {},
+      },
     },
-  },
-});
+  });
 
 export interface SlowJob {
   readonly registry: Registry;
@@ -505,6 +514,7 @@ export const testTenantKeys: TenantKeys = {
   claimForgettingRecord: async () => ({ heldUntil: null }),
   settleForgettingRecord: async () => undefined,
   forget: async (forgetting) => forgetting,
+  revision: async () => 1,
   freeze: async (at) => at,
   unfreeze: async () => undefined,
   pendingRecipients: () => [],
@@ -813,7 +823,7 @@ export const racedAdapter: RacedAdapterFunction = (adapter, race) => {
  * An order aggregate that retired `OrderNoted`, whose stored sets of marks name the note's person
  * differently: by its `agentId`, or the order itself.
  */
-export const retiredNoteRegistry: Registry = {
+export const retiredNoteRegistry: Registry = stamped({
   aggregates: {
     order: {
       events: { orderPlaced: { evolve: () => ({}) } },
@@ -824,7 +834,7 @@ export const retiredNoteRegistry: Registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 const noteSet = (person: string | null) => {
   const marks = { person, fields: ["note"], categories: { note: "default" } };

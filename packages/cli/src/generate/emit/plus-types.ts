@@ -71,7 +71,8 @@ const render = (path: string, typesPath: string, template: Template): GeneratedF
 
 const eventFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFile[] =>
   aggregate.events.map((event) => {
-    const upcasts = event.upcasts;
+    // A module that only renames the event has no chain to check.
+    const upcasts = event.upcasts?.chain === true ? event.upcasts : null;
     const typesFile = plusTypesPath(event.path);
     return render(typesFile, typesPath, {
       imports: { generated: true, module: event.path },
@@ -146,23 +147,29 @@ const anyEvent = (aggregate: AggregateModel): string =>
   `core.StoredEventOf<generated.${eventsTypeName(aggregate.name)}, keyof generated.${eventsTypeName(aggregate.name)}>`;
 
 // Core declares each of the runtime's events as `<Type>Event`; discovery only lets known keys
-// through, so an unknown one here is a policy that names no event and gets them all.
-const boundaEventOf = (eventKey: string | null): string => {
-  const type = eventKey === null ? undefined : BOUNDA_EVENTS[eventKey];
-  return type === undefined
-    ? Object.values(BOUNDA_EVENTS)
-        .map((typeName) => `core.${typeName}Event`)
-        .join(" | ")
-    : `core.${type}Event`;
+// through, so none here is a policy that names no event and gets them all.
+const boundaEventOf = (eventKeys: readonly string[]): string => {
+  const types = eventKeys.map((key) => BOUNDA_EVENTS[key] as string);
+  return (types.length === 0 ? Object.values(BOUNDA_EVENTS) : types)
+    .map((typeName) => `core.${typeName}Event`)
+    .join(" | ");
 };
 
-const eventOf = (model: ProjectModel, aggregateName: string, eventKey: string | null): string => {
-  if (aggregateName === BOUNDA_AGGREGATE) return boundaEventOf(eventKey);
-  const aggregate = model.aggregates.find((candidate) => candidate.name === aggregateName);
-  if (aggregate === undefined) return "core.StoredEvent";
-  return eventKey !== null && aggregate.events.some((event) => event.key === eventKey)
-    ? storedEvent(aggregate, eventKey)
-    : anyEvent(aggregate);
+// The events a reaction is handed, one member each, so its `type` tells their payloads apart;
+// every event of the aggregate for one that names none, which boot refuses.
+const eventOf = (
+  model: ProjectModel,
+  aggregateName: string,
+  eventKeys: readonly string[],
+): string => {
+  if (aggregateName === BOUNDA_AGGREGATE) return boundaEventOf(eventKeys);
+  // Discovery only lets an aggregate of the model through.
+  const aggregate = model.aggregates.find(
+    (candidate) => candidate.name === aggregateName,
+  ) as AggregateModel;
+  return eventKeys.length === 0
+    ? anyEvent(aggregate)
+    : eventKeys.map((key) => storedEvent(aggregate, key)).join(" | ");
 };
 
 const policyFiles = (
@@ -178,7 +185,7 @@ const policyFiles = (
         [
           "HandlerArgs",
           generic("core.PolicyHandlerArgs", [
-            eventOf(model, policy.source ?? aggregate.name, policy.triggerKey),
+            eventOf(model, policy.source ?? aggregate.name, policy.triggerKeys),
             "generated.ReactionCommands",
             portsType(aggregate),
           ]),
@@ -230,7 +237,7 @@ const processFiles = (
             [
               "HandlerArgs",
               generic("core.ProcessHandlerArgs", [
-                eventOf(model, handler.aggregate, handler.eventKey),
+                eventOf(model, handler.aggregate, [handler.triggerKey]),
                 "core.ProcessStateOf<ProcessModule>",
                 "generated.ReactionCommands",
                 portsType(aggregate),
@@ -278,7 +285,7 @@ const readModelFiles = (
       members: [["FieldsArgs", "core.FieldsArgs"]],
     }),
     ...readModel.projections.map((projection) => {
-      const event = eventOf(model, projection.aggregate, projection.eventKey);
+      const event = eventOf(model, projection.aggregate, projection.triggerKeys);
       return render(plusTypesPath(projection.path), typesPath, {
         imports: { generated: true, module: null },
         namespace: "Projection",

@@ -22,6 +22,7 @@ import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registr
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
+import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
@@ -385,15 +386,26 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * and the tenant key store each refuse it with `TenantFrozenError` and keep nothing of it, and
    * the background work waits. Reads go on. What the forget ledger recorded and the database did
    * not hold yet is committed first, so the stores agree. Resolves once every store is frozen, to
-   * since when; calling it again resolves to the same freeze, finishing one cut short. Rejects
+   * since when; calling it again resolves to the same freeze, finishing one cut short. Beside
+   * another freeze or an unfreeze of the tenant, on this instance or another, and whatever stops or
+   * stalls between two of their steps, the database's fence is never raised while the ledger's is
+   * open, and no read model's stays raised once the database's is lowered: a freeze that resolves
+   * leaves every fence raised, unless an unfreeze lowered them after. Rejects
    * with `TenantForgottenError` for a forgotten tenant, and with `ValidationError` when `tenant`
-   * is not the app's.
+   * is not the app's. Rejects too while the ledger holds an entry this code cannot commit yet,
+   * raising no fence of the database's and lowering the ledger's it raised once the database's
+   * stands open: `ValidationError` for a redaction that waits to apply whole to an event stored in
+   * an older shape, `SchemaAheadError` for one that names an event's fields in a schema version
+   * newer code reads, `CategoryAheadError` for a category newer code declared. Every other entry
+   * the ledger held is committed to the database by then, and stays so.
    */
   freezeTenant(tenant: string): Promise<TenantFrozenResult>;
   /**
    * Lifts `freezeTenant`: every store takes the tenant's writes again, and the background work
-   * goes on, here at once and on another instance within `TENANT_CHECK_INTERVAL_MS`. Resolves at
-   * once for a tenant not frozen. Rejects as `freezeTenant` does.
+   * goes on, here at once and on another instance within `TENANT_CHECK_INTERVAL_MS`. Resolves
+   * once every fence is lowered, the ledger's last, and the tenant key record no longer says
+   * frozen, unless a freeze raised them after; at once for a tenant not frozen. Rejects as
+   * `freezeTenant` does.
    */
   unfreezeTenant(tenant: string): Promise<void>;
   /**
@@ -845,7 +857,7 @@ export interface AssembleAppFunction {
 }
 
 export const assembleApp: AssembleAppFunction = async <R extends Registry>({
-  registry,
+  registry: givenRegistry,
   config: givenConfig,
   logger: givenLogger,
   ids: givenIds,
@@ -872,7 +884,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   const rawLogger = watching === undefined ? givenLogger : watching.logger(givenLogger);
   const appTracer: TracerFunction =
     watching === undefined ? tracer : teedTracer(tracer, watching.tracer);
-  validateRegistry(registry);
+  // Built from what the start compared from here on, whatever the modules hold later.
+  const registry = validateRegistry(givenRegistry);
   const unkeyed = resolveConfig(rawConfig);
   checkConfigNames({ registry, config: unkeyed });
   const { errorText } = unkeyed.runtime.telemetry;
@@ -1085,6 +1098,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     );
     // What the runtime's own work reads events through, which never takes in what newer code wrote.
     const written = withEventGuard({ storage: writtenRaw, aggregates, stored });
+    // A subscriber failure kept from before a rename names its event as it reads now.
+    const failureNames = failureUnderCurrentName({ eventStore: writtenRaw.eventStore, aggregates });
     // What settles the tenant's forgetting, and tells its recipients after it, writes through the
     // fence of a forgotten tenant.
     const writtenForgottenRaw = withPendingDeclarations(
@@ -1127,7 +1142,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const fencedDatabases: Pick<Storage, "fence">[] = [adapted];
     const freezeKeeper = createFreezeKeeper({
       tenant: tenantId,
-      stores: () => fencedDatabases,
+      storage: adapted,
+      readModels: () => fencedDatabases.slice(1),
+      ledger: forgetLedger?.store ?? null,
       record: async () => {
         if (hierarchy === null) return null;
         await hierarchy.tenantKeys.refresh();
@@ -1208,6 +1225,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const notices = createRecipientNotices({
       tracer: appTracer,
       recipients,
+      aggregates,
       storage,
       config,
       clock,
@@ -1412,6 +1430,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       rotation,
       backfill,
       recordsActivity,
+      othersRunning,
     } = createUpkeep({
       aggregates,
       processes: processDefinitions,
@@ -1581,7 +1600,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         storage: written,
         batchSize: config.runtime.dispatcher.batchSize,
       }),
-      redactionScrubs: createRedactionScrubs({ registry, readModels, redactions, rebuild, config }),
+      redactionScrubs: createRedactionScrubs({
+        registry,
+        readModels,
+        aggregates,
+        heldAtStart: (aggregateType, type) =>
+          storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
+        othersRunning,
+        redactions,
+        rebuild,
+        config,
+      }),
       restores,
       onRestored: async () => {
         dispatcher.restored();
@@ -1637,6 +1666,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         lag: async () => ({ ...(await dispatcher.standings()), ...lag.known() }),
         backfill: backfill === undefined ? undefined : () => backfill.status(),
         failures: written.subscriberFailures,
+        failureUnderCurrentName: failureNames,
         restores,
         reconciliation,
         rotation,
@@ -1674,6 +1704,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       role,
       tenant: tenantId,
       dispatcher,
+      aggregates,
       worker,
       watchForRestores: createRestoreLookout({
         freezeKeeper,
@@ -1747,6 +1778,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       rebuild,
       storage,
       written,
+      failureUnderCurrentName: failureNames,
       retries,
       processes,
       intentions,
@@ -1761,6 +1793,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         aggregates,
         processes: processDefinitions,
         sealing,
+        failureUnderCurrentName: failureNames,
         categories: personalCategories,
         recipients,
         returningPorts,

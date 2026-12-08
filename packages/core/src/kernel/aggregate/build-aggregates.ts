@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { createEventBuilders } from "../../modules/event.ts";
+import { lineageOf } from "../../modules/lineage.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import { notPersonal, person, personal } from "../../modules/personal.ts";
@@ -111,6 +112,7 @@ const buildAggregate = (
     events,
     eventsByType: Object.fromEntries(Object.values(events).map((event) => [event.type, event])),
     retired: new Set(Object.keys(entry.retired ?? {}).map(capitalize)),
+    lineage: lineageOf({ [name]: entry }, name),
     eventBuilders: createEventBuilders(entry.events) as AggregateRuntime["eventBuilders"],
     ports,
     commands: buildCommands(name, entry),

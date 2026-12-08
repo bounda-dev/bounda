@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
@@ -6,7 +7,7 @@ import {
   type SealedValue,
 } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
@@ -18,7 +19,9 @@ import {
   type RedactedEvent,
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { typeOfStored } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
+import { storedTypeOf } from "../aggregate/upcasting.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -26,6 +29,7 @@ import { addressed } from "../recipients/addressing.ts";
 import { causedBy } from "../shared/causation.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 import {
   leavesIn,
   matches,
@@ -52,9 +56,28 @@ import {
 import { openTextWith, textPersons } from "./errors.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import {
+  changedBy,
+  fedBy,
+  type OlderShape,
+  olderShapeOf,
+  shapeHolding,
+  sourcesOf,
+} from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
-import { redactionReach, unsealedFor } from "./redaction-targets.ts";
+import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
+import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
+import { dropWaitsRows, holdsBack, waitsRowOf } from "./redaction-waits.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
+import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
+import {
+  createResealKeys,
+  needsUpcastRewrite,
+  type OpenSealedFunction,
+  planUpcastRewrite,
+  type ResealKeys,
+  type UpcastPlan,
+} from "./resealing.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -80,6 +103,55 @@ export interface RedactionScrubPayload {
   readonly values: readonly SealedValue[];
   readonly types: readonly string[];
 }
+
+export interface ScrubWaitsArgs {
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  // As the scrub names them.
+  readonly types: RedactionScrubPayload["types"];
+  // Whether the store's catalogue held events of the aggregate and type when this code started.
+  readonly heldAtStart: (aggregateType: string, type: string) => boolean;
+  // Whether an instance on other marks runs, as the backfill's walk tells it.
+  readonly othersRunning: () => Promise<boolean>;
+}
+
+export interface ScrubWaitsFunction {
+  (args: ScrubWaitsArgs): Promise<boolean>;
+}
+
+// The aggregate and type of a qualified type this code does not read, `null` for one it does: of an
+// aggregate it has, under any name of its lineage, retired or not, or a process's lifecycle event,
+// which no read model projects.
+const unreadKind = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  qualified: string,
+): { readonly aggregateType: string; readonly type: string } | null => {
+  const dot = qualified.lastIndexOf(".");
+  const aggregateType = qualified.slice(0, dot);
+  const type = qualified.slice(dot + 1);
+  const reads =
+    processOfStream(aggregateType) !== null ||
+    aggregates.byName[aggregateType]?.lineage.has(type) === true;
+  return reads ? null : { aggregateType, type };
+};
+
+// Whether a redaction's scrub waits for other code to settle it: it reached a type this code has
+// no module for, which newer code wrote, and only code that reads it rebuilds what its read models
+// derive from it, as a reconciliation that meets such a type waits for that code. A type the store
+// held when this code started, of an aggregate it dropped, waits only while code of other marks
+// runs, which may be the newer code that wrote it.
+export const scrubWaits: ScrubWaitsFunction = async ({
+  aggregates,
+  types,
+  heldAtStart,
+  othersRunning,
+}) => {
+  const unread = types.flatMap((qualified) => unreadKind(aggregates, qualified) ?? []);
+  if (unread.length === 0) return false;
+  return (
+    unread.some(({ aggregateType, type }) => !heldAtStart(aggregateType, type)) ||
+    (await othersRunning())
+  );
+};
 
 // A value a redaction made unreadable, as it read before.
 export interface RedactedValue {
@@ -107,9 +179,20 @@ export interface RedactWithinArgs {
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
   readonly strict: boolean;
-  // Whether a strict refusal commits its row in place of the redaction, as it does once a forget
-  // ledger holds the intention; without, nothing could apply the intention, and it rolls back.
-  readonly refusals: boolean;
+  // Whether a forget ledger keeps the intention, whose reconciliation applies it again: then a
+  // strict refusal commits its row in place of the redaction, and one that waits holds the backfill
+  // off its events. Without, nothing would apply it again or let the backfill go on: a refusal rolls
+  // back, and one that waits rejects, for its caller to try again.
+  readonly kept: boolean;
+  readonly rewrites: RewritesFunction;
+}
+
+// Fields of an event sealed beside those a target names, which this code cannot tell apart from
+// them: of the current shape, given by the fields named and by others too, or, of a type it has no
+// module for, every field the marks tie to the person.
+export interface WidenedEvent {
+  readonly eventId: string;
+  readonly fields: readonly string[];
 }
 
 export interface Redacted {
@@ -118,7 +201,18 @@ export interface Redacted {
   readonly values: readonly RedactedValue[];
   // The key the values went in under, which no store keeps.
   readonly disposable: PersonalKey;
+  // Why the first target it left can never apply with this code, `null` where it left none: the
+  // redaction applied every other target, and keeps the ones it left, as `blockedRowOf` tells.
+  readonly blocked: ValidationError | null;
+  readonly widened: readonly WidenedEvent[];
 }
+
+// What a redaction that waits rejects with where no forget ledger keeps it to apply later.
+const unkept = (id: string): ValidationError =>
+  new ValidationError(
+    `The redaction ${id} waits to apply to an event stored in an older shape, while an instance of the previous code runs, and no forget ledger keeps it to apply once that instance stops: it applies nothing now, so ask for it again once the deploy has finished`,
+    [{ path: [], message: "Expected no instance of the previous code running" }],
+  );
 
 // The redaction the identity names is in the store already, committed by a reconciliation
 // meanwhile.
@@ -131,9 +225,26 @@ export interface RefusedRedaction {
   readonly refused: ValidationError;
 }
 
+// A redaction that is not strict and committed nothing. Either a target waits: a field it asks of
+// an event stored in an older shape comes from stored fields it cannot seal alone in that shape, as
+// one that gives another field too or that the upcasts cannot read as `null`, while code before it
+// runs, which may read only that shape; or a target is newer code's. Applied in part, it would
+// count as applied and leave that field readable: it applies once that code stops, writing the
+// event in its current shape. Or every target that holds anything of the person is one this code
+// can never apply, which the entry keeps.
+export interface WaitingRedaction {
+  readonly waiting: true;
+  // Why this code can never apply the first such target; `null` where one waits, whatever the
+  // others are.
+  readonly blocked: ValidationError | null;
+  // Why it is newer code's to apply: a target names its fields in a schema version past the one
+  // this code reads its type in. It waits for that code whatever else it meets.
+  readonly ahead: SchemaAheadError | null;
+}
+
 // `null` when nothing asked for held a value a key of the person still opened, or the intention
 // was refused before.
-export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | null;
+export type RedactOutcome = Redacted | HeldRedaction | RefusedRedaction | WaitingRedaction | null;
 
 export interface RedactWithinFunction {
   (args: RedactWithinArgs): Promise<RedactOutcome>;
@@ -143,49 +254,100 @@ interface Resealed {
   readonly event: StoredEvent;
   readonly payload: unknown;
   readonly fields: readonly string[];
+  // For an event written in its current shape first.
+  readonly schemaVersion?: number;
+  readonly current: CurrentNaming | null;
+  readonly widened: readonly string[];
 }
 
-// Why the event the target names cannot be redacted for the person, `null` when it can.
-const unreachable = (
+type CurrentNaming = NonNullable<RedactedEvent["current"]>;
+
+// Whether an event stored in an older shape may be written in its current one now, as the
+// backfill's walk tells it from the checkpoints: while an instance on other marks runs, as in a
+// rolling deploy, it may not read that shape, and the event stays in the one it has.
+export interface RewritesFunction {
+  (checkpoints: Pick<CheckpointStore, "list">): Promise<boolean>;
+}
+
+// How a redaction writes an event stored in an older shape in its current one first, sealed as
+// the walk writes it.
+interface Rewriting {
+  allowed(): Promise<boolean>;
+  payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
+}
+
+interface Holding {
+  readonly event: StoredEvent;
+  readonly holder: Readonly<Record<string, unknown>>;
+}
+
+// The event the target names and what holds its fields, its payload or, for a process's lifecycle
+// event, the state it carries; or why it cannot be redacted for the person.
+const holdingOf = (
   event: StoredEvent | null,
   target: RedactedEvent,
   personId: string,
-): string | null => {
+): Holding | string => {
   if (event === null) return "the store holds no such event";
   if (event.type !== target.type) return `it is a ${event.type}, not a ${target.type}`;
-  return event.person === personId ? null : `it does not name the person ${personId}`;
+  if (event.person !== personId) return `it does not name the person ${personId}`;
+  const holder =
+    processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
+  return isRecord(holder) ? { event, holder } : "it holds no fields";
 };
+
+const holdsValue = (value: unknown): boolean => value !== undefined && value !== null;
 
 const refusal = (target: RedactedEvent, why: string): ValidationError =>
   new ValidationError(`redact cannot reach the event ${target.id}: ${why}`, [
     { path: ["events"], message: why },
   ]);
 
-// Throws the refusal for the first field the target names that the event holds neither sealed for
-// the person nor in the clear where `marks` mark it.
+// A field a redaction seals for a field the target names.
+interface ReachedField {
+  // As the holder names it.
+  readonly field: string;
+  // As the target names it, which a refusal names.
+  readonly asked: string;
+  // The category a value held in the clear is sealed under; `null` where nothing marks it, which
+  // leaves such a value alone.
+  readonly category: string | null;
+}
+
+const markedCategory = (marks: PersonalMarks | null, field: string): string | null =>
+  marks?.fields.includes(field) === true ? fieldCategory(marks, field) : null;
+
+const asNamed = (marks: PersonalMarks | null, fields: readonly string[]): ReachedField[] =>
+  fields.map((field) => ({ field, asked: field, category: markedCategory(marks, field) }));
+
+// Throws the refusal for the first field the event holds neither sealed for the person nor in the
+// clear where something marks it.
 const checkFields = (
   holder: Readonly<Record<string, unknown>>,
-  marks: PersonalMarks | null,
+  fields: readonly ReachedField[],
   target: RedactedEvent,
   personId: string,
 ): void => {
-  for (const field of target.fields) {
-    const unsealed = unsealedFor(holder, field, personId);
-    const marked =
-      holder[field] !== undefined &&
-      !isSealed(holder[field]) &&
-      marks?.fields.includes(field) === true;
+  for (const { field, asked, category } of fields) {
+    const unsealed = unsealedFor(holder, field, personId, asked);
+    const marked = holder[field] !== undefined && !isSealed(holder[field]) && category !== null;
     if (unsealed !== null && !marked) throw refusal(target, unsealed);
   }
 };
 
 interface ReachedTarget {
   readonly event: StoredEvent;
-  // `null` where nothing marks the event: a retired type no set the store recorded marks.
-  readonly marks: PersonalMarks | null;
-  // The payload, or, for a process's lifecycle event, the state it carries.
+  // The payload, or, for a process's lifecycle event, the state it carries: for an event written
+  // in its current shape first, that shape.
   readonly holder: Readonly<Record<string, unknown>>;
-  readonly lifecycle: boolean;
+  readonly fields: readonly ReachedField[];
+  // The schema version of the current shape an event stored in an older one is written in.
+  readonly rewritten: number | null;
+  // How the current shape names what an event left in an older one has sealed, `null` where
+  // `fields` names it so already, or where this code cannot tell.
+  readonly current: CurrentNaming | null;
+  // Those of `fields` sealed beside the ones the target names, as `WidenedEvent` tells.
+  readonly widened: readonly string[];
 }
 
 interface ReachTargetArgs {
@@ -195,43 +357,512 @@ interface ReachTargetArgs {
   readonly personId: string;
   readonly target: RedactedEvent;
   readonly strict: boolean;
+  // What an event stored in an older shape holds sealed is opened by it for its upcasts to read;
+  // without, they read the envelopes as they are.
+  readonly open: OpenSealedFunction | null;
+  readonly rewriting: Rewriting | null;
+  // The redaction's id, which a target only newer code reads tells; `null` where nothing tells it.
+  readonly redaction: string | null;
 }
 
-// The target's event with what its marks make personal, `null` for one a redaction leaves: one the
-// store does not hold, of another type or person, or that holds nothing. `strict` refuses those,
-// and a field `checkFields` refuses.
-const reachTarget = async ({
-  eventStore,
+// A target that applies nothing now, as `WaitingRedaction` tells, and what of its event a
+// redaction could still make unreadable, whichever fields it names.
+interface Unapplied {
+  // Why this code can never apply it, `null` for one that waits.
+  readonly blocked: ValidationError | null;
+  readonly ahead: SchemaAheadError | null;
+  readonly held: ReachedTarget;
+}
+
+const reachedAs = (
+  event: StoredEvent,
+  holder: Readonly<Record<string, unknown>>,
+  fields: readonly ReachedField[],
+): ReachedTarget => ({ event, holder, fields, rewritten: null, current: null, widened: [] });
+
+// The values of the event a redaction could make unreadable, whichever fields it names: each one
+// sealed, which `sealableFields` takes where it is the person's under a key they hold, and each one
+// in the clear that `takes` lets it seal.
+const heldValues = (
+  event: StoredEvent,
+  holder: Readonly<Record<string, unknown>>,
+  takes: (field: string) => boolean,
+): ReachedTarget =>
+  reachedAs(
+    event,
+    holder,
+    Object.keys(holder)
+      .filter((field) => holdsValue(holder[field]) && (isSealed(holder[field]) || takes(field)))
+      .map((field) => ({ field, asked: field, category: DEFAULT_PERSONAL_CATEGORY })),
+  );
+
+// Whether the marks of now, or a set the store recorded for the event's type, mark the field.
+const markedNowOrThen =
+  (aggregates: AggregatesRuntime, event: StoredEvent, marks: PersonalMarks | null) =>
+  (field: string): boolean =>
+    markedCategory(marks, field) !== null ||
+    aggregates.storedMarks
+      .of(event.aggregateType, event.type)
+      .some((set) => set?.fields.includes(field) === true);
+
+interface FedFields {
+  readonly fields: readonly string[];
+  // Those of them a field the target does not name, of the shape that holds one it names, gives too.
+  readonly shared: readonly string[];
+}
+
+// The fields of the current shape that those a target names in an earlier one give, `null` where
+// that cannot be told.
+const fedFrom = (
+  older: OlderShape,
+  read: Readonly<Record<string, unknown>>,
+  shapes: readonly unknown[],
+  upTo: number,
+  fields: readonly string[],
+): FedFields | null => {
+  const fed = (at: number, field: string) => fedBy({ shape: older, payload: read, at, field });
+  const onto = new Set<string>();
+  const shared = new Set<string>();
+  for (const field of fields) {
+    const at = shapeHolding(shapes.slice(0, upTo + 1), field);
+    // Left, as `reachOlder` leaves a field the event does not hold.
+    if (at === null) continue;
+    const given = fed(at, field);
+    const holding = shapes[at];
+    if (given === null || !isRecord(holding)) return null;
+    // `null` for one whose fields cannot be told, which may give any.
+    const others = Object.keys(holding)
+      .filter((other) => !fields.includes(other))
+      .map((other) => fed(at, other));
+    for (const name of given) {
+      onto.add(name);
+      if (others.some((gives) => gives?.includes(name) !== false)) shared.add(name);
+    }
+  }
+  return { fields: [...onto], shared: [...shared] };
+};
+
+// Those fields where they give some, and none of them is given by a field of that shape the target
+// does not name too, which sealing it would take with it; `null` otherwise.
+const mappedOnto = (
+  older: OlderShape,
+  read: Readonly<Record<string, unknown>>,
+  shapes: readonly unknown[],
+  upTo: number,
+  fields: readonly string[],
+): readonly string[] | null => {
+  const fed = fedFrom(older, read, shapes, upTo, fields);
+  return fed === null || fed.shared.length > 0 || fed.fields.length === 0 ? null : fed.fields;
+};
+
+const openedIn = async (
+  holder: Readonly<Record<string, unknown>>,
+  open: OpenSealedFunction,
+): Promise<Record<string, unknown>> => {
+  const opened: Record<string, unknown> = { ...holder };
+  for (const [field, value] of Object.entries(holder)) {
+    if (isSealed(value)) opened[field] = (await open(value))?.value ?? null;
+  }
+  return opened;
+};
+
+interface OlderReach {
+  readonly args: ReachTargetArgs;
+  readonly event: StoredEvent;
+  readonly marks: PersonalMarks | null;
+  readonly holder: Readonly<Record<string, unknown>>;
+  readonly older: OlderShape;
+  // The index, among the shapes from the stored one, of the one the target names its fields in, as
+  // its schema version tells; `null` for a target that records none.
+  readonly named: number | null;
+  // The schema version of the type's current shape.
+  readonly schemaVersion: number;
+}
+
+type Rewrite = (
+  fields: readonly ReachedField[],
+  widened: readonly string[],
+) => Promise<ReachedTarget>;
+
+// Writes the event in its current shape, as the walk writes it, with `fields` of that shape sealed.
+// Run only where the upcasts made that shape a record, of the payload opened as the plan opens it,
+// which sealing keeps one.
+const rewriteWith =
+  (
+    { target, strict, personId }: Pick<ReachTargetArgs, "target" | "strict" | "personId">,
+    event: StoredEvent,
+    plan: UpcastPlan,
+    rewriting: Rewriting,
+  ): Rewrite =>
+  async (fields, widened) => {
+    const payload = (await rewriting.payload(plan, event)) as Readonly<Record<string, unknown>>;
+    if (strict) checkFields(payload, fields, target, personId);
+    return {
+      event,
+      holder: payload,
+      fields,
+      rewritten: plan.schemaVersion,
+      current: null,
+      widened,
+    };
+  };
+
+// An event stored in an older shape, whose fields a target names as an export gives them, in the
+// current shape, or as one of its earlier shapes, a ledger's entry from then, held them: each in
+// the latest shape that holds it up to the one its schema version names. Named all in the current
+// shape, or, named in an earlier one, given each by fields of the current shape that give nothing
+// else, it is written in it first, as the walk writes it, unless the walk would wait; otherwise
+// each field is reached by the stored fields its value comes from, and the current shape's names
+// for them are kept beside, where this code can tell them.
+const reachOlder = async ({
+  args,
+  event,
+  marks,
+  holder,
+  older,
+  named,
+  schemaVersion,
+}: OlderReach): Promise<ReachedTarget | Unapplied | null> => {
+  const { personId, target, strict, open, rewriting, aggregates } = args;
+  const read = open === null ? holder : await openedIn(holder, open);
+  const shapes = older.shapesOf(read);
+  const values = Object.keys(holder).filter((field) => holdsValue(holder[field]));
+  const sealed = new Set(values.filter((field) => isSealed(holder[field])));
+  // Read without its keys, where the upcasts cannot read the envelopes: any value it holds may be
+  // one a field asked for comes from.
+  const anyValue = reachedAs(
+    event,
+    holder,
+    values.map((field) => ({ field, asked: field, category: DEFAULT_PERSONAL_CATEGORY })),
+  );
+  if (shapes === null) {
+    if (strict) throw refusal(target, "its upcasts cannot read what it holds");
+    return open === null ? anyValue : null;
+  }
+  const current = shapes.at(-1);
+  const last = shapes.length - 1;
+  const upTo = named ?? last;
+  // With every field asked in the current shape, those; named in an earlier shape, a name the
+  // current one holds may be another field's since.
+  const naming =
+    upTo < last
+      ? mappedOnto(older, read, shapes, upTo, target.fields)
+      : isRecord(current) && target.fields.every((field) => current[field] !== undefined)
+        ? target.fields
+        : null;
+  const plan =
+    rewriting === null ? null : planUpcastRewrite({ event, aggregates, person: personId });
+  // Not while code before it runs, which may read only the stored shape: a field the stored shape
+  // cannot give up alone waits for that.
+  const rewrite =
+    plan !== null && rewriting !== null && (await rewriting.allowed())
+      ? rewriteWith(args, event, plan, rewriting)
+      : null;
+  if (rewrite !== null && naming !== null) return rewrite(asNamed(marks, naming), []);
+  const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
+  // A field of the current shape is personal whatever stored field its value comes from; a stored
+  // field the current shape holds unmarked under its own name is not, whatever it feeds, nor one
+  // that only selects where the value goes.
+  const categoryOf = (field: string, derived: string | null, selectors: readonly string[]) =>
+    markedCategory(marks, field) ??
+    ((isRecord(current) && current[field] !== undefined) || selectors.includes(field)
+      ? null
+      : derived);
+  // Nor is such a field, held in the clear, taken for what it feeds: written in the current shape,
+  // it stays readable there.
+  const candidates = values.filter(
+    (field) =>
+      sealed.has(field) ||
+      marked.has(field) ||
+      !(isRecord(current) && current[field] !== undefined),
+  );
+  // A wait ends once no code before it runs, and this redaction writes the event in its current
+  // shape. A target `naming` cannot map seals there every field its fields give, those other fields
+  // give too included: an erasure fails closed. This code can never apply one of a type it never
+  // writes so, nor one whose fields it cannot tell that of.
+  const waits = async (why: string): Promise<ReachedTarget | Unapplied> => {
+    const held = heldValues(event, holder, (field) => candidates.includes(field));
+    if (rewrite !== null && naming === null) {
+      const fed = fedFrom(older, read, shapes, upTo, target.fields);
+      if (fed !== null) {
+        const fields = fed.fields.map((field) => ({
+          field,
+          asked: field,
+          category: markedCategory(marks, field) ?? DEFAULT_PERSONAL_CATEGORY,
+        }));
+        return rewrite(fields, fed.shared);
+      }
+      const untold = `${why}, and which fields of its current shape that gives cannot be told`;
+      return { blocked: runtimeText(refusal(target, untold)), ahead: null, held };
+    }
+    const never = !needsUpcastRewrite({ event, aggregates });
+    return { blocked: never ? runtimeText(refusal(target, why)) : null, ahead: null, held };
+  };
+  const reached = new Map<string, ReachedField>();
+  for (const asked of target.fields) {
+    const at = shapeHolding(shapes.slice(0, upTo + 1), asked);
+    if (at === null) {
+      if (strict) throw refusal(target, `it holds no "${asked}"`);
+      continue;
+    }
+    const derived = at === last ? markedCategory(marks, asked) : null;
+    const sources =
+      at === 0
+        ? {
+            ...(older.shapesOf(read, new Set([asked])) === null
+              ? // Sealed for good, it would read as `null`, which the upcasts cannot read: never taken.
+                { fields: [], unread: true }
+              : { fields: [asked], unread: false }),
+            selectors: [],
+            unsure: false,
+            held: true,
+          }
+        : sourcesOf({
+            shape: older,
+            payload: read,
+            candidates,
+            sealed,
+            marked,
+            at,
+            field: asked,
+          });
+    if (sources.unread || sources.unsure) {
+      const why = sources.unread
+        ? `its upcasts cannot read "${asked}" once what it comes from is gone`
+        : `it cannot tell which of the fields "${asked}" comes from holds its value`;
+      if (strict) throw refusal(target, why);
+      if (open === null) return anyValue;
+      return waits(why);
+    }
+    if (sources.fields.length === 0 && strict) {
+      if (derived === null) throw refusal(target, `it holds "${asked}" in the clear`);
+      // Marked now, but made of nothing a redaction can seal: resolving would leave it readable.
+      if (sources.held) {
+        throw refusal(target, `its upcasts make "${asked}" of nothing it holds for the person`);
+      }
+    }
+    const fields = sources.fields.map((field) => ({
+      field,
+      asked,
+      category: categoryOf(field, derived, sources.selectors),
+    }));
+    if (strict) checkFields(holder, fields, target, personId);
+    // Sealed for good, they would take with them what else the shape makes of them: a client asks
+    // for that too, or waits for code that writes the event in its current shape.
+    const other = changedBy({
+      shape: older,
+      payload: read,
+      at,
+      nulled: new Set(sources.fields),
+    }).find((field) => !target.fields.includes(field));
+    if (other !== undefined) {
+      const why = `redacting "${asked}" would also change "${other}"`;
+      if (strict) throw refusal(target, why);
+      return waits(why);
+    }
+    for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
+  }
+  // Read without its keys, the upcasts read an envelope as it is, not as what it holds, as
+  // `contact?.address` reads one as a contact without an address: any may be what a field comes
+  // from.
+  if (open === null) {
+    for (const field of sealed) {
+      if (!reached.has(field)) {
+        reached.set(field, { field, asked: field, category: DEFAULT_PERSONAL_CATEGORY });
+      }
+    }
+  }
+  return {
+    ...reachedAs(event, holder, [...reached.values()]),
+    current: naming === null ? null : { schemaVersion, fields: naming },
+  };
+};
+
+// What this code runs of the event's type; `null` for one it has no module for, as a retired type.
+const moduleOf = (aggregates: AggregatesRuntime, event: StoredEvent): EventRuntime | null => {
+  if (event.metadata.system) return null;
+  const { aggregateType } = event;
+  const type = typeOfStored({ aggregates, aggregateType, type: event.type });
+  return aggregates.byName[aggregateType]?.eventsByType[type] ?? null;
+};
+
+export interface CurrentNamingOfArgs {
+  readonly aggregates: AggregatesRuntime;
+  readonly event: StoredEvent;
+  // The stored payload as the upcasts read it, opened.
+  readonly payload: Readonly<Record<string, unknown>>;
+  // As the stored shape names them.
+  readonly fields: readonly string[];
+}
+
+export interface CurrentNamingOfFunction {
+  (args: CurrentNamingOfArgs): CurrentNaming | null;
+}
+
+// The fields of the current shape that stored fields of an event in an older one give, as
+// `mappedOnto` tells them, with that shape's schema version; `null` where it tells none.
+export const currentNamingOf: CurrentNamingOfFunction = ({
   aggregates,
-  processes,
-  personId,
-  target,
-  strict,
-}: ReachTargetArgs): Promise<ReachedTarget | null> => {
-  const event = await eventStore.readOne({
-    aggregateType: target.aggregateType,
-    aggregateId: target.aggregateId,
-    eventId: target.id,
-  });
-  const why = unreachable(event, target, personId);
-  if (why !== null && strict) throw refusal(target, why);
-  if (why !== null || event === null) return null;
+  event,
+  payload,
+  fields,
+}) => {
+  const older = olderShapeOf({ event, aggregates });
+  const shapes = older?.shapesOf(payload) ?? null;
+  const upcast = moduleOf(aggregates, event);
+  if (older === null || shapes === null || upcast === null) return null;
+  const mapped = mappedOnto(older, payload, shapes, 0, fields);
+  return mapped === null ? null : { schemaVersion: upcast.schemaVersion, fields: mapped };
+};
+
+// The target as it names its fields once its event is stored at or past the schema version of the
+// current naming it keeps beside them.
+const namedFor = (target: RedactedEvent, stored: number): RedactedEvent => {
+  const { current, ...named } = target;
+  return current !== undefined && stored >= current.schemaVersion
+    ? { ...named, fields: current.fields, schemaVersion: current.schemaVersion }
+    : named;
+};
+
+// Of a type this code has no module for, a target named in another schema version than its event
+// is stored in may name another field by a name the event holds: never sealed by name, it seals
+// every field the marks tie to the person. This code can never apply it where they tie none: what
+// it keeps it for is what a set of marks ties to the person, or, where none marks a field the event
+// holds, any value it holds, in the clear too, since nothing tells which is theirs.
+const reachedByMarks = (
+  target: RedactedEvent,
+  { event, holder }: Holding,
+  marks: PersonalMarks | null,
+  aggregates: AggregatesRuntime,
+): ReachedTarget | Unapplied => {
+  const fields = (marks?.fields ?? []).filter((field) => holdsValue(holder[field]));
+  if (fields.length === 0) {
+    const marked = markedNowOrThen(aggregates, event, marks);
+    const held = heldValues(event, holder, Object.keys(holder).some(marked) ? marked : () => true);
+    const why = `it names its fields as schema version ${String(target.schemaVersion)} held them, is stored in version ${event.metadata.schemaVersion}, which this code has no module for, and no marks tell which of its fields hold the person's data`;
+    return { blocked: runtimeText(refusal(target, why)), ahead: null, held };
+  }
+  return {
+    ...reachedAs(event, holder, asNamed(marks, fields)),
+    widened: fields.filter((field) => !target.fields.includes(field)),
+  };
+};
+
+// The target's event with the fields a redaction seals for it, `null` for one a redaction leaves:
+// one the store does not hold, of another type or person, or that holds nothing. `strict` refuses
+// those, and a field `checkFields` refuses. Its fields are read in the shape its schema version
+// names: one past what this code reads is newer code's, as an event that code wrote is, and one
+// older than the event's stored shape names fields no upcaster reads back, which this code can never
+// apply.
+const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapplied | null> => {
+  const { eventStore, aggregates, processes, personId, strict } = args;
+  const holding = holdingOf(
+    await eventStore.readOne({
+      aggregateType: args.target.aggregateType,
+      aggregateId: args.target.aggregateId,
+      eventId: args.target.id,
+    }),
+    targetUnderCurrentName(aggregates, args.target),
+    personId,
+  );
+  if (typeof holding === "string") {
+    if (strict) throw refusal(args.target, holding);
+    return null;
+  }
+  const { event, holder } = holding;
+  const stored = event.metadata.schemaVersion;
+  const target = namedFor(args.target, stored);
   // A retired type, which no schema marks, is marked by the sets the store recorded for it.
   const marks =
     redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
       ?.marks ?? eventMarksOf({ aggregates, event });
-  const lifecycle = processOfStream(event.aggregateType) !== null;
-  const holder = lifecycle ? lifecycleStateOf(event.payload) : event.payload;
-  if (strict) checkFields(isRecord(holder) ? holder : {}, marks, target, personId);
-  if (!isRecord(holder)) return null;
-  return { event, marks, holder, lifecycle };
+  // Named by other code, its fields may be any of the event's that hold the person's data.
+  const held = () => heldValues(event, holder, markedNowOrThen(aggregates, event, marks));
+  const upcast = moduleOf(aggregates, event);
+  const version = target.schemaVersion;
+  if (upcast !== null && version !== undefined && version > upcast.schemaVersion) {
+    const ahead = new SchemaAheadError({
+      eventId: event.id,
+      aggregateType: event.aggregateType,
+      aggregateId: event.aggregateId,
+      type: storedTypeOf(event),
+      position: event.position,
+      schemaVersion: version,
+      known: upcast.schemaVersion,
+      ...(args.redaction === null ? {} : { redaction: args.redaction }),
+    });
+    return { blocked: null, ahead, held: held() };
+  }
+  // Written by newer code, as in a rolling deploy, the event is that code's to read.
+  if (upcast !== null && stored > upcast.schemaVersion) {
+    const ahead = new SchemaAheadError({
+      eventId: event.id,
+      aggregateType: event.aggregateType,
+      aggregateId: event.aggregateId,
+      type: storedTypeOf(event),
+      position: event.position,
+      schemaVersion: stored,
+      known: upcast.schemaVersion,
+    });
+    if (strict) throw ahead;
+    return { blocked: null, ahead, held: held() };
+  }
+  const ofAggregate = !event.metadata.system && processOfStream(event.aggregateType) === null;
+  if (upcast === null && ofAggregate && version !== undefined && version !== stored) {
+    return reachedByMarks(target, holding, marks, aggregates);
+  }
+  // Never strict: a client names its fields in the version this code reads, which is past no
+  // version stored here.
+  if (upcast !== null && version !== undefined && version < stored) {
+    const why = `it names its fields as schema version ${version} held them, and is stored in version ${stored} since, which no upcaster reads back`;
+    return { blocked: runtimeText(refusal(target, why)), ahead: null, held: held() };
+  }
+  // A process's lifecycle event is of no aggregate, so never in an older shape.
+  const older = olderShapeOf({ event, aggregates });
+  const named = version === undefined ? null : version - stored;
+  if (older !== null && upcast !== null) {
+    const reaching = { ...args, target };
+    return reachOlder({
+      args: reaching,
+      event,
+      marks,
+      holder,
+      older,
+      named,
+      schemaVersion: upcast.schemaVersion,
+    });
+  }
+  const fields = asNamed(marks, target.fields);
+  if (strict) checkFields(holder, fields, target, personId);
+  return reachedAs(event, holder, fields);
+};
+
+// Opens a value under the key its envelope names, of any person, while they still hold it.
+const openerOf =
+  (keys: Pick<PersonalKeys, "opened">): OpenSealedFunction =>
+  async (sealed) => {
+    const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
+    return key === null ? null : { value: await unseal({ key, sealed }) };
+  };
+
+const once = <Value>(read: () => Promise<Value>): (() => Promise<Value>) => {
+  let value: Promise<Value> | undefined;
+  return () => {
+    value ??= read();
+    return value;
+  };
 };
 
 export interface CheckReachableArgs {
   // The store as written, which holds the envelopes and the marks recorded.
   readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
+  readonly checkpoints: Pick<CheckpointStore, "list">;
+  // The person's keys as the kernel reads them, unwrapped: an event stored in an older shape is
+  // read through its upcasts as its export gives it.
+  readonly keys: Pick<PersonalKeys, "opened">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly rewrites: RewritesFunction;
   readonly personId: string;
   readonly targets: readonly RedactedEvent[];
 }
@@ -243,20 +874,44 @@ export interface CheckReachableFunction {
 // Throws `ValidationError` for the first target `redactWithin` would refuse, before anything is
 // recorded: a redaction refused here never reaches the ledger, whose reconciliation would apply it.
 // Each field is reached sealed for the person, or held in the clear where the type marks it now
-// or, for a retired type, where a set the store recorded marks it. A store whose marks no longer
-// settle a retired type refuses it as the start does. `redactWithin`, strict, checks it all again
-// by what its transaction reads, so marks that changed in between refuse it there, once its
-// intention is in the ledger: `redactIntended` withdraws it there before the refusal is told.
+// or, for a retired type, where a set the store recorded marks it; of an event stored in an older
+// shape, as `redactWithin` reaches it. A store whose marks no longer settle a retired type refuses
+// it as the start does. `redactWithin`, strict, checks it all again by what its transaction reads,
+// so marks that changed in between refuse it there, once its intention is in the ledger:
+// `redactIntended` withdraws it there before the refusal is told.
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
+  checkpoints,
+  keys,
   aggregates: started,
   processes,
+  rewrites,
   personId,
   targets,
 }) => {
   const aggregates = await withFreshMarks({ eventStore, aggregates: started });
+  const open = openerOf(keys);
+  // Sealed under a key no store keeps: what is checked is only whom each field is sealed for.
+  const rewriting: Rewriting = {
+    allowed: once(() => rewrites(checkpoints)),
+    payload: async (plan) => {
+      const opened = await plan.opened(open);
+      const key = await createDisposableKey();
+      return opened.seal(() => key);
+    },
+  };
   for (const target of targets) {
-    await reachTarget({ eventStore, aggregates, processes, personId, target, strict: true });
+    await reachTarget({
+      eventStore,
+      aggregates,
+      processes,
+      personId,
+      target,
+      strict: true,
+      open,
+      rewriting,
+      redaction: null,
+    });
   }
 };
 
@@ -269,24 +924,21 @@ type SealableField<K> =
     }
   | { readonly field: string; readonly sealed: SealedValue; readonly key: K };
 
-// The fields of the target that hold a value a redaction makes unreadable: one sealed for the
-// person under a key `keyOf` finds, or one the marks name held in the clear. A field the type no
-// longer marks, or a retired type's no recorded set marks, is reached by its envelope alone, as a
-// ledger's entry recorded while it was marked asks after a restore; one in the clear is left alone.
+// The fields reached that hold a value a redaction makes unreadable: one sealed for the person
+// under a key `keyOf` finds, or one something marks held in the clear. A field the type no longer
+// marks, or a retired type's no recorded set marks, is reached by its envelope alone, as a ledger's
+// entry recorded while it was marked asks after a restore; one in the clear is left alone.
 const sealableFields = async <K>(
-  { marks, holder }: ReachedTarget,
-  target: RedactedEvent,
+  { fields, holder }: ReachedTarget,
   personId: string,
   keyOf: (fingerprint: string) => Promise<K | null>,
 ): Promise<readonly SealableField<K>[]> => {
   const found: SealableField<K>[] = [];
-  for (const field of target.fields) {
+  for (const { field, category } of fields) {
     const stored = holder[field];
-    if (stored === undefined || stored === null) continue;
+    if (!holdsValue(stored)) continue;
     if (!isSealed(stored)) {
-      if (marks?.fields.includes(field) === true) {
-        found.push({ field, clear: stored, category: fieldCategory(marks, field), sealed: null });
-      }
+      if (category !== null) found.push({ field, clear: stored, category, sealed: null });
       continue;
     }
     if (stored.$personal.person !== personId) continue;
@@ -304,26 +956,56 @@ export interface RedactionSealsArgs {
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly personId: string;
   readonly targets: readonly RedactedEvent[];
+  // The intention's id, whose parts applied already are not counted again; `null` for none.
+  readonly redaction: string | null;
 }
 
 export interface RedactionSealsFunction {
   (args: RedactionSealsArgs): Promise<boolean>;
 }
 
-// Whether `redactWithin` applying the redaction again would make a field unreadable, without
-// opening a key: what decides whether a redaction's intention still applies.
+// Whether `redactWithin` applying the redaction again would make a field unreadable, now or once it
+// no longer waits, without opening a key: what decides whether a redaction's intention still
+// applies. Of an event stored in an older shape, the upcasts read its envelopes as they are, and
+// any envelope a key the person holds opens counts; where they cannot read them, any value held in
+// the clear too. Of a target that waits, that newer code is to apply, or that this code can never
+// apply, any of its event's values `heldValues` finds that is still the person's to seal counts, as
+// code that can apply it would find it: one sealed for them under a key they hold, and one in the
+// clear that marks tie to them. A target a part of the redaction applied already counts nothing.
 export const redactionSeals: RedactionSealsFunction = async ({
   keys,
   personId,
   targets,
+  redaction,
   ...rest
 }) => {
   const aggregates = await withFreshMarks(rest);
+  const { covered } =
+    redaction === null
+      ? { covered: new Set<string>() }
+      : await appliedParts({
+          eventStore: rest.eventStore,
+          personId,
+          intentionId: redaction,
+          targets,
+        });
   for (const target of targets) {
-    const reached = await reachTarget({ ...rest, aggregates, personId, target, strict: false });
-    if (reached === null) continue;
-    const fields = await sealableFields(reached, target, personId, (fingerprint) =>
-      keys.find(personId, fingerprint),
+    if (covered.has(target.id)) continue;
+    const found = await reachTarget({
+      ...rest,
+      aggregates,
+      personId,
+      target,
+      strict: false,
+      open: null,
+      rewriting: null,
+      redaction: null,
+    });
+    if (found === null) continue;
+    const fields = await sealableFields(
+      "held" in found ? found.held : found,
+      personId,
+      (fingerprint) => keys.find(personId, fingerprint),
     );
     if (fields.length > 0) return true;
   }
@@ -334,7 +1016,6 @@ export const redactionSeals: RedactionSealsFunction = async ({
 // held goes to `values`.
 const redactFields = async (
   args: RedactWithinArgs,
-  target: RedactedEvent,
   reached: ReachedTarget,
   disposable: PersonalKey,
   values: RedactedValue[],
@@ -342,7 +1023,7 @@ const redactFields = async (
   const { personId, keys } = args;
   const resealed: Record<string, unknown> = { ...reached.holder };
   const fields: string[] = [];
-  const sealable = await sealableFields(reached, target, personId, (fingerprint) =>
+  const sealable = await sealableFields(reached, personId, (fingerprint) =>
     keys.opened(personId, fingerprint),
   );
   for (const found of sealable) {
@@ -370,9 +1051,10 @@ const redactFields = async (
 const resealEvent = async (
   args: RedactWithinArgs,
   target: RedactedEvent,
+  reading: Pick<ReachTargetArgs, "open" | "rewriting">,
   disposable: PersonalKey,
   values: RedactedValue[],
-): Promise<Resealed | null> => {
+): Promise<Resealed | Unapplied | null> => {
   const reached = await reachTarget({
     eventStore: args.transaction.eventStore,
     aggregates: args.aggregates,
@@ -380,15 +1062,33 @@ const resealEvent = async (
     personId: args.personId,
     target,
     strict: args.strict,
+    redaction: args.identity.id,
+    ...reading,
   });
   if (reached === null) return null;
-  const done = await redactFields(args, target, reached, disposable, values);
+  if ("held" in reached) {
+    // One this code can never apply that holds nothing of the person's any more, as once their
+    // fields were redacted by hand, leaves nothing to keep it for.
+    const { personId, keys } = args;
+    const left =
+      reached.blocked === null ||
+      (await sealableFields(reached.held, personId, (key) => keys.opened(personId, key))).length >
+        0;
+    return left ? reached : null;
+  }
+  const done = await redactFields(args, reached, disposable, values);
   if (done.fields.length === 0) return null;
-  const { event, lifecycle } = reached;
+  const { event, rewritten, current, widened } = reached;
   return {
     event,
-    payload: lifecycle ? { ...(event.payload as object), state: done.holder } : done.holder,
+    payload:
+      processOfStream(event.aggregateType) === null
+        ? done.holder
+        : { ...(event.payload as object), state: done.holder },
     fields: done.fields,
+    ...(rewritten === null ? {} : { schemaVersion: rewritten }),
+    current,
+    widened: widened.filter((field) => done.fields.includes(field)),
   };
 };
 
@@ -621,22 +1321,82 @@ const scrubbed = async (
   return sealed;
 };
 
+// Written in its current shape as the walk writes it, in the transaction that redacts it, which a
+// store runs one at a time with the walk's: each value under the key the walk would choose.
+const rewritingIn = (
+  transaction: StorageTransaction,
+  keys: ResealKeys,
+  rewrites: RewritesFunction,
+): Rewriting => ({
+  allowed: once(() => rewrites(transaction.checkpointStore)),
+  payload: async (plan, event) => {
+    const opened = await plan.opened(keys.open);
+    const chosen = await chosenFor(opened.categories, (category) =>
+      keys.event(plan.person, category, event.position),
+    );
+    return opened.seal(keyOfChosen(chosen));
+  },
+});
+
+// The redacted event as `PersonalDataRedacted` names it: under the name the store holds the event
+// under, which code from before a rename knows too, and the schema version of the shape the fields
+// sealed are named in, with the current shape's names beside them where those differ.
+const redactedEventOf = (
+  { current: _, ...target }: RedactedEvent,
+  done: Resealed,
+): RedactedEvent => ({
+  ...target,
+  type: storedTypeOf(done.event),
+  fields: done.fields,
+  schemaVersion: done.schemaVersion ?? done.event.metadata.schemaVersion,
+  ...(done.current === null ? {} : { current: done.current }),
+});
+
+interface Judged<Outcome> {
+  readonly target: RedactedEvent;
+  readonly done: Outcome;
+}
+
 // Seals for good, in place, the fields the targets name that hold a value the person's keys still
 // open, each under a key made for the redaction and let go at once, and appends
 // `PersonalDataRedacted` with the identity given. In the same transaction the snapshots of those
 // streams go and the person's remembered answers are erased, the scheduled commands and dead
 // letters whose payload holds an old value go, the letters whose text quotes one are sealed for
 // good, and the old values wait, as the events held them, for the read models to write over their
-// copies.
+// copies. One that is not strict judges each target on its own: where one waits, or is newer
+// code's, it applies none, as `WaitingRedaction` tells, and holds the backfill off the events it
+// names in an older version than the walk would write them in, or, where no forget ledger keeps
+// it, rejects; where one is a target this code can never apply, it applies the others, and its
+// `PersonalDataRedacted` is the first part of the redaction, which a later part, under the next id
+// `appliedParts` gives, completes once code that can apply the rest runs. Applied again, a part
+// covers its targets, and a field sealed for good holds nothing to seal.
 export const redactWithin: RedactWithinFunction = async (args) => {
-  const { transaction, ids, clock, personId, identity, context, targets, portOf } = args;
-  const applied = await transaction.eventStore.readOne({
-    aggregateType: BOUNDA_AGGREGATE,
-    aggregateId: personId,
-    eventId: identity.id,
+  const { transaction, ids, clock, personId, identity, context, portOf } = args;
+  const { checkpointStore } = transaction;
+  const parts = await appliedParts({
+    eventStore: transaction.eventStore,
+    personId,
+    intentionId: identity.id,
+    targets: args.targets,
   });
-  if (applied !== null) return { held: applied };
-  if ((await transaction.checkpointStore.get(refusalRowOf(identity.id))) > 0) return null;
+  const blockedRow = blockedRowOf(identity.id);
+  const inPart = parts.held !== null && (await checkpointStore.get(blockedRow)) > 0;
+  const intention = { eventId: identity.id, forgottenAt: identity.timestamp };
+  // Only one that is not strict ever waits.
+  const waitsNoMore = async (): Promise<void> => {
+    if (args.strict) return;
+    await dropWaitsRows({ checkpoints: checkpointStore, intention, targets: args.targets });
+  };
+  if (parts.held !== null && !inPart) {
+    await waitsNoMore();
+    return { held: parts.held };
+  }
+  // Refused when it was asked, it waits for nothing, though a reconciliation that met it first left
+  // it waiting.
+  if ((await checkpointStore.get(refusalRowOf(identity.id))) > 0) {
+    await waitsNoMore();
+    return null;
+  }
   // A retired type's values are redacted as the marks the store holds say, read in the transaction
   // that writes, which runs one at a time with the one a walk records its sets sealed in.
   const fresh = {
@@ -646,37 +1406,69 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       aggregates: args.aggregates,
     }),
   };
+  const resealKeys = createResealKeys({ transaction, keys: args.keys });
+  const reading = {
+    open: resealKeys.open,
+    rewriting: rewritingIn(transaction, resealKeys, args.rewrites),
+  };
   const disposable = await createDisposableKey();
   const values: RedactedValue[] = [];
-  const resealed: Resealed[] = [];
-  const events: RedactedEvent[] = [];
-  // Every target is reached before anything is written, so a refusal commits its row alone.
+  const resealed: Judged<Resealed>[] = [];
+  // Every target is reached before anything is written, so a refusal commits its row alone, and
+  // the first that newer code applies is told over one that waits.
+  const unapplied: Judged<Unapplied>[] = [];
   try {
-    for (const target of targets) {
-      const done = await resealEvent(fresh, target, disposable, values);
+    for (const target of args.targets) {
+      if (parts.covered.has(target.id)) continue;
+      const done = await resealEvent(fresh, target, reading, disposable, values);
       if (done === null) continue;
-      resealed.push(done);
-      events.push({ ...target, fields: done.fields });
+      if ("held" in done) unapplied.push({ target, done });
+      else resealed.push({ target, done });
     }
   } catch (error) {
-    if (!(args.strict && args.refusals && error instanceof ValidationError)) throw error;
-    await transaction.checkpointStore.set(
-      refusalRowOf(identity.id),
-      Date.parse(identity.timestamp),
-    );
+    if (!(args.strict && args.kept && error instanceof ValidationError)) throw error;
+    await checkpointStore.set(refusalRowOf(identity.id), Date.parse(identity.timestamp));
     return { refused: error };
   }
-  if (resealed.length === 0) return null;
+  const ahead = unapplied.find(({ done }) => done.ahead !== null)?.done.ahead ?? null;
+  const blocked = unapplied.find(({ done }) => done.blocked !== null)?.done.blocked ?? null;
+  const waits = unapplied.some(({ done }) => done.ahead === null && done.blocked === null);
+  if (ahead !== null || waits) {
+    if (!args.kept) throw ahead ?? unkept(identity.id);
+    const judged = [
+      ...resealed.map(({ target, done }) => ({ target, event: done.event })),
+      ...unapplied.map(({ target, done }) => ({ target, event: done.held.event })),
+    ];
+    for (const { target, event } of judged) {
+      const row = waitsRowOf(intention, target.id);
+      const held = holdsBack({ aggregates: fresh.aggregates, target, event });
+      if (held && (await checkpointStore.get(row)) === 0) {
+        await checkpointStore.set(row, event.position);
+      }
+    }
+    return { waiting: true, blocked: waits ? null : blocked, ahead };
+  }
+  await waitsNoMore();
+  if (resealed.length === 0) {
+    if (blocked !== null) return { waiting: true, blocked, ahead: null };
+    if (parts.held === null) return null;
+    await checkpointStore.remove(blockedRow);
+    return { held: parts.held };
+  }
   await transaction.eventStore.reseal(
-    resealed.map(({ event, payload }) => ({
+    resealed.map(({ done: { event, payload, schemaVersion } }) => ({
       position: event.position,
       payload,
       person: event.person,
+      ...(schemaVersion === undefined ? {} : { schemaVersion }),
     })),
   );
+  const events = resealed.map(({ target, done }) => redactedEventOf(target, done));
   // A snapshot folded from the old value would hand it to the next command.
   const streams = new Set<string>();
-  for (const { event } of resealed) {
+  for (const {
+    done: { event },
+  } of resealed) {
     const stream = JSON.stringify([event.aggregateType, event.aggregateId]);
     if (processOfStream(event.aggregateType) !== null || streams.has(stream)) continue;
     streams.add(stream);
@@ -712,8 +1504,13 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     payload: await addressed(transaction, { type: PERSONAL_DATA_REDACTED_EVENT, payload }, portOf),
     context,
     person: personId,
-    identity,
+    identity: { id: parts.next, timestamp: identity.timestamp },
   });
+  if (blocked === null) {
+    if (inPart) await checkpointStore.remove(blockedRow);
+  } else if ((await checkpointStore.get(blockedRow)) === 0) {
+    await checkpointStore.set(blockedRow, Date.parse(identity.timestamp));
+  }
   await transaction.scheduler.schedule({
     dedupeKey: redactionScrubKey(event.id),
     command: {
@@ -734,5 +1531,8 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     scheduledAt: new Date(event.timestamp),
     context: causedBy(event),
   });
-  return { event, payload, values, disposable };
+  const widened = resealed.flatMap(({ done }) =>
+    done.widened.length === 0 ? [] : [{ eventId: done.event.id, fields: done.widened }],
+  );
+  return { event, payload, values, disposable, blocked, widened };
 };

@@ -47,6 +47,7 @@ export const registry = {
         },
       },
       processes: {},
+      literals: {},
       ports: { mailer: { memory: { default: { send: async () => undefined } } } },
       recipients: {
         mailer: {

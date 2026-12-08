@@ -1,4 +1,5 @@
 import type { FieldTypes, FieldTypesOfRow, ReadClient, Table } from "../adapter/storage/table.ts";
+import type { EventLineage } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 
 export interface ProjectionModule {
@@ -35,3 +36,16 @@ export const projectionTriggers: ProjectionTriggersFunction = (key, module) =>
     : typeof module.on === "string"
       ? [module.on]
       : module.on;
+
+export interface ProjectedTypesFunction {
+  (
+    key: string,
+    module: Pick<ProjectionModule, "on">,
+    lineage: ReadonlyMap<string, Pick<EventLineage, "type">>,
+  ): readonly string[];
+}
+
+// The event types a projection is handed: its `on`, or the current name of the event its file
+// names, which may be one of its former names.
+export const projectedTypes: ProjectedTypesFunction = (key, module, lineage) =>
+  projectionTriggers(key, module).map((type) => lineage.get(type)?.type ?? type);

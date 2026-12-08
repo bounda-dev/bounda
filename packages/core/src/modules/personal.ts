@@ -254,7 +254,7 @@ type DeclaresNoPersonalData<View> = View extends { readonly holdsPersonalData: f
   : false;
 
 type ForgettingMessage<Name extends string> =
-  `Read model ${Name} projects personal data, so it needs fields marked .personal() or projections/bounda/personal-data-forgotten.ts`;
+  `Read model ${Name} projects personal data, so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts`;
 
 /**
  * `true` when the read model `Name`, whose view module is `View`, may project `Modules`: when it
@@ -296,7 +296,7 @@ export type ForgetsPersonalData<
             ? true
             : [ClearKeys<FieldsOf<View>>] extends [never]
               ? true
-              : `Read model ${Name} keeps fields marked .personal({ clear: true }), so it needs projections/bounda/personal-data-forgotten.ts`;
+              : `Read model ${Name} keeps fields marked .personal({ clear: true }), so it needs a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts`;
 
 type IsMarked<Schema> = Schema extends
   | { readonly [personalBrand]: true }

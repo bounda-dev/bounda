@@ -3,6 +3,8 @@ import type { RuntimeRole } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { CommandRejection } from "../../contracts/command.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { dispatchUnderCurrentNames } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { BoundaApp } from "../app.ts";
 import type { Dispatcher } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -28,6 +30,7 @@ export interface CreateLifecycleArgs {
   readonly role: RuntimeRole;
   readonly tenant: string;
   readonly dispatcher: Dispatcher;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly worker: ScheduledCommandWorker;
   // Starts the watch for a restore of an instance that runs no worker; resolves to what stops it.
   readonly watchForRestores: () => () => void;
@@ -78,6 +81,7 @@ export const createLifecycle: CreateLifecycleFunction = ({
   role,
   tenant: tenantId,
   dispatcher,
+  aggregates,
   worker,
   watchForRestores,
   lag: { unobserve: unobserveLag },
@@ -212,7 +216,7 @@ export const createLifecycle: CreateLifecycleFunction = ({
         if (entering !== null) return;
         if (through === undefined) return dispatcher.catchUp("projection");
         if (through.scheduled) return;
-        await dispatcher.catchUpThrough(through);
+        await dispatcher.catchUpThrough(dispatchUnderCurrentNames(aggregates, through));
       },
     },
     pendingRebuilds: async () => {

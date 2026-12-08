@@ -87,6 +87,25 @@ describe("parseLedgerEntries", () => {
       { ...base, eventId: "e-3", restriction: announced, reached: { position: 4, generation: 1 } },
       { ...base, eventId: "e-4", restriction: lifted },
       { ...base, eventId: "e-5", redaction },
+      {
+        ...base,
+        eventId: "e-5b",
+        redaction: { events: [{ ...redaction.events[0], schemaVersion: 2 }] },
+      },
+      // Named as stored, and in the current shape beside.
+      {
+        ...base,
+        eventId: "e-5c",
+        redaction: {
+          events: [
+            {
+              ...redaction.events[0],
+              schemaVersion: 1,
+              current: { schemaVersion: 2, fields: ["email"] },
+            },
+          ],
+        },
+      },
       // The withdrawal of a refused redaction: one of no event, under its intention's id.
       { ...base, eventId: "e-5:refused", redaction: { events: [] } },
       { ...base, eventId: "e-6", disclosure, committed: false },
@@ -222,6 +241,21 @@ describe("parseLedgerEntries", () => {
       { ...base, redaction: { events: [{ ...redaction.events[0], fields: "a" }] } },
       { ...base, redaction: { events: [{ ...redaction.events[0], id: "" }] } },
       { ...base, redaction: { events: [redaction.events[0], { ...redaction.events[0], id: "" }] } },
+      { ...base, redaction: { events: [{ ...redaction.events[0], schemaVersion: "2" }] } },
+      { ...base, redaction: { events: [{ ...redaction.events[0], schemaVersion: 0 }] } },
+      ...[
+        null,
+        "email",
+        { fields: ["email"] },
+        { schemaVersion: 0, fields: ["email"] },
+        { schemaVersion: "2", fields: ["email"] },
+        { schemaVersion: 2 },
+        { schemaVersion: 2, fields: "email" },
+        { schemaVersion: 2, fields: [""] },
+      ].map((current) => ({
+        ...base,
+        redaction: { events: [{ ...redaction.events[0], current }] },
+      })),
       { ...base, disclosure: { ...disclosure, port: "" } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, article: 46 } } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, partialAdequacy: undefined } } },

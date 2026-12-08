@@ -1,6 +1,8 @@
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { RedactedEvent } from "../../modules/bounda-events.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
+import { typeOfStored } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
@@ -65,18 +67,63 @@ const unknownTarget = ({ processes, aggregateType }: UnknownTargetArgs): string 
 };
 
 export interface UnsealedForFunction {
-  (holder: Readonly<Record<string, unknown>>, field: string, personId: string): string | null;
+  (
+    holder: Readonly<Record<string, unknown>>,
+    field: string,
+    personId: string,
+    // The field as the redaction asked for it, when the holder names its value otherwise.
+    asked?: string,
+  ): string | null;
 }
 
 // Why a redaction cannot reach the field by its envelope, `null` when the event holds it sealed
 // for the person.
-export const unsealedFor: UnsealedForFunction = (holder, field, personId) => {
+export const unsealedFor: UnsealedForFunction = (holder, field, personId, asked = field) => {
   const stored = holder[field];
-  if (stored === undefined) return `it holds no "${field}"`;
-  if (!isSealed(stored)) return `it holds "${field}" in the clear`;
+  if (stored === undefined) return `it holds no "${asked}"`;
+  const named = field === asked ? `"${field}"` : `"${field}", which "${asked}" comes from,`;
+  if (!isSealed(stored)) return `it holds ${named} in the clear`;
   return stored.$personal.person === personId
     ? null
-    : `it holds "${field}" sealed for another person`;
+    : `it holds ${named} sealed for another person`;
+};
+
+export interface TargetUnderCurrentNameFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
+}
+
+// The target under the name its event reads as now, as `typeOfStored` gives it: one named before a
+// rename, by an export taken then or a ledger's entry, reaches the event all the same.
+export const targetUnderCurrentName: TargetUnderCurrentNameFunction = (aggregates, target) => {
+  const type = typeOfStored({ aggregates, aggregateType: target.aggregateType, type: target.type });
+  return type === target.type ? target : { ...target, type };
+};
+
+export interface TargetsUnderCurrentNamesFunction {
+  (
+    aggregates: Pick<AggregatesRuntime, "byName">,
+    targets: readonly RedactedEvent[],
+  ): readonly RedactedEvent[];
+}
+
+// Each target as `targetUnderCurrentName` names it; the same array when none changes.
+export const targetsUnderCurrentNames: TargetsUnderCurrentNamesFunction = (aggregates, targets) => {
+  const named = targets.map((target) => targetUnderCurrentName(aggregates, target));
+  return named.every((target, index) => target === targets[index]) ? targets : named;
+};
+
+export interface EntryUnderCurrentNamesFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+}
+
+// A forget ledger's entry as it is handed out: a redaction's targets under their current names, as
+// `targetsUnderCurrentNames` names them; the entry itself when none changes.
+export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (aggregates, entry) => {
+  if (entry.redaction === undefined) return entry;
+  const events = targetsUnderCurrentNames(aggregates, entry.redaction.events);
+  return events === entry.redaction.events
+    ? entry
+    : { ...entry, redaction: { ...entry.redaction, events } };
 };
 
 export interface CheckRedactionTargetsArgs {
@@ -95,9 +142,10 @@ const invalid = (path: readonly (string | number)[], message: string): Validatio
   new ValidationError(`redact ${message}`, [{ path: [...path], message }]);
 
 // The targets of `redact(person, { events })`, each event once with its fields once each, in the
-// order asked. Throws `ValidationError` for none, for a target that is not one, and for a stream
-// and type the app knows nothing of. Each field is checked against the stored event, by
-// `checkReachable`.
+// order asked, under its current name, with the schema version of the type's current shape, which
+// names the fields as an export gives them, for a type this code has a module for. Throws
+// `ValidationError` for none, for a target that is not one, and for a stream and type the app knows
+// nothing of. Each field is checked against the stored event, by `checkReachable`.
 export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
   aggregates,
   processes,
@@ -118,7 +166,8 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     ) {
       throw invalid(path, "needs each event's aggregateType, aggregateId, type and id");
     }
-    const { id, aggregateType, aggregateId, type, fields } = target;
+    const { id, aggregateType, aggregateId, fields } = target;
+    const type = typeOfStored({ aggregates, aggregateType, type: target.type });
     if (!Array.isArray(fields) || fields.length === 0 || !fields.every(isName)) {
       throw invalid([...path, "fields"], "needs the fields of each event to redact");
     }
@@ -137,12 +186,14 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     ) {
       throw invalid(path, `names the event ${id} twice, as two different events`);
     }
+    const schemaVersion = aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion;
     byId.set(id, {
       id,
       aggregateType,
       aggregateId,
       type,
       fields: [...new Set([...(known?.fields ?? []), ...fields])],
+      ...(schemaVersion === undefined ? {} : { schemaVersion }),
     });
   });
   return [...byId.values()];

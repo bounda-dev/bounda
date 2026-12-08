@@ -106,13 +106,16 @@ export declare namespace Audit {
   type OnHostRejection = core.OnHostRejection;
 }
 
+export type ForgettingReadModel = "customerDirectory" | "orderSummary";
+
 export type CustomerDirectoryRow = core.RowOf<typeof import("../app/read/customer-directory/view.ts")>;
 export type CustomerDirectoryFieldTypes = core.FieldTypesOf<typeof import("../app/read/customer-directory/view.ts")>;
 export type CustomerDirectoryPorts = core.EmptyPayload;
 export type CustomerDirectoryForgetting = Expect<
   core.ForgetsPersonalData<
     "customerDirectory",
-    typeof import("../app/domain/customer/customer-registered.ts"),
+    | typeof import("../app/domain/customer/customer-registered.ts")
+    | typeof import("../app/domain/order/order-placed.ts"),
     true,
     typeof import("../app/read/customer-directory/view.ts")
   >
@@ -127,6 +130,7 @@ export type OrderSummaryPorts = {
 export type OrderSummaryForgetting = Expect<
   core.ForgetsPersonalData<
     "orderSummary",
+    | typeof import("../app/domain/order/order-cancelled.ts")
     | typeof import("../app/domain/order/order-paid.ts")
     | typeof import("../app/domain/order/order-placed.ts"),
     true,

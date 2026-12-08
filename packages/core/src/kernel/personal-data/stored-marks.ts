@@ -6,6 +6,7 @@ import type {
 } from "../../adapter/storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { lineageIdentityOf } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -13,7 +14,9 @@ import { isSealed } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 
 /**
- * The sets of marks the store recorded for event types, as a start read them.
+ * The sets of marks the store recorded for event types, as a start read them. A type is asked
+ * after by any name of its lineage, and answers for every name: what one name recorded before a
+ * rename marks the events stored under it as much as what the name of now records.
  */
 export interface StoredMarks {
   /**
@@ -52,15 +55,24 @@ export const NO_STORED_MARKS: StoredMarks = {
 };
 
 export interface StoredMarksOfFunction {
-  (sets: readonly StoredEventTypeMarks[]): StoredMarks;
+  (
+    sets: readonly StoredEventTypeMarks[],
+    // Whose lineages tell the names of one type apart from another's.
+    aggregates: Pick<AggregatesRuntime, "byName">,
+  ): StoredMarks;
 }
 
-export const storedMarksOf: StoredMarksOfFunction = (sets) => {
+// A walk records its sets sealed under the current name alone, and the store clears the authority
+// of a name's other sets only, but a walk seals through a position at least as far as any before
+// it, so the highest of the lineage is always the last.
+export const storedMarksOf: StoredMarksOfFunction = (sets, aggregates) => {
+  const keyOf = (aggregateType: string, type: string): string =>
+    JSON.stringify([aggregateType, lineageIdentityOf({ aggregates, aggregateType, type })]);
   const byType = new Map<string, (PersonalMarks | null)[]>();
   const sealedLast = new Map<string, { marks: PersonalMarks | null; through: number }>();
   const begun = new Set<string>();
   for (const { aggregateType, type, marks, sealedThrough, begins } of sets) {
-    const key = JSON.stringify([aggregateType, type]);
+    const key = keyOf(aggregateType, type);
     byType.set(key, [...(byType.get(key) ?? []), marks]);
     if (begins) begun.add(key);
     const last = sealedLast.get(key);
@@ -69,10 +81,9 @@ export const storedMarksOf: StoredMarksOfFunction = (sets) => {
     }
   }
   return {
-    of: (aggregateType, type) => byType.get(JSON.stringify([aggregateType, type])) ?? [],
-    authority: (aggregateType, type) =>
-      sealedLast.get(JSON.stringify([aggregateType, type]))?.marks ?? null,
-    begins: (aggregateType, type) => begun.has(JSON.stringify([aggregateType, type])),
+    of: (aggregateType, type) => byType.get(keyOf(aggregateType, type)) ?? [],
+    authority: (aggregateType, type) => sealedLast.get(keyOf(aggregateType, type))?.marks ?? null,
+    begins: (aggregateType, type) => begun.has(keyOf(aggregateType, type)),
     personalFields: sets.some(({ marks }) => (marks?.fields.length ?? 0) > 0),
     personalData: sets.some(({ marks }) => marks !== null),
   };
@@ -187,7 +198,7 @@ export interface WithStoredMarksFunction {
 
 export const withStoredMarks: WithStoredMarksFunction = (aggregates, sets) => ({
   ...aggregates,
-  storedMarks: storedMarksOf(sets),
+  storedMarks: storedMarksOf(sets, aggregates),
 });
 
 /**

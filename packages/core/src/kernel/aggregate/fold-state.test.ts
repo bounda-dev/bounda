@@ -8,6 +8,9 @@ import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts
 import { choosePorts, orderRegistry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { foldState } from "./fold-state.ts";
+
+const NO_LINEAGE = { byName: {} };
+
 import type { AggregateRuntime } from "./runtime.ts";
 
 const ports = choosePorts(
@@ -69,17 +72,20 @@ describe("foldState over a retired event type", () => {
   });
 
   it("refuses one a start recorded exporting begin where it opened the stream, after only the runtime's own events, from a snapshot of those too, and skips it anywhere else", () => {
-    const begun = storedMarksOf([
-      {
-        aggregateType: "order",
-        type: "OrderNoteAdded",
-        fingerprint: "f",
-        marks: null,
-        begins: true,
-        firstSeenAt: "2026-01-01T00:00:00.000Z",
-        sealedThrough: null,
-      },
-    ]);
+    const begun = storedMarksOf(
+      [
+        {
+          aggregateType: "order",
+          type: "OrderNoteAdded",
+          fingerprint: "f",
+          marks: null,
+          begins: true,
+          firstSeenAt: "2026-01-01T00:00:00.000Z",
+          sealedThrough: null,
+        },
+      ],
+      NO_LINEAGE,
+    );
     const opening = () =>
       foldState({
         storedMarks: begun,

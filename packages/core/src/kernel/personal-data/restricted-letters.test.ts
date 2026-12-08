@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ValidationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 
 interface Builders {
   readonly [name: string]: (payload?: unknown) => unknown;
@@ -39,7 +39,7 @@ const remind = async (
   throw new ValidationError(`mailer refuses ${payload.email ?? "nobody"}`, []);
 };
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -129,7 +129,7 @@ const registry = {
     },
   },
   readModels: {},
-} as const satisfies Registry;
+} as const satisfies HandBuiltRegistry);
 
 describe("work running when a person is restricted", () => {
   it.each([

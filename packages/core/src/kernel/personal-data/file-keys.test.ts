@@ -104,7 +104,8 @@ describe("openFileKeys", () => {
     const { files, record, keys } = await world();
     const access = (await files()).forDatabase("app.db");
     const since = "2026-01-02T00:00:00.000Z";
-    await (await keys()).freeze(since);
+    const opened = await keys();
+    await opened.freeze(since, await opened.revision());
     await expect(files(["app.db", "rows.db"])).rejects.toThrow(
       new TenantFrozenError("acme", since),
     );

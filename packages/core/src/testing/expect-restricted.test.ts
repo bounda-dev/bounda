@@ -5,13 +5,14 @@ import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { expectRestricted, NotRestrictedError } from "./expect-restricted.ts";
 import { createTestApp } from "./index.ts";
+import { stamped } from "./stamped.ts";
 
 interface Row {
   readonly customerId: string;
   readonly email?: string;
 }
 
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -70,7 +71,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const setup = async () => {
   const { app } = await createTestApp({ registry });

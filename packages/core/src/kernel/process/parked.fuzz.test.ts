@@ -129,6 +129,7 @@ const run = async (seed: number): Promise<void> => {
     },
   });
   const deadLetters = createDeadLetters({
+    aggregates: { byName: {} },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,

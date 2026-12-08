@@ -55,7 +55,18 @@ carries their rows and a query of the read model is recorded in the access log: 
 ## Projections
 
 A projection `projections/<aggregate>/<event>.ts` reacts to that aggregate's event, or exports
-`on` for several of that aggregate's events:
+`on` for several of that aggregate's events: a string or an array of strings written as literals,
+`export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads, so `event` is
+typed as each of them, told apart by its `type`. The declaration stands alone: one declarator in
+its `const` statement, its value the literal itself (see
+[Conventions](/reference/conventions/)). The generator refuses an `on` it cannot read or that
+names an event the aggregate does not have, has retired, renamed or merged into another; the start
+refuses a projection whose `on` is no longer what the generator read. A
+projection named after a name in its event's
+[`formerly`](/guides/changing-events/#renaming-an-event-type) projects the event it became, under
+its own name, so renaming an event leaves its projections as they are; one named after a name in
+its `merged` is refused, since it would project every event of the type it was merged into
+([merging event types](/guides/changing-events/#merging-event-types)):
 
 ```ts
 // app/read/order-summary/projections/order/order-placed.ts
@@ -74,14 +85,15 @@ export const project = async ({ event, table }: Projection.Args) => {
 A projection of an event with a field marked `personal` sees it as `T | null`, and writes it into a
 column marked `.personal()`, which seals it. A read model that keeps such data in a column it does
 not mark, or marks with `.personal({ clear: true })`, projects `PersonalDataForgotten` too, from
-`projections/bounda/personal-data-forgotten.ts`. A read model that projects such an event marks the
+`projections/bounda/personal-data-forgotten.ts` or from another projection of `projections/bounda/`
+whose `on` names it. A read model that projects such an event marks the
 field naming whose each row is with `.person()`, or its view exports `holdsPersonalData = false`
 when it keeps nothing of the person's: see
 [Personal data](/guides/personal-data/#personal-data-in-read-models).
 
 An event type its aggregate [retired](/guides/changing-events/#retiring-an-event-type) is projected
-by nothing: `bounda generate` refuses a projection named after it that exports no `on`, and boot
-refuses an `on` that names it, so its projections go with it. What they wrote stays in the table
+by nothing: `bounda generate` refuses a projection named after it, or after a name it had, that
+exports no `on`, and both it and boot refuse an `on` that names it, so its projections go with it. What they wrote stays in the table
 until the read model is [rebuilt](/guides/deployment/#rebuilding-a-read-model), which replays the
 stream without the retired events; a rebuild is refused, as a start is, on a store holding a type no
 module names.

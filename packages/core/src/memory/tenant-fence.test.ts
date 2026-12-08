@@ -103,10 +103,21 @@ describe("the memory adapter's fence", () => {
     await raising;
     expect(raised).toBe(true);
     expect(fence.rows()).toEqual([
-      { scope: "app", tenant: "acme", state: "frozen", since: "2026-03-01T00:00:00.000Z" },
+      {
+        scope: "app",
+        tenant: "acme",
+        state: "frozen",
+        since: "2026-03-01T00:00:00.000Z",
+        token: null,
+      },
     ]);
     await fence.store.set({ state: "open" });
     expect(fence.rows()).toEqual([]);
+    // An open fence a set gave a token is a row, with no tenant and no time, as in SQL.
+    await fence.store.set({ state: "open", token: "t-1" }, { expected: { state: "open" } });
+    expect(fence.rows()).toEqual([
+      { scope: "app", tenant: "", state: "open", since: "", token: "t-1" },
+    ]);
     await expect(fence.write(async () => "again")).resolves.toBe("again");
   });
 

@@ -46,9 +46,10 @@ describe("Event.Upcasts", () => {
     >();
   });
 
-  it("gives each step a read-only context typed as the stored event's fields", () => {
+  it("gives each step a read-only context typed as the stored event's fields, the type it was stored under included", () => {
     expectTypeOf<Parameters<Upcast<unknown, unknown>>[1]>().toEqualTypeOf<UpcastContext>();
     expectTypeOf<UpcastContext>().toEqualTypeOf<{
+      readonly type: string;
       readonly aggregateId: string;
       readonly timestamp: string;
       readonly version: number;

@@ -10,6 +10,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { REDACTION_SCRUB_COMMAND } from "./redaction.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
@@ -33,7 +34,7 @@ const setEmail = ({ event }: { event: { payload: { email: string | null } } }) =
   email: event.payload.email,
 });
 
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -334,7 +335,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const adapters: readonly (readonly [string, () => Adapter])[] = [
   ["in memory", () => memory()],

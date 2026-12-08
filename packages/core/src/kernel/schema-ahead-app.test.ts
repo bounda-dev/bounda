@@ -10,6 +10,7 @@ import { memory } from "../memory/index.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
+import { stamped } from "../testing/stamped.ts";
 import type { SubscriberLag } from "./dispatch/dispatcher.ts";
 import { createRecordingLogger, orderAggregateEntry, readPart } from "./test-support.ts";
 
@@ -28,7 +29,7 @@ const statusOf =
 
 // The order app as it runs: it reads `OrderPaid` in its first schema version, archives every order
 // placed, and lists every order in a read model.
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       ...order,
@@ -67,7 +68,7 @@ const registry = {
       queries: {},
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The same app once the code that writes `OrderPaid` in its second schema version is deployed.
 const newer = {

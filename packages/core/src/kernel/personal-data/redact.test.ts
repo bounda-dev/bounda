@@ -32,8 +32,13 @@ const aggregates = {
       name: "customer",
       snapshot: null,
       retired: new Set(),
+      lineage: new Map(),
       eventsByType: {
-        CustomerRegistered: { personal: { person: null, fields: ["email"], categories: {} } },
+        CustomerRegistered: {
+          schemaVersion: 1,
+          upcasts: [],
+          personal: { person: null, fields: ["email"], categories: {} },
+        },
       },
     },
   },
@@ -103,6 +108,7 @@ const redactionsOver = (storage: Storage, wrapping: Redactions["wrapping"]): Red
     concurrencyRetries: 0,
     portOf: (port) => port,
     ledgered: false,
+    rewrites: async () => false,
   };
 };
 

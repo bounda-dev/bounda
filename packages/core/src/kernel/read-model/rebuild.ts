@@ -233,8 +233,9 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
 export const rebuildReadModel: RebuildReadModelFunction = async ({
   env = {},
   tenant: named,
-  ...args
+  ...given
 }) => {
+  const args = { ...given, registry: validateRegistry(given.registry) };
   const tenant = tenantIdOf(named);
   const config = resolveConfig(args.config);
   const adapter = config.storage;
@@ -357,7 +358,7 @@ export interface RebuildReadModelWithFunction {
 
 // What an app runs, with the key wrapping it built at start and the keys it unwrapped since.
 export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
-  registry,
+  registry: givenRegistry,
   config: rawConfig,
   name,
   logger: rawLogger = silentLogger,
@@ -370,7 +371,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
   pendingRecipients = [],
 }) => {
   if (actor !== undefined) checkActor(actor);
-  validateRegistry(registry);
+  const registry = validateRegistry(givenRegistry);
   if (maxEvents !== undefined && !(maxEvents >= 1)) {
     throw new ConfigurationError(`maxEvents must be at least 1, got ${maxEvents}`);
   }
@@ -459,7 +460,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
           await rebuild.checkpointStore.remove(subscriber);
         }
       }
-      const readModel = compileProjections({ name, entry });
+      const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();

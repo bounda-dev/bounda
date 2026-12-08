@@ -35,6 +35,7 @@ import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
 import { TENANT_CHECK_INTERVAL_MS } from "../personal-data/forgotten-tenant.ts";
@@ -168,7 +169,7 @@ const registryWith = ({
     recipients[mailerPort] = recipientModule(`customer.${mailerPort}`, mailer, told, failing);
   }
   if (crm !== null) recipients.crm = recipientModule("customer.crm", crm, told, failing);
-  return {
+  return stamped({
     personalData: {
       automatedDecisions: {},
       categories: {
@@ -349,7 +350,7 @@ const registryWith = ({
         },
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 let starts = 0;
@@ -370,7 +371,7 @@ const registryWithDoubles = (
       ]),
     ),
   });
-  return {
+  return stamped({
     ...registry,
     audit: { onPersonalDataAccess: onAccess, onHostRejection: () => {} },
     aggregates: Object.fromEntries(
@@ -379,7 +380,7 @@ const registryWithDoubles = (
     readModels: Object.fromEntries(
       Object.entries(registry.readModels).map(([name, entry]) => [name, withPorts(name, entry)]),
     ),
-  } as unknown as Registry;
+  } as unknown as Registry);
 };
 
 const sender = (calls: (string | null)[]): Sender => ({

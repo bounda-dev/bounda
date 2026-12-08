@@ -1,10 +1,15 @@
-import type { EventStore, EventTypeMarksKey } from "../../adapter/storage/event-store.ts";
+import type {
+  EventStore,
+  EventTypeMarksKey,
+  StoredEventTypeMarks,
+} from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { lineageIdentityOf } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -13,6 +18,7 @@ import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { createPause, holdAfter } from "./hold.ts";
+import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
   createResealBatches,
@@ -152,6 +158,14 @@ export interface CreatePersonalDataBackfillArgs {
   readonly logger: Logger;
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
+  // Resolves whether a reconciliation that ran after `after` read the ledger through and left no
+  // redaction for being young, reconciling unless one did. The walk writes no event in its current
+  // shape until one has since this instance started, and since it first found gone an instance on
+  // other marks it saw running: a redaction such an instance recorded just before it stopped,
+  // naming an event's fields in an older shape, is written so by the redaction itself, sealed, and
+  // one this code has yet to read is not written past. Without it, the walk leaves only the events
+  // `heldBackPositions` names.
+  readonly settle?: (after: number) => Promise<boolean>;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -167,6 +181,29 @@ const backfillRowsOf = (
     const colon = named.lastIndexOf(":");
     return [{ subscriber, owner: named.slice(0, colon), name: named.slice(colon + 1), position }];
   });
+
+const runsOther =
+  (marks: string | null, at: number) =>
+  ({ owner, name, position }: BackfillRow): boolean =>
+    owner !== marks && name === "lease" && position + BACKFILL_FOLLOW_INTERVAL_MS > at;
+
+export interface OthersRunningArgs {
+  readonly checkpoints: readonly { readonly subscriber: string; readonly position: number }[];
+  // The fingerprint of this code's walk, as `walkFingerprint` names it; `null` for code that marks
+  // nothing, which has none.
+  readonly marks: string | null;
+  readonly at: number;
+}
+
+export interface OthersRunningFunction {
+  (args: OthersRunningArgs): boolean;
+}
+
+// Whether an instance on other marks renewed its walk's lease within a follow interval, as the
+// checkpoints tell it at `at`: one still running, as in a rolling deploy, which may not read the
+// shape an event is rewritten in, nor know a type this code does, or this one a type it does.
+export const othersRunningIn: OthersRunningFunction = ({ checkpoints, marks, at }) =>
+  backfillRowsOf(checkpoints).some(runsOther(marks, at));
 
 const rowsOf = (marks: string) => {
   const row = (name: string): string => `${BACKFILL_PREFIX}${marks}:${name}`;
@@ -249,10 +286,18 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   logger,
   errorText,
   tracer,
+  settle,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
   const pause = createPause();
+  // Whether `settle` resolved since this instance started, last saw an instance on other marks
+  // running, or found the database gone back, which the reconciliation itself forgets its runs at.
+  let settled = false;
+  // When it first found no instance on other marks running since it last saw one: such an instance
+  // may record a redaction until then, which a reconciliation that ran before it misses.
+  let settleAfter = Number.NEGATIVE_INFINITY;
+  let othersSeen = false;
   let restUntil = Number.NEGATIVE_INFINITY;
   // The end of the hold this instance last met: it passes before then only to renew the lease.
   let holdEnd = Number.NEGATIVE_INFINITY;
@@ -330,9 +375,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     await checkpointStore.remove(rows.heldUntil);
   };
 
-  // The backfill's rows of every set of marks, read once a pass.
-  const listRows = async (): Promise<readonly BackfillRow[]> =>
-    backfillRowsOf(await checkpointStore.list());
+  // The backfill's rows of every set of marks, and the positions waiting redactions hold it off,
+  // read once a pass.
+  const listRows = async (): Promise<{
+    readonly listed: readonly BackfillRow[];
+    readonly heldBack: ReadonlySet<number>;
+  }> => {
+    const all = await checkpointStore.list();
+    return { listed: backfillRowsOf(all), heldBack: heldBackPositions(all) };
+  };
 
   const othersLeases = (listed: readonly BackfillRow[]): string =>
     JSON.stringify(
@@ -366,10 +417,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // in a rolling deploy, which may not know the shape an event is rewritten in, and stores
   // commands, letters and answers as its marks say.
   const othersRunning = (at: number, listed: readonly BackfillRow[]): boolean =>
-    listed.some(
-      ({ owner, name, position }) =>
-        owner !== marks && name === "lease" && position + BACKFILL_FOLLOW_INTERVAL_MS > at,
-    );
+    listed.some(runsOther(marks, at));
 
   const walkedSince = (started: number, listed: readonly BackfillRow[]): boolean =>
     listed.some(({ owner, name, position }) => {
@@ -422,12 +470,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   };
 
   // Resolves to how many events it walked past, `moved` when another instance moved the position
-  // first. An event left in an older shape, since `rewrite` is off, is noted to walk again from.
-  // An event newer code wrote is never rewritten: the walk stops before it and rejects, so it never
-  // catches up past it.
+  // first. An event left in an older shape, since `rewrite` is off or a waiting redaction holds it
+  // back, is noted to walk again from. An event newer code wrote is never rewritten: the walk stops
+  // before it and rejects, so it never catches up past it.
   const walk = async (
     position: number,
     rewrite: boolean,
+    heldBack: ReadonlySet<number>,
     fresh: AggregatesRuntime,
   ): Promise<number | "moved"> => {
     const { events, unreadable } = await storage.eventStore.readReadable({
@@ -439,9 +488,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       if (unreadable !== undefined) throw unreadable.error;
       return 0;
     }
-    const left = rewrite
-      ? undefined
-      : events.find((event) => needsUpcastRewrite({ event, aggregates }));
+    const kept = rewrite ? events.filter((event) => heldBack.has(event.position)) : events;
+    const left = kept.find((event) => needsUpcastRewrite({ event, aggregates }));
     if (left !== undefined) {
       const noted = await checkpointStore.get(rows.rewrite);
       await checkpointStore.set(
@@ -449,6 +497,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         noted === 0 ? left.position : Math.min(noted, left.position),
       );
     }
+    const rewritten = rewrite ? events.filter((event) => !heldBack.has(event.position)) : [];
     const sealed = await traced({
       tracer,
       errorText,
@@ -457,7 +506,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         [ATTRIBUTES.afterPosition]: position,
         [ATTRIBUTES.eventCount]: events.length,
       },
-      run: () => reseal.events(events, rewrite, fresh.storedMarks),
+      run: async () =>
+        addSealed(
+          await reseal.events(rewritten, true, fresh.storedMarks),
+          await reseal.events(kept, false, fresh.storedMarks),
+        ),
     });
     // An event another wrote again since this pass read it is read again from here next pass.
     if (sealed.left > 0) return "moved";
@@ -540,24 +593,22 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // set says, through the walk's position: the type's set a retired type's values left in the
   // clear later are sealed as, so this records it on each set some other walk recorded since. Only
   // while no lease of other marks was taken or renewed since `listed` read none running: the
-  // transaction runs one at a time with those that take one.
+  // transaction runs one at a time with those that take one. A type's sets are those of every name
+  // of its lineage, and the one sealed last is the one `StoredMarks.authority` names. The store
+  // clears a name's other sets only: a former name's set recorded after this one and sealed as far
+  // stays the authority, and this one is recorded again to no effect until the walk seals further.
   const recordSealed = async (listed: readonly BackfillRow[]): Promise<void> => {
-    const stored = await storage.eventStore.marksOf();
+    const lineageOf = ({ aggregateType, type }: EventTypeMarksKey): string =>
+      JSON.stringify([aggregateType, lineageIdentityOf({ aggregates, aggregateType, type })]);
+    const last = new Map<string, StoredEventTypeMarks>();
+    for (const held of await storage.eventStore.marksOf()) {
+      if (held.sealedThrough === null) continue;
+      const before = last.get(lineageOf(held))?.sealedThrough ?? Number.NEGATIVE_INFINITY;
+      if (held.sealedThrough >= before) last.set(lineageOf(held), held);
+    }
     const sealedLast = (set: EventTypeMarksKey): boolean => {
-      const ofType = stored.filter(
-        (held) => held.aggregateType === set.aggregateType && held.type === set.type,
-      );
-      const own =
-        ofType.find((held) => held.fingerprint === set.fingerprint)?.sealedThrough ?? null;
-      return (
-        own !== null &&
-        ofType.every(
-          (held) =>
-            held.fingerprint === set.fingerprint ||
-            held.sealedThrough === null ||
-            held.sealedThrough < own,
-        )
-      );
+      const held = last.get(lineageOf(set));
+      return held !== undefined && held.type === set.type && held.fingerprint === set.fingerprint;
     };
     const sets = currentMarkSets(aggregates).filter((set) => !sealedLast(set));
     if (sets.length === 0) return;
@@ -570,10 +621,14 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   };
 
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
-  // older shape; rewriting it takes the stores back to not caught up, as any event resealed does.
-  const rewind = async (position: number): Promise<number | "moved"> => {
+  // older shape, unless a waiting redaction still holds it back; rewriting it takes the stores back
+  // to not caught up, as any event resealed does.
+  const rewind = async (
+    position: number,
+    heldBack: ReadonlySet<number>,
+  ): Promise<number | "moved"> => {
     const from = await checkpointStore.get(rows.rewrite);
-    if (from === 0) return position;
+    if (from === 0 || heldBack.has(from)) return position;
     const back = Math.min(position, from - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return "moved";
     await checkpointStore.remove(rows.rewrite);
@@ -593,14 +648,32 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // What a retired type's values are sealed as follows the set a walk last sealed every value
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
-    const listed = await listRows();
+    let { listed, heldBack } = await listRows();
     const started = await startedAt(at, listed);
     const others = othersRunning(at, listed);
+    if (others) {
+      settled = false;
+      othersSeen = true;
+    } else if (!settled) {
+      if (othersSeen) {
+        othersSeen = false;
+        settleAfter = at;
+      }
+      // Whatever this instance saw: one stopped just before it started left no lease to see.
+      if (settle !== undefined) {
+        if (!(await settle(settleAfter))) {
+          restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
+          return 0;
+        }
+        ({ listed, heldBack } = await listRows());
+      }
+      settled = true;
+    }
     const position = others
       ? await checkpointStore.get(rows.position)
-      : await rewind(await checkpointStore.get(rows.position));
+      : await rewind(await checkpointStore.get(rows.position), heldBack);
     if (position === "moved") return 0;
-    const walked = await walk(position, !others, fresh);
+    const walked = await walk(position, !others, heldBack, fresh);
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
     let stored = 0;
@@ -656,6 +729,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     release: lease.release,
     restored: async (first) => {
       caughtUp = false;
+      settled = false;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();

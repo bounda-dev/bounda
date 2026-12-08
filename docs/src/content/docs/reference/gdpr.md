@@ -238,11 +238,17 @@ transaction it seals the named fields of the person's events under a key let go 
 read `null` in every copy restored from then on, removes the snapshots and remembered rejections
 that may quote them, cancels the scheduled commands that hold them and removes their dead letters,
 seals for good the error text that quotes them, and appends `PersonalDataRedacted`. Read models
-write over their copies, those that projected the events reached are rebuilt, and every recipient
-that received data of a category redacted is told. It reaches a field by what the stored event
+write over their copies, those that projected the events reached are rebuilt, by code that reads
+every type the redaction reached, never by an instance of the code before a deploy that added one
+(code before 0.6.0 does not wait for it), and every recipient that received data of a category
+redacted is told. It reaches a field by what the stored event
 holds: a value sealed for the person, in an event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
-in the clear that its type marks; a field it cannot reach is refused before anything is sealed,
+in the clear that its type marks, named as the export gives it, in an event still stored in an older
+shape too, which it writes in its current one first, as the backfill would, or, while an instance
+of the previous code runs beside it, reaches by the stored fields the value comes from, so a
+restore of a copy taken before the backfill rewrote an event redacts it again just the same; a
+field it cannot reach is refused before anything is sealed,
 and a redaction refused is not applied later: one its transaction refuses after the [forget
 ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention commits the
 refusal in the database, which no reconciliation on any instance applies past, and is withdrawn in

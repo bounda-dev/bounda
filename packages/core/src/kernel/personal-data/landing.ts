@@ -139,6 +139,34 @@ export interface Landing {
   row(): Promise<string | null>;
 }
 
+export interface LandingOfArgs {
+  readonly ledger: Pick<ForgetLedger, "readMark" | "raiseMark">;
+  readonly clock: Pick<Clock, "now">;
+  // Whether the store's mark may be raised: never once the tenant is known forgotten, whose
+  // ledger keeps no mark.
+  readonly raises: () => boolean;
+}
+
+export interface LandingOfFunction {
+  (args: LandingOfArgs): Landing;
+}
+
+// What tells where the database reads the ledger's store from.
+export const landingOf: LandingOfFunction = ({ ledger, clock, raises }) => ({
+  row: async () => {
+    const store = storeOf(await ledger.readMark(FORGET_LEDGER_STORE_MARK));
+    if (store !== null) return landedRowOf(store);
+    if (!raises()) return null;
+    const value = randomStore();
+    return ledger
+      .raiseMark(FORGET_LEDGER_STORE_MARK, { value, raisedAt: clock.now().toISOString() })
+      .then(
+        () => landedRowOf(value),
+        () => null,
+      );
+  },
+});
+
 export interface LandingLedger {
   readonly ledger: ForgetLedger;
   readonly landing: Landing;
@@ -148,9 +176,7 @@ export interface LandingLedgerArgs {
   readonly ledger: ForgetLedger;
   readonly checkpoints: () => Pick<CheckpointStore, "get">;
   readonly clock: Pick<Clock, "now">;
-  // Whether the store's mark may be raised: never once the tenant is known forgotten, whose
-  // ledger keeps no mark.
-  readonly raises?: () => boolean;
+  readonly raises?: LandingOfArgs["raises"];
 }
 
 export interface LandingLedgerFunction {
@@ -188,19 +214,6 @@ export const landingLedger: LandingLedgerFunction = ({
         await ledger.append(entries, { landedAfter: floor });
       },
     },
-    landing: {
-      row: async () => {
-        const store = storeOf(await ledger.readMark(FORGET_LEDGER_STORE_MARK));
-        if (store !== null) return landedRowOf(store);
-        if (!raises()) return null;
-        const value = randomStore();
-        return ledger
-          .raiseMark(FORGET_LEDGER_STORE_MARK, { value, raisedAt: clock.now().toISOString() })
-          .then(
-            () => landedRowOf(value),
-            () => null,
-          );
-      },
-    },
+    landing: landingOf({ ledger, clock, raises }),
   };
 };

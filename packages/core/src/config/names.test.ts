@@ -5,8 +5,8 @@ import type { Registry } from "../modules/registry.ts";
 import { checkConfigNames } from "./names.ts";
 import { resolveConfig } from "./schema.ts";
 
-const aggregate = { events: {}, commands: {}, policies: {}, processes: {} };
-const readModel = { view: { fields: () => ({}) }, projections: {}, queries: {} };
+const aggregate = { events: {}, commands: {}, policies: {}, processes: {}, literals: {} };
+const readModel = { view: { fields: () => ({}) }, projections: {}, queries: {}, literals: {} };
 
 const registry = {
   aggregates: { order: aggregate, customer: aggregate },

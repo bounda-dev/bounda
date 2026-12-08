@@ -10,6 +10,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { ReactionForgetFunction } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createRecordingLogger } from "../test-support.ts";
 
 const DAY = 86_400_000;
@@ -35,7 +36,7 @@ const erase = {
 };
 
 // The app as it runs: one personal field, in the default category, and a policy that forgets.
-const registry = {
+const registry = stamped({
   aggregates: {
     customer: {
       state: { initialState: {} },
@@ -70,7 +71,7 @@ const registry = {
     },
   },
   readModels: {},
-} as unknown as Registry;
+} as unknown as Registry);
 
 // The same app once the code that declares the `profile` category is deployed.
 const newer = {

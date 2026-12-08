@@ -8,17 +8,26 @@ import { memory } from "../../memory/index.ts";
 import {
   BOUNDA_AGGREGATE,
   PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
-import type { Upcasts } from "../../modules/upcast.ts";
+import type { UpcastContext, Upcasts } from "../../modules/upcast.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
+import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
+import {
+  contextOf,
+  storedTypeOf,
+  upcastPayload,
+  withReadGuard,
+  withUpcasting,
+} from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;
@@ -39,7 +48,7 @@ const placedUpcasts = [
 
 const order = orderAggregateEntry();
 
-const registry = {
+const registry = stamped({
   aggregates: {
     order: {
       ...order,
@@ -86,7 +95,7 @@ const registry = {
     },
   },
   readModels: {},
-} satisfies Registry;
+} satisfies HandBuiltRegistry);
 
 const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
 const aggregates = buildAggregates({
@@ -114,7 +123,12 @@ const stored = (
   person: overrides.person ?? null,
 });
 
-const context = { aggregateId: "o-1", timestamp: "2026-01-01T00:00:00.000Z", version: 4 };
+const context = {
+  type: "OrderPlaced",
+  aggregateId: "o-1",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  version: 4,
+};
 
 describe("upcastPayload", () => {
   it("hands every step the context of the event, and lets a step ignore it", () => {
@@ -205,7 +219,7 @@ describe("withUpcasting", () => {
     expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
   });
 
-  it("hands an upcast the aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
+  it("hands an upcast the type, aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {
     const contexts: unknown[] = [];
     const spying = buildAggregates({
       registry: {
@@ -241,7 +255,12 @@ describe("withUpcasting", () => {
     const store = withUpcasting({ eventStore: raw, aggregates: spying, stored: storedTypesOf([]) });
     await store.load({ aggregateType: "order", aggregateId: "o-4" });
     expect(contexts).toStrictEqual([
-      { aggregateId: "o-4", timestamp: "2026-01-01T00:00:00.000Z", version: 1 },
+      {
+        type: "OrderPlaced",
+        aggregateId: "o-4",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        version: 1,
+      },
     ]);
     // So no step changes what the next one is handed.
     expect(Object.isFrozen(contexts[0])).toBe(true);
@@ -514,6 +533,32 @@ describe("withUpcasting", () => {
     });
   });
 
+  it("hands out as read, never a copy, an event in its current shape and name, of the app or of the runtime", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    const events: readonly StoredEvent[] = [
+      { ...stored({ type: "OrderPaid", payload: { method: "card" } }), position: 1 },
+      {
+        ...stored({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          type: PERSONAL_DATA_FORGOTTEN_EVENT,
+          payload: { personId: "c-1" },
+          system: true,
+        }),
+        position: 2,
+      },
+    ];
+    for (const event of events) {
+      const store = withUpcasting({
+        eventStore: { ...raw, readOne: async () => event },
+        aggregates,
+        stored: storedTypesOf([]),
+      });
+      const { aggregateType, aggregateId, id } = event;
+      expect(await store.readOne({ aggregateType, aggregateId, eventId: id })).toBe(event);
+    }
+  });
+
   it("reads the runtime's own events, and a scheduled command's failure, in the runtime's version", async () => {
     const { raw, start } = await opened();
     const store = withUpcasting({ eventStore: raw, aggregates, stored: start });
@@ -563,6 +608,343 @@ describe("withReadGuard", () => {
   });
 });
 
+describe("events stored under a former name", () => {
+  const contexts: UpcastContext[] = [];
+  const renamed = {
+    ...registry,
+    aggregates: {
+      order: {
+        ...registry.aggregates.order,
+        upcasts: {
+          orderPlaced: {
+            formerly: ["OrderCreated"],
+            upcasts: [
+              (payload: PlacedV1, context: UpcastContext): PlacedV2 => {
+                contexts.push(context);
+                return { amount: payload.total };
+              },
+              (payload: PlacedV2, context: UpcastContext): PlacedV3 => {
+                contexts.push(context);
+                return { money: { amount: payload.amount, currency: "EUR" } };
+              },
+            ],
+          },
+          orderNoteAdded: { formerly: ["OrderRemarked"] },
+        },
+      },
+    },
+  } as unknown as Registry;
+  const lineage = buildAggregates({ registry: renamed, ports: choosePorts(registry, config) });
+
+  // `OrderCreated` in versions 1 and 2, then `OrderPlaced` in 3, each its own stream.
+  const history = async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    const held = [
+      stored({ id: "v1", aggregateId: "o-1", type: "OrderCreated", payload: { total: 10 } }),
+      stored({
+        id: "v2",
+        aggregateId: "o-2",
+        type: "OrderCreated",
+        schemaVersion: 2,
+        payload: { amount: 7 },
+      }),
+      stored({
+        id: "v3",
+        aggregateId: "o-3",
+        schemaVersion: 3,
+        payload: { money: { amount: 1, currency: "EUR" } },
+      }),
+    ];
+    for (const event of held) {
+      await raw.append({
+        aggregateType: "order",
+        aggregateId: event.aggregateId,
+        expectedVersion: 0,
+        events: [event],
+      });
+    }
+    contexts.length = 0;
+    return { raw, start: storedTypesOf(await raw.types()) };
+  };
+
+  it("reads one under its current name, upcast from the version it was stored in, and hands the chain the stored name", async () => {
+    const { raw, start } = await history();
+    const store = withUpcasting({ eventStore: raw, aggregates: lineage, stored: start });
+    const read = await store.readAll({ afterPosition: 0, limit: 10 });
+    expect(
+      read.map(({ id, type, payload, metadata }) => [id, type, metadata.schemaVersion, payload]),
+    ).toEqual([
+      ["v1", "OrderPlaced", 3, { money: { amount: 10, currency: "EUR" } }],
+      ["v2", "OrderPlaced", 3, { money: { amount: 7, currency: "EUR" } }],
+      ["v3", "OrderPlaced", 3, { money: { amount: 1, currency: "EUR" } }],
+    ]);
+    expect(contexts.map(({ type, aggregateId }) => [type, aggregateId])).toEqual([
+      ["OrderCreated", "o-1"],
+      ["OrderCreated", "o-1"],
+      ["OrderCreated", "o-2"],
+    ]);
+    expect(read.map(storedTypeOf)).toEqual(["OrderCreated", "OrderCreated", "OrderPlaced"]);
+    const stream = { aggregateType: "order", aggregateId: "o-1" };
+    expect((await store.load(stream)).events.map((event) => event.type)).toEqual(["OrderPlaced"]);
+    expect((await store.readOne({ ...stream, eventId: "v1" }))?.type).toBe("OrderPlaced");
+    expect(
+      [...(await store.loadMany({ aggregateType: "order", aggregateIds: ["o-2"] })).values()]
+        .flat()
+        .map((event) => event.type),
+    ).toEqual(["OrderPlaced"]);
+    expect(
+      (await store.readReadable({ afterPosition: 0, limit: 10 })).events.map((event) => event.type),
+    ).toEqual(["OrderPlaced", "OrderPlaced", "OrderPlaced"]);
+    // The store as written, and its catalogue, keep the stored name.
+    expect((await raw.readAll({ afterPosition: 0, limit: 10 })).map((event) => event.type)).toEqual(
+      ["OrderCreated", "OrderCreated", "OrderPlaced"],
+    );
+    expect((await store.types()).map(({ type, schemaVersion }) => [type, schemaVersion])).toEqual([
+      ["OrderCreated", 1],
+      ["OrderCreated", 2],
+      ["OrderPlaced", 3],
+    ]);
+  });
+
+  it("gives an event read under its current name the context of the name it was stored under", async () => {
+    const { raw, start } = await history();
+    const [read] = await withReadGuard({
+      eventStore: raw,
+      aggregates: lineage,
+      stored: start,
+    }).readAll({ afterPosition: 0, limit: 1 });
+    expect(read?.type).toBe("OrderPlaced");
+    expect(contextOf(read as StoredEvent)).toEqual({
+      type: "OrderCreated",
+      aggregateId: "o-1",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      version: 1,
+    });
+  });
+
+  it("renames one and nothing else through withReadGuard", async () => {
+    const { raw, start } = await history();
+    const store = withReadGuard({ eventStore: raw, aggregates: lineage, stored: start });
+    const read = await store.readAll({ afterPosition: 0, limit: 10 });
+    expect(
+      read.map(({ id, type, payload, metadata }) => [id, type, metadata.schemaVersion, payload]),
+    ).toEqual([
+      ["v1", "OrderPlaced", 1, { total: 10 }],
+      ["v2", "OrderPlaced", 2, { amount: 7 }],
+      ["v3", "OrderPlaced", 3, { money: { amount: 1, currency: "EUR" } }],
+    ]);
+    expect(read.map(storedTypeOf)).toEqual(["OrderCreated", "OrderCreated", "OrderPlaced"]);
+    expect(contexts).toEqual([]);
+  });
+
+  it("reads one of a retired event under the retired name, as stored, in either store", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({
+          id: "r1",
+          aggregateId: "o-9",
+          type: "OrderRemarked",
+          schemaVersion: 5,
+          payload: { note: "ring" },
+        }),
+      ],
+    });
+    for (const guard of [withUpcasting, withReadGuard]) {
+      const store = guard({ eventStore: raw, aggregates: lineage, stored: storedTypesOf([]) });
+      const [event] = await store.readAll({ afterPosition: 0, limit: 10 });
+      expect([event?.type, event?.metadata.schemaVersion, event?.payload]).toEqual([
+        "OrderNoteAdded",
+        5,
+        { note: "ring" },
+      ]);
+      expect(storedTypeOf(event as StoredEvent)).toBe("OrderRemarked");
+    }
+  });
+
+  it("refuses one stored in a version past the chain as it refuses the current name", async () => {
+    const { raw, start } = await history();
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-9",
+      expectedVersion: 0,
+      events: [
+        stored({
+          id: "ahead",
+          aggregateId: "o-9",
+          type: "OrderCreated",
+          schemaVersion: 4,
+          payload: {},
+        }),
+      ],
+    });
+    for (const guard of [withUpcasting, withReadGuard]) {
+      const store = guard({ eventStore: raw, aggregates: lineage, stored: start });
+      await expect(
+        store.load({ aggregateType: "order", aggregateId: "o-9" }),
+      ).rejects.toMatchObject({
+        code: "SCHEMA_AHEAD",
+        type: "OrderCreated",
+        schemaVersion: 4,
+        known: 3,
+      });
+    }
+    const foreign: EventStore = { ...raw, types: async () => [] };
+    await expect(
+      withUpcasting({ eventStore: foreign, aggregates: lineage, stored: start }).load({
+        aggregateType: "order",
+        aggregateId: "o-9",
+      }),
+    ).rejects.toThrow(ConfigurationError);
+  });
+
+  it("hands a chain that merges two types the name each event was stored under, so it reads each apart", async () => {
+    const merged = {
+      ...registry,
+      aggregates: {
+        order: {
+          ...registry.aggregates.order,
+          events: {
+            ...registry.aggregates.order.events,
+            orderContactSet: { evolve: ({ state }: { state: object }) => state },
+          },
+          upcasts: {
+            ...registry.aggregates.order.upcasts,
+            orderContactSet: {
+              formerly: ["OrderAddressSet"],
+              merged: ["OrderPhoneSet"],
+              upcasts: [
+                (payload: { readonly value: string }, { type }: UpcastContext) =>
+                  type === "OrderAddressSet"
+                    ? { address: payload.value }
+                    : { phone: payload.value },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as Registry;
+    const raw = (await memory().createStorage()).eventStore;
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        stored({ id: "a", type: "OrderAddressSet", payload: { value: "1 Main St" } }),
+        stored({ id: "p", version: 2, type: "OrderPhoneSet", payload: { value: "555" } }),
+      ],
+    });
+    const store = withUpcasting({
+      eventStore: raw,
+      aggregates: buildAggregates({ registry: merged, ports: choosePorts(registry, config) }),
+      stored: storedTypesOf(await raw.types()),
+    });
+    expect(
+      (await store.load({ aggregateType: "order", aggregateId: "o-1" })).events.map(
+        ({ type, payload }) => [type, payload],
+      ),
+    ).toEqual([
+      ["OrderContactSet", { address: "1 Main St" }],
+      ["OrderContactSet", { phone: "555" }],
+    ]);
+  });
+
+  it("reads the types the runtime's own events copied under their current names, and leaves them as stored through withReadGuard", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    const redacted = {
+      personId: "c-1",
+      events: [
+        {
+          id: "v1",
+          aggregateType: "order",
+          aggregateId: "o-1",
+          type: "OrderCreated",
+          fields: ["note"],
+        },
+        {
+          id: "v3",
+          aggregateType: "order",
+          aggregateId: "o-3",
+          type: "OrderPlaced",
+          fields: ["note"],
+        },
+      ],
+      categories: [],
+      cancelledCommands: [],
+      removedDeadLetters: [],
+    };
+    await raw.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        stored({
+          id: "r",
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          type: PERSONAL_DATA_REDACTED_EVENT,
+          payload: redacted,
+        }),
+      ],
+    });
+    const parked = {
+      eventId: "v1",
+      eventType: "OrderCreated",
+      aggregateType: "order",
+      aggregateId: "o-1",
+    };
+    await raw.append({
+      aggregateType: "process:order.fulfilment",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        stored({
+          id: "h",
+          aggregateType: "process:order.fulfilment",
+          type: "ProcessHandled",
+          payload: { state: {}, eventId: "v1", eventType: "OrderCreated" },
+        }),
+        stored({
+          id: "k",
+          aggregateType: "process:order.fulfilment",
+          version: 2,
+          type: "ProcessEventParked",
+          payload: parked,
+        }),
+      ],
+    });
+    const processes = {
+      byName: {
+        "order.fulfilment": {
+          startedBy: new Set(["order.OrderPlaced"]),
+          completedBy: new Set<string>(),
+          handlers: {},
+        },
+      },
+    } as unknown as Pick<ProcessesRuntime, "byName">;
+    const start = storedTypesOf(await raw.types());
+    const payloads = async (store: EventStore) =>
+      (await store.readAll({ afterPosition: 0, limit: 10 })).map((event) => event.payload);
+    expect(
+      await payloads(
+        withUpcasting({ eventStore: raw, aggregates: lineage, stored: start, processes }),
+      ),
+    ).toEqual([
+      { ...redacted, events: [{ ...redacted.events[0], type: "OrderPlaced" }, redacted.events[1]] },
+      { state: {}, eventId: "v1", eventType: "OrderPlaced" },
+      { ...parked, eventType: "OrderPlaced" },
+    ]);
+    expect(
+      await payloads(
+        withReadGuard({ eventStore: raw, aggregates: lineage, stored: start, processes }),
+      ),
+    ).toEqual([redacted, { state: {}, eventId: "v1", eventType: "OrderCreated" }, parked]);
+  });
+});
+
 describe("an app over events stored with an older shape", () => {
   it("folds them, projects them, rebuilds from them and writes new ones with the current version", async () => {
     const adapter = memory();
@@ -574,7 +956,7 @@ describe("an app over events stored with an older shape", () => {
       events: [stored({ id: "old", payload: { total: 42 }, schemaVersion: 1 })],
     });
     const seen: unknown[] = [];
-    const appRegistry = {
+    const appRegistry = stamped({
       ...registry,
       readModels: {
         totals: {
@@ -610,7 +992,7 @@ describe("an app over events stored with an older shape", () => {
           queries: {},
         },
       },
-    } satisfies Registry;
+    } satisfies HandBuiltRegistry);
     const app = await createApp({
       registry: appRegistry,
       config: { storage: adapter, ports: defaultPorts(appRegistry) },

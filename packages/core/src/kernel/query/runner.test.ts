@@ -101,6 +101,7 @@ const registry: Registry = {
           }),
         },
       },
+      literals: {},
     },
   },
 };
@@ -253,8 +254,8 @@ describe("buildQueries", () => {
     const duplicated: Registry = {
       aggregates: {},
       readModels: {
-        a: { view, projections: {}, queries: { getOrder: { handler: () => null } } },
-        b: { view, projections: {}, queries: { getOrder: { handler: () => null } } },
+        a: { view, projections: {}, queries: { getOrder: { handler: () => null } }, literals: {} },
+        b: { view, projections: {}, queries: { getOrder: { handler: () => null } }, literals: {} },
       },
     };
     const readModels = await buildReadModels({
@@ -275,6 +276,7 @@ describe("buildQueries", () => {
           view,
           projections: {},
           queries: { getOrder: { payload: (() => "nope") as never, handler: () => null } },
+          literals: {},
         },
       },
     };
@@ -305,6 +307,7 @@ describe("buildQueries", () => {
                   handler: () => null,
                 },
               },
+              literals: {},
             },
           },
         },
@@ -334,6 +337,7 @@ describe("buildQueries", () => {
                 handler: () => null,
               },
             },
+            literals: {},
           },
         },
       },

@@ -10,6 +10,7 @@ import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
@@ -35,7 +36,7 @@ type Table = RowTable<Record<string, unknown>>;
 const DAY = 86_400_000;
 const invoices = { category: "invoices" as never };
 
-const registry: Registry = {
+const registry: Registry = stamped({
   aggregates: {
     customer: {
       events: {
@@ -134,7 +135,7 @@ const registry: Registry = {
       },
     },
   },
-};
+});
 
 const categories = buildPersonalCategories({
   module: registry.personalData,
@@ -237,6 +238,7 @@ const setup = async (from: Registry = registry) => {
   };
   const exportOf = (personId: string, batchSize = 2, includeWithheld = false) =>
     exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       processes: { byName: {} },
@@ -255,6 +257,7 @@ const setup = async (from: Registry = registry) => {
     streamPersonalData({
       storage,
       aggregates,
+      failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels,
       sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
@@ -904,6 +907,7 @@ describe("exportPersonalData", () => {
         },
       };
       const exported = await exportPersonalData({
+        failureUnderCurrentName: async (failure) => failure,
         storage,
         aggregates,
         processes: { byName: {} },
@@ -948,6 +952,7 @@ describe("exportPersonalData", () => {
     );
     await expect(
       exportPersonalData({
+        failureUnderCurrentName: async (failure) => failure,
         storage: {
           ...storage,
           eventStore: { ...storage.eventStore, readByPerson: () => Promise.reject(down) },
@@ -1069,6 +1074,7 @@ describe("exportPersonalData", () => {
       lastActiveAt: "2026-01-05T00:00:00.000Z",
     });
     const exported = await exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       readModels,
@@ -1089,6 +1095,7 @@ describe("exportPersonalData", () => {
   it("names the default category without a basis, and without a retention when the app sets none", async () => {
     const { exportOf, storage, aggregates, readModels } = await setup();
     const exported = await exportPersonalData({
+      failureUnderCurrentName: async (failure) => failure,
       storage,
       aggregates,
       readModels,
@@ -1536,6 +1543,7 @@ describe("streamPersonalData's checks", () => {
     return streamPersonalData({
       storage: reading,
       aggregates,
+      failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels: {
         ...readModels,

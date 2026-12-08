@@ -99,7 +99,18 @@ aggregate, a `stateFingerprint` of the modules that shape its state and of the t
 it, which its [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for) are valid for.
 Files whose content did not change are left alone; `+types` files whose module is gone are removed, and so are the folders
 their removal empties; a folder holding nothing but `+types` (and Finder's `.DS_Store`) is not
-taken for a module.
+taken for a module. It runs no module: besides what each exports, it reads three values written
+as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) and
+[`merged`](/guides/changing-events/#merging-event-types) of an upcast module, held to the rules the
+start holds them to, and the `on` of a policy or a projection, which types its handler and must
+name events as they are named now
+([what the generator refuses](/reference/conventions/#what-the-generator-refuses)), each declared
+alone in a `const` statement of its own, as a literal. The registry records what it read of each
+beside the module, on every aggregate and read model, and the app refuses to start while a module
+exports anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)). Every
+start, `createApp` and `createTestApp` included, the other commands of the CLI and the hosts
+refuse a registry an older `bounda generate` wrote, without that record: run `bounda generate`
+again after upgrading.
 
 ```bash
 bounda generate
@@ -156,6 +167,13 @@ start listening a moment after it is asked to, and miss what changes before. Whe
 it after 20 tries, a second, it prints a warning that watching may miss changes, removes the file
 and goes on. A run that fails prints its problems and watching goes on; a first run that fails
 outright, such as a file where `.bounda/` should be, ends it. `Ctrl-C` ends it too.
+
+Beside `node --watch`, an edit to an `on`, a `formerly` or a `merged` may restart the app before
+the regeneration has rewritten `.bounda/registry.ts`, and that start refuses the module as one
+`bounda generate` did not read. It needs nothing from you: the app imported the registry, so
+`node --watch` starts it again once the regeneration rewrites it, and that start succeeds. The
+[`bounda()` Vite plugin](/guides/react-router/) has Vite read the modules and the registry as the
+last regeneration read and wrote them, so its dev server never starts the app between the two.
 
 ### How state is inferred
 
@@ -338,7 +356,9 @@ recipients
   and where it stands: `still in the clear` or `still under an earlier key` while another connection
   kept it from being encrypted, which [`bounda rekey`](#bounda-rekey) does once it can.
 - the [backfill](/guides/personal-data/#marking-a-field-later) of personal data, the forget
-  ledger's [reconciliation](/guides/personal-data/#what-the-runtime-does-with-it), the
+  ledger's [reconciliation](/guides/personal-data/#what-the-runtime-does-with-it), with how many
+  entries its last round left waiting for other code and how many redactions this code can
+  [never apply whole](/guides/personal-data/#correcting-a-persons-data), the
   [rotation](/guides/personal-data/#rotating-the-tenants-key) of the tenant's key, followed, once
   the tenant's data was [resealed](/guides/personal-data/#recovering-from-a-full-compromise), by a
   `reseal` line with the step under way, since when and how many old keys it still keeps, or
@@ -1128,7 +1148,9 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` prints, one line of JSON each, the entry as a forget ledger keeps
-it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, every entry of the
+it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, its events named by
+the types they have now, one recorded before a type was
+[renamed](/guides/changing-events/#renaming-an-event-type) included, every entry of the
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its

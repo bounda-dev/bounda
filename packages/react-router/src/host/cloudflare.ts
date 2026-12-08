@@ -4,6 +4,7 @@ import {
   type AppRegistry,
   ConfigurationError,
   checkConsistency,
+  checkGeneratedRegistry,
   type Registry,
 } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
@@ -25,8 +26,8 @@ export type { CreateHostArgs, CreateHostFunction } from "./args.ts";
  * imported on the first request; its `handleError` follows `BOUNDA_ERROR_TEXT` in the Worker's
  * `env`, or else the configuration's `runtime.telemetry.errorText` once a request has imported it.
  * Not meant to be called by hand. Throws `ConfigurationError` for a `consistency` it does not
- * know; `boundaMiddleware` throws one without a `tenant`, and the first request rejects as
- * `createBounda` does.
+ * know, or a registry an older `bounda generate` wrote; `boundaMiddleware` throws one without a
+ * `tenant`, and the first request rejects as `createBounda` does.
  */
 export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>({
   registry,
@@ -34,6 +35,7 @@ export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>
   consistency,
 }: CreateHostArgs<R>): Bounda<R> => {
   checkConsistency(consistency);
+  checkGeneratedRegistry(registry);
   // What `handleError` reads: it cannot wait for an import, which the Worker may cancel once the
   // response is sent, so until the first request has imported it only the `env` decides.
   let imported: Config | undefined;

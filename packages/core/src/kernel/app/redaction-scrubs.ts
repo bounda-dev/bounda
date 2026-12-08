@@ -1,8 +1,11 @@
 import type { ResolvedConfig } from "../../config/types.ts";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { RebuildReadModelOptions } from "../app.ts";
 import { type Redactions, settleRedaction } from "../personal-data/redact.ts";
+import { type ScrubWaitsArgs, scrubWaits } from "../personal-data/redaction.ts";
 import { projectionSubscriberName } from "../projection/runner.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
 import {
@@ -16,6 +19,9 @@ import type { RedactionScrubs } from "../scheduler/worker.ts";
 export interface CreateRedactionScrubsArgs {
   readonly registry: Registry;
   readonly readModels: ReadModelsRuntime;
+  readonly aggregates: AggregatesRuntime;
+  readonly heldAtStart: ScrubWaitsArgs["heldAtStart"];
+  readonly othersRunning: ScrubWaitsArgs["othersRunning"];
   readonly redactions: Redactions;
   readonly rebuild: (
     name: string,
@@ -31,11 +37,19 @@ export interface CreateRedactionScrubsFunction {
 export const createRedactionScrubs: CreateRedactionScrubsFunction = ({
   registry,
   readModels,
+  aggregates,
+  heldAtStart,
+  othersRunning,
   redactions,
   rebuild,
   config,
 }) => ({
-  advance: async ({ position, types }) => {
+  advance: async ({ position, types: reached }) => {
+    if (await scrubWaits({ aggregates, types: reached, heldAtStart, othersRunning })) {
+      return "waiting";
+    }
+    // A scrub scheduled before a rename names its types as they were stored.
+    const types = reached.map((type) => qualifiedUnderCurrentName(aggregates, type));
     for (const { name, storage: own, layout, projectionsByEvent } of Object.values(
       readModels.byName,
     )) {

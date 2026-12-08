@@ -18,6 +18,7 @@ import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
@@ -41,7 +42,7 @@ const setEmail = ({ event }: { event: { payload: { email: string | null } } }) =
   email: event.payload.email,
 });
 
-const registry = {
+const registry = stamped({
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -251,7 +252,7 @@ const registry = {
       },
     },
   },
-} as unknown as Registry;
+} as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 
@@ -516,6 +517,11 @@ describe("redact, in detail", () => {
         (event: StoredEvent) => ({ ...event, person: "bo" }),
         "it does not name the person ana",
       ],
+      [
+        "an event that no longer holds fields",
+        (event: StoredEvent) => ({ ...event, payload: "gone" }),
+        "it holds no fields",
+      ],
     ] as const)("%s", async (_, change, why) => {
       seen.clear();
       const source = memory();
@@ -734,7 +740,7 @@ describe("redact, in detail", () => {
     it("commits no refusal row where no forget ledger keeps the intention, which nothing could apply then", async () => {
       const storage = await memory().createStorage();
       const at = "2026-01-01T00:00:00.000Z";
-      const refused = (refusals: boolean) =>
+      const refused = (kept: boolean) =>
         storage.transact((transaction) =>
           redactWithin({
             transaction,
@@ -756,8 +762,9 @@ describe("redact, in detail", () => {
             identity: { id: "r-1", timestamp: at },
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: true,
-            refusals,
+            kept,
             portOf: (port) => port,
+            rewrites: async () => false,
           }),
         );
 
@@ -1017,6 +1024,34 @@ describe("redact, in detail", () => {
     });
   });
 
+  it("rejects with the freeze its transaction meets where nothing committed its intention first", async () => {
+    // A freeze raised once the intention is in the forget ledger, which its drain did not commit.
+    let frozen = false;
+    const base = memory();
+    const freezing: Adapter = {
+      ...base,
+      createStorage: async () => {
+        const storage = await base.createStorage();
+        return {
+          ...storage,
+          transact: (work) =>
+            frozen
+              ? Promise.reject(new TenantFrozenError(DEFAULT_TENANT, "2026-01-01T00:00:00.000Z"))
+              : storage.transact(work),
+        };
+      },
+    };
+    const { app, register, target, redactions } = await setUp(undefined, freezing);
+    const registered = await register("ana", "ana@old.example");
+    frozen = true;
+
+    await expect(
+      app.redact("ana", { events: [target(registered, ["email"])] }),
+    ).rejects.toBeInstanceOf(TenantFrozenError);
+    frozen = false;
+    expect(await redactions()).toEqual([]);
+  });
+
   it("answers a redaction with nothing left as a command with no events, at the stream's version", async () => {
     const { app, register, appendRaw, target } = await setUp();
     const registered = await register("ana", "ana@old.example");
@@ -1055,7 +1090,7 @@ describe("redact, in detail", () => {
     expect((await redactions()).map(({ payload }) => payload)).toEqual([
       {
         personId: "ana",
-        events: [{ ...target(registered, ["email"]) }],
+        events: [{ ...target(registered, ["email"]), schemaVersion: 1 }],
         categories: ["default"],
         cancelledCommands: [],
         removedDeadLetters: [],
@@ -1105,11 +1140,18 @@ describe("redact, in detail", () => {
       eventId: redacted.eventIds[0],
       forgottenAt: expect.any(String),
       reason: "requested",
-      redaction: { events: [target(registered, ["email"]), target(blank, ["email"])] },
+      redaction: {
+        events: [
+          { ...target(registered, ["email"]), schemaVersion: 1 },
+          { ...target(blank, ["email"]), schemaVersion: 1 },
+        ],
+      },
       committed: false,
       reached: { position: 2, generation: 0 },
     });
-    expect(copy?.redaction).toEqual({ events: [target(registered, ["email"])] });
+    expect(copy?.redaction).toEqual({
+      events: [{ ...target(registered, ["email"]), schemaVersion: 1 }],
+    });
     // A later round reads the entry again and finds the store holds it: nothing is committed.
     clock.advance(10 * 60_000);
     await app.runUntilIdle();
@@ -1122,7 +1164,7 @@ describe("redact, in detail", () => {
         eventId: redacted.eventIds[0],
         forgottenAt: expect.any(String),
         reason: "requested",
-        redaction: { events: [target(registered, ["email"])] },
+        redaction: { events: [{ ...target(registered, ["email"]), schemaVersion: 1 }] },
       },
     ]);
   });
@@ -1310,6 +1352,8 @@ describe("redact, in detail", () => {
     // Held in the clear where the command marks it, as code before the mark wrote it.
     const clear = { customerId: "ana", email: "ana@old.example", note: "n" };
     await scheduled("command:clear", "RemindCustomer", clear);
+    // Under a key that names no command's id, as an entry of the runtime's own: named by its key.
+    await scheduled("deferred:clear", "RemindCustomer", clear);
     await storage.deadLetterStore.add({
       id: "clear-letter",
       kind: "scheduled",
@@ -1355,7 +1399,13 @@ describe("redact, in detail", () => {
       readonly cancelledCommands?: readonly { readonly commandId: string }[];
     };
     expect(cancelledCommands.map(({ commandId }) => commandId).toSorted()).toEqual(
-      [scheduledCommandId(old?.dedupeKey ?? ""), "gone", "former", "clear"].toSorted(),
+      [
+        scheduledCommandId(old?.dedupeKey ?? ""),
+        "gone",
+        "former",
+        "clear",
+        "deferred:clear",
+      ].toSorted(),
     );
     expect(
       (await storage.scheduler.list())
@@ -1447,7 +1497,13 @@ describe("redact, in detail", () => {
 
   it("settles an old value an instance of earlier code wrote after the redaction in a stream of an aggregate this code no longer has", async () => {
     const adapter = memory();
-    const mailing = (id: string, version: number, person: string, email: unknown) => ({
+    const mailing = (
+      id: string,
+      version: number,
+      person: string,
+      email: unknown,
+      payload: unknown = { email },
+    ) => ({
       aggregateType: "mailing",
       aggregateId: "m-1",
       expectedVersion: version - 1,
@@ -1457,7 +1513,7 @@ describe("redact, in detail", () => {
           aggregateId: "m-1",
           version,
           type: "RecipientAdded",
-          payload: { email },
+          payload,
           id,
           person,
         }),
@@ -1476,6 +1532,8 @@ describe("redact, in detail", () => {
     expect(isSealed(old)).toBe(true);
     await app.redact("ana", { events: [target(registered, ["email"])] });
     await storage.eventStore.append(mailing("mailing-2", 2, "ana", old));
+    // One that holds no fields, passed over.
+    await storage.eventStore.append(mailing("mailing-3", 3, "ana", old, "a note"));
     await app.runUntilIdle();
     const [, followUp] = await redactions();
     const reached =

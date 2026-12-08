@@ -3,8 +3,8 @@ import { IdempotencyKeyConflictError, ValidationError } from "../contracts/error
 import type { StoredEvent } from "../contracts/event.ts";
 import { MAX_ACTOR_LENGTH } from "../contracts/metadata.ts";
 import type { CommandPayloadArgs, PayloadArgs } from "../modules/payload.ts";
-import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "../testing/index.ts";
+import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { type OrderProcessConfigArgs, orderAggregateEntry } from "./test-support.ts";
 
 interface Handled {
@@ -14,7 +14,7 @@ interface Handled {
 const setUp = async () => {
   const handled: Handled[] = [];
   const policy = { failing: false };
-  const registry = {
+  const registry = stamped({
     aggregates: {
       order: {
         ...orderAggregateEntry(),
@@ -50,7 +50,7 @@ const setUp = async () => {
       },
     },
     readModels: {},
-  } satisfies Registry;
+  } satisfies HandBuiltRegistry);
   const test = await createTestApp({
     registry,
     ports: { order: { notifier: "silent" } },
@@ -206,7 +206,7 @@ interface ProcessArgs {
 // With `archived`, the process also handles `OrderArchived`, a step that does not complete it.
 const withProcess = async ({ archived = false } = {}) => {
   const process = { failing: false, archiveFailing: false };
-  const registry = {
+  const registry = stamped({
     aggregates: {
       order: {
         ...orderAggregateEntry(),
@@ -255,7 +255,7 @@ const withProcess = async ({ archived = false } = {}) => {
       },
     },
     readModels: {},
-  } satisfies Registry;
+  } satisfies HandBuiltRegistry);
   const test = await createTestApp({
     registry,
     ports: { order: { notifier: "silent" } },
