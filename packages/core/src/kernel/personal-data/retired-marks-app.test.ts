@@ -228,6 +228,12 @@ const setsOf = async (adapter: Adapter, type = "NoteTaken") =>
     ({ marks }) => marks,
   );
 
+// The names of the customer's lineages the store recorded, `NoteTaken:current`.
+const lineageOf = async (adapter: Adapter): Promise<readonly string[]> =>
+  (await (await storageOf(adapter)).eventStore.lineageNames())
+    .map(({ name, role }) => `${name}:${role}`)
+    .sort();
+
 const notes = async (adapter: Adapter): Promise<readonly StoredEvent[]> =>
   (await (await storageOf(adapter)).eventStore.readAll({ afterPosition: 0, limit: 100 })).filter(
     ({ type }) => type === "NoteTaken",
@@ -660,8 +666,18 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await expect(refused).rejects.toThrow(
       "customer.NoteTaken is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
     );
+    // Nor its lineage, which that pass records with them.
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "ReminderSent:retired",
+    ]);
     await frozen.app.runUntilIdle();
     expect(await setsOf(adapter)).toEqual([asDefault]);
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "NoteTaken:current",
+      "ReminderSent:retired",
+    ]);
     await (await start(adapter, "retired")).stop();
     await frozen.stop();
   });
@@ -687,10 +703,13 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await first.app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
     await first.stop();
     const before = await (await storageOf(adapter)).eventStore.marksOf();
+    const lineage = await lineageOf(adapter);
 
     await (await start(adapter, "invoices")).stop();
     await (await start(adapter, "retired")).stop();
     expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual(before);
+    expect(await lineageOf(adapter)).toEqual(lineage);
+    expect(lineage).toContain("NoteTaken:current");
     await expect(
       listStrandedForgetLedgerEntries({
         registry: registryOf("retired"),
