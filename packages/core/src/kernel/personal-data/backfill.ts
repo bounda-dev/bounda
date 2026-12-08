@@ -177,8 +177,9 @@ const backfillRowsOf = (
 ): readonly BackfillRow[] =>
   listed.flatMap(({ subscriber, position }) => {
     if (!subscriber.startsWith(BACKFILL_PREFIX)) return [];
-    const [owner = "", name = ""] = subscriber.slice(BACKFILL_PREFIX.length).split(":");
-    return [{ subscriber, owner, name, position }];
+    const named = subscriber.slice(BACKFILL_PREFIX.length);
+    const colon = named.lastIndexOf(":");
+    return [{ subscriber, owner: named.slice(0, colon), name: named.slice(colon + 1), position }];
   });
 
 const runsOther =
@@ -394,18 +395,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // The rows of other marks whose lease lapsed long ago: no instance runs those marks any more.
   const staleRows = (at: number, listed: readonly BackfillRow[]): readonly string[] => {
-    const others = new Map<string, { lease: number; rows: string[] }>();
-    for (const { subscriber, owner, name, position } of listed) {
-      if (owner === marks) continue;
-      const known = others.get(owner) ?? { lease: 0, rows: [] };
-      others.set(owner, {
-        lease: name === "lease" ? position : known.lease,
-        rows: [...known.rows, subscriber],
-      });
-    }
-    return [...others.values()]
-      .filter((other) => at - other.lease >= BACKFILL_EXPIRY_MS)
-      .flatMap((other) => other.rows);
+    const leases = new Map(
+      listed.filter(({ name }) => name === "lease").map(({ owner, position }) => [owner, position]),
+    );
+    return listed
+      .filter(({ owner }) => owner !== marks && at - (leases.get(owner) ?? 0) >= BACKFILL_EXPIRY_MS)
+      .map(({ subscriber }) => subscriber);
   };
 
   // Only those still stale as the transaction reads them, which runs one at a time with those that
@@ -424,8 +419,6 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const othersRunning = (at: number, listed: readonly BackfillRow[]): boolean =>
     listed.some(runsOther(marks, at));
 
-  // Marks walked since these were: what they sealed follows them, as a field moved to another
-  // category, so these walk again from the first event, as when a deploy goes back to them.
   const walkedSince = (started: number, listed: readonly BackfillRow[]): boolean =>
     listed.some(({ owner, name, position }) => {
       // Marks started at the same moment are ordered by name, so only one of them walks again. The
@@ -433,6 +426,21 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       const later = position > started || (position === started && owner > marks);
       return name === "started" && later;
     });
+
+  // When the first pass under these marks ran. Once marks walked since these were, what they
+  // sealed follows them, as a field moved to another category, so these walk again from the first
+  // event, as when a deploy goes back to them.
+  const startedAt = async (at: number, listed: readonly BackfillRow[]): Promise<number> => {
+    const started = await checkpointStore.get(rows.started);
+    if (started !== 0 && walkedSince(started, listed)) {
+      for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
+        await checkpointStore.remove(row);
+      }
+      caughtUp = false;
+    }
+    await checkpointStore.compareAndSet(rows.started, 0, at);
+    return checkpointStore.get(rows.started);
+  };
 
   const report = (): void => {
     logger.info("personal data written before its marks is sealed", { marks, ...tally });
@@ -484,9 +492,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const left = kept.find((event) => needsUpcastRewrite({ event, aggregates }));
     if (left !== undefined) {
       const noted = await checkpointStore.get(rows.rewrite);
-      if (noted === 0 || left.position < noted) {
-        await checkpointStore.set(rows.rewrite, left.position);
-      }
+      await checkpointStore.set(
+        rows.rewrite,
+        noted === 0 ? left.position : Math.min(noted, left.position),
+      );
     }
     const rewritten = rewrite ? events.filter((event) => !heldBack.has(event.position)) : [];
     const sealed = await traced({
@@ -521,7 +530,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       });
       // An event in the clear past the stores' pass was written with older marks, which may have
       // stored commands and letters in the clear too.
-      if ((await checkpointStore.get(rows.stores)) > 0) await checkpointStore.remove(rows.stores);
+      await checkpointStore.remove(rows.stores);
     }
     if (unreadable !== undefined) throw unreadable.error;
     return events.length;
@@ -640,18 +649,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
     let { listed, heldBack } = await listRows();
-    let started = await checkpointStore.get(rows.started);
-    if (started !== 0 && walkedSince(started, listed)) {
-      for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
-        await checkpointStore.remove(row);
-      }
-      caughtUp = false;
-      started = 0;
-    }
-    if (started === 0) {
-      await checkpointStore.compareAndSet(rows.started, 0, at);
-      started = await checkpointStore.get(rows.started);
-    }
+    const started = await startedAt(at, listed);
     const others = othersRunning(at, listed);
     if (others) {
       settled = false;
