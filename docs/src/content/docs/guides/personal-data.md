@@ -4008,7 +4008,9 @@ can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core` gives that age
 wakes the app by then. A
 round that fails on an entry only newer code can read, as code rolled back to an earlier release
 does, copies the same way that entry and every entry it reads after it that the database does not
-hold, without reading their events.
+hold, without reading their events. A round that fails for any other reason reads on from where it
+stopped only to find the latest copy of each entry it left, and copies nothing when it cannot, so
+it never copies an entry again while its copy is young.
 
 A ledger in a SQL database is pruned by an app of its tenant that runs. For a
 tenant whose app does not run, a stopped one, one that starts only now and then, or a forgotten one

@@ -2168,16 +2168,25 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       entries = [waiting],
       categories = NO_CATEGORIES,
       reconcileEveryMs = EVERY,
+      pageSize,
     }: {
       readonly entries?: readonly ForgetLedgerEntry[];
       readonly categories?: typeof NO_CATEGORIES;
       readonly reconcileEveryMs?: number;
+      readonly pageSize?: number;
     } = {},
   ) => {
     const storage = await memory().createStorage();
     const clock = createFixedClock(NOW);
     const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
     await ledger.append(entries);
+    // Which reads by landing fail, counted from when the test last set it.
+    let readsSince = 0;
+    let fails: (read: number) => boolean = () => false;
+    const failReads = (which: (read: number) => boolean): void => {
+      readsSince = 0;
+      fails = which;
+    };
     const ids = createSequentialIdGenerator({ prefix: "carried" });
     const reconciliation = createForgetLedgerReconciliation({
       recipients: NO_RECIPIENTS,
@@ -2189,7 +2198,14 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
         logger: silentLogger,
       }),
       retentionDue: NEVER_DUE,
-      ledger,
+      ledger: {
+        ...ledger,
+        readLanded: async (args) => {
+          readsSince += 1;
+          if (fails(readsSince)) throw new Error("ledger is down");
+          return ledger.readLanded(args);
+        },
+      },
       storage,
       ids,
       clock,
@@ -2199,9 +2215,10 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       batchSize: 10,
       reconcileEveryMs,
       keepForMs,
+      ...(pageSize === undefined ? {} : { pageSize }),
     });
     const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
-    return { storage, ledger, reconciliation, reconcileAt };
+    return { storage, ledger, reconciliation, reconcileAt, failReads };
   };
 
   const carried = (eventId: string, ms: number): ForgetLedgerEntry => ({
@@ -2251,6 +2268,29 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     await reconcileAt(HALF_MS);
     await reconcileAt(HALF_MS + 1_000);
     expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS)]);
+  });
+
+  it("is not copied again by a round that fails between it and its young copy, nor by one that cannot read on from there", async () => {
+    // One entry a page, so the read fails between the entry and its copy.
+    const { ledger, reconcileAt, failReads } = await setUpKept(KEEP_FOR_MS, { pageSize: 1 });
+    await reconcileAt(HALF_MS);
+    failReads((read) => read === 2);
+    expect(await reconcileAt(HALF_MS + 1_000)).toEqual({ failed: new Error("ledger is down") });
+    failReads((read) => read >= 2);
+    expect(await reconcileAt(HALF_MS + 2_000)).toEqual({ failed: new Error("ledger is down") });
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS)]);
+  });
+
+  it("is copied from its copy by a round that fails between them once the copy is old enough", async () => {
+    const { ledger, reconcileAt, failReads } = await setUpKept(KEEP_FOR_MS, { pageSize: 1 });
+    await reconcileAt(HALF_MS);
+    failReads((read) => read === 2);
+    expect(await reconcileAt(KEEP_FOR_MS)).toEqual({ failed: new Error("ledger is down") });
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      waiting,
+      carried("carried-1", HALF_MS),
+      carried("carried-2", KEEP_FOR_MS),
+    ]);
   });
 
   it("is copied from the last copy once the store erased it on its own", async () => {
