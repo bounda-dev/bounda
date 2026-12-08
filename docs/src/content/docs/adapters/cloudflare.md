@@ -259,8 +259,12 @@ does not start without one, with a `ConfigurationError`.
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
 that starts forgets again whoever its restored storage brought back; restoring the storage restarts
 the object. A read sees every write at once, and with `keepFor` the keeper removes each entry once
-past it on its own alarm, whether the tenant's object is awake or not. The periodic reconciliation
-never wakes an object on its own. Every
+past it on its own alarm, whether the tenant's object is awake or not. An entry the object's
+reconciliation leaves to apply later, as a redaction it can never apply whole, it
+[copies under a later time](/guides/personal-data/#keeping-the-ledger-short) past half of
+`keepFor`, so a copy outlives the alarm; an object asleep for longer copies nothing meanwhile, so
+wake one whose `status().forgetLedger` counts such an entry before then, with a request or
+`wake()`. The periodic reconciliation never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
 a forgetting the keeper does not take fails and forgets nobody, and an object whose keeper cannot

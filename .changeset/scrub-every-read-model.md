@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": minor
+---
+
+A redaction's scrub, which keeps the old values sealed until the read models with personal fields have projected the redaction and been rebuilt from after it, now waits for the read models of every release an instance still runs, not only those of the release that claimed it. Each instance tells, as its worker polls and before each projection, that its release serves its read models with personal fields and what they project, for as long as a lease; the scrub settles once every release told so has passed the redaction, each rebuilding its own. So a read model only newer code has, which derives from a type both releases read, is rebuilt before the old values go, during a rolling deploy too. A release no instance has told so for a lease, as one a deploy replaced, is not waited for: roll forward, since an instance of it started again may serve what a read model only it has kept of the old value. The app keeps this in its checkpoints, under `read-models:serving:` and `read-models:scrubbed:`.

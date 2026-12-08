@@ -298,8 +298,13 @@ event types tells each instance which events it can read
   Deploy the code that still has the module, start it once on every tenant that holds the type,
   then retire it. A personal-data category is [retired](/guides/personal-data/#retiring-a-category)
   rather than deleted, in any deploy.
-- Roll forward, never back: once the new code wrote an event, only code that reads it can serve.
-  To take the change back, deploy code that still reads the events, with the upcaster or the type
+- A [redaction](/guides/personal-data/#correcting-a-persons-data) made during the deploy keeps
+  the old values until the read models of every release an instance still runs have passed it, so
+  a read model only the new code has, which derives from a type both read, is rebuilt before they
+  go. A release no instance has run for as long as a lease is not waited for.
+- Roll forward, never back: once the new code wrote an event, only code that reads it can serve,
+  and a redaction made once the code before stopped never reaches what a read model only that code
+  had kept of the old value. To take the change back, deploy code that still reads the events, with the upcaster or the type
   kept, rather than the code before it.
 
 ### Upgrading to 0.6.0

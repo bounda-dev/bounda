@@ -412,9 +412,8 @@ export interface LedgerAppliedAgainOfFunction {
 }
 
 /**
- * The entry a record of a hand application applied, as a ledger stored it in `appliedAgain`, read
- * back: its id and time, `null` for anything else, which a ledger must not read as an entry that
- * records no application.
+ * The entry another stands for, as a ledger stored it in `appliedAgain`, read back: its id and
+ * time, `null` for anything else, which a ledger must not read as an entry that stands for none.
  */
 export const ledgerAppliedAgainOf: LedgerAppliedAgainOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;

@@ -1353,8 +1353,9 @@ cannot tell a field's value from its guard, applies none of them: `applyAgain` a
 again on every pass, so `bounda forget-ledger stranded` does not list it,
 [freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
 counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with
-every entry after it; a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires its
-entries on its own still let it go then. This holds while an instance of the previous code
+every entry after it; for a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires
+its entries on its own, the reconciliation copies it under a later time past half of `keepFor`.
+This holds while an instance of the previous code
 reconciles beside it too: that code leaves the entry where it stands, applying none of it, as
 [below](#redactions-across-releases).
 Once that instance has stopped, the reconciliation writes the event in its current shape and seals
@@ -1499,7 +1500,14 @@ text sealed for good. An instance whose code has no module for a type the redact
 one still running the previous code while a deploy adds that type, leaves the entry to code that
 reads it, which rebuilds the read models that derive from it, as its reconciliation waits for what
 newer code wrote; a type of an aggregate this code dropped, which the store held when it started,
-waits only while an instance on other marks runs. The entry is part of the database, so a crash or a restart only pauses it; a
+waits only while an instance on other marks runs. Every release running counts, its read models
+with personal fields and what they project: the entry waits until those of each release an instance
+still runs have passed the redaction, each release's worker rebuilding its own, so a read model only
+newer code has, which derives from a type both read, is rebuilt before the old values go. An
+instance tells that its release still serves them as its worker polls and as it projects, for as
+long as a lease; a release no instance told so for that long, as one a deploy replaced, is not
+waited for. Roll forward: an instance of it started again, as after a rollback, may serve what a
+read model only it has kept of the old value. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
 rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
 worker's log, show both.
@@ -3452,7 +3460,7 @@ then hands out, in this order:
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
-| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand, each naming the one it applied in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
+| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand and the copies of entries carried while they wait, each naming the one it stands for in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
 
 Every part names an event type by the name it has now, what was stored, filed or recorded before
@@ -3817,8 +3825,9 @@ depending on the tenant; its optional `forTenant(tenant)` gives a ledger over it
 another tenant, keeping that tenant's entries apart and telling the same `storeId`, which a
 definition that opens another store depending on the tenant gives, so a tenant's entries in a
 store its definition no longer opens for it are [listed, pruned and applied again](#keeping-the-ledger-short)
-there; an entry's `appliedAgain`, on the record of an entry applied again by hand, is kept as
-appended, and `ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null` for one it
+there; an entry's `appliedAgain`, on the record of an entry applied again by hand or on the copy of
+one [carried](#keeping-the-ledger-short) while it waits, is kept as appended, and
+`ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null` for one it
 cannot read, which must never be read as the entry it applied: a ledger in a database fails the
 read, or leaves the entry out; its `readMark` and `raiseMark` keep marks, numbers whose
 highest only goes up, each value with the time the runtime raised it at, which the runtime uses to
@@ -3979,6 +3988,14 @@ redaction](#correcting-a-persons-data), a millisecond after its intention, outli
 first. Without `keepFor` entries are kept until their tenant is [forgotten](#forgetting-a-tenant):
 ids, times and fingerprints only, but still the ids of people who asked to be forgotten. The
 keeper prunes its own on its alarm.
+
+A ledger that erases its entries on its own, the keeper or one without `prune`, would let go an
+entry the rounds leave to apply later once it is `keepFor` old, whatever the app's prune keeps. So
+a round that leaves an entry past half of `keepFor` copies it under its own time and a new id: an
+entry that names it in `appliedAgain`, which every reconciliation, the prunes and
+`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Each
+half after, it copies the latest copy again, so one stands for the entry until code that can apply
+it runs.
 
 A ledger in a SQL database is pruned by an app of its tenant that runs. For a
 tenant whose app does not run, a stopped one, one that starts only now and then, or a forgotten one
