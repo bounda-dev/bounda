@@ -682,6 +682,33 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await frozen.stop();
   });
 
+  it("keeps a retirement a start recorded after the thaw over the lineage the frozen start of the code before it left for its pass, which warns and records none", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "earlier");
+    await first.app.freezeTenant(DEFAULT_TENANT);
+    await first.stop();
+    const warnings: string[] = [];
+    const frozen = await start(adapter, "default", undefined, {
+      logger: { ...silentLogger, warn: (message) => warnings.push(message) },
+    });
+    await frozen.app.unfreezeTenant(DEFAULT_TENANT);
+    await (await start(adapter, "retired")).stop();
+
+    await frozen.app.runUntilIdle();
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "NoteTaken:retired",
+      "ReminderSent:retired",
+    ]);
+    expect(warnings).toEqual([
+      "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+    ]);
+    await expect(start(adapter, "default")).rejects.toThrow(
+      'customer.NoteTaken: "NoteTaken" was retired, so no event takes its name again',
+    );
+    await frozen.stop();
+  });
+
   it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for, at start or listing what is stranded", async () => {
     const adapter = adapterOf();
     const first = await start(adapter, "clear");

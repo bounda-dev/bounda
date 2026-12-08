@@ -1,5 +1,6 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { LineageName } from "../../adapter/storage/event-store.ts";
+import type { EventStore, LineageName } from "../../adapter/storage/event-store.ts";
+import type { Logger } from "../../contracts/logger.ts";
 import {
   type DeclaredLineage,
   type DeclaredName,
@@ -66,7 +67,7 @@ const problemOf = (conflict: LineageConflict): string => {
   }
 };
 
-export interface StoredLineageArgs {
+export interface StoredLineageOfArgs {
   readonly aggregates: AggregatesRuntime;
   // Every lineage name the store recorded, of every kind.
   readonly names: readonly LineageName[];
@@ -88,8 +89,8 @@ export interface StoredLineage {
   readonly changes: readonly LineageName[];
 }
 
-export interface StoredLineageFunction {
-  (args: StoredLineageArgs): StoredLineage;
+export interface StoredLineageOfFunction {
+  (args: StoredLineageOfArgs): StoredLineage;
 }
 
 /**
@@ -97,7 +98,7 @@ export interface StoredLineageFunction {
  * across renames, retirements and merges, what of them the store refuses, and what to record. The
  * aggregates as given when no identity differs, as on a store that recorded none.
  */
-export const storedLineageOf: StoredLineageFunction = ({ aggregates, names }) => {
+export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, names }) => {
   const declared = Object.values(aggregates.byName).flatMap((aggregate) =>
     declaredOf(aggregate).map((lineage) => ({ aggregate: aggregate.name, lineage })),
   );
@@ -149,4 +150,33 @@ export const storedLineageOf: StoredLineageFunction = ({ aggregates, names }) =>
     problems,
     changes,
   };
+};
+
+export interface RecordEventLineagesArgs {
+  readonly eventStore: Pick<EventStore, "lineageNames" | "recordLineage">;
+  readonly aggregates: AggregatesRuntime;
+  readonly logger: Logger;
+}
+
+export interface RecordEventLineagesFunction {
+  (args: RecordEventLineagesArgs): Promise<void>;
+}
+
+// What a start records of its events' lineages, from the store read again: another start may have
+// recorded since this one read it, a frozen tenant's long before the thaw, and what refuses this
+// code stays as recorded, or a new event could take a name a retirement or a rename left.
+export const recordEventLineages: RecordEventLineagesFunction = async ({
+  eventStore,
+  aggregates,
+  logger,
+}) => {
+  const now = storedLineageOf({ aggregates, names: await eventStore.lineageNames() });
+  if (now.problems.length > 0) {
+    logger.warn(
+      "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+      { problems: now.problems },
+    );
+    return;
+  }
+  if (now.changes.length > 0) await eventStore.recordLineage({ names: now.changes });
 };

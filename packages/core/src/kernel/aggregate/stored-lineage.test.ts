@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { LineageName, LineageRole } from "../../adapter/storage/event-store.ts";
+import type {
+  LineageName,
+  LineageRole,
+  RecordLineageArgs,
+} from "../../adapter/storage/event-store.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { EVENT_LINEAGE, storedLineageOf } from "./stored-lineage.ts";
+import { EVENT_LINEAGE, recordEventLineages, storedLineageOf } from "./stored-lineage.ts";
 
 // `OrderPlaced` was stored as `OrderCreated`, then `OrderMade`, and took `OrderImported` in;
 // `OrderNoted`, once `NoteAdded`, is retired.
@@ -130,6 +135,71 @@ describe("storedLineageOf", () => {
     ).toEqual([
       'order.OrderPlaced: the store holds "OrderImported" as a name of this event itself, not of one merged into it: list it in formerly, not in merged',
       'order.OrderPlaced: the store holds "OrderMade" as merged into "OrderPlaced", so it stays in merged: list it there, never in formerly nor as an event\'s name',
+    ]);
+  });
+});
+
+describe("recordEventLineages", () => {
+  // A store whose lineages read as `names`, which keeps what each call records.
+  const storeOf = (names: readonly LineageName[]) => {
+    const recorded: RecordLineageArgs[] = [];
+    return {
+      recorded,
+      eventStore: {
+        lineageNames: async () => names,
+        recordLineage: async (args: RecordLineageArgs) => {
+          recorded.push(args);
+        },
+      },
+    };
+  };
+
+  it("records what the store holds otherwise as it reads now, not as a start read it", async () => {
+    // Another start recorded `OrderPaid` and every name of `OrderPlaced`'s lineage since.
+    const { recorded, eventStore } = storeOf([
+      row("OrderCreated", "OrderCreated", "former"),
+      row("OrderImported", "OrderCreated", "merged"),
+      row("OrderMade", "OrderCreated", "former"),
+      row("OrderPaid", "OrderPaid", "current"),
+      row("OrderPlaced", "OrderCreated", "current"),
+    ]);
+    await recordEventLineages({ eventStore, aggregates, logger: silentLogger });
+    expect(recorded).toEqual([
+      {
+        names: [
+          row("NoteAdded", "NoteAdded", "former"),
+          row("OrderArchived", "OrderArchived", "current"),
+          row("OrderNoted", "NoteAdded", "retired"),
+        ],
+      },
+    ]);
+  });
+
+  it("records nothing when the store holds every lineage as declared", async () => {
+    const { recorded, eventStore } = storeOf(storedLineageOf({ aggregates, names: [] }).changes);
+    await recordEventLineages({ eventStore, aggregates, logger: silentLogger });
+    expect(recorded).toEqual([]);
+  });
+
+  it("records nothing over lineages recorded since that refuse the code, and warns saying so", async () => {
+    // A start since retired `OrderArchived`.
+    const { recorded, eventStore } = storeOf([row("OrderArchived", "OrderArchived", "retired")]);
+    const warnings: unknown[] = [];
+    await recordEventLineages({
+      eventStore,
+      aggregates,
+      logger: { ...silentLogger, warn: (message, fields) => warnings.push([message, fields]) },
+    });
+    expect(recorded).toEqual([]);
+    expect(warnings).toEqual([
+      [
+        "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+        {
+          problems: [
+            'order.OrderArchived: "OrderArchived" was retired, so no event takes its name again: give the event another, with "OrderArchived" in its formerly if it reads the events retired under it',
+          ],
+        },
+      ],
     ]);
   });
 });

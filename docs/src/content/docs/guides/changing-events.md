@@ -512,8 +512,10 @@ again.
 The store also records every name of each event, with the identity of the event it names and
 its role there: current, former, merged or retired. A start records what changed once every check
 passed: on a tenant open to writes, a frozen tenant's after the thaw, on its instance's first pass
-since, and a forgotten tenant's never. A name it recorded never names another event, even one no
-event was ever written under, so the list starts with every name this code gives otherwise:
+since, and a forgotten tenant's never. It reads the store again as it records, and records nothing
+over what another start recorded since that refuses its code, logging a warning instead. A name it
+recorded never names another event, even one no event was ever written under, so the list starts
+with every name this code gives otherwise:
 
 ```
 - order.OrderCreated, order.OrderPlaced: the store holds "OrderCreated" and "OrderPlaced" as names of one event, so two events cannot take them: keep each in formerly or merged of one event, and give a new event a name the store never held; if this code is older than a rename or a merge of them, deploy the newer code: roll forward, never back

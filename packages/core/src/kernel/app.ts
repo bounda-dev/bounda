@@ -25,7 +25,7 @@ import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
-import { storedLineageOf } from "./aggregate/stored-lineage.ts";
+import { recordEventLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
 import { createAppliedAgain } from "./app/applied-again.ts";
 import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
@@ -1810,7 +1810,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Once every check passed, since code from before a rename, a retirement or a merge refuses to
     // start from then on; a forgotten tenant's start writes nothing.
     if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      await thaw.unlessFrozen(() => adapted.eventStore.recordLineage({ names: lineage.changes }));
+      await thaw.unlessFrozen(() =>
+        recordEventLineages({ eventStore: adapted.eventStore, aggregates: registered, logger }),
+      );
     }
     const lifecycle = createLifecycle({
       role,
