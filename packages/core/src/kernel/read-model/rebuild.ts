@@ -34,6 +34,7 @@ import {
   categoryNamesOf,
   checkRecordedCategories,
 } from "../personal-data/categories.ts";
+import { checkClassification } from "../personal-data/classification.ts";
 import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
@@ -50,7 +51,9 @@ import { type TracerFunction, tracer } from "../telemetry.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   adapterForReadModel,
+  checkReadModelPersons,
   compileProjections,
+  personalDataOf,
   type ReadModelRuntime,
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
@@ -214,6 +217,21 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
   });
 };
 
+// What an app's start refuses of the read models, in its order, so no rebuild without an app puts
+// in place a table that no app runs with.
+const checkReadModels = (registry: Registry, aggregates: AggregatesRuntime): void => {
+  checkReadModelPersons({ registry, aggregates });
+  checkClassification(registry);
+  for (const [name, entry] of Object.entries(registry.readModels)) {
+    personalDataOf({
+      name,
+      entry,
+      aggregates: registry.aggregates,
+      fields: entry.view.fields({ f: fieldBuilder }),
+    });
+  }
+};
+
 /**
  * Rebuilds one read model from the whole stream without taking it offline. The projections run
  * into a shadow table with the view's current fields while queries keep reading the live one;
@@ -225,7 +243,8 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
  * `SchemaAheadError`, and the next call, once that code runs, resumes it; a store that held such an
  * event before the call refuses it with a `ConfigurationError`, as an app's start does, and so does
  * one holding events of a type this code does not account for or cannot seal, or that recorded a
- * personal-data category this code neither declares nor retires.
+ * personal-data category this code neither declares nor retires. It refuses as well, before opening
+ * anything, a registry whose read models an app's start refuses.
  *
  * A rebuild that stops, because `maxEvents` ran out or the process died, resumes where it was on
  * the next call, unless the read model's fields or projections changed meanwhile: then it starts
@@ -251,6 +270,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
       ? null
       : await buildKeyWrapper({ definition: sources.keyWrapper, env });
   const aggregates = buildAggregates({ registry: args.registry, ports: {} });
+  checkReadModels(args.registry, aggregates);
   const files = await openEncryptedFiles({
     config: args.config,
     master,
