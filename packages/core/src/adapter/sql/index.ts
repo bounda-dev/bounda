@@ -117,6 +117,20 @@ export type {
 } from "./inspection.ts";
 export { inspectSqlTable, quoteName, storeOfTable } from "./inspection.ts";
 export type {
+  LineageNameOfRowFunction,
+  LineageNamesTableStatementArgs,
+  LineageNamesTableStatementFunction,
+  RecordLineageStatementsArgs,
+  RecordLineageStatementsFunction,
+  SelectLineageNamesFunction,
+} from "./lineage-names.ts";
+export {
+  lineageNameOfRow,
+  lineageNamesTableStatement,
+  recordLineageStatements,
+  selectLineageNamesStatement,
+} from "./lineage-names.ts";
+export type {
   LatestSchema,
   MigrateSchemasArgs,
   MigrateSchemasFunction,

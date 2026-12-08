@@ -208,6 +208,38 @@ export interface MarksOfArgs {
   readonly type: string;
 }
 
+/**
+ * What a name is to its lineage: the name the lineage is written under now (`current`), one it was
+ * written under before (`former`), one of another lineage it took in (`merged`), or the name of a
+ * lineage nothing writes any more (`retired`).
+ */
+export type LineageRole = "current" | "former" | "merged" | "retired";
+
+/**
+ * One name of a lineage, as `recordLineage` takes it and `lineageNames` reads it: told apart by its
+ * kind, scope and name together, none of which means anything to the store.
+ */
+export interface LineageName {
+  /**
+   * What the lineage is of, such as `"event"` for an event type's.
+   */
+  readonly kind: string;
+  /**
+   * What the name is unique within for its kind, such as an event type's aggregate.
+   */
+  readonly scope: string;
+  readonly name: string;
+  /**
+   * The name that identifies the lineage the name belongs to.
+   */
+  readonly identity: string;
+  readonly role: LineageRole;
+}
+
+export interface RecordLineageArgs {
+  readonly names: readonly LineageName[];
+}
+
 export interface LoadManyArgs {
   readonly aggregateType: string;
   readonly aggregateIds: readonly string[];
@@ -280,6 +312,19 @@ export interface EventStore {
    * `append` is.
    */
   recordSealed(args: RecordSealedArgs): Promise<void>;
+  /**
+   * Every name of every lineage recorded, each once, in no order. Read from the store every time,
+   * never from a copy in memory.
+   */
+  lineageNames(): Promise<readonly LineageName[]>;
+  /**
+   * Records, in one transaction, each name given by its kind, scope and name: one not recorded yet
+   * is added, and one recorded takes the identity and role given; of a name given twice, the last
+   * counts. A name is never removed. The names of one call are written in the code-point order of
+   * their kind, scope and name, so two callers recording the same names at once never wait on each
+   * other in a loop. A write, refused behind the tenant's fence as `append` is.
+   */
+  recordLineage(args: RecordLineageArgs): Promise<void>;
   /**
    * Replaces the payload and `person` of the event at each position given, and its
    * `metadata.schemaVersion` when given, and nothing else of it. An event given `from` is written

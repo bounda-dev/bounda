@@ -542,6 +542,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         await eventStore.reseal(staged.reseals());
         for (const marks of staged.markings()) await eventStore.recordMarks(marks);
         for (const sealed of staged.sealings()) await eventStore.recordSealed(sealed);
+        for (const lineage of staged.lineages()) await eventStore.recordLineage(lineage);
         for (const activity of recorded) await persons.record(activity);
       } catch (error) {
         log.undo();

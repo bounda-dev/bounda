@@ -1109,6 +1109,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       table: `"${tablePrefix}events"`,
       eventTypes: "unused",
       eventMarks: "unused",
+      lineageNames: "unused",
       lockKey: "unused",
       channel: "unused",
       personalKeys: "unused",

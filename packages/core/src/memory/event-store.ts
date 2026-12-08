@@ -7,6 +7,7 @@ import type {
   AppendArgs,
   AppendResult,
   EventStore,
+  LineageName,
   RecordedPersonalMarks,
   StoredEventType,
   StoredEventTypeMarks,
@@ -63,6 +64,10 @@ export interface MemoryEventStore extends EventStore {
    * order they were recorded.
    */
   markRows(): readonly object[];
+  /**
+   * The names of lineages, each a row named as the SQL stores name its columns.
+   */
+  lineageRows(): readonly object[];
 }
 
 export interface CreateMemoryEventStoreFunction {
@@ -126,6 +131,8 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     string,
     Omit<StoredEventTypeMarks, "marks"> & { readonly marks: string | null }
   >();
+  // The names of lineages, keyed by kind, scope and name.
+  const lineage = new Map<string, LineageName>();
   let reserved = 0;
   // Every position up to here is written or a gap: what readers see.
   let watermark = 0;
@@ -220,6 +227,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
           begins,
         }),
       ),
+    lineageRows: () => [...lineage.values()].map((name) => ({ ...name })),
     append: async (args) => (await appendAll([args]))[0] as AppendResult,
     reserve,
     release: (positions) => {
@@ -325,6 +333,13 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         args,
       );
       for (const { key, ...set } of sealed) marks.set(key, set);
+    },
+    lineageNames: async () => [...lineage.values()].map((name) => ({ ...name })),
+    // Atomic because nothing yields between the writes.
+    recordLineage: async ({ names }) => {
+      for (const { kind, scope, name, identity, role } of names) {
+        lineage.set(JSON.stringify([kind, scope, name]), { kind, scope, name, identity, role });
+      }
     },
     reseal: async (events) => {
       const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));

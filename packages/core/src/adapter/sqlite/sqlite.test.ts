@@ -65,10 +65,11 @@ const {
   events: table,
   eventTypes,
   eventMarks,
+  lineageNames,
   personalKeys,
   restrictions,
 } = storageTablesFor("bounda_");
-const eventTables = { table, eventTypes, eventMarks, personalKeys, restrictions };
+const eventTables = { table, eventTypes, eventMarks, lineageNames, personalKeys, restrictions };
 
 const bind = (params: readonly unknown[]): SQLInputValue[] =>
   params.map((value) => (typeof value === "boolean" ? Number(value) : value)) as SQLInputValue[];
@@ -666,6 +667,7 @@ describe("createSqliteAdapter", () => {
       "app_idempotency_keys",
       "app_inbox",
       "app_index_keys",
+      "app_lineage_names",
       "app_migrations",
       "app_person_rows",
       "app_personal_categories",

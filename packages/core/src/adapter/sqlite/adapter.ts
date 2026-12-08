@@ -219,6 +219,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
             table: tables.events,
             eventTypes: tables.eventTypes,
             eventMarks: tables.eventMarks,
+            lineageNames: tables.lineageNames,
             personalKeys: tables.personalKeys,
             restrictions: tables.restrictions,
           }),

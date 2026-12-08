@@ -6,6 +6,8 @@ import type {
   AppendArgs,
   EventStore,
   EventTypeMarks,
+  LineageName,
+  LineageRole,
   PendingEvent,
   StoredEventType,
 } from "../storage/event-store.ts";
@@ -1770,6 +1772,190 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         }),
       ).rejects.toThrow("undone");
       expect(await sealedOf()).toEqual(["OrderPlaced:a:null", "OrderPlaced:b:7"]);
+    });
+
+    const named = (
+      name: string,
+      identity: string,
+      role: LineageRole,
+      scope = "order",
+      kind = "event",
+    ): LineageName => ({ kind, scope, name, identity, role });
+    const lineageIn = async (target: EventStore = store) =>
+      (await target.lineageNames())
+        .map(
+          ({ kind, scope, name, identity, role }) => `${kind}:${scope}.${name} ${identity} ${role}`,
+        )
+        .sort();
+
+    it("holds no names of lineages in a new store", async () => {
+      expect(await store.lineageNames()).toEqual([]);
+    });
+
+    it("records each name of a lineage with its identity and role, and reads every one back as given", async () => {
+      const names = [
+        named("OrderPlaced", "OrderCreated", "current"),
+        named("OrderCreated", "OrderCreated", "former"),
+        named("OrderNoted", "OrderCreated", "merged"),
+        named("OrderVoided", "OrderVoided", "retired"),
+      ];
+      await store.recordLineage({ names });
+      const read = await store.lineageNames();
+      expect(read).toHaveLength(names.length);
+      expect(read).toEqual(expect.arrayContaining(names));
+    });
+
+    it("gives a name recorded again the identity and role given, adds the names not recorded yet, and removes none", async () => {
+      await store.recordLineage({
+        names: [
+          named("OrderCreated", "OrderCreated", "current"),
+          named("OrderNoted", "OrderNoted", "current"),
+        ],
+      });
+      await store.recordLineage({
+        names: [
+          named("OrderPlaced", "OrderCreated", "current"),
+          named("OrderCreated", "OrderCreated", "former"),
+        ],
+      });
+      await store.recordLineage({
+        names: [
+          named("OrderNoted", "OrderCreated", "merged"),
+          named("OrderPlaced", "OrderCreated", "retired"),
+        ],
+      });
+      expect(await lineageIn()).toEqual([
+        "event:order.OrderCreated OrderCreated former",
+        "event:order.OrderNoted OrderCreated merged",
+        "event:order.OrderPlaced OrderCreated retired",
+      ]);
+    });
+
+    it("tells names apart by kind and scope as well, a name of the same text in another kept as it is", async () => {
+      await store.recordLineage({
+        names: [
+          named("Placed", "Placed", "current"),
+          named("Placed", "Placed", "retired", "customer"),
+          named("Placed", "Started", "former", "order", "process"),
+        ],
+      });
+      await store.recordLineage({ names: [named("Placed", "Ordered", "former")] });
+      expect(await lineageIn()).toEqual([
+        "event:customer.Placed Placed retired",
+        "event:order.Placed Ordered former",
+        "process:order.Placed Started former",
+      ]);
+    });
+
+    it("records a name given twice in one call as given last", async () => {
+      await store.recordLineage({
+        names: [
+          named("OrderPlaced", "OrderPlaced", "current"),
+          named("OrderPaid", "OrderPaid", "current"),
+          named("OrderPlaced", "OrderCreated", "former"),
+        ],
+      });
+      expect(await lineageIn()).toEqual([
+        "event:order.OrderPaid OrderPaid current",
+        "event:order.OrderPlaced OrderCreated former",
+      ]);
+    });
+
+    it("changes nothing when the same names are recorded again, alone or by two callers at once in any order", async () => {
+      const names = ["a", "b", "c"].flatMap((name) => [
+        named(name, "a", "former"),
+        named(name, "a", "former", "customer"),
+      ]);
+      await Promise.all([
+        store.recordLineage({ names }),
+        store.recordLineage({ names: [...names].reverse() }),
+      ]);
+      const recorded = await lineageIn();
+      expect(recorded).toHaveLength(names.length);
+      await store.recordLineage({ names });
+      expect(await lineageIn()).toEqual(recorded);
+    });
+
+    it("records more names in one call than one statement carries", async () => {
+      const names = Array.from({ length: 45 }, (_, index) =>
+        named(`OrderPlaced${String(index).padStart(2, "0")}`, "OrderPlaced00", "former"),
+      );
+      await store.recordLineage({ names });
+      expect(await lineageIn()).toEqual(
+        names.map(({ name }) => `event:order.${name} OrderPlaced00 former`),
+      );
+    });
+
+    it("records nothing for no names", async () => {
+      await store.recordLineage({ names: [] });
+      expect(await store.lineageNames()).toEqual([]);
+    });
+
+    it("keeps each name as given when recorded, and hands out names that changing does not change the store", async () => {
+      const given = named("OrderPlaced", "OrderPlaced", "current");
+      await store.recordLineage({ names: [given] });
+      Object.assign(given, { identity: "OrderCreated" });
+      const [read] = await store.lineageNames();
+      if (read === undefined) throw new Error("the name was not recorded");
+      Object.assign(read, { role: "former" });
+      expect(await lineageIn()).toEqual(["event:order.OrderPlaced OrderPlaced current"]);
+    });
+
+    it("records the names a transaction records when it commits, shown to it before over the stored ones, and none when it rolls back", async () => {
+      await store.recordLineage({
+        names: [
+          named("OrderCreated", "OrderCreated", "current"),
+          named("OrderPaid", "OrderPaid", "current"),
+        ],
+      });
+      await storage.transact(async (transaction) => {
+        await transaction.eventStore.recordLineage({
+          names: [named("OrderPlaced", "OrderCreated", "current")],
+        });
+        await transaction.eventStore.recordLineage({
+          names: [named("OrderCreated", "OrderCreated", "former")],
+        });
+        expect(await lineageIn(transaction.eventStore)).toEqual([
+          "event:order.OrderCreated OrderCreated former",
+          "event:order.OrderPaid OrderPaid current",
+          "event:order.OrderPlaced OrderCreated current",
+        ]);
+      });
+      const committed = [
+        "event:order.OrderCreated OrderCreated former",
+        "event:order.OrderPaid OrderPaid current",
+        "event:order.OrderPlaced OrderCreated current",
+      ];
+      expect(await lineageIn()).toEqual(committed);
+      await expect(
+        storage.transact(async (transaction) => {
+          await transaction.eventStore.recordLineage({
+            names: [
+              named("OrderPaid", "OrderPaid", "retired"),
+              named("OrderShipped", "OrderShipped", "current"),
+            ],
+          });
+          throw new Error("undone");
+        }),
+      ).rejects.toThrow("undone");
+      expect(await lineageIn()).toEqual(committed);
+    });
+
+    it("refuses to record names behind the tenant's fence, keeping those recorded, and reads them on", async () => {
+      await store.recordLineage({ names: [named("OrderPlaced", "OrderPlaced", "current")] });
+      await storage.fence.set({ state: "frozen", tenant: "acme", since: T1 });
+      for (const recording of [
+        () => store.recordLineage({ names: [named("OrderPlaced", "OrderCreated", "former")] }),
+        () =>
+          storage.transact((transaction) =>
+            transaction.eventStore.recordLineage({
+              names: [named("OrderPaid", "OrderPaid", "current")],
+            }),
+          ),
+      ]) {
+        await expect(recording()).rejects.toMatchObject({ code: "TENANT_FROZEN", tenant: "acme" });
+      }
+      expect(await lineageIn()).toEqual(["event:order.OrderPlaced OrderPlaced current"]);
     });
   });
 };

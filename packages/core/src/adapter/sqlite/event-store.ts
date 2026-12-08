@@ -20,6 +20,11 @@ import {
   selectEventTypesStatement,
   streamHeadStatement,
 } from "../sql/event-types.ts";
+import {
+  lineageNameOfRow,
+  recordLineageStatements,
+  selectLineageNamesStatement,
+} from "../sql/lineage-names.ts";
 import { holdsResealedFrom } from "../sql/resealed-from.ts";
 
 export interface CreateSqliteEventStoreArgs {
@@ -34,6 +39,10 @@ export interface CreateSqliteEventStoreArgs {
    * The marks event types had, which `recordMarks` writes and `marksOf` reads.
    */
   readonly eventMarks: string;
+  /**
+   * The names of lineages, which `recordLineage` writes and `lineageNames` reads.
+   */
+  readonly lineageNames: string;
   /**
    * The key and restriction tables an append checks the persons it names against.
    */
@@ -79,6 +88,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
   table,
   eventTypes,
   eventMarks,
+  lineageNames: lineage,
   personalKeys,
   restrictions,
 }) => {
@@ -250,6 +260,18 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
           table: eventMarks,
           sets,
           through,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
+    lineageNames: async () =>
+      (await db.all(selectLineageNamesStatement(lineage), [])).map(lineageNameOfRow),
+    recordLineage: ({ names }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordLineageStatements({
+          dialect: sqliteDialect,
+          table: lineage,
+          names,
         })) {
           await tx.run(sql, params);
         }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import { createMemoryEventStore } from "../memory/event-store.ts";
 import { createStagedEventStore } from "./staged-event-store.ts";
-import type { EventStore } from "./storage/event-store.ts";
+import type { EventStore, LineageRole } from "./storage/event-store.ts";
 import { testKeyedPerson as held, pendingEvent } from "./testing/fixtures.ts";
 
 const order = { aggregateType: "order", aggregateId: "1" };
@@ -378,6 +378,52 @@ describe("createStagedEventStore", () => {
       "order.OrderPlaced:c",
     ]);
     expect(await base.marksOf()).toHaveLength(1);
+  });
+
+  it("shows each name of a lineage as staged last over the base store's, and hands out what to record, the base store kept as it was", async () => {
+    const { base, staged } = await setUp();
+    const named = (name: string, identity: string, role: LineageRole, scope = "order") => ({
+      kind: "event",
+      scope,
+      name,
+      identity,
+      role,
+    });
+    await base.recordLineage({
+      names: [
+        named("OrderCreated", "OrderCreated", "current"),
+        named("OrderPaid", "OrderPaid", "current"),
+      ],
+    });
+    const first = {
+      names: [
+        named("OrderPlaced", "OrderCreated", "current"),
+        named("OrderCreated", "OrderCreated", "merged"),
+      ],
+    };
+    const second = {
+      names: [
+        named("OrderCreated", "OrderCreated", "former"),
+        named("OrderPlaced", "OrderPlaced", "current", "customer"),
+      ],
+    };
+    await staged.recordLineage(first);
+    await staged.recordLineage(second);
+    const lineageIn = async (store: EventStore) =>
+      (await store.lineageNames())
+        .map(({ scope, name, identity, role }) => `${scope}.${name} ${identity} ${role}`)
+        .sort();
+    expect(await lineageIn(staged)).toEqual([
+      "customer.OrderPlaced OrderPlaced current",
+      "order.OrderCreated OrderCreated former",
+      "order.OrderPaid OrderPaid current",
+      "order.OrderPlaced OrderCreated current",
+    ]);
+    expect(await lineageIn(base)).toEqual([
+      "order.OrderCreated OrderCreated current",
+      "order.OrderPaid OrderPaid current",
+    ]);
+    expect(staged.lineages()).toEqual([first, second]);
   });
 
   it("names no basis for a stream whose first append named none, whatever the later ones say", async () => {

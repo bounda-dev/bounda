@@ -6,6 +6,8 @@ import type {
   ForgottenRecipient,
   IdempotencyStore,
   IsRetainedKeyFunction,
+  LineageName,
+  LineageRole,
   ListRetainedArgs,
   NextRetainedHoldEndArgs,
   PersonalKeyStore,
@@ -15,6 +17,7 @@ import type {
   RecipientStore,
   RecipientSummary,
   RecordedPersonalMarks,
+  RecordLineageArgs,
   ResealedSubscriberFailure,
   ResealIdempotencyRecordArgs,
   Storage,
@@ -38,6 +41,24 @@ describe("an adapter of your own", () => {
     expectTypeOf<
       Parameters<EventStore["recordMarks"]>[0]["marks"][number]["marks"]
     >().toEqualTypeOf<RecordedPersonalMarks | null>();
+  });
+
+  it("keeps the names of every lineage, which it records and reads back whole", () => {
+    expectTypeOf<EventStore["lineageNames"]>().toEqualTypeOf<
+      () => Promise<readonly LineageName[]>
+    >();
+    expectTypeOf<EventStore["recordLineage"]>().toEqualTypeOf<
+      (args: RecordLineageArgs) => Promise<void>
+    >();
+    expectTypeOf<RecordLineageArgs["names"]>().toEqualTypeOf<readonly LineageName[]>();
+    expectTypeOf<LineageName>().toEqualTypeOf<{
+      readonly kind: string;
+      readonly scope: string;
+      readonly name: string;
+      readonly identity: string;
+      readonly role: LineageRole;
+    }>();
+    expectTypeOf<LineageRole>().toEqualTypeOf<"current" | "former" | "merged" | "retired">();
   });
 
   it("names the recipient store its storage and its transactions hold", () => {

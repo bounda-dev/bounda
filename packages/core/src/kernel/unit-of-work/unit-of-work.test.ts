@@ -340,6 +340,22 @@ describe("createUnitOfWork", () => {
     ]);
   });
 
+  it("writes the names of lineages it records at commit, and nothing before", async () => {
+    const storage = await memory().createStorage();
+    const name = {
+      kind: "event",
+      scope: "order",
+      name: "OrderPlaced",
+      identity: "OrderCreated",
+      role: "current",
+    } as const;
+    const unit = createUnitOfWork({ storage });
+    await unit.eventStore.recordLineage({ names: [name] });
+    expect(await storage.eventStore.lineageNames()).toEqual([]);
+    await unit.commit();
+    expect(await storage.eventStore.lineageNames()).toEqual([name]);
+  });
+
   it("opens no transaction when nothing was staged", async () => {
     const storage = await memory().createStorage();
     const transact = storage.transact.bind(storage);

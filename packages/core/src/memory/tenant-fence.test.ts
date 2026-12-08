@@ -11,6 +11,8 @@ const READS: Readonly<Record<string, readonly string[]>> = {
     "firstPositions",
     "kindRows",
     "lastPosition",
+    "lineageNames",
+    "lineageRows",
     "load",
     "loadMany",
     "markRows",

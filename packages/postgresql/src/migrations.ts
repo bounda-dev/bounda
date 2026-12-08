@@ -26,6 +26,7 @@ import {
   forgottenRecipientsTableStatement,
   indexKeysTableStatement,
   instancesOfEarlierLetters,
+  lineageNamesTableStatement,
   type MigrateSchemasArgs,
   markRetiredKeys,
   migrateSchemas,
@@ -432,6 +433,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.eventTypes,
       tables.personalCategories,
       tables.eventMarks,
+      tables.lineageNames,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -446,6 +448,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
         table: tables.personalCategories,
       }),
       eventMarksTableStatement({ dialect: postgresqlDialect, table: tables.eventMarks }),
+      lineageNamesTableStatement({ dialect: postgresqlDialect, table: tables.lineageNames }),
     ],
   },
   migrations: [
@@ -537,6 +540,15 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
     { version: 16, migrate: (tx) => catalogue(tx, tables) },
     { version: 17, migrate: (tx) => keepOpeningsMarksAndInstances(tx, schema, tables) },
+    // Empty: only an app that starts knows the lineages of its names.
+    {
+      version: 18,
+      migrate: (tx) =>
+        tx.run(
+          lineageNamesTableStatement({ dialect: postgresqlDialect, table: tables.lineageNames }),
+          [],
+        ),
+    },
   ],
 });
 
