@@ -3350,3 +3350,87 @@ describe.each([
     });
   },
 );
+
+// A phone of then, which the code of now holds without its leading zeros, reading a forgotten one
+// as `null`, through a loop that never ends on a value that takes any read.
+const phonedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    phoneGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) => z.object({ phone: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    givePhone: command("phoneGiven", ["customerId", "phone"], ({ phone }) => ({ phone })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const unpaddedAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        phoneGiven: {
+          payload: ({ z, personal }: EventPayloadArgs) => z.object({ phone: personal(z.string()) }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        phoneGiven: {
+          upcasts: [
+            ({ phone }: { phone: string | null }) => {
+              let unpadded = phone ?? "";
+              while (unpadded.startsWith("0")) unpadded = unpadded.slice(1);
+              return { phone: unpadded };
+            },
+          ],
+        },
+      },
+      commands: {},
+      policies: {
+        boundaHeardOnPersonalDataRedacted: {
+          module: { handler: heardBy("policy") },
+          source: "bounda",
+        },
+      },
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
+
+describe("an upcast that never ends on what it reads of a value that takes any read", () => {
+  it("starts, hands out a redaction code before it recorded, and reads the event it redacted", async () => {
+    heard.length = 0;
+    const store = inMemory();
+    const first = await start(store, phonedBefore);
+    await send(first.app, "givePhone", { customerId: "c-1", phone: "0034600" });
+    await first.app.runUntilIdle();
+    await first.stop();
+    const older = await start(store, phonedBefore);
+    const { app, adapter } = await start(store, unpaddedAfter, { beside: older });
+    const [stored] = await contactOf(adapter);
+    expect((await contactData(app)).map(({ data }) => data)).toEqual([{ phone: "34600" }]);
+
+    await older.app.redact("c-1", {
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "PhoneGiven",
+          id: stored?.id,
+          fields: ["phone"],
+        },
+      ],
+    } as never);
+    await app.runUntilIdle();
+
+    expect(heard).toEqual([
+      { by: "policy", events: [{ type: "PhoneGiven", fields: ["phone"], schemaVersion: 1 }] },
+    ]);
+    expect(await contactData(app)).toMatchObject([{ type: "PhoneGiven", redacted: ["phone"] }]);
+  });
+});

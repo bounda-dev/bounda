@@ -106,6 +106,25 @@ describe("probeUpcasts", () => {
     expect(probe(upcasts.slice(1), { nulled: ["name"] })).toEqual({ threw: 0 });
   });
 
+  it("ends as one that throws a run that never ends on a probe, and counts nothing outside a run", () => {
+    const unpadded = ({ email, ...rest }: Person) => {
+      let left = email ?? "";
+      while (left.startsWith("0")) left = left.slice(1);
+      return { ...rest, email: left };
+    };
+
+    expect(probe([unpadded])).toEqual({ threw: 0 });
+    expect(probe([unpadded], { nulled: ["email"] })).toEqual({
+      shape: { email: "", name: expect.anything() },
+      strays: new Set(),
+    });
+    const { shape } = probe([(payload: Person) => payload]) as { shape: Shape };
+    const email = shape.email as { readonly trim: () => unknown };
+    let trimmed: unknown = email;
+    for (let read = 0; read < 20_000; read += 1) trimmed = email.trim();
+    expect(probedFrom(trimmed)).toBe("email");
+  });
+
   it("gives every value as one of the kind it is read as, iterates none, and never awaits one, the payload a plain object to its prototype", () => {
     const { shape } = probe([
       (payload: Person & { readonly count: number; readonly items: readonly string[] }) => ({
@@ -225,6 +244,20 @@ describe("checkNullReads", () => {
     });
 
     expect(check(careful)).not.toThrow();
+  });
+
+  it("starts an upcast that reads null, though it never ends on what it reads of a probe", () => {
+    const unpadded = aggregatesOf({
+      customer: customerOf([
+        ({ consent, email }: Given) => {
+          let left = email ?? "";
+          while (left.startsWith("0")) left = left.slice(1);
+          return { consent, email: left };
+        },
+      ]),
+    });
+
+    expect(check(unpadded)).not.toThrow();
   });
 
   it("probes a field only a set the store recorded marks, and never runs the upcasts of a type nothing marks", () => {

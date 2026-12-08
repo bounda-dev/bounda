@@ -2262,6 +2262,18 @@ describe("redactedFeeds", () => {
     });
   });
 
+  it("tells them by text alone where the upcasts never end on what they read of a value that takes any read", () => {
+    const unpadded = ({ value }: Shape) => {
+      let phone = (value as string | null) ?? "";
+      while (phone.startsWith("0")) phone = phone.slice(1);
+      return { phone };
+    };
+    expect(fedBy(unpadded, { value: null }, ["phone"])).toEqual({
+      fields: ["phone"],
+      guessed: false,
+    });
+  });
+
   it("takes every marked field left null where the upcasts do not tell, and none for a shape that is no record", () => {
     const guarded = ({ value }: Shape) => ({
       address: typeof value === "object" && value !== null ? "kept" : null,

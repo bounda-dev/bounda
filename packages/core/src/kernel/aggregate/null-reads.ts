@@ -9,16 +9,45 @@ const origins = new WeakMap<object, string>();
 
 const EMPTY_ITERATOR = (): Iterator<never> => ({ next: () => ({ done: true, value: undefined }) });
 
+// The reads and calls of probes one run may make, far past what any upcast makes of a value.
+const PROBE_BUDGET = 10_000;
+
+// What the run under way has left of `PROBE_BUDGET`; `null` outside a run, where nothing counts.
+let left: number | null = null;
+
+const spend = (): void => {
+  if (left === null) return;
+  left -= 1;
+  if (left < 0) throw new RangeError("A probe was read more than any upcast reads a value");
+};
+
+export interface ProbingFunction {
+  <Result>(run: () => Result): Result;
+}
+
+// `run`, every read and call of a probe in it counted: past the budget each throws, so a run that
+// never ends on a probe, as a loop on what it reads of one does, ends as one that throws.
+export const probing: ProbingFunction = (run) => {
+  const outer = left;
+  left = PROBE_BUDGET;
+  try {
+    return run();
+  } finally {
+    left = outer;
+  }
+};
+
 export interface ProbeValueFunction {
   (origin: string): unknown;
 }
 
 // A value that takes any read, call or conversion and gives another such value, so the upcasts run
-// over it as over any value the field could hold, and `probedFrom` tells `origin` of each. Never a
-// thenable, so awaiting a shape that holds one settles.
+// over it as over any value the field could hold, as far as `probing` lets them, and `probedFrom`
+// tells `origin` of each. Never a thenable, so awaiting a shape that holds one settles.
 export const probeValue: ProbeValueFunction = (origin) => {
   const tolerant: object = new Proxy(function probe() {}, {
     get: (_target, property) => {
+      spend();
       if (property === Symbol.toPrimitive) {
         return (hint: string) => (hint === "number" ? 0 : "0");
       }
@@ -26,7 +55,10 @@ export const probeValue: ProbeValueFunction = (origin) => {
       if (typeof property === "symbol" || property === "then") return undefined;
       return probeValue(origin);
     },
-    apply: () => probeValue(origin),
+    apply: () => {
+      spend();
+      return probeValue(origin);
+    },
   });
   origins.set(tolerant, origin);
   return tolerant;
@@ -87,21 +119,22 @@ export interface ProbeUpcastsFunction {
 // read, call or conversion. A probe that nulls a field against one that nulls nothing tells
 // whether the upcasts read that field's `null`; `probedFrom` tells which field each value of the
 // shape came from. A probe that throws with nothing nulled tells nothing.
-export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fields, nulled }) => {
-  const strays = new Set<string>();
-  let shape: unknown = payloadOf(fields, nulled, strays);
-  for (let step = from - 1; step < upcasts.length; step += 1) {
-    try {
-      shape = (upcasts[step] as (payload: unknown, context: UpcastContext) => unknown)(
-        shape,
-        context,
-      );
-    } catch {
-      return { threw: step };
+export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fields, nulled }) =>
+  probing((): UpcastProbe => {
+    const strays = new Set<string>();
+    let shape: unknown = payloadOf(fields, nulled, strays);
+    for (let step = from - 1; step < upcasts.length; step += 1) {
+      try {
+        shape = (upcasts[step] as (payload: unknown, context: UpcastContext) => unknown)(
+          shape,
+          context,
+        );
+      } catch {
+        return { threw: step };
+      }
     }
-  }
-  return { shape, strays };
-};
+    return { shape, strays };
+  });
 
 interface Throw {
   readonly fields: readonly string[];

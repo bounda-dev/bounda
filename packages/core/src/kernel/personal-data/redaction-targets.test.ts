@@ -616,6 +616,12 @@ describe("handedOut", () => {
         throw new Error("unreadable");
       },
       () => "a street",
+      // Never ends on what it reads of the probe.
+      ({ address, ...rest }: Record<string, unknown>) => {
+        let street = (address as string | null) ?? "";
+        while (street.startsWith("0")) street = street.slice(1);
+        return { ...rest, street };
+      },
     ]) {
       expect(handedOut(later(last as Upcast), { ...addressSet, current })).toEqual(kept);
     }

@@ -2,7 +2,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
 import { typeOfStored } from "../aggregate/lineage.ts";
-import { probedFrom, probeValue } from "../aggregate/null-reads.ts";
+import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 
@@ -478,10 +478,12 @@ export const redactedFeeds: RedactedFeedsFunction = ({
   for (const held of HELD_BEFORE) {
     let shape: unknown;
     try {
-      shape = upcast({
-        ...payload,
-        ...Object.fromEntries(redacted.map((field) => [field, held(field)])),
-      });
+      shape = probing(() =>
+        upcast({
+          ...payload,
+          ...Object.fromEntries(redacted.map((field) => [field, held(field)])),
+        }),
+      );
     } catch {
       continue;
     }
