@@ -52,8 +52,8 @@ const DIRECTORY_TABLE = quoteIdentifier(`${DEFAULT_TABLE_PREFIX}keeper_tenants`)
 const KEEP_FOR_KEY = "bounda:ledger-keep-for";
 // And how often the tenant's app reads it again.
 const RECONCILE_EVERY_KEY = "bounda:ledger-reconcile-every";
-// And the time before which it does not wake the tenant's object again.
-const WAKE_AFTER_KEY = "bounda:ledger-wake-after";
+// And when it last woke the tenant's object, under the retention it keeps now.
+const WOKEN_KEY = "bounda:ledger-woken";
 // How long it waits to wake the object again after it could not, at most.
 const WAKE_RETRY_MS = 60 * 60_000;
 // The share of `keepFor` a wake comes after the last while an entry is past the age the app copies
@@ -66,6 +66,11 @@ const WAKE_AGAIN_SHARE = (1 - FORGET_LEDGER_CARRY_SHARE) / 2;
 interface Retention {
   readonly keepForMs: number;
   readonly reconcileEveryMs: number;
+}
+
+interface LastWake {
+  readonly at: number;
+  readonly woken: boolean;
 }
 
 /**
@@ -341,9 +346,12 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
 
     // When the tenant's object is next woken: once the oldest entry is as old as the object copies
     // an entry it leaves to apply later, and `WAKE_AGAIN_SHARE` of `keepFor` after the last wake, so
-    // every entry is that old at a wake before the alarm removes it.
+    // every entry is that old at a wake before the alarm removes it. Of the retention kept now.
     async #wakeAt(oldest: number, { keepForMs, reconcileEveryMs }: Retention): Promise<number> {
-      const after = (await this.ctx.storage.get<number>(WAKE_AFTER_KEY)) ?? 0;
+      const last = await this.ctx.storage.get<LastWake>(WOKEN_KEY);
+      const again = keepForMs * WAKE_AGAIN_SHARE;
+      const after =
+        last === undefined ? 0 : last.at + (last.woken ? again : Math.min(WAKE_RETRY_MS, again));
       return Math.max(oldest + forgetLedgerCarryAge({ keepForMs, reconcileEveryMs }), after);
     }
 
@@ -406,11 +414,20 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
     ): Promise<RpcOutcome<null>> {
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
-        if (keepForMs === null) await this.ctx.storage.delete([KEEP_FOR_KEY, RECONCILE_EVERY_KEY]);
+        const held = await this.#retention();
+        const told = keepForMs === null ? null : { keepForMs, reconcileEveryMs };
+        // A wake made under another retention says nothing of when this one wakes the object.
+        if (
+          held?.keepForMs !== told?.keepForMs ||
+          held?.reconcileEveryMs !== told?.reconcileEveryMs
+        ) {
+          await this.ctx.storage.delete(WOKEN_KEY);
+        }
+        if (told === null) await this.ctx.storage.delete([KEEP_FOR_KEY, RECONCILE_EVERY_KEY]);
         else {
           await this.ctx.storage.put({
-            [KEEP_FOR_KEY]: keepForMs,
-            [RECONCILE_EVERY_KEY]: reconcileEveryMs,
+            [KEEP_FOR_KEY]: told.keepForMs,
+            [RECONCILE_EVERY_KEY]: told.reconcileEveryMs,
           });
         }
         await this.#armExpiry(ledger);
@@ -436,12 +453,10 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
           oldest !== undefined &&
           now >= (await this.#wakeAt(Date.parse(oldest.forgottenAt), retention))
         ) {
+          // The object woken may tell another retention as it starts: the next wake is reckoned
+          // from this one under whichever is kept then.
           const woken = await this.#wake(tenant);
-          const again = retention.keepForMs * WAKE_AGAIN_SHARE;
-          await this.ctx.storage.put(
-            WAKE_AFTER_KEY,
-            now + (woken ? again : Math.min(WAKE_RETRY_MS, again)),
-          );
+          await this.ctx.storage.put<LastWake>(WOKEN_KEY, { at: now, woken });
         }
       }
       await this.#armExpiry(ledger);
@@ -515,7 +530,7 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
         await ledger.clear();
-        await this.ctx.storage.delete(WAKE_AFTER_KEY);
+        await this.ctx.storage.delete(WOKEN_KEY);
         await this.#armExpiry(ledger);
         return null;
       });

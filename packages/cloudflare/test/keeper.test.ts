@@ -36,6 +36,7 @@ import {
   durableObjectForgetLedger,
   durableObjectTenantKeys,
 } from "../src/keeper-stores.ts";
+import { unwrap } from "../src/outcome.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/worker-runtime.ts";
 import { quietRegistry } from "./app.ts";
@@ -720,6 +721,79 @@ describe("a keeper whose tenant's object sleeps", () => {
       })
     ).read({ limit: 1 });
     expect(await alarm()).toBe(forgottenAt + 2 * 60_000);
+  });
+
+  it("wakes it before an entry expires once keepFor is lowered after a wake", async () => {
+    const tenant = `${fresh()}lowered`;
+    const own = env.UNBOUND_KEEPER.get(env.UNBOUND_KEEPER.idFromName(`tenant:${tenant}`));
+    const entry = (eventId: string, forgottenAt: number) => ({
+      personId: "c-1",
+      categories: null,
+      eventId,
+      forgottenAt: new Date(forgottenAt).toISOString(),
+      reason: "requested" as const,
+    });
+    const now = Date.now();
+    const recent = now - 10 * 60_000;
+    const { left, next } = await runInDurableObject(own, async (object, state) => {
+      await object.retainLedger(tenant, 8 * 60 * 60_000);
+      await object.appendLedger(tenant, [
+        entry("e-old", now - 4 * 60 * 60_000 - 60_000),
+        entry("e-recent", recent),
+      ]);
+      // Woken for the oldest, which this keeper cannot: tried again within the hour.
+      await object.alarm();
+      await object.retainLedger(tenant, 40 * 60_000);
+      await object.alarm();
+      return {
+        left: await unwrap(object.readLedger(tenant, { limit: 10 })),
+        next: await state.storage.getAlarm(),
+      };
+    });
+    // The oldest gone past the new keepFor, the next woken for before the alarm removes it.
+    expect(left).toEqual([entry("e-recent", recent)]);
+    expect(next).toBe(recent + 20 * 60_000);
+  });
+
+  it("reckons the next wake under the keepFor the object it woke tells as it starts", async () => {
+    const tenant = `${fresh()}retold`;
+    const stub = env.KEPT_FOR_STORE.get(env.KEPT_FOR_STORE.idFromName(tenant));
+    const store = connect<typeof quietRegistry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "no bell" });
+    const [placed] = (await store.exportPersonalData("ada")).events;
+    await runInDurableObject(stub, (_object, state) => state.abort()).catch(() => undefined);
+    const own = env.KEPT_FOR_KEEPER.get(env.KEPT_FOR_KEEPER.idFromName(`tenant:${tenant}`));
+    // Named in a schema version only newer code reads: the object leaves it to apply later.
+    const waiting = {
+      personId: "ada",
+      categories: null,
+      eventId: "r-1",
+      forgottenAt: new Date(Date.now() - (2 * KEPT_FOR_MS) / 3 - 60_000).toISOString(),
+      reason: "requested",
+      committed: false,
+      redaction: {
+        events: [
+          {
+            aggregateType: "order",
+            aggregateId: placed?.aggregateId,
+            type: "OrderPlaced",
+            id: placed?.id,
+            fields: ["note"],
+            schemaVersion: 2,
+          },
+        ],
+      },
+    } as ForgetLedgerEntry;
+    const before = Date.now();
+    const next = await runInDurableObject(own, async (object, state) => {
+      // Kept longer than the object keeps them, until it starts and tells its own keepFor.
+      await object.retainLedger(tenant, (4 * KEPT_FOR_MS) / 3);
+      await object.appendLedger(tenant, [waiting]);
+      await object.alarm();
+      return state.storage.getAlarm();
+    });
+    expect(next).toBeGreaterThanOrEqual(before + KEPT_FOR_MS / 4);
+    expect(next).toBeLessThanOrEqual(Date.now() + KEPT_FOR_MS / 4);
   });
 
   it.each([

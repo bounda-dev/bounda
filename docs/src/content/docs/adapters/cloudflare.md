@@ -265,8 +265,9 @@ reconciliation leaves to apply later, as a redaction it can never apply whole, i
 `keepFor` old, or `keepFor` less `reconcileEvery` when that comes sooner, so a copy outlives the
 alarm. For an object asleep that long, the keeper's alarm wakes it, through the binding
 `cloudflare()` names, once the oldest entry is that old and each quarter of `keepFor` after while
-one is; a wake that fails, or a Worker without that binding, is logged through the keeper's
-`logger` and tried again within the hour. The periodic
+one is, reckoned under the `keepFor` the app tells it last, so lowering `keepFor` never lets the
+alarm remove an entry before it wakes the object for it; a wake that fails, or a Worker without
+that binding, is logged through the keeper's `logger` and tried again within the hour. The periodic
 reconciliation never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
