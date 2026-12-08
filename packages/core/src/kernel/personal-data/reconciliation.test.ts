@@ -18,6 +18,7 @@ import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
@@ -2160,11 +2161,20 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
   // For a category no code of now declares, as one newer code recorded.
   const waiting = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
 
-  const setUpKept = async (keepForMs: number | null = KEEP_FOR_MS) => {
+  const setUpKept = async (
+    keepForMs: number | null = KEEP_FOR_MS,
+    {
+      entries = [waiting],
+      categories = NO_CATEGORIES,
+    }: {
+      readonly entries?: readonly ForgetLedgerEntry[];
+      readonly categories?: typeof NO_CATEGORIES;
+    } = {},
+  ) => {
     const storage = await memory().createStorage();
     const clock = createFixedClock(NOW);
     const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
-    await ledger.append([waiting]);
+    await ledger.append(entries);
     const ids = createSequentialIdGenerator({ prefix: "carried" });
     const reconciliation = createForgetLedgerReconciliation({
       recipients: NO_RECIPIENTS,
@@ -2182,13 +2192,13 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       clock,
       logger: silentLogger,
       concurrencyRetries: 3,
-      categories: NO_CATEGORIES,
+      categories,
       batchSize: 10,
       reconcileEveryMs: EVERY,
       keepForMs,
     });
     const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
-    return { ledger, reconciliation, reconcileAt };
+    return { storage, ledger, reconciliation, reconcileAt };
   };
 
   const carried = (eventId: string, ms: number): ForgetLedgerEntry => ({
@@ -2199,35 +2209,80 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     committed: false,
   });
 
-  it("is copied under a later time once past half of keepFor, and once more each half after, the copy naming it", async () => {
+  it("is copied under a later time once half of keepFor old, and once more each half after, the copy naming it", async () => {
     const { ledger, reconciliation, reconcileAt } = await setUpKept();
-    await reconcileAt(HALF_MS);
+    await reconcileAt(HALF_MS - 1);
     expect(await ledger.read({ limit: 10 })).toEqual([waiting]);
 
-    await reconcileAt(HALF_MS + 1);
-    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS + 1)]);
+    await reconcileAt(HALF_MS);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS)]);
     // The copy is read as the entry it names, which waits as it does.
     expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
 
-    await reconcileAt(KEEP_FOR_MS + 1);
+    await reconcileAt(KEEP_FOR_MS - 1);
     expect(await ledger.read({ limit: 10 })).toHaveLength(2);
-    await reconcileAt(KEEP_FOR_MS + 2);
+    await reconcileAt(KEEP_FOR_MS);
     expect(await ledger.read({ limit: 10 })).toEqual([
       waiting,
-      carried("carried-1", HALF_MS + 1),
-      carried("carried-2", KEEP_FOR_MS + 2),
+      carried("carried-1", HALF_MS),
+      carried("carried-2", KEEP_FOR_MS),
     ]);
     expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
   });
 
+  it("is not copied again while its copy is young", async () => {
+    const { ledger, reconcileAt } = await setUpKept();
+    await reconcileAt(HALF_MS);
+    await reconcileAt(HALF_MS + 1_000);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS)]);
+  });
+
   it("is copied from the last copy once the store erased it on its own", async () => {
     const { ledger, reconcileAt } = await setUpKept();
-    await reconcileAt(HALF_MS + 1);
+    await reconcileAt(HALF_MS);
     await ledger.prune?.({ before: new Date(NOW.getTime() + 1).toISOString() });
-    await reconcileAt(KEEP_FOR_MS + 2);
+    await reconcileAt(KEEP_FOR_MS);
     expect(await ledger.read({ limit: 10 })).toEqual([
-      carried("carried-1", HALF_MS + 1),
-      carried("carried-2", KEEP_FOR_MS + 2),
+      carried("carried-1", HALF_MS),
+      carried("carried-2", KEEP_FOR_MS),
+    ]);
+  });
+
+  it("is copied by a round that fails on newer code, as each entry read after it that the database lacks is", async () => {
+    // Forgotten in a category only newer code declares: applying it again fails the round.
+    const ahead = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+    const lacked = entry("c-2", "e-2", NOW.toISOString());
+    const held = entry("c-3", "e-3", NOW.toISOString());
+    const { storage, ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, {
+      entries: [ahead, lacked, held],
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    for (const [person, id] of [
+      ["c-1", "e-1"],
+      ["c-3", "e-3"],
+    ] as const) {
+      await storage.eventStore.append({
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: person,
+        expectedVersion: 0,
+        events: [
+          pendingEvent({ aggregateType: BOUNDA_AGGREGATE, aggregateId: person, version: 1, id }),
+        ],
+      });
+    }
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+    await reconcileAt(HALF_MS + 1_000);
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      ahead,
+      lacked,
+      held,
+      {
+        ...lacked,
+        eventId: "carried-1",
+        forgottenAt: new Date(NOW.getTime() + HALF_MS).toISOString(),
+        appliedAgain: { eventId: "e-2", forgottenAt: lacked.forgottenAt },
+        committed: false,
+      },
     ]);
   });
 

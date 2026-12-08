@@ -80,6 +80,19 @@ const contactBefore = registryOf({
   processes: {},
 });
 
+// An email too, of a type code before has no module for.
+const emailedSince = registryOf({
+  state: { initialState: {} },
+  events: { addressSet: valued, phoneSet: valued, emailSet: valued },
+  commands: {
+    setAddress: command("addressSet", ["customerId", "value"], ({ value }) => ({ value })),
+    setPhone: command("phoneSet", ["customerId", "value"], ({ value }) => ({ value })),
+    setEmail: command("emailSet", ["customerId", "value"], ({ value }) => ({ value })),
+  },
+  policies: {},
+  processes: {},
+});
+
 // The address renamed and upcast since; the phone as it was.
 const contactAfter = registryOf({
   state: { initialState: {} },
@@ -561,6 +574,32 @@ describe.each([
       expect(await redactedOf(older.adapter)).toEqual([
         [{ type: "CustomerNamed", fields: ["firstName"] }],
       ]);
+    });
+  });
+
+  describe("that names an event of a type only newer code has, while code before runs on", () => {
+    it("is carried by the rounds that fail on it, so newer code applies it once a store that erases entries on its own erased it", async () => {
+      const store = storeOf();
+      const older = await start(store, contactBefore);
+      const newer = await start(store, emailedSince, { beside: older });
+      await send(newer.app, "setEmail", { customerId: "c-1", value: "ann@example.com" });
+      await newer.app.runUntilIdle();
+      await newer.stop();
+      const [emailSet] = await eventsOf(newer.adapter);
+      await appendToLedger(store, [intended([targetOf(emailSet, "EmailSet", ["value"], 1)])]);
+
+      older.clock.advance(HALF_KEEP_FOR_MS);
+      await older.app.runUntilIdle();
+      expect((await older.app.status()).forgetLedger).toMatchObject({ reconciled: false });
+      // As a keeper's alarm erases it, whatever the app's prune keeps.
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.prune?.({ before: new Date(START.getTime() + 1).toISOString() });
+      await older.stop();
+
+      const again = await start(store, emailedSince);
+      again.clock.advance(HALF_KEEP_FOR_MS + DAY_MS);
+      await again.app.runUntilIdle();
+      expect(await redactedOf(again.adapter)).toEqual([[{ type: "EmailSet", fields: ["value"] }]]);
     });
   });
 
