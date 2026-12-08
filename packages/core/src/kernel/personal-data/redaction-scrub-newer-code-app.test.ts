@@ -7,6 +7,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
+import { ReadModelRestoringError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -204,6 +205,31 @@ const unmeasured = registryOf(
   },
 );
 
+// How many digits a customer's points have, in the clear: as the address's length, derived from a
+// type of the loyalty programme.
+const pointsLengths = {
+  view: nicknameLengths.view,
+  projections: {
+    loyalty: { pointsSet: nicknameLengths.projections.customer.nicknameSet },
+    bounda: nicknameLengths.projections.bounda,
+  },
+  queries: {
+    allPoints: {
+      handler: ({ table }: { table: { findMany: () => Promise<readonly LengthRow[]> } }) =>
+        table.findMany(),
+    },
+  },
+};
+
+// The code the deploy brings instead: the address's lengths and the points' digits.
+const measuredTwice = registryOf(
+  {
+    customer: aggregate({ addressSet: valued }),
+    loyalty: aggregate({ pointsSet: valued }),
+  },
+  { addressLengths, pointsLengths },
+);
+
 // The code the deploy brings instead: a read model that keeps the address itself.
 const kept = registryOf(
   {
@@ -262,13 +288,14 @@ interface Deployment {
   // A database of their own, where the read models `apart` names live.
   readonly reporting: Adapter;
   readonly apart: readonly string[];
+  readonly batchSize?: number;
 }
 
 // An instance of the app, with ids of its own. Each start later than the one before, past the
 // lease of the backfill's walk it left, unless it starts `beside` one still running, at the same
 // time, as a rolling deploy starts it.
 const start = async (
-  { adapter, ledger, keys, reporting, apart }: Deployment,
+  { adapter, ledger, keys, reporting, apart, batchSize }: Deployment,
   registry: Registry,
   beside?: { readonly startedAt: Date },
 ) => {
@@ -283,6 +310,7 @@ const start = async (
         apart.filter((name) => name in registry.readModels).map((name) => [name, reporting]),
       ),
       runtime: {
+        ...(batchSize === undefined ? {} : { dispatcher: { batchSize } }),
         policies: { retry: { strategy: "none" } },
         personalData: { ...keys, forgetLedger: { store: ledger } },
       },
@@ -343,7 +371,13 @@ const ask = <Row>(app: BoundaApp<Registry>, query: string): Promise<readonly Row
 
 describe.each(stores)("%s", (_, store) => {
   // The data a deployment runs on: its store, its forget ledger and its keys.
-  const deployment = (apart: readonly string[] = []): Deployment => {
+  const deployment = ({
+    apart = [],
+    batchSize,
+  }: {
+    readonly apart?: readonly string[];
+    readonly batchSize?: number;
+  } = {}): Deployment => {
     const adapter = store();
     return {
       adapter,
@@ -351,6 +385,7 @@ describe.each(stores)("%s", (_, store) => {
       keys: createTestKeys(),
       reporting: apart.length === 0 ? adapter : store(),
       apart,
+      ...(batchSize === undefined ? {} : { batchSize }),
     };
   };
 
@@ -489,13 +524,70 @@ describe.each(stores)("%s", (_, store) => {
     });
 
     it("rebuilds so a read model in a database of its own, which the code that settled the scrub does not configure", async () => {
-      const { data } = await settledWithout(measured, true, deployment(["addressLengths"]));
+      const { data } = await settledWithout(
+        measured,
+        true,
+        deployment({ apart: ["addressLengths"] }),
+      );
       expect(await lengthsOf(data.reporting, "addressLengths")).toEqual([
         { customerId: "c-1", length: 6 },
       ]);
 
       const back = await start(data, measured);
       expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("refuses a query of a read model one slice does not rebuild, serving nothing, and answers once the worker rebuilt it", async () => {
+      const data = deployment({ batchSize: 1 });
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measured, older);
+      for (const customerId of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1].map((n) => `c-${n}`)) {
+        await send(newer.app, "setAddress", { customerId, value: "Bilbao" });
+      }
+      await newer.app.catchUpReadModels();
+      await newer.app.stop();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+      older.clock.advance(LEASE_MS);
+      await older.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      expect(await (await adapter.createStorage()).eventStore.lastPosition()).toBeGreaterThan(10);
+
+      const back = await start(data, measured);
+      const refused = await ask(back.app, "allLengths").catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ReadModelRestoringError);
+      expect(refused).toMatchObject({
+        code: "READ_MODEL_RESTORING",
+        readModel: "addressLengths",
+        message: expect.stringContaining("redaction"),
+      });
+      await back.app.runUntilIdle();
+      expect(await ask<LengthRow>(back.app, "allLengths")).toContainEqual({ customerId: "c-1" });
+    });
+
+    it("rebuilds only the read models a query reads, so a frozen tenant answers one not left behind", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measuredTwice, older);
+      await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await send(newer.app, "setPoints", { customerId: "c-1", value: "120" });
+      await newer.app.catchUpReadModels();
+      await newer.app.stop();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+      older.clock.advance(LEASE_MS);
+      await older.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+
+      const back = await start(data, measuredTwice);
+      await back.app.freezeTenant("default");
+      expect(await ask(back.app, "allPoints")).toEqual([{ customerId: "c-1", length: 3 }]);
+      expect(await rebuiltAt(adapter)).toBe(0);
+      await expect(ask(back.app, "allLengths")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
+
+      await back.app.unfreezeTenant("default");
+      expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+      expect(await rebuiltAt(adapter)).toBeGreaterThan(0);
     });
 
     it("rebuilds the read model on its worker's first pass, which projects the redaction too", async () => {

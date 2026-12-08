@@ -1,6 +1,6 @@
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { RebuildSupersededError } from "../../contracts/errors.ts";
+import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
@@ -85,19 +85,16 @@ export const leftBehind: LeftBehindFunction = ({ readModel, settled, from }) =>
     ([type, position]) => position > from && (readModel.projectionsByEvent[type]?.length ?? 0) > 0,
   );
 
-/**
- * What this code does about the scrubs settled while it did not serve its read models, as when an
- * instance of it comes back after its row lapsed: it rebuilds each read model such a scrub left
- * holding what the redaction took away before it serves it.
- */
+// What this code does about the scrubs settled while it did not serve its read models, as when an
+// instance of it comes back after its row lapsed: it rebuilds each read model such a scrub left
+// holding what the redaction took away before it serves it.
 export interface SettledScrubs {
-  /**
-   * Before the read models named are read: rebuilds whole each of this code's read models such a
-   * scrub left behind. Rejects, serving nothing, when a rebuild it needs does.
-   */
+  // Before the read models named are read: rejects, serving nothing, with
+  // `ReadModelRestoringError` while one such a scrub left behind is not rebuilt after a slice of
+  // its rebuild, and with the rebuild's error when it fails.
   pass(names: readonly string[]): Promise<void>;
-  // A slice of `maxEvents` events of such a rebuild, on a pass of the worker.
-  step(maxEvents: number): Promise<void>;
+  // A slice of such a rebuild, on a pass of the worker.
+  step(): Promise<void>;
   // After the database went back to a copy.
   restored(): void;
 }
@@ -111,8 +108,10 @@ export interface CreateSettledScrubsArgs {
   readonly serving: Pick<Serving, "servedSince">;
   readonly rebuild: (
     name: string,
-    options?: { readonly maxEvents?: number },
+    options: { readonly maxEvents: number },
   ) => Promise<RebuildReadModelResult>;
+  // The events of a slice, a read's as the worker's.
+  readonly maxEvents: number;
   readonly clock: Clock;
 }
 
@@ -120,10 +119,17 @@ export interface CreateSettledScrubsFunction {
   (args: CreateSettledScrubsArgs): SettledScrubs;
 }
 
+interface Passed {
+  // How many scrubs were settled when the read model was last found past them all.
+  readonly count: number;
+  // It is past every scrub decided before then.
+  readonly at: number;
+}
+
 interface Due {
-  // How many scrubs were settled, read at `readAt`.
   readonly count: number;
   readonly readAt: number;
+  readonly readModels: readonly ReadModelRuntime[];
 }
 
 export const createSettledScrubs: CreateSettledScrubsFunction = ({
@@ -132,19 +138,38 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   aggregates,
   serving,
   rebuild,
+  maxEvents,
   clock,
 }) => {
-  const scrubbed = new Set(readModels.map(({ name }) => name));
-  // Every read model is past the scrubs counted in `passedCount`, and past every scrub decided
-  // before `passedAt`.
-  let passedCount = -1;
-  let passedAt = Number.NEGATIVE_INFINITY;
-  let passing: Promise<void> | null = null;
+  const passed = new Map<string, Passed>();
+  let slicing = false;
+
+  const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
+
+  const pass = (name: string, count: number, at: number): void => {
+    passed.set(name, { count, at: Math.max(passedAt(name), at) });
+  };
+
+  const due = async (among: readonly ReadModelRuntime[]): Promise<Due | null> => {
+    // A scrub decided while this instance renewed its row waited for this code.
+    const since = serving.servedSince(clock.now().getTime());
+    const open = among.filter(({ name }) => since === null || passedAt(name) < since);
+    if (open.length === 0) return null;
+    const readAt = clock.now().getTime();
+    const count = await checkpointStore.get(SETTLED_COUNT);
+    const unpassed = open.filter(({ name }) => passed.get(name)?.count !== count);
+    for (const { name } of open) if (passed.get(name)?.count === count) pass(name, count, readAt);
+    return unpassed.length === 0 ? null : { count, readAt, readModels: unpassed };
+  };
+
+  const passedAll = ({ count, readAt, readModels: done }: Due): void => {
+    for (const { name } of done) pass(name, count, readAt);
+  };
 
   // A table the projection has yet to start holds nothing.
-  const firstBehind = async (): Promise<string | null> => {
+  const firstBehind = async (among: readonly ReadModelRuntime[]): Promise<string | null> => {
     const settled = await settledTypes(checkpointStore, aggregates);
-    for (const readModel of readModels) {
+    for (const readModel of among) {
       if (!leftBehind({ readModel, settled, from: 0 })) continue;
       const checkpoints = readModel.storage.checkpointStore;
       if ((await checkpoints.get(projectionSubscriberName(readModel.name))) === 0) continue;
@@ -155,66 +180,40 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
-  // stood next time.
-  const slice = async (name: string, maxEvents?: number): Promise<boolean> => {
+  // stood next time. Called only while `slicing` is false, which it sets before it awaits.
+  const slice = async (name: string): Promise<boolean> => {
+    slicing = true;
     try {
-      return (await rebuild(name, maxEvents === undefined ? {} : { maxEvents })).done;
+      return (await rebuild(name, { maxEvents })).done;
     } catch (error) {
       if (!(error instanceof RebuildSupersededError)) throw error;
       return false;
+    } finally {
+      slicing = false;
     }
-  };
-
-  const due = async (): Promise<Due | null> => {
-    // A scrub decided while this instance renewed its row waited for this code.
-    const since = serving.servedSince(clock.now().getTime());
-    if (since !== null && passedAt >= since) return null;
-    const readAt = clock.now().getTime();
-    const count = await checkpointStore.get(SETTLED_COUNT);
-    if (count !== passedCount) return { count, readAt };
-    passedAt = Math.max(passedAt, readAt);
-    return null;
-  };
-
-  const passed = ({ count, readAt }: Due): void => {
-    passedCount = count;
-    passedAt = Math.max(passedAt, readAt);
-  };
-
-  const alone = (work: () => Promise<void>): Promise<void> => {
-    passing ??= work().finally(() => {
-      passing = null;
-    });
-    return passing;
   };
 
   return {
     pass: async (names) => {
-      if (!names.some((name) => scrubbed.has(name))) return;
-      for (let pending = await due(); pending !== null; pending = await due()) {
-        const counted = pending;
-        // One under way when this call came, a step of the worker's, may have passed fewer.
-        await alone(async () => {
-          for (let name = await firstBehind(); name !== null; name = await firstBehind()) {
-            await slice(name);
-          }
-          passed(counted);
-        });
-      }
-    },
-    step: async (maxEvents) => {
-      if (scrubbed.size === 0 || passing !== null) return;
-      const pending = await due();
+      const pending = await due(readModels.filter(({ name }) => names.includes(name)));
       if (pending === null) return;
-      await alone(async () => {
-        const name = await firstBehind();
-        if (name === null) passed(pending);
-        else await slice(name, maxEvents);
-      });
+      let behind = await firstBehind(pending.readModels);
+      if (behind !== null && !slicing && (await slice(behind))) {
+        behind = await firstBehind(pending.readModels);
+      }
+      if (behind !== null) throw new ReadModelRestoringError(behind, "redacted");
+      passedAll(pending);
+    },
+    step: async () => {
+      if (slicing) return;
+      const pending = await due(readModels);
+      if (pending === null) return;
+      const behind = await firstBehind(pending.readModels);
+      if (behind === null) passedAll(pending);
+      else if (!slicing) await slice(behind);
     },
     restored: () => {
-      passedCount = -1;
-      passedAt = Number.NEGATIVE_INFINITY;
+      passed.clear();
     },
   };
 };

@@ -1512,8 +1512,11 @@ long as a lease; a release no instance told so for that long, as one a deploy re
 waited for. An instance of such a release started again, as after a rollback, or one that told
 nothing for that long, as an instance serving only requests that sat idle, rebuilds each of its read
 models that may hold what a redaction settled meanwhile took away before it serves it: a read that
-needs one waits for its rebuild, and fails while that fails, and the worker rebuilds them a few
-batches a pass. The entry is part of the database, so a crash or a restart only pauses it; a
+needs one runs a slice of its rebuild, as many events as the worker's, and until the rebuild is
+done is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing, or fails
+with the rebuild's error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the
+worker rebuilds them a few batches a pass, and a read of the other read models is served
+meanwhile. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
 rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
 worker's log, show both.

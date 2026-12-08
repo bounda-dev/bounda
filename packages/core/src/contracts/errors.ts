@@ -559,18 +559,22 @@ export class RebuildSupersededError extends BoundaError {
 }
 
 /**
- * Thrown by a query of a read model whose database of its own was restored from another moment
- * than the stream: it stands behind where it was, or held what a copy of the stream it no longer
- * matches wrote, and is projected again until it is back. Nothing was read from it. Transient:
- * the same query succeeds once the read model has caught up.
+ * Thrown by a query or export of a read model whose database of its own was restored from another
+ * moment than the stream: it stands behind where it was, or held what a copy of the stream it no
+ * longer matches wrote, and is projected again until it is back. Or, with `reason` `"redacted"`,
+ * of one rebuilt for a redaction whose scrub settled while its code was not serving it, which may
+ * hold what the redaction took away until the rebuild is done. Nothing was read from it.
+ * Transient: the same query succeeds once the read model has caught up or been rebuilt.
  */
 export class ReadModelRestoringError extends BoundaError {
   readonly readModel: string;
 
-  constructor(readModel: string) {
+  constructor(readModel: string, reason: "restored" | "redacted" = "restored") {
     super(
       "READ_MODEL_RESTORING",
-      `Read model "${readModel}" was restored from another moment than the stream, and serves once it is projected back to where it stood`,
+      reason === "restored"
+        ? `Read model "${readModel}" was restored from another moment than the stream, and serves once it is projected back to where it stood`
+        : `Read model "${readModel}" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done`,
     );
     this.readModel = readModel;
   }

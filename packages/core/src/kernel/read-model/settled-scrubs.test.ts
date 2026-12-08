@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { RebuildSupersededError } from "../../contracts/errors.ts";
+import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
@@ -54,7 +54,7 @@ const NO_AGGREGATES = { byName: {} } as unknown as AggregatesRuntime;
 
 type Rebuild = (
   name: string,
-  options?: { readonly maxEvents?: number },
+  options: { readonly maxEvents: number },
 ) => Promise<RebuildReadModelResult>;
 
 interface GateArgs {
@@ -93,6 +93,7 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     aggregates,
     serving: { servedSince: served ?? (() => null) },
     rebuild: rebuild ?? done(readModels, rebuilt),
+    maxEvents: 10,
     clock,
   });
   return { settled, rebuilt, clock, reads: () => reads };
@@ -111,20 +112,24 @@ const leftBehind = async () => {
 };
 
 describe("createSettledScrubs", () => {
-  it("rebuilds before a read, once per count of scrubs settled, each read model left behind a redaction that reached a type it projects", async () => {
+  it("rebuilds before a read, once per count of scrubs settled, each read model it reads left behind a redaction that reached a type it projects, and no other", async () => {
     const { stream, lengths } = await leftBehind();
     await set(stream, { "projection:names": 3, "read-model:redacted-from:names": 8 });
     const names = readModel("names", stream, ["customer.NameSet"]);
     const { settled, rebuilt } = gate({ stream, readModels: [lengths, names] });
     await settled.pass(["names"]);
-    expect(rebuilt).toEqual(["lengths"]);
+    expect(rebuilt).toEqual([]);
     await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+    await settled.pass(["lengths", "names"]);
     expect(rebuilt).toEqual(["lengths"]);
 
     // Rebuilt since, it is past it; the other started to fill before a redaction of a type it
     // projects settled since.
     await settle(stream, 9, ["customer.AddressSet", "customer.NameSet"]);
     await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+    await settled.pass(["names"]);
     expect(rebuilt).toEqual(["lengths", "names"]);
   });
 
@@ -189,14 +194,14 @@ describe("createSettledScrubs", () => {
     expect(reads()).toBe(0);
     const none = gate({ stream, readModels: [] });
     await none.settled.pass([]);
-    await none.settled.step(10);
+    await none.settled.step();
     expect(none.reads()).toBe(0);
 
     await settled.pass(["lengths"]);
     expect(reads()).toBe(1);
     clock.advance(1_000);
     await settled.pass(["lengths"]);
-    await settled.step(10);
+    await settled.step();
     expect(reads()).toBe(1);
 
     since = clock.now().getTime();
@@ -212,13 +217,13 @@ describe("createSettledScrubs", () => {
     expect(reads()).toBe(4);
   });
 
-  it("goes on before a read with a rebuild another instance took over, and with one that paused, until it is done", async () => {
+  it("rebuilds a slice before a read, and refuses the read, serving nothing, until the rebuild is done", async () => {
     const { stream, lengths } = await leftBehind();
     const results: (() => RebuildReadModelResult)[] = [
       () => {
         throw new RebuildSupersededError("lengths");
       },
-      () => ({ events: 1, position: 3, done: false }),
+      () => ({ events: 10, position: 3, done: false }),
     ];
     const calls: unknown[] = [];
     const rebuilt: string[] = [];
@@ -228,11 +233,16 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name) : next();
+        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
       },
     });
+    for (let read = 0; read < 2; read += 1) {
+      const refused = await settled.pass(["lengths"]).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ReadModelRestoringError);
+      expect(refused).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "lengths" });
+    }
     await settled.pass(["lengths"]);
-    expect(calls).toEqual([{}, {}, {}]);
+    expect(calls).toEqual([{ maxEvents: 10 }, { maxEvents: 10 }, { maxEvents: 10 }]);
     expect(rebuilt).toEqual(["lengths"]);
   });
 
@@ -252,19 +262,19 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name) : next();
+        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
       },
     });
-    for (let step = 0; step < 3; step += 1) await settled.step(10);
+    for (let step = 0; step < 3; step += 1) await settled.step();
     expect(calls).toEqual([{ maxEvents: 10 }, { maxEvents: 10 }, { maxEvents: 10 }]);
     expect(rebuilt).toEqual(["lengths"]);
-    await settled.step(10);
+    await settled.step();
     await settled.pass(["lengths"]);
     expect(calls).toHaveLength(3);
     expect(reads()).toBe(5);
   });
 
-  it("leaves the read models to a pass under way, and a read waits for the step under way", async () => {
+  it("runs one slice at a time: a step leaves the read models to a read's slice, and a read refuses one behind while a step's slice runs", async () => {
     const { stream, lengths } = await leftBehind();
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {
@@ -278,42 +288,40 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         await held;
-        return done([lengths], rebuilt)(name);
+        return done([lengths], rebuilt)(name, options);
       },
     });
     const reading = settled.pass(["lengths"]);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    await settled.step(10);
-    expect(calls).toEqual([{}]);
+    await settled.step();
+    expect(calls).toHaveLength(1);
     release();
     await reading;
+    expect(rebuilt).toEqual(["lengths"]);
 
-    // A step under way slices the next one; the read rebuilds the rest once it is over.
     await settle(stream, 9, ["customer.AddressSet"]);
     await set(stream, { "read-model:redacted-from:lengths": 0 });
     let resume = (): void => undefined;
     const paused = new Promise<void>((resolve) => {
       resume = resolve;
     });
-    let first = true;
     const sliced: unknown[] = [];
     const next = gate({
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
         sliced.push(options);
-        if (!first) return done([lengths], rebuilt)(name);
-        first = false;
         await paused;
-        return { events: 10, position: 500, done: false };
+        return done([lengths], rebuilt)(name, options);
       },
     });
-    const stepping = next.settled.step(10);
+    const stepping = next.settled.step();
     await vi.waitFor(() => expect(sliced).toHaveLength(1));
-    const later = next.settled.pass(["lengths"]);
+    await expect(next.settled.pass(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
     resume();
-    await Promise.all([stepping, later]);
-    expect(sliced).toEqual([{ maxEvents: 10 }, {}]);
+    await stepping;
+    await next.settled.pass(["lengths"]);
+    expect(sliced).toHaveLength(1);
     expect(rebuilt).toEqual(["lengths", "lengths"]);
   });
 
@@ -324,13 +332,13 @@ describe("createSettledScrubs", () => {
     const { settled } = gate({
       stream,
       readModels: [lengths],
-      rebuild: async (name) => {
+      rebuild: async (name, options) => {
         if (failing) throw new Error("projection failed");
-        return done([lengths], rebuilt)(name);
+        return done([lengths], rebuilt)(name, options);
       },
     });
     await expect(settled.pass(["lengths"])).rejects.toThrow("projection failed");
-    await expect(settled.step(10)).rejects.toThrow("projection failed");
+    await expect(settled.step()).rejects.toThrow("projection failed");
     failing = false;
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths"]);

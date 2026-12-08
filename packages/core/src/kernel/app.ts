@@ -134,7 +134,11 @@ import {
   readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
-import { type RebuildReadModelResult, rebuildReadModelWith } from "./read-model/rebuild.ts";
+import {
+  REDACTION_REBUILD_BATCHES,
+  type RebuildReadModelResult,
+  rebuildReadModelWith,
+} from "./read-model/rebuild.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
@@ -1472,6 +1476,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       aggregates,
       serving,
       rebuild,
+      maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
       clock,
     });
     const { recordsActivity, retention, retentionDue } = createRetention({

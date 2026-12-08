@@ -167,13 +167,11 @@ export const createRedactions: CreateRedactionsFunction = ({
       },
       serve: async () => {
         await serving.renew();
-        await settledScrubs
-          .step(config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES)
-          .catch((error: unknown) => {
-            logger.error("a read model a redaction's scrub left behind could not be rebuilt", {
-              error,
-            });
+        await settledScrubs.step().catch((error: unknown) => {
+          logger.error("a read model a redaction's scrub left behind could not be rebuilt", {
+            error,
           });
+        });
       },
     },
   };

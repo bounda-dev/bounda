@@ -655,7 +655,10 @@ instead of `@cloudflare/workers-types`. There is no `prepare` script: every scri
   answers `done: false` when the global stream is longer; the object's alarm runs one slice after
   another until the rebuilt table takes the live one's place. Queries read the live table all the
   while. Each slice is one more request to the object, and a slice that fails is retried after
-  the dispatcher's poll interval.
+  the dispatcher's poll interval. A read model that a
+  [redaction](/guides/personal-data/#correcting-a-persons-data) settled while its code was not
+  serving left behind is the exception: a query of it runs as much of its rebuild as a pass of the
+  alarm does, and is refused with `READ_MODEL_RESTORING`, a 503, until the alarm's passes finish it.
 - **Cost.** Row writes are what runs out first. Cloudflare counts every index a write updates as
   one more row written, so each index declared on a view adds a row to every read-model row a
   command inserts or changes. The view in the project `create-bounda` scaffolds for Cloudflare,

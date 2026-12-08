@@ -153,7 +153,10 @@ dead letter with `errorType: "retriable_exhausted"`.
   by a query or export of a read model whose
   [database of its own](/guides/backups/#read-models-in-another-database) was restored from
   another moment than the stream: it stands behind where it was, or is projected again from the
-  start. Nothing was read from it. Transient: the same read succeeds once it caught up.
+  start. Or of one rebuilt for a [redaction](/guides/personal-data/#correcting-a-persons-data)
+  whose scrub settled while its code was not serving it, which one slice of the rebuild did not
+  finish. Nothing was read from it. Transient: the same read succeeds once it caught up or was
+  rebuilt.
 - **`STORAGE_SCHEMA_TOO_NEW`** (`StorageSchemaTooNewError`; a start's answer). Thrown by
   `createApp`, and so by `boot` and the CLI, and by `migrateTables` and `bounda migrate`, when a newer version of Bounda has
   [migrated the database's Bounda tables](/guides/deployment/#schema) past what this version
