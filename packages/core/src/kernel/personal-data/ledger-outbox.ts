@@ -14,6 +14,7 @@ import {
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
+import { recordedOf } from "../aggregate/as-stored.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
 
 export const FORGET_LEDGER_SUBSCRIBER: "forget-ledger" = "forget-ledger";
@@ -114,7 +115,8 @@ export const redactionEntry: RedactionEntryFunction = (event) => ({
   eventId: event.id,
   forgottenAt: event.timestamp,
   reason: "requested",
-  redaction: { events: (event.payload as PersonalDataRedactedPayload).events },
+  // As recorded, not as a read hands them out.
+  redaction: { events: (recordedOf(event).payload as PersonalDataRedactedPayload).events },
 });
 
 const entryOf = (event: StoredEvent): ForgetLedgerEntry => {

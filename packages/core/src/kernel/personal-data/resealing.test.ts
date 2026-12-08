@@ -1411,6 +1411,73 @@ describe("planUpcastReseal", () => {
     return { key, stored: stored as Record<string, unknown>, opened, rewritten };
   };
 
+  // What a redaction sealed for good, as it leaves it, under a key no store keeps.
+  const redactedValue = async (value: string) =>
+    seal({
+      key: await openedKey(await newStoredKey()),
+      person: "c-1",
+      category: "default",
+      value,
+      redacted: true,
+    });
+
+  const redactedBy = async (
+    upcast: (payload: Record<string, unknown>) => unknown,
+    marks: PersonalMarks,
+    held: Readonly<Record<string, unknown>>,
+  ) => {
+    const key = await openedKey(await newStoredKey());
+    const planned = plan(reshaping(upcast, marks), { person: "c-1", payload: held });
+    if (planned === null || planned === "unsealable" || "bare" in planned) {
+      throw new Error("no plan");
+    }
+    // A key that sealed a value for good is in no store: nothing opens it.
+    const opened = await planned.opened(async (value) =>
+      value.$personal.redacted === true ? null : { value: await unseal({ key, sealed: value }) },
+    );
+    const rewritten = (await opened.seal(() => key)) as Record<string, unknown>;
+    return { key, opened, rewritten };
+  };
+
+  const redactedAgain = (value: unknown, category = "default") =>
+    isSealed(value) &&
+    value.$personal.redacted === true &&
+    value.$personal.person === "c-1" &&
+    categoryOf(value) === category;
+
+  it("seals for good again, in the current shape, what a redaction sealed for good gives, never for the person", async () => {
+    const key = await openedKey(await newStoredKey());
+    const name = await seal({ key, person: "c-1", category: "default", value: "Ana" });
+    const { opened, rewritten } = await redactedBy(
+      (payload) => ({ customerId: payload.customerId, email: payload.mail, name: payload.name }),
+      { person: "customerId", fields: ["email", "name"], categories: { email: "contact" } },
+      { customerId: "c-1", mail: await redactedValue("ana@example.com"), name },
+    );
+    expect(opened.categories).toEqual([]);
+    expect(opened.guessed).toBeUndefined();
+    expect(redactedAgain(rewritten.email, "contact")).toBe(true);
+    await expect(unseal({ key, sealed: rewritten.email as never })).resolves.toBeNull();
+    // Passed along to a key the schema does not declare, it keeps its envelope.
+    expect(rewritten.name).toEqual(name);
+  });
+
+  it("seals for good every marked field left null where its upcasts do not tell which one it gives, and says which", async () => {
+    const { opened, rewritten } = await redactedBy(
+      (payload) => ({
+        customerId: payload.customerId,
+        email: typeof payload.mail === "object" && payload.mail !== null ? "kept" : null,
+        name: "Ana",
+      }),
+      { person: "customerId", fields: ["email", "name"], categories: {} },
+      { customerId: "c-1", mail: await redactedValue("ana@example.com") },
+    );
+    expect(opened.guessed).toEqual(["email"]);
+    expect(opened.categories).toEqual(["default"]);
+    expect(redactedAgain(rewritten.email)).toBe(true);
+    expect(redactedAgain(rewritten.name)).toBe(false);
+    expect(isSealed(rewritten.name)).toBe(true);
+  });
+
   it("keeps, unopened, an envelope the upcasts carry to a key the current schema does not declare, under its own name or another", async () => {
     const { key, stored, rewritten } = await rewrittenBy(
       (payload) => ({ ...payload, email: payload.mail, legacy: payload.note }),

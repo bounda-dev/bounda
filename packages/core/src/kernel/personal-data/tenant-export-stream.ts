@@ -35,7 +35,7 @@ import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
-import { entryUnderCurrentNames } from "./redaction-targets.ts";
+import { handedOutEntry } from "./redaction-targets.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import {
@@ -711,7 +711,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       });
       yield page.map((entry) => ({
         kind: "forgetLedgerEntry",
-        entry: entryUnderCurrentNames(aggregates, entry),
+        entry: handedOutEntry(aggregates, entry),
       }));
       if (page.length < batchSize) return;
       after = page.at(-1);

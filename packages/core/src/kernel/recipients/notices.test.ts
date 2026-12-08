@@ -291,7 +291,7 @@ describe("createRecipientNotices", () => {
     ]);
   });
 
-  it("hands a redaction written before a rename the events it names under their current names", async () => {
+  it("hands a redaction written before a rename or of an event stored in an older shape the events it names under their current names, in the shape the code reads", async () => {
     const redacted = [
       {
         id: "e-1",
@@ -306,6 +306,15 @@ describe("createRecipientNotices", () => {
         aggregateId: "c-1",
         type: "CustomerNoted",
         fields: ["note"],
+      },
+      {
+        id: "e-3",
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        type: "CustomerNoted",
+        fields: ["note"],
+        schemaVersion: 1,
+        current: { schemaVersion: 2, fields: ["remark"] },
       },
     ];
     const event = await append("PersonalDataRedacted", {
@@ -326,16 +335,20 @@ describe("createRecipientNotices", () => {
     await createRecipientNotices({
       tracer,
       recipients: runtime,
-      aggregates: { byName: { customer: { lineage } } } as never,
+      aggregates: {
+        byName: { customer: { lineage, eventsByType: { CustomerNoted: { schemaVersion: 2 } } } },
+      } as never,
       storage,
       config,
       clock,
       recordAccess,
     }).run({ port: "customer.mailer", event, attempt: 1, within: unit() });
     const handed = told[0]?.args.event as StoredEvent;
+    const { current: _current, ...older } = redacted[2] ?? {};
     expect((handed.payload as { events: unknown }).events).toEqual([
       { ...redacted[0], type: "CustomerRegistered" },
       redacted[1],
+      { ...older, fields: ["remark"], schemaVersion: 2 },
     ]);
     expect({ ...handed, payload: undefined }).toEqual({ ...event, payload: undefined });
   });

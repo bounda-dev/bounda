@@ -6,7 +6,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { marksSetFingerprint, withStoredMarks } from "../personal-data/stored-marks.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { checkNullReads, probedFrom, probeUpcasts } from "./null-reads.ts";
+import { checkNullReads, probeContext, probedFrom, probeUpcasts } from "./null-reads.ts";
 
 type Shape = Readonly<Record<string, unknown>>;
 
@@ -59,6 +59,39 @@ describe("probeUpcasts", () => {
     expect(probedFrom({})).toBeNull();
   });
 
+  it("tells the fields the upcasts read beside the payload's, and each read of the context", () => {
+    const strays = new Set<string>();
+    const { shape, strays: read } = probeUpcasts({
+      upcasts: [
+        ({ email, ...rest }: Person & { readonly kind?: unknown }, context: UpcastContext) => ({
+          ...rest,
+          mail: email,
+          at: `${context.type}${context.version}`,
+        }),
+        (payload: Shape) => ({ ...payload, consent: payload.consent }),
+      ],
+      from: 1,
+      context: probeContext("EmailGiven", strays),
+      fields: ["email", "name"],
+      nulled: new Set(),
+    }) as { shape: Shape; strays: ReadonlySet<string> };
+
+    expect(probedFrom(shape.mail)).toBe("email");
+    expect(probedFrom(shape.name)).toBe("name");
+    expect(shape.at).toBe("EmailGiven1");
+    // Read of a shape the upcasts made, a field is none of the probe's.
+    expect(read).toEqual(new Set());
+    expect(strays).toEqual(new Set(["type", "version"]));
+    const { strays: beside } = probeUpcasts({
+      upcasts: [(payload: Shape) => ({ mail: payload.email, kind: payload.kind })],
+      from: 1,
+      context: CONTEXT,
+      fields: ["email"],
+      nulled: new Set(),
+    }) as { strays: ReadonlySet<string> };
+    expect(beside).toEqual(new Set(["kind"]));
+  });
+
   it("hands a field nulled as null, and names the upcast that throws on it", () => {
     const upcasts = [
       ({ email, name }: Person) => ({ email: email ?? "none", name }),
@@ -67,6 +100,7 @@ describe("probeUpcasts", () => {
 
     expect(probe(upcasts, { nulled: ["email"] })).toEqual({
       shape: { email: "none", name: expect.anything() },
+      strays: new Set(),
     });
     expect(probe(upcasts, { nulled: ["name"] })).toEqual({ threw: 1 });
     expect(probe(upcasts.slice(1), { nulled: ["name"] })).toEqual({ threw: 0 });

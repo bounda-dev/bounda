@@ -14,10 +14,11 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
-import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
+import type { PersonalDataRedactedPayload, RedactedEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
@@ -347,6 +348,27 @@ describe.each([
     expect(await contactData(older.app)).toEqual([
       { type: "AddressSet", data: { value: null }, redacted: ["value"] },
     ]);
+  });
+
+  it("keeps the field listed as redacted, beside code before it and once the walk writes the event in its current shape", async () => {
+    const store = storeOf();
+    await writtenBefore(store);
+    const older = await start(store, before);
+    const { app, adapter, stop } = await start(store, after, { beside: older });
+    const [stored] = await contactOf(adapter);
+    await app.redact("c-1", { events: [address(stored)] } as never);
+    const redacted = [{ type: "ContactSet", data: { address: null }, redacted: ["address"] }];
+    expect(await contactData(app)).toEqual(redacted);
+    await older.stop();
+    await stop();
+
+    const later = await start(store, after);
+    await later.app.runUntilIdle();
+
+    const [walked] = await contactOf(later.adapter);
+    expect(walked).toMatchObject({ metadata: { schemaVersion: 2 } });
+    expect(redactedIn(walked, "address")).toBe(true);
+    expect(await contactData(later.app)).toEqual(redacted);
   });
 
   it("refuses a field no shape of the event holds, and one the current shape holds in the clear", async () => {
@@ -3201,3 +3223,125 @@ describe("a redaction that names a field of an earlier shape this code cannot ma
     ).toMatchObject({ unapplied: true });
   });
 });
+
+// What a policy and a projection of the code of now are handed of a redaction's targets.
+const heard: { readonly by: string; readonly events: readonly object[] }[] = [];
+
+const targetsOf = (events: readonly RedactedEvent[]) =>
+  events.map(({ type, fields, schemaVersion }) => ({ type, fields, schemaVersion }));
+
+const heardBy =
+  (by: string) =>
+  ({ event }: { readonly event: { readonly payload: PersonalDataRedactedPayload } }) => {
+    heard.push({ by, events: targetsOf(event.payload.events) });
+  };
+
+// `after`, with a policy and a read model that hear of every redaction.
+const hearing = stamped({
+  aggregates: {
+    customer: {
+      ...contactAfter,
+      policies: {
+        boundaHeardOnPersonalDataRedacted: {
+          module: { handler: heardBy("policy") },
+          source: "bounda",
+        },
+      },
+    },
+  },
+  readModels: {
+    redactions: {
+      view: { fields: ({ f }: FieldsArgs) => ({ eventId: f.string().primaryKey().notPersonal() }) },
+      projections: { bounda: { personalDataRedacted: { project: heardBy("projection") } } },
+      queries: {},
+    },
+  },
+} as unknown as Registry);
+
+const exportedRedactions = async (app: BoundaApp<Registry>) =>
+  (await app.exportPersonalData("c-1")).redactions.map(({ events }) =>
+    events.map(({ fields }) => fields),
+  );
+
+const tenantRedactions = async (app: BoundaApp<Registry>) => {
+  await app.freezeTenant(DEFAULT_TENANT);
+  const events: object[] = [];
+  const entries: object[] = [];
+  for await (const part of await app.exportTenant(DEFAULT_TENANT)) {
+    if (part.kind === "event" && part.event.type === "PersonalDataRedacted") {
+      events.push(targetsOf((part.event.payload as PersonalDataRedactedPayload).events));
+    }
+    if (part.kind === "forgetLedgerEntry")
+      entries.push(targetsOf(part.entry.redaction?.events ?? []));
+  }
+  // The ledger's entries come out in no order a test can name.
+  const sorted = (parts: object[]) =>
+    parts.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return { events: sorted(events), entries: sorted(entries) };
+};
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])(
+  "what is handed out of a redaction of an event stored in an older shape, on %s",
+  (_name, storeOf) => {
+    it("names its fields in the shape the code reads: as the redaction that reached the stored shape named them beside, or as the upcasts carry them, while code before it reads them in its own", async () => {
+      heard.length = 0;
+      const store = storeOf();
+      const first = await start(store, before);
+      await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await send(first.app, "setPhone", { customerId: "c-1", value: "600" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, before);
+      const { app, adapter } = await start(store, hearing, { beside: older });
+      const [addressSet, phoneSet] = await contactOf(adapter);
+
+      // Reached in the shape code before it reads, named in both.
+      await app.redact("c-1", { events: [address(addressSet)] } as never);
+      // Named by code before it, in the only shape it reads.
+      await older.app.redact("c-1", {
+        events: [
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "PhoneSet",
+            id: phoneSet?.id,
+            fields: ["value"],
+          },
+        ],
+      } as never);
+      await app.runUntilIdle();
+
+      const addressNow = { type: "ContactSet", fields: ["address"], schemaVersion: 2 };
+      const phoneNow = { type: "ContactSet", fields: ["phone"], schemaVersion: 2 };
+      expect([...heard].sort((a, b) => a.by.localeCompare(b.by))).toEqual([
+        { by: "policy", events: [addressNow] },
+        { by: "policy", events: [phoneNow] },
+        { by: "projection", events: [addressNow] },
+        { by: "projection", events: [phoneNow] },
+      ]);
+      expect(await exportedRedactions(app)).toEqual([[["address"]], [["phone"]]]);
+      expect(await exportedRedactions(older.app)).toEqual([[["value"]], [["value"]]]);
+      await older.stop();
+      expect(await tenantRedactions(app)).toEqual({
+        events: [[addressNow], [phoneNow]],
+        entries: [[addressNow], [phoneNow]],
+      });
+      // The store keeps them as recorded, and the ledger as each intention named them.
+      expect(await redactedOf(adapter)).toEqual([
+        [{ type: "AddressSet", fields: ["value"] }],
+        [{ type: "PhoneSet", fields: ["value"] }],
+      ]);
+      expect(
+        (await ledgerOf(store))
+          .map(({ redaction }) => targetsOf(redaction?.events ?? []))
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      ).toEqual([
+        [{ type: "AddressSet", fields: ["address"], schemaVersion: 2 }],
+        [{ type: "PhoneSet", fields: ["value"], schemaVersion: 1 }],
+      ]);
+    });
+  },
+);

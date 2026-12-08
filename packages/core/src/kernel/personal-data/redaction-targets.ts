@@ -1,9 +1,16 @@
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { ValidationError } from "../../contracts/errors.ts";
-import type { RedactedEvent } from "../../modules/bounda-events.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import {
+  BOUNDA_AGGREGATE,
+  PERSONAL_DATA_REDACTED_EVENT,
+  type PersonalDataRedactedPayload,
+  type RedactedEvent,
+} from "../../modules/bounda-events.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
-import { typeOfStored } from "../aggregate/lineage.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { type CurrentNamesArgs, currentNamesIn, typeOfStored } from "../aggregate/lineage.ts";
+import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
+import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -99,31 +106,120 @@ export const targetUnderCurrentName: TargetUnderCurrentNameFunction = (aggregate
   return type === target.type ? target : { ...target, type };
 };
 
-export interface TargetsUnderCurrentNamesFunction {
-  (
-    aggregates: Pick<AggregatesRuntime, "byName">,
-    targets: readonly RedactedEvent[],
-  ): readonly RedactedEvent[];
+export interface HandedOutFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
 }
 
-// Each target as `targetUnderCurrentName` names it; the same array when none changes.
-export const targetsUnderCurrentNames: TargetsUnderCurrentNamesFunction = (aggregates, targets) => {
-  const named = targets.map((target) => targetUnderCurrentName(aggregates, target));
-  return named.every((target, index) => target === targets[index]) ? targets : named;
+// The fields of the shape `event` reads that `fields`, named in its shape of schema version `from`,
+// give, as a probe of the upcasts tells them. `null` where one gives none, where the upcasts throw,
+// and where they read what the probe cannot know: another field, or of the context anything but
+// the name the event is stored under, when `stored` is that name.
+const carriedOnto = (
+  event: EventRuntime,
+  from: number,
+  fields: readonly string[],
+  stored: string | null,
+): readonly string[] | null => {
+  const strays = new Set<string>();
+  const probe = probeUpcasts({
+    upcasts: event.upcasts,
+    from,
+    context: probeContext(stored ?? event.type, strays),
+    fields,
+    nulled: new Set(),
+  });
+  if (stored !== null) strays.delete("type");
+  if (probe.threw !== undefined || probe.strays.size > 0 || strays.size > 0) return null;
+  if (!isRecord(probe.shape)) return null;
+  const onto = new Set<string>();
+  const given = new Set<string>();
+  for (const [field, value] of Object.entries(probe.shape)) {
+    const origin = probedFrom(value);
+    if (origin === null) continue;
+    onto.add(field);
+    given.add(origin);
+  }
+  return fields.every((field) => given.has(field)) ? [...onto] : null;
 };
 
-export interface EntryUnderCurrentNamesFunction {
+// The name a target names the event it reaches by is the one it is stored under where it is not
+// the current one, or where no other name reads as that: a redaction records the stored one, and
+// the intention it applies the one its code read it by.
+const storedNameOf = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  target: RedactedEvent,
+  type: string,
+): string | null => {
+  const lineage = aggregates.byName[target.aggregateType]?.lineage;
+  const names = [...(lineage?.values() ?? [])].filter((each) => each.type === type).length;
+  return target.type !== type || names <= 1 ? target.type : null;
+};
+
+// A redaction's target as the runtime hands it out: under its type's current name and, where this
+// code reads a schema version that names its fields, those fields in the shape it reads, through
+// `current` or the upcasts, else in the latest naming it reads. The store and the forget ledger
+// keep the target as recorded.
+export const handedOut: HandedOutFunction = (aggregates, target) => {
+  const named = targetUnderCurrentName(aggregates, target);
+  const event = aggregates.byName[named.aggregateType]?.eventsByType[named.type];
+  if (event === undefined) return named;
+  const { current, ...recorded } = named;
+  const read = event.schemaVersion;
+  const naming =
+    current !== undefined && current.schemaVersion <= read
+      ? current
+      : recorded.schemaVersion !== undefined && recorded.schemaVersion <= read
+        ? { schemaVersion: recorded.schemaVersion, fields: recorded.fields }
+        : null;
+  if (naming === null) return named;
+  if (naming.schemaVersion === read) {
+    return current === undefined && named === target ? target : { ...recorded, ...naming };
+  }
+  const stored = storedNameOf(aggregates, target, named.type);
+  const fields = carriedOnto(event, naming.schemaVersion, naming.fields, stored);
+  return fields === null
+    ? { ...recorded, ...naming }
+    : { ...recorded, fields, schemaVersion: read };
+};
+
+export interface HandedOutEntryFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
 }
 
-// A forget ledger's entry as it is handed out: a redaction's targets under their current names, as
-// `targetsUnderCurrentNames` names them; the entry itself when none changes.
-export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (aggregates, entry) => {
+// A forget ledger's entry as it is handed out: a redaction's targets as `handedOut` hands them out;
+// the entry itself when none changes.
+export const handedOutEntry: HandedOutEntryFunction = (aggregates, entry) => {
   if (entry.redaction === undefined) return entry;
-  const events = targetsUnderCurrentNames(aggregates, entry.redaction.events);
+  const events = handedOutTargets(aggregates, entry.redaction.events);
   return events === entry.redaction.events
     ? entry
     : { ...entry, redaction: { ...entry.redaction, events } };
+};
+
+// Each target as `handedOut` hands it out; the same array when none changes.
+const handedOutTargets = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  targets: readonly RedactedEvent[],
+): readonly RedactedEvent[] => {
+  const handed = targets.map((target) => handedOut(aggregates, target));
+  return handed.every((target, index) => target === targets[index]) ? targets : handed;
+};
+
+export interface HandedOutPayloadFunction {
+  (event: StoredEvent, args: CurrentNamesArgs): unknown;
+}
+
+// The payload of one of the runtime's events as it is handed out: a `PersonalDataRedacted`'s
+// targets as `handedOut` hands them out, any other's as `currentNamesIn` names it. The same
+// payload, by identity, when nothing changes.
+export const handedOutPayload: HandedOutPayloadFunction = (event, args) => {
+  if (event.aggregateType !== BOUNDA_AGGREGATE || event.type !== PERSONAL_DATA_REDACTED_EVENT) {
+    return currentNamesIn(event, args);
+  }
+  const redacted = event.payload as PersonalDataRedactedPayload;
+  if (!Array.isArray(redacted.events)) return event.payload;
+  const events = handedOutTargets(args.aggregates, redacted.events);
+  return events === redacted.events ? event.payload : { ...redacted, events };
 };
 
 export interface CheckRedactionTargetsArgs {

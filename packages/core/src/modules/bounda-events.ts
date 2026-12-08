@@ -245,6 +245,12 @@ export interface RedactedEvent {
    * read show, so code from before a rename reads them too.
    */
   readonly type: string;
+  /**
+   * Named in the shape `schemaVersion` names. Wherever the runtime hands them out, to a policy, a
+   * projection, a recipient or an export, they are named in the shape the code reads where it can
+   * tell them, as `current` names them or as the upcasters carry them there, and as recorded
+   * otherwise. The store and the forget ledger keep them as recorded.
+   */
   readonly fields: readonly string[];
   /**
    * The schema version of the event's type whose shape names `fields`, as the runtime records it:
@@ -259,7 +265,8 @@ export interface RedactedEvent {
    * named in the older shape the event was stored in, which code from before the change reads.
    * Code that reads the type further reads these once the event is stored at `schemaVersion` here
    * or past it, as once the backfill wrote it in that shape. Absent where `fields` already names
-   * them so, or where that code could not tell them.
+   * them so, where that code could not tell them, and from what the runtime hands out of a type
+   * the code has a module for, which names `fields` in its own shape where it can.
    */
   readonly current?: {
     readonly schemaVersion: number;

@@ -19,15 +19,10 @@ import { createApp } from "../app.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
+import { contextOf, storedTypeOf } from "./as-stored.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import {
-  contextOf,
-  storedTypeOf,
-  upcastPayload,
-  withReadGuard,
-  withUpcasting,
-} from "./upcasting.ts";
+import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;

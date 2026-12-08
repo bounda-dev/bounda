@@ -1070,7 +1070,8 @@ where `storage` is. See [stores in another jurisdiction](#stores-in-another-juri
 
 `redactions` are the [redactions](#correcting-a-persons-data) of their data, in the order they
 were made, each with the id of its `PersonalDataRedacted`, when, and the events and fields it
-sealed, never a value: every event says in `redacted` which fields of its `data` a redaction
+sealed, named as the code that exports reads them
+([across releases](#redactions-across-releases)), never a value: every event says in `redacted` which fields of its `data` a redaction
 sealed, and those read `null`.
 
 `position` is the head of the stream when the export began. `events` are every event up to it that
@@ -1336,6 +1337,15 @@ unreadable, so `redact` refuses there, though a guard beside it would empty the 
 readable where it is stored: `its upcasts cannot read "address" once what it comes from is gone`;
 once that instance has stopped, the same call reaches it.
 
+A field sealed so stays redacted once its event is read or written in its current shape: the fields
+of that shape the sealed ones give read as `null` and are listed in `redacted` by the export, and
+the [backfill](#marking-a-field-later), writing the event in that shape, seals them for good again,
+under a key made for it and let go at once. Where the upcasters do not tell which fields those are,
+as when they read a sealed field only to decide on another, every field the type marks that they
+leave `null` counts, and the backfill logs it as a warning, `the upcasts of an event a redaction
+reached in an older shape do not tell which fields of its current shape what it sealed gives ...`,
+with the event's id and those fields.
+
 A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
 and not the others, which would count it applied and leave the rest readable. One that would
 change another field so, meets an upcaster that cannot read as `null` what a field comes from, or
@@ -1533,6 +1543,17 @@ every instance runs the code that recorded it, the next reconciliation applies e
 that code can apply, and keeps one it can never apply, as above. An entry or a `PersonalDataRedacted`
 written before Bounda recorded the version names none, and its fields are read as before, in
 whichever shape of the event holds them, by any code.
+
+What the app hands out of a redaction names each event as its code reads it: a
+`PersonalDataRedacted` as policies, projections and [recipients](#recipients) receive it, the
+`redactions` of a person's export, a tenant's export and
+[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
+Each names the [current type](#renamed-event-types), and, where that code reads a shape the
+redaction named the fields in, `fields` and `schemaVersion` in the shape it reads: as `current`
+names them when that is its shape, or as the upcasters carry them there, each to a field of that
+shape, reading nothing else of the event but the type it was stored under, or else in the newest
+shape the redaction named them in that it reads; `current` is left out then. The store and the
+ledger keep them as recorded, so code from before reads them in its own shape.
 
 ## Personal data in read models
 

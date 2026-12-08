@@ -22,7 +22,7 @@ import {
   withTenantStorage,
 } from "./ledger-prune.ts";
 import { eitherReads, type ReconciledReads, reconciledReadsOf } from "./reconciled-reads.ts";
-import { entryUnderCurrentNames } from "./redaction-targets.ts";
+import { handedOutEntry } from "./redaction-targets.ts";
 import { reachTenants, type UnreachedTenant } from "./tenant-reach.ts";
 
 export interface ListStrandedForgetLedgerEntriesArgs {
@@ -219,13 +219,13 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
         return found;
       },
     });
-    // A redaction's events named as they read now, as a dead letter names its event.
+    // A redaction's events as every read hands them out, as a dead letter names its event.
     let aggregates: AggregatesRuntime | undefined;
     const current = entries.map((entry) => {
       if (entry.redaction === undefined) return entry;
       aggregates ??= (rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] }))
         .aggregates;
-      return entryUnderCurrentNames(aggregates, entry);
+      return handedOutEntry(aggregates, entry);
     });
     return { tenant, entries: current, unreached: [...unreached, ...unopened] };
   } finally {

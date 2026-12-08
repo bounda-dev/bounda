@@ -837,8 +837,14 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     } as unknown as Registry;
     const after = await createTestApp({ registry: upcasting, adapter });
     stops.push(() => after.app.stop());
-    expect((await after.app.exportPersonalData("ana")).events[0]?.data).toEqual({ email: null });
-    expect(upcastRead).toEqual([null]);
+    expect((await after.app.exportPersonalData("ana")).events[0]).toMatchObject({
+      data: { email: null },
+      redacted: ["email"],
+    });
+    // Read first as the store holds it; what it reads after, in place of the field, tells which
+    // fields of the current shape it gives.
+    expect(upcastRead[0]).toBeNull();
+    expect(upcastRead).not.toContain("ana@old.example");
   });
 
   it("keeps what a read model has to write over until it has projected the redaction", async () => {

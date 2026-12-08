@@ -9,10 +9,14 @@ const origins = new WeakMap<object, string>();
 
 const EMPTY_ITERATOR = (): Iterator<never> => ({ next: () => ({ done: true, value: undefined }) });
 
+export interface ProbeValueFunction {
+  (origin: string): unknown;
+}
+
 // A value that takes any read, call or conversion and gives another such value, so the upcasts run
-// over it as over any value the field could hold. Never a thenable, so awaiting a shape that holds
-// one settles.
-const tolerantOf = (origin: string): unknown => {
+// over it as over any value the field could hold, and `probedFrom` tells `origin` of each. Never a
+// thenable, so awaiting a shape that holds one settles.
+export const probeValue: ProbeValueFunction = (origin) => {
   const tolerant: object = new Proxy(function probe() {}, {
     get: (_target, property) => {
       if (property === Symbol.toPrimitive) {
@@ -20,9 +24,9 @@ const tolerantOf = (origin: string): unknown => {
       }
       if (property === Symbol.iterator) return EMPTY_ITERATOR;
       if (typeof property === "symbol" || property === "then") return undefined;
-      return tolerantOf(origin);
+      return probeValue(origin);
     },
-    apply: () => tolerantOf(origin),
+    apply: () => probeValue(origin),
   });
   origins.set(tolerant, origin);
   return tolerant;
@@ -37,17 +41,24 @@ export interface ProbedFromFunction {
 export const probedFrom: ProbedFromFunction = (value) => origins.get(value as object) ?? null;
 
 // Unlike the values it holds, the payload is a plain object to what its prototype gives, as
-// `toString`.
-const payloadOf = (fields: readonly string[], nulled: ReadonlySet<string>): object =>
+// `toString`. Each other field read goes to `strays`.
+const payloadOf = (
+  fields: readonly string[],
+  nulled: ReadonlySet<string>,
+  strays: Set<string>,
+): object =>
   new Proxy(
     Object.fromEntries(
-      fields.map((field) => [field, nulled.has(field) ? null : tolerantOf(field)]),
+      fields.map((field) => [field, nulled.has(field) ? null : probeValue(field)]),
     ),
     {
-      get: (held, property, receiver) =>
-        typeof property === "symbol" || property in held
-          ? Reflect.get(held, property, receiver)
-          : tolerantOf(property),
+      get: (held, property, receiver) => {
+        if (typeof property === "symbol" || property in held) {
+          return Reflect.get(held, property, receiver);
+        }
+        strays.add(property);
+        return probeValue(property);
+      },
     },
   );
 
@@ -62,10 +73,11 @@ export interface ProbeUpcastsArgs {
   readonly nulled: ReadonlySet<string>;
 }
 
-// What the upcasts made of the probe, or the index of the one that threw.
+// What the upcasts made of the probe, with the fields they read that it does not hold, or the
+// index of the one that threw.
 export type UpcastProbe =
-  | { readonly shape: unknown; readonly threw?: never }
-  | { readonly threw: number; readonly shape?: never };
+  | { readonly shape: unknown; readonly strays: ReadonlySet<string>; readonly threw?: never }
+  | { readonly threw: number; readonly shape?: never; readonly strays?: never };
 
 export interface ProbeUpcastsFunction {
   (args: ProbeUpcastsArgs): UpcastProbe;
@@ -76,7 +88,8 @@ export interface ProbeUpcastsFunction {
 // whether the upcasts read that field's `null`; `probedFrom` tells which field each value of the
 // shape came from. A probe that throws with nothing nulled tells nothing.
 export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fields, nulled }) => {
-  let shape: unknown = payloadOf(fields, nulled);
+  const strays = new Set<string>();
+  let shape: unknown = payloadOf(fields, nulled, strays);
   for (let step = from - 1; step < upcasts.length; step += 1) {
     try {
       shape = (upcasts[step] as (payload: unknown, context: UpcastContext) => unknown)(
@@ -87,7 +100,7 @@ export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fie
       return { threw: step };
     }
   }
-  return { shape };
+  return { shape, strays };
 };
 
 interface Throw {
@@ -102,7 +115,32 @@ interface NullRead extends Throw {
   readonly from: number;
 }
 
-const PROBE_TIMESTAMP = "2000-01-01T00:00:00.000Z";
+export interface ProbeContextFunction {
+  (stored: string, strays?: Set<string>): UpcastContext;
+}
+
+// The context a probe runs the upcasts of an event stored under the name `stored` in: what else it
+// says holds for no event in particular. Each read of it goes to `strays`.
+export const probeContext: ProbeContextFunction = (stored, strays) => {
+  const stray = <Value>(name: string, value: Value): Value => {
+    strays?.add(name);
+    return value;
+  };
+  return Object.freeze({
+    get type() {
+      return stray("type", stored);
+    },
+    get aggregateId() {
+      return stray("aggregateId", "");
+    },
+    get timestamp() {
+      return stray("timestamp", "2000-01-01T00:00:00.000Z");
+    },
+    get version() {
+      return stray("version", 1);
+    },
+  });
+};
 
 type Nulling = (nulled: readonly string[]) => number | undefined;
 
@@ -135,12 +173,7 @@ const nullReadsOf = (
     .sort(codePointOrder);
   const found = new Map<string, NullRead>();
   for (const stored of names) {
-    const context: UpcastContext = Object.freeze({
-      type: stored,
-      aggregateId: "",
-      timestamp: PROBE_TIMESTAMP,
-      version: 1,
-    });
+    const context = probeContext(stored);
     for (let from = 1; from <= event.upcasts.length; from += 1) {
       const threw: Nulling = (nulled) =>
         probeUpcasts({

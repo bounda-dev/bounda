@@ -108,36 +108,6 @@ describe("currentNamesIn", () => {
       payload: { state: {}, eventId: "e-1", eventType },
     });
 
-  it("names a redacted event under its aggregate's current name, and keeps the payload when none changes", () => {
-    const payload = {
-      personId: "c-1",
-      events: [
-        { id: "e-1", aggregateType: "order", aggregateId: "o-1", type: "OrderCreated", fields: [] },
-        {
-          id: "e-2",
-          aggregateType: "invoice",
-          aggregateId: "i-1",
-          type: "OrderCreated",
-          fields: [],
-        },
-      ],
-    };
-    const redacted = event({
-      aggregateType: BOUNDA_AGGREGATE,
-      type: PERSONAL_DATA_REDACTED_EVENT,
-      payload,
-    });
-    expect(currentNamesIn(redacted, { aggregates })).toEqual({
-      ...payload,
-      events: [{ ...payload.events[0], type: "OrderPlaced" }, payload.events[1]],
-    });
-    const current = event({
-      ...redacted,
-      payload: { ...payload, events: [payload.events[1]] },
-    });
-    expect(currentNamesIn(current, { aggregates })).toBe(current.payload);
-  });
-
   it("names a parked event under its aggregate's current name", () => {
     const parked = {
       eventId: "e-1",
