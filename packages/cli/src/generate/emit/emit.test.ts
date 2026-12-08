@@ -363,22 +363,23 @@ describe("emitRegistry", () => {
         slashed(file.path).endsWith("follow-up/+types/index.ts"),
       )?.content ?? "";
     const content = typesOf(withStateUpcasts);
+    const stateUpcastModule = 'type StateUpcastModule = typeof import("../state.upcast.ts");';
+    const check = [
+      "  type StateUpcastsCheck = core.StateUpcastsCheck<",
+      "    core.ProcessStateInputOf<Module>,",
+      "    StateUpcastModule",
+      "  >;",
+    ].join("\n");
     expect(content).toContain('type Module = typeof import("../index.ts");');
-    expect(content).toContain('type StateUpcastModule = typeof import("../state.upcast.ts");');
+    expect(content).toContain(stateUpcastModule);
     expect(content).toContain(
       "  type StateUpcasts = core.Upcasts<core.ProcessStateInputOf<Module>>;",
     );
-    expect(content).toContain(
-      [
-        "  type StateUpcastsCheck = core.StateUpcastsCheck<",
-        "    core.ProcessStateInputOf<Module>,",
-        "    StateUpcastModule",
-        "  >;",
-      ].join("\n"),
+    expect(content).toContain(check);
+    // Without one, the file is the same but for the check and the module it checks.
+    expect(typesOf(model)).toBe(
+      content.replace(`${stateUpcastModule}\n`, "").replace(`${check}\n`, ""),
     );
-    expect(typesOf(model)).toContain("type StateUpcasts = ");
-    expect(typesOf(model)).not.toContain("StateUpcastsCheck");
-    expect(typesOf(model)).not.toContain("StateUpcastModule");
     const registryOf = (project: ProjectModel) =>
       emitRegistry({ model: project, path: "/project/.bounda/registry.ts" }).content;
     expect(registryOf(withStateUpcasts)).toContain(
