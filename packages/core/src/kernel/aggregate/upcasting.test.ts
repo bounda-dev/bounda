@@ -575,6 +575,45 @@ describe("withUpcasting", () => {
       (await store.load({ aggregateType: "order", aggregateId: "o-9" })).events[0]?.payload,
     ).toEqual({ total: 1 });
   });
+
+  it("hands out what the upcasts make of an event as they make it, though it is no record", async () => {
+    const listed = buildAggregates({
+      registry: {
+        aggregates: {
+          order: {
+            state: { initialState: {} },
+            events: {
+              orderListed: {
+                payload: ({ z, notPersonal }: EventPayloadArgs) =>
+                  z.object({ items: notPersonal(z.array(z.string())) }),
+                evolve: ({ state }: { readonly state: object }) => state,
+              },
+            },
+            upcasts: {
+              orderListed: { upcasts: [({ items }: { items: readonly string[] }) => items] },
+            },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports: {},
+    });
+    const raw = (await memory().createStorage()).eventStore;
+    const store = withUpcasting({ eventStore: raw, aggregates: listed, stored: storedTypesOf([]) });
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [stored({ type: "OrderListed", payload: { items: ["tea"] } })],
+    });
+
+    expect(
+      (await store.load({ aggregateType: "order", aggregateId: "o-1" })).events[0]?.payload,
+    ).toEqual(["tea"]);
+  });
 });
 
 describe("withReadGuard", () => {

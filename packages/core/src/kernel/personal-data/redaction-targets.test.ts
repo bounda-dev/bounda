@@ -595,6 +595,50 @@ describe("handedOut", () => {
     expect(handedOut(copied, addressSet)).toEqual({ ...street, fields: ["street", "copy"] });
   });
 
+  it("carries the fields of an event stored under its one name, which its upcasts may read, and of one that marks nothing now", () => {
+    const contact = (mark: "personal" | "notPersonal") =>
+      buildAggregates({
+        registry: {
+          aggregates: {
+            customer: {
+              state: { initialState: {} },
+              events: {
+                contactSet: {
+                  payload: (args: EventPayloadArgs) =>
+                    args.z.object({ street: args[mark](args.z.string()).nullable() }),
+                  evolve: () => ({}),
+                },
+                customerNoted: {
+                  payload: ({ z, personal }: EventPayloadArgs) =>
+                    z.object({ text: personal(z.string()) }),
+                  evolve: () => ({}),
+                },
+              },
+              upcasts: {
+                contactSet: {
+                  upcasts: [
+                    ({ address }: Record<string, unknown>, { type }: UpcastContext) => ({
+                      street: type === "ContactSet" ? address : null,
+                    }),
+                  ],
+                },
+              },
+              commands: {},
+              policies: {},
+              processes: {},
+            },
+          },
+          readModels: {},
+        } as unknown as Registry,
+        ports: {},
+      });
+    const target = { ...addressSet, type: "ContactSet", fields: ["address"] };
+    const street = { ...target, fields: ["street"], schemaVersion: 2 };
+
+    expect(handedOut(contact("personal"), target)).toEqual(street);
+    expect(handedOut(contact("notPersonal"), target)).toEqual(street);
+  });
+
   it("hands out beside the fields it carries every field the type marks that the upcasts make of them otherwise, and no field it does not mark", () => {
     const joined = buildAggregates({
       registry: {
@@ -668,6 +712,19 @@ describe("handedOut", () => {
         throw new Error("unreadable");
       },
       () => "a street",
+      // Reads otherwise once it is null: throws, reads another field, or makes no record.
+      ({ address, ...rest }: Record<string, unknown>) => ({
+        ...rest,
+        street: (address as string).trim(),
+      }),
+      (payload: Record<string, unknown>) =>
+        payload.address === null
+          ? { street: null }
+          : { street: payload.address, kind: payload.kind },
+      (payload: Record<string, unknown>) => ({ street: payload.address ?? payload.fallback }),
+      ({ address, ...rest }: Record<string, unknown>) =>
+        address === null ? "none" : { ...rest, street: address },
+      ({ address }: Record<string, unknown>) => [address],
       // Never ends on what it reads of the probe.
       ({ address, ...rest }: Record<string, unknown>) => {
         let street = (address as string | null) ?? "";
@@ -690,6 +747,10 @@ describe("handedOut", () => {
     });
     const none = later(({ address: _, ...rest }) => rest);
     expect(handedOut(none, { ...addressSet, current })).toEqual(kept);
+    // Of two fields, one that only text is made of.
+    const both = { schemaVersion: 2, fields: ["address", "phone"] };
+    const phoned = later(({ address, phone }) => ({ street: address, phone: `${phone}` }));
+    expect(handedOut(phoned, { ...addressSet, current: both })).toEqual({ ...asRecorded, ...both });
   });
 
   it("leaves as named a target whose schema version this code does not read, or whose type it has no module for", () => {

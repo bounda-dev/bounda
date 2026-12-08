@@ -1461,6 +1461,24 @@ describe("planUpcastReseal", () => {
     expect(rewritten.name).toEqual(name);
   });
 
+  it("seals for good no field the current shape leaves out, and guesses none where every marked field holds a value", async () => {
+    const left = await redactedBy(
+      (payload) =>
+        payload.mail === null
+          ? { customerId: payload.customerId }
+          : { customerId: payload.customerId, email: payload.mail },
+      { person: "customerId", fields: ["email"], categories: {} },
+      { customerId: "c-1", mail: await redactedValue("ana@example.com") },
+    );
+    expect(left.rewritten).toEqual({ customerId: "c-1" });
+    const unread = await redactedBy(
+      (payload) => ({ customerId: payload.customerId, email: "unknown", name: "Ana" }),
+      { person: "customerId", fields: ["email", "name"], categories: {} },
+      { customerId: "c-1", mail: await redactedValue("ana@example.com") },
+    );
+    expect(unread.opened.guessed).toBeUndefined();
+  });
+
   it("seals for good every marked field left null where its upcasts do not tell which one it gives, and says which", async () => {
     const { opened, rewritten } = await redactedBy(
       (payload) => ({

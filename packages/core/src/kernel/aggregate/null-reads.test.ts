@@ -90,6 +90,20 @@ describe("probeUpcasts", () => {
       nulled: new Set(),
     }) as { strays: ReadonlySet<string> };
     expect(beside).toEqual(new Set(["kind"]));
+    const elsewhere = new Set<string>();
+    probeUpcasts({
+      upcasts: [
+        (payload: Shape, context: UpcastContext) => ({
+          ...payload,
+          at: `${context.aggregateId}${context.timestamp}`,
+        }),
+      ],
+      from: 1,
+      context: probeContext("EmailGiven", elsewhere),
+      fields: ["email"],
+      nulled: new Set(),
+    });
+    expect(elsewhere).toEqual(new Set(["aggregateId", "timestamp"]));
   });
 
   it("hands a field nulled as null, and names the upcast that throws on it", () => {
@@ -114,6 +128,19 @@ describe("probeUpcasts", () => {
     };
 
     expect(probe([unpadded])).toEqual({ threw: 0 });
+    // Past the budget by reads alone, and by calls alone.
+    const walked = ({ email, ...rest }: Person) => {
+      let node: unknown = email;
+      for (let read = 0; read < 20_000; read += 1) node = (node as { readonly next: unknown }).next;
+      return { ...rest, email: node };
+    };
+    const called = ({ email, ...rest }: Person) => {
+      let call = email as unknown as () => unknown;
+      for (let read = 0; read < 20_000; read += 1) call = call() as () => unknown;
+      return { ...rest, email: call };
+    };
+    expect(probe([walked])).toEqual({ threw: 0 });
+    expect(probe([called])).toEqual({ threw: 0 });
     expect(probe([unpadded], { nulled: ["email"] })).toEqual({
       shape: { email: "", name: expect.anything() },
       strays: new Set(),
@@ -130,6 +157,8 @@ describe("probeUpcasts", () => {
       (payload: Person & { readonly count: number; readonly items: readonly string[] }) => ({
         text: `${payload.name}`,
         twice: payload.count * 2,
+        added: payload.name + 1,
+        ordered: payload.name < "00",
         items: [...payload.items],
         joined: ([] as unknown[]).concat(payload.name).length,
         tag: Object.prototype.toString.call(payload.name),
@@ -141,6 +170,8 @@ describe("probeUpcasts", () => {
     expect(shape).toEqual({
       text: "0",
       twice: 0,
+      added: "01",
+      ordered: false,
       items: [],
       joined: 1,
       tag: "[object Function]",
@@ -273,6 +304,12 @@ describe("checkNullReads", () => {
     );
 
     expect(check(aggregatesOf({ customer: trimming }))).not.toThrow();
+    const markedNothing = {
+      ...setOf("EmailGiven", []),
+      marks: null,
+      fingerprint: marksSetFingerprint(null),
+    };
+    expect(check(aggregatesOf({ customer: trimming }, [markedNothing]))).not.toThrow();
     expect(runs).toBe(0);
     expect(check(aggregatesOf({ customer: trimming }, [setOf("EmailGiven", ["email"])]))).toThrow(
       refusalOf(
@@ -379,11 +416,17 @@ describe("checkNullReads", () => {
         ),
       });
     const parts = [setOf("AddressParted", ["first", "second"])];
+    const together = refusalOf(
+      'customer.AddressParted: its upcaster from version 1 throws when "first", "second" are null in an event stored in version 1',
+    );
 
     expect(() => checkNullReads({ aggregates: withStoredMarks(parted(false), parts) })).toThrow(
-      refusalOf(
-        'customer.AddressParted: its upcaster from version 1 throws when "first", "second" are null in an event stored in version 1',
-      ),
+      together,
+    );
+    // Recorded one at a time, the later first.
+    const apart = [setOf("AddressParted", ["second"]), setOf("AddressParted", ["first"])];
+    expect(() => checkNullReads({ aggregates: withStoredMarks(parted(false), apart) })).toThrow(
+      together,
     );
     expect(() => checkNullReads({ aggregates: withStoredMarks(parted(true), parts) })).toThrow(
       refusalOf(
@@ -398,6 +441,13 @@ describe("checkNullReads", () => {
       "text",
       (email: unknown) => {
         if (typeof email !== "string") throw new TypeError("not text");
+        return email.trim();
+      },
+    ],
+    [
+      "text that holds any",
+      (email: unknown) => {
+        if (typeof email !== "string" || email === "") throw new TypeError("no text");
         return email.trim();
       },
     ],

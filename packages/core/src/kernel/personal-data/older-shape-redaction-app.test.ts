@@ -3568,6 +3568,62 @@ const joinedAfter = stamped({
   },
 } as unknown as Registry);
 
+// An email of then, which the code of now leaves out where it reads `null`.
+const optionalAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        emailGiven: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({ email: personal(z.string()).optional() }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        emailGiven: {
+          upcasts: [({ email }: { email: string | null }) => (email === null ? {} : { email })],
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {
+    emails: copiedBy("emailGiven", { email: (f) => f.string().optional().personal() }),
+  },
+} as unknown as Registry);
+
+// An email of then, of which the code of now keeps only the domain, marked nowhere.
+const domainAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        emailGiven: {
+          payload: ({ z, notPersonal }: EventPayloadArgs) =>
+            z.object({ domain: notPersonal(z.string()).nullable() }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        emailGiven: {
+          upcasts: [
+            ({ email }: { email: string | null }) => ({ domain: email?.split("@")[1] ?? null }),
+          ],
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {
+    domains: copiedBy("emailGiven", { domain: (f) => f.string().optional().notPersonal() }),
+  },
+} as unknown as Registry);
+
 describe.each([
   ["memory", inMemory],
   ["SQLite file", onFile],
@@ -3644,6 +3700,53 @@ describe.each([
       expect(after).toEqual(read);
       expect(redactedIn(walked, "email")).toBe(true);
       expect(walked?.payload).toMatchObject({ hasEmail: false });
+    });
+
+    it("reads nothing of a marked field the current shape leaves out once what it comes from is redacted, beside code before it as once the walk wrote it", async () => {
+      const { before, after, walked } = await readBeforeAndAfter(
+        emailedBefore,
+        optionalAfter,
+        ["giveEmail", { customerId: "c-1", email: "ann@example.com" }],
+        ["email"],
+        "emails",
+      );
+
+      const read = {
+        exported: [{ type: "EmailGiven", data: {}, redacted: [] }],
+        row: { customerId: "c-1" },
+      };
+      expect(before).toEqual(read);
+      expect(after).toEqual(read);
+      expect(walked?.payload).toEqual({});
+    });
+
+    it("reads, by code that marks nothing of it now, what it makes of a field code before it redacted", async () => {
+      const store = storeOf();
+      const first = await start(store, emailedBefore);
+      await send(first.app, "giveEmail", { customerId: "c-1", email: "ann@example.com" });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, emailedBefore);
+      const beside = await start(store, domainAfter, { beside: older });
+      const [stored] = await contactOf(beside.adapter);
+      await older.app.redact("c-1", {
+        events: [
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: "EmailGiven",
+            id: stored?.id,
+            fields: ["email"],
+          },
+        ],
+      } as never);
+      await beside.app.runUntilIdle();
+      await beside.app.rebuildReadModel("domains");
+      const queries = beside.app.queries as unknown as Record<string, (payload: object) => unknown>;
+
+      expect(await queries.emailGivenOf?.({ customerId: "c-1" })).toEqual({ customerId: "c-1" });
+      await older.stop();
+      await beside.stop();
     });
 
     it("reads a marked field what was redacted gives as redacted, beside code before it as once the walk wrote it", async () => {

@@ -2271,6 +2271,10 @@ describe("redactedFeeds", () => {
     expect(
       fedBy(({ value, kind }) => ({ address: value, kind, held: value !== null }), stored, marked),
     ).toEqual({ fields: ["address"], guessed: false });
+    // Nor a marked one that holds the same whatever it held.
+    expect(
+      fedBy(({ value }) => ({ address: value, country: "ES" }), stored, [...marked, "country"]),
+    ).toEqual({ fields: ["address"], guessed: false });
   });
 
   it("tells them by text alone where the upcasts never end on what they read of a value that takes any read", () => {
