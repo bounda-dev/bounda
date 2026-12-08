@@ -10,7 +10,7 @@ import {
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
 import { type CurrentNamesArgs, currentNamesIn, typeOfStored } from "../aggregate/lineage.ts";
 import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
-import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -159,12 +159,11 @@ const carriedOnto = (
 // the current one, or where no other name reads as that: a redaction records the stored one, and
 // the intention it applies the one its code read it by.
 const storedNameOf = (
-  aggregates: Pick<AggregatesRuntime, "byName">,
+  { lineage }: AggregateRuntime,
   target: RedactedEvent,
   type: string,
 ): string | null => {
-  const lineage = aggregates.byName[target.aggregateType]?.lineage;
-  const names = [...(lineage?.values() ?? [])].filter((each) => each.type === type).length;
+  const names = [...lineage.values()].filter((each) => each.type === type).length;
   return target.type !== type || names <= 1 ? target.type : null;
 };
 
@@ -174,7 +173,9 @@ const storedNameOf = (
 // keep the target as recorded.
 export const handedOut: HandedOutFunction = (aggregates, target) => {
   const named = targetUnderCurrentName(aggregates, target);
-  const event = aggregates.byName[named.aggregateType]?.eventsByType[named.type];
+  const aggregate = aggregates.byName[named.aggregateType];
+  if (aggregate === undefined) return named;
+  const event = aggregate.eventsByType[named.type];
   if (event === undefined) return named;
   const { current, ...recorded } = named;
   const read = event.schemaVersion;
@@ -188,7 +189,7 @@ export const handedOut: HandedOutFunction = (aggregates, target) => {
   if (naming.schemaVersion === read) {
     return current === undefined && named === target ? target : { ...recorded, ...naming };
   }
-  const stored = storedNameOf(aggregates, target, named.type);
+  const stored = storedNameOf(aggregate, target, named.type);
   const fields = carriedOnto(event, naming.schemaVersion, naming.fields, stored);
   return fields === null
     ? { ...recorded, ...naming }

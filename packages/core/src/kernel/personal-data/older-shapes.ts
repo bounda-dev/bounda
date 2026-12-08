@@ -490,9 +490,9 @@ export const redactedFeeds: RedactedFeedsFunction = ({
     }
     if (!isRecord(shape)) continue;
     for (const field of differing(current, shape)) fed.add(field);
+    // Only the redacted fields hold a probe.
     for (const [field, value] of Object.entries(shape)) {
-      const origin = probedFrom(value);
-      if (origin !== null && redacted.includes(origin)) fed.add(field);
+      if (probedFrom(value) !== null) fed.add(field);
     }
   }
   const fields = [...fed].filter((field) => marked.includes(field));
