@@ -6,7 +6,7 @@ import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
-import { createSettledScrubs, recordSettled } from "./settled-scrubs.ts";
+import { createSettledScrubs, recordSettled, settledTypes } from "./settled-scrubs.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -80,11 +80,16 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
   const clock = createFixedClock(START);
   const rebuilt: string[] = [];
   let reads = 0;
+  let lists = 0;
   const counted: CheckpointStore = {
     ...stream,
     get: (row) => {
       reads += 1;
       return stream.get(row);
+    },
+    list: () => {
+      lists += 1;
+      return stream.list();
     },
   };
   const settled = createSettledScrubs({
@@ -96,7 +101,7 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     maxEvents: 10,
     clock,
   });
-  return { settled, rebuilt, clock, reads: () => reads };
+  return { settled, rebuilt, clock, reads: () => reads, lists: () => lists };
 };
 
 const settle = (stream: CheckpointStore, position: number, types: readonly string[]) =>
@@ -110,6 +115,17 @@ const leftBehind = async () => {
   await settle(stream, 7, ["customer.AddressSet"]);
   return { stream, lengths: readModel("lengths", stream, ["customer.AddressSet"]) };
 };
+
+describe("settledTypes", () => {
+  it("reads, among the stream's checkpoints, only those of the scrubs settled", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5, "runtime:generation": 2 });
+    await settle(stream, 7, ["customer.AddressSet"]);
+    expect(await settledTypes(stream, NO_AGGREGATES)).toEqual(
+      new Map([["customer.AddressSet", 7]]),
+    );
+  });
+});
 
 describe("createSettledScrubs", () => {
   it("rebuilds before a read, once per count of scrubs settled, each read model it reads left behind a redaction that reached a type it projects, and no other", async () => {
@@ -185,7 +201,7 @@ describe("createSettledScrubs", () => {
   it("reads nothing while this instance renewed its row since its last pass, nor for read models it does not scrub", async () => {
     const stream = await checkpoints();
     let since: number | null = START.getTime();
-    const { settled, clock, reads } = gate({
+    const { settled, clock, reads, lists } = gate({
       stream,
       readModels: [readModel("lengths", stream, [])],
       served: () => since,
@@ -207,9 +223,13 @@ describe("createSettledScrubs", () => {
     since = clock.now().getTime();
     await settled.pass(["lengths"]);
     expect(reads()).toBe(2);
+    await settled.pass(["lengths"]);
+    expect(reads()).toBe(2);
     since = null;
     await settled.pass(["lengths"]);
     expect(reads()).toBe(3);
+    // Only the count, once a read model was found past every scrub it counted.
+    expect(lists()).toBe(1);
 
     since = START.getTime();
     settled.restored();
@@ -256,7 +276,7 @@ describe("createSettledScrubs", () => {
     ];
     const calls: unknown[] = [];
     const rebuilt: string[] = [];
-    const { settled, reads } = gate({
+    const { settled, reads, lists } = gate({
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
@@ -272,6 +292,8 @@ describe("createSettledScrubs", () => {
     await settled.pass(["lengths"]);
     expect(calls).toHaveLength(3);
     expect(reads()).toBe(5);
+    // One per step; the read after it finds the read model past every scrub.
+    expect(lists()).toBe(4);
   });
 
   it("runs one slice at a time: a step leaves the read models to a read's slice, and a read refuses one behind while a step's slice runs", async () => {
@@ -282,7 +304,7 @@ describe("createSettledScrubs", () => {
     });
     const calls: unknown[] = [];
     const rebuilt: string[] = [];
-    const { settled } = gate({
+    const { settled, reads } = gate({
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
@@ -291,10 +313,15 @@ describe("createSettledScrubs", () => {
         return done([lengths], rebuilt)(name, options);
       },
     });
+    // A step that started as the read did finds the read's slice under way once it would slice.
     const reading = settled.pass(["lengths"]);
+    const alongside = settled.step();
     await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await alongside;
+    const read = reads();
     await settled.step();
     expect(calls).toHaveLength(1);
+    expect(reads()).toBe(read);
     release();
     await reading;
     expect(rebuilt).toEqual(["lengths"]);
@@ -323,6 +350,21 @@ describe("createSettledScrubs", () => {
     await next.settled.pass(["lengths"]);
     expect(sliced).toHaveLength(1);
     expect(rebuilt).toEqual(["lengths", "lengths"]);
+  });
+
+  it("refuses a read whose slice another instance's rebuild took over, though that one is done, and serves the next", async () => {
+    const { stream, lengths } = await leftBehind();
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => {
+        // The other instance put its table in place before this one stopped.
+        await set(stream, { "read-model:redacted-from:lengths": 1_000 });
+        throw new RebuildSupersededError("lengths");
+      },
+    });
+    await expect(settled.pass(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await settled.pass(["lengths"]);
   });
 
   it("rejects, serving nothing, while a rebuild it needs fails, and tries it again on the next read", async () => {

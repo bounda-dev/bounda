@@ -111,6 +111,26 @@ const setUp = async () => {
   return { adapter, app, storage, config, logger, entries, rows };
 };
 
+// A rebuild paused before a redaction's scrub of the type it projects was settled, and an order
+// placed since.
+const pausedBeforeSettled = async () => {
+  mode = "halved";
+  const setup = await setUp();
+  const { app, storage } = setup;
+  await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+  await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+  await app.runUntilIdle();
+  await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+  await recordSettled({
+    checkpoints: storage.checkpointStore,
+    position: (await storage.checkpointStore.get(startedMark("orderSummary"))) + 1,
+    types: ["order.OrderPlaced"],
+  });
+  await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+  mode = "ok";
+  return setup;
+};
+
 describe("rebuild marks", () => {
   it("names each per read model, as the deployment guide documents them", () => {
     expect([startedMark("orders"), rebuiltMark("orders"), redactedFromMark("orders")]).toEqual([
@@ -584,6 +604,30 @@ describe("rebuildReadModel", () => {
       level: "info",
       message: "read model rebuild started again from a fresh shadow",
       fields: { readModel: "orderSummary" },
+    });
+    await app.stop();
+  });
+
+  it("starts again within the slice it was given, with what the app checked at its start", async () => {
+    const { app, storage } = await pausedBeforeSettled();
+    // As newer code that declares a category records it, which a start of this code refuses.
+    await storage.personalKeys.recordCategories(["loyalty"]);
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toEqual({
+      events: 1,
+      position: 1,
+      done: false,
+    });
+    await app.stop();
+  });
+
+  it("starts again for whom it runs", async () => {
+    const { app, config } = await pausedBeforeSettled();
+    const { logger, entries } = createRecordingLogger();
+    await rebuildReadModel({ registry, config, name: "orderSummary", logger, actor: "operator-1" });
+    expect(entries).toContainEqual({
+      level: "info",
+      message: "read model rebuilt",
+      fields: { readModel: "orderSummary", events: 3, position: 3, actor: "operator-1" },
     });
     await app.stop();
   });

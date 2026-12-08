@@ -72,9 +72,10 @@ describe("servingDigest", () => {
     const others = [
       [readModel("lengths", { personal: ["email"], projects: { "customer.AddressSet": 1 } })],
       [readModel("lengths", { projects: { "customer.AddressSet": 1, "customer.NicknameSet": 1 } })],
+      [readModel("lengths", { projects: { "customer.NicknameSet": 1 } })],
       [readModel("sizes", { projects: { "customer.AddressSet": 1 } })],
     ].map(servingDigest);
-    expect(new Set([base, ...others]).size).toBe(4);
+    expect(new Set([base, ...others]).size).toBe(5);
   });
 });
 
