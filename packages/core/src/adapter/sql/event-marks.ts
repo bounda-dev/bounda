@@ -119,9 +119,10 @@ export const widenedHolds: WidenedHoldsFunction = (recorded, given) => {
 const widenHoldsStatement = (
   dialect: Pick<SqlDialect, "name" | "placeholder" | "encode">,
   table: string,
-  { aggregateType, type, fingerprint, marks }: EventTypeMarks,
+  { aggregateType, type, fingerprint }: EventTypeMarks,
+  holdsGiven: readonly string[],
 ): InsertStatement => {
-  const holds = dialect.encode("json", marks?.holds);
+  const holds = dialect.encode("json", holdsGiven);
   if (dialect.name === "sqlite") {
     const recorded = `json_each(${table}."marks", '$.holds')`;
     return {
@@ -176,7 +177,9 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
         params: [aggregateType, type, fingerprint],
       });
     }
-    if (given?.holds !== undefined) statements.push(widenHoldsStatement(dialect, table, set));
+    if (given?.holds !== undefined) {
+      statements.push(widenHoldsStatement(dialect, table, set, given.holds));
+    }
   }
   return statements;
 };
