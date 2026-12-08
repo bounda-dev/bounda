@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -223,21 +228,44 @@ const addressed = registryOf({
 });
 
 const stops: (() => Promise<void>)[] = [];
+const databases: DatabaseSync[] = [];
+const directories: string[] = [];
 
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
+  for (const db of databases.splice(0)) db.close();
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
+
+// One connection to the file, which every instance of a deployment shares, as each shares the
+// memory store.
+const onFile = (): Adapter => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-scrub-newer-code-"));
+  directories.push(directory);
+  const sqlite = createNodeSqliteAdapter(join(directory, "store.db"));
+  databases.push(sqlite.db);
+  return sqlite.adapter;
+};
+
+const stores: readonly (readonly [string, () => Adapter])[] = [
+  ["in memory", () => memory()],
+  ["SQLite on file", onFile],
+];
 
 let starts = 0;
 
-// The data a deployment runs on: its store, its forget ledger and its keys.
-const deployment = () => ({ adapter: memory(), ledger: memory(), keys: createTestKeys() });
+interface Deployment {
+  readonly adapter: Adapter;
+  readonly ledger: Adapter;
+  readonly keys: ReturnType<typeof createTestKeys>;
+}
 
 // An instance of the app, with ids of its own. Each start later than the one before, past the
 // lease of the backfill's walk it left, unless it starts `beside` one still running, at the same
 // time, as a rolling deploy starts it.
 const start = async (
-  { adapter, ledger, keys }: ReturnType<typeof deployment>,
+  { adapter, ledger, keys }: Deployment,
   registry: Registry,
   beside?: { readonly startedAt: Date },
 ) => {
@@ -303,211 +331,226 @@ const redactLast = async (
   } as never);
 };
 
-describe("the scrub of a redaction that reached a type newer code wrote", () => {
-  it("waits, on an instance of the code before it, for code that reads the type, which rebuilds what derives from it", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const older = await start(data, before);
-    const newer = await start(data, nicknamed, older);
-    await send(newer.app, "setNickname", { customerId: "c-1", value: "Ani" });
-    await newer.app.catchUpReadModels();
-    expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1", length: 3 }]);
-    await redactLast(newer.app, adapter, "customer", "NicknameSet");
-
-    await older.app.runUntilIdle({ maxPasses: 5 });
-    expect(await scrubsOf(adapter)).toHaveLength(1);
-
-    // Past the poll the scrub was handed back for.
-    newer.clock.advance(1_000);
-    await newer.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-    expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1" }]);
-  });
-
-  it("is settled, by code that dropped the aggregate of the type it reached, once no code of other marks runs", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const first = await start(data, before);
-    await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
-    await redactLast(first.app, adapter, "loyalty", "PointsSet");
-    await first.app.stop();
-
-    const older = await start(data, before);
-    const dropped = await start(data, pointless, older);
-    await dropped.app.runUntilIdle({ maxPasses: 5 });
-    expect(await scrubsOf(adapter)).toHaveLength(1);
-    await older.app.stop();
-    await dropped.app.stop();
-
-    const alone = await start(data, pointless);
-    await alone.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-  });
-});
-
-describe("the scrub of a redaction that reached a type newer code wrote, the store holding its name or its aggregate", () => {
-  it("waits, on an instance of the code before it, though no code of other marks runs any more", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const first = await start(data, before);
-    await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-    await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
-    await first.app.runUntilIdle();
-    await first.app.stop();
-
-    const older = await start(data, before);
-    const newer = await start(data, addressed, older);
-    await send(newer.app, "setLoyaltyAddress", { customerId: "c-1", value: "Donostia" });
-    await redactLast(newer.app, adapter, "loyalty", "AddressSet");
-    await newer.app.stop();
-
-    older.clock.advance(60 * 60_000);
-    await older.app.runUntilIdle({ maxPasses: 5 });
-    expect(await scrubsOf(adapter)).toHaveLength(1);
-  });
-});
-
-describe("the scrub of a redaction that a read model only newer code serves derives from", () => {
-  it("waits, on an instance of the code before it, for code that serves the read model, which rebuilds it", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const older = await start(data, before);
-    const newer = await start(data, measured, older);
-    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-    await newer.app.catchUpReadModels();
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
-    await redactLast(older.app, adapter, "customer", "AddressSet");
-
-    await older.app.runUntilIdle({ maxPasses: 5 });
-    expect(await scrubsOf(adapter)).toHaveLength(1);
-
-    // Past the poll the scrub was handed back for.
-    newer.clock.advance(1_000);
-    await newer.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
-  });
-
-  it("is settled by the code before it once no instance serving the read model renewed it for a lease", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const older = await start(data, before);
-    const newer = await start(data, measured, older);
-    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-    await newer.app.catchUpReadModels();
-    await newer.app.stop();
-    await redactLast(older.app, adapter, "customer", "AddressSet");
-
-    await older.app.runUntilIdle({ maxPasses: 5 });
-    expect(await scrubsOf(adapter)).toHaveLength(1);
-
-    older.clock.advance(LEASE_MS);
-    await older.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-  });
-});
-
 const ask = <Row>(app: BoundaApp<Registry>, query: string): Promise<readonly Row[]> =>
   (app.queries as unknown as Record<string, () => Promise<readonly Row[]>>)[query]?.() ??
   Promise.resolve([]);
 
-// Code that serves a read model the code before it does not, an instance of which wrote the
-// customer's address in and stopped serving it, and the redaction of that address the code before
-// it settled a lease later, with no instance of the other renewing its row.
-const settledWithout = async (registry: Registry, stop = true) => {
-  const data = deployment();
-  const { adapter } = data;
-  const older = await start(data, before);
-  const newer = await start(data, registry, older);
-  await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-  await newer.app.catchUpReadModels();
-  if (stop) await newer.app.stop();
-  await redactLast(older.app, adapter, "customer", "AddressSet");
-  older.clock.advance(LEASE_MS);
-  await older.app.runUntilIdle();
-  expect(await scrubsOf(adapter)).toEqual([]);
-  return { data, adapter, newer };
-};
-
-describe("code whose instances came back after a redaction's scrub was settled without them", () => {
-  it("rebuilds, before it answers a query, a read model it derives from the type the redaction reached", async () => {
-    const { data, adapter } = await settledWithout(measured);
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
-
-    const back = await start(data, measured);
-    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+describe.each(stores)("%s", (_, store) => {
+  // The data a deployment runs on: its store, its forget ledger and its keys.
+  const deployment = (): Deployment => ({
+    adapter: store(),
+    ledger: memory(),
+    keys: createTestKeys(),
   });
 
-  it("rebuilds the read model on its worker's first pass, which projects the redaction too", async () => {
-    const { data, adapter } = await settledWithout(measured);
+  describe("the scrub of a redaction that reached a type newer code wrote", () => {
+    it("waits, on an instance of the code before it, for code that reads the type, which rebuilds what derives from it", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, nicknamed, older);
+      await send(newer.app, "setNickname", { customerId: "c-1", value: "Ani" });
+      await newer.app.catchUpReadModels();
+      expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1", length: 3 }]);
+      await redactLast(newer.app, adapter, "customer", "NicknameSet");
 
-    const back = await start(data, measured);
-    await back.app.runUntilIdle();
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toHaveLength(1);
+
+      // Past the poll the scrub was handed back for.
+      newer.clock.advance(1_000);
+      await newer.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      expect(await lengthsOf(adapter)).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("is settled, by code that dropped the aggregate of the type it reached, once no code of other marks runs", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const first = await start(data, before);
+      await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
+      await redactLast(first.app, adapter, "loyalty", "PointsSet");
+      await first.app.stop();
+
+      const older = await start(data, before);
+      const dropped = await start(data, pointless, older);
+      await dropped.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toHaveLength(1);
+      await older.app.stop();
+      await dropped.app.stop();
+
+      const alone = await start(data, pointless);
+      await alone.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+    });
   });
 
-  it("rebuilds, on an instance that ran all along but renewed nothing for a lease, a read model that still quotes the old value", async () => {
-    const { newer } = await settledWithout(kept, false);
-    newer.clock.advance(LEASE_MS);
-    expect(await ask(newer.app, "allAddresses")).toEqual([{ customerId: "c-1" }]);
+  describe("the scrub of a redaction that reached a type newer code wrote, the store holding its name or its aggregate", () => {
+    it("waits, on an instance of the code before it, though no code of other marks runs any more", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const first = await start(data, before);
+      await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await send(first.app, "setPoints", { customerId: "c-1", value: "120" });
+      await first.app.runUntilIdle();
+      await first.app.stop();
+
+      const older = await start(data, before);
+      const newer = await start(data, addressed, older);
+      await send(newer.app, "setLoyaltyAddress", { customerId: "c-1", value: "Donostia" });
+      await redactLast(newer.app, adapter, "loyalty", "AddressSet");
+      await newer.app.stop();
+
+      older.clock.advance(60 * 60_000);
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toHaveLength(1);
+    });
   });
 
-  it("rebuilds a read model it derives from the type, which code that serves it without deriving from the type kept past the redaction", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const measuring = await start(data, measured);
-    await send(measuring.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-    await measuring.app.catchUpReadModels();
-    await measuring.app.stop();
-    const other = await start(data, unmeasured);
-    await redactLast(other.app, adapter, "customer", "AddressSet");
-    await other.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
+  describe("the scrub of a redaction that a read model only newer code serves derives from", () => {
+    it("waits, on an instance of the code before it, for code that serves the read model, which rebuilds it", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measured, older);
+      await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await newer.app.catchUpReadModels();
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([
+        { customerId: "c-1", length: 6 },
+      ]);
+      await redactLast(older.app, adapter, "customer", "AddressSet");
 
-    const back = await start(data, measured);
-    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toHaveLength(1);
+
+      // Past the poll the scrub was handed back for.
+      newer.clock.advance(1_000);
+      await newer.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("is settled by the code before it once no instance serving the read model renewed it for a lease", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measured, older);
+      await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await newer.app.catchUpReadModels();
+      await newer.app.stop();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toHaveLength(1);
+
+      older.clock.advance(LEASE_MS);
+      await older.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+    });
   });
 
-  it("starts a rebuild it resumes from a fresh shadow, the one it paused having copied the old value", async () => {
+  // Code that serves a read model the code before it does not, an instance of which wrote the
+  // customer's address in and stopped serving it, and the redaction of that address the code before
+  // it settled a lease later, with no instance of the other renewing its row.
+  const settledWithout = async (registry: Registry, stop = true) => {
     const data = deployment();
     const { adapter } = data;
     const older = await start(data, before);
-    const newer = await start(data, measured, older);
+    const newer = await start(data, registry, older);
     await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
     await newer.app.catchUpReadModels();
-    await newer.app.rebuildReadModel("addressLengths", { maxEvents: 1 });
-    await newer.app.stop();
+    if (stop) await newer.app.stop();
     await redactLast(older.app, adapter, "customer", "AddressSet");
     older.clock.advance(LEASE_MS);
     await older.app.runUntilIdle();
     expect(await scrubsOf(adapter)).toEqual([]);
+    return { data, adapter, newer };
+  };
 
-    const back = await start(data, measured);
-    expect(await back.app.rebuildReadModel("addressLengths")).toMatchObject({ done: true });
-    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+  describe("code whose instances came back after a redaction's scrub was settled without them", () => {
+    it("rebuilds, before it answers a query, a read model it derives from the type the redaction reached", async () => {
+      const { data, adapter } = await settledWithout(measured);
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([
+        { customerId: "c-1", length: 6 },
+      ]);
+
+      const back = await start(data, measured);
+      expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("rebuilds the read model on its worker's first pass, which projects the redaction too", async () => {
+      const { data, adapter } = await settledWithout(measured);
+
+      const back = await start(data, measured);
+      await back.app.runUntilIdle();
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("rebuilds, on an instance that ran all along but renewed nothing for a lease, a read model that still quotes the old value", async () => {
+      const { newer } = await settledWithout(kept, false);
+      newer.clock.advance(LEASE_MS);
+      expect(await ask(newer.app, "allAddresses")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("rebuilds a read model it derives from the type, which code that serves it without deriving from the type kept past the redaction", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const measuring = await start(data, measured);
+      await send(measuring.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await measuring.app.catchUpReadModels();
+      await measuring.app.stop();
+      const other = await start(data, unmeasured);
+      await redactLast(other.app, adapter, "customer", "AddressSet");
+      await other.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([
+        { customerId: "c-1", length: 6 },
+      ]);
+
+      const back = await start(data, measured);
+      expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("starts a rebuild it resumes from a fresh shadow, the one it paused having copied the old value", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measured, older);
+      await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await newer.app.catchUpReadModels();
+      await newer.app.rebuildReadModel("addressLengths", { maxEvents: 1 });
+      await newer.app.stop();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+      older.clock.advance(LEASE_MS);
+      await older.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+
+      const back = await start(data, measured);
+      expect(await back.app.rebuildReadModel("addressLengths")).toMatchObject({ done: true });
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+    });
   });
-});
 
-describe("code that served its read models all along", () => {
-  it("rebuilds none of them once the redaction's scrub is settled", async () => {
-    const data = deployment();
-    const { adapter } = data;
-    const older = await start(data, before);
-    const newer = await start(data, measured, older);
-    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-    await newer.app.catchUpReadModels();
-    await redactLast(older.app, adapter, "customer", "AddressSet");
-    await older.app.runUntilIdle({ maxPasses: 5 });
-    newer.clock.advance(1_000);
-    await newer.app.runUntilIdle();
-    expect(await scrubsOf(adapter)).toEqual([]);
-    const rebuilt = await rebuiltAt(adapter);
+  describe("code that served its read models all along", () => {
+    it("rebuilds none of them once the redaction's scrub is settled", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const newer = await start(data, measured, older);
+      await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await newer.app.catchUpReadModels();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      newer.clock.advance(1_000);
+      await newer.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      const rebuilt = await rebuiltAt(adapter);
 
-    const another = await start(data, measured, newer);
-    expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
-    await another.app.runUntilIdle();
-    expect(await rebuiltAt(adapter)).toBe(rebuilt);
+      const another = await start(data, measured, newer);
+      expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+      await another.app.runUntilIdle();
+      expect(await rebuiltAt(adapter)).toBe(rebuilt);
+    });
   });
 });
 
