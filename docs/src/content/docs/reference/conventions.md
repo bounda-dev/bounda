@@ -204,9 +204,11 @@ Some rules need the modules themselves, so the app checks them when it is create
   `customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored
   in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
   does. `rebuildReadModel` and the forget ledger's prune refuse it too. The start tries each
-  upcaster on values that take any read, so one that throws on those as well, as one that checks
-  it reads a string does, is not judged: a [redaction](/guides/personal-data/#correcting-a-persons-data)
-  meets its events with a refusal of its own;
+  upcaster on values that take any read, and one that throws on those, as one that checks it reads
+  a string does, on plain text, then on a plain number. One that throws on all of them, as one
+  that checks the form of an email does, is not judged: once the person is forgotten every read of
+  its events fails, and a [redaction](/guides/personal-data/#correcting-a-persons-data) meets them
+  with a refusal of its own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an

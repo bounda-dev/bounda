@@ -395,9 +395,42 @@ describe("checkNullReads", () => {
 
   it.each([
     [
-      "checks what it reads",
+      "text",
+      (email: unknown) => {
+        if (typeof email !== "string") throw new TypeError("not text");
+        return email.trim();
+      },
+    ],
+    [
+      "a number",
+      (email: unknown) => {
+        if (typeof email !== "number") throw new TypeError("not a number");
+        return `${email}@example.com`;
+      },
+    ],
+  ])(
+    "refuses an upcast that checks it reads %s, which throws on a value that takes any read and on null",
+    (_kind, checked) => {
+      const checking = aggregatesOf({
+        customer: customerOf(
+          [({ consent, email }: Given) => ({ consent, email: consent ? checked(email) : null })],
+          ["email"],
+        ),
+      });
+
+      expect(check(checking)).toThrow(
+        refusalOf(
+          'customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored in version 1',
+        ),
+      );
+    },
+  );
+
+  it.each([
+    [
+      "checks the form of what it reads",
       ({ consent, email }: { consent: boolean; email: string }) => {
-        if (typeof email !== "string") throw new TypeError("not an email");
+        if (typeof email !== "string" || !email.includes("@")) throw new TypeError("not an email");
         return { consent, email: email.trim() };
       },
     ],

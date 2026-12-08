@@ -77,12 +77,11 @@ export const probedFrom: ProbedFromFunction = (value) => origins.get(value as ob
 const payloadOf = (
   fields: readonly string[],
   nulled: ReadonlySet<string>,
+  held: (field: string) => unknown,
   strays: Set<string>,
 ): object =>
   new Proxy(
-    Object.fromEntries(
-      fields.map((field) => [field, nulled.has(field) ? null : probeValue(field)]),
-    ),
+    Object.fromEntries(fields.map((field) => [field, nulled.has(field) ? null : held(field)])),
     {
       get: (held, property, receiver) => {
         if (typeof property === "symbol" || property in held) {
@@ -103,6 +102,8 @@ export interface ProbeUpcastsArgs {
   readonly fields: readonly string[];
   // Those of `fields` that hold `null`, as forgetting or redacting them leaves them.
   readonly nulled: ReadonlySet<string>;
+  // What each other of `fields` holds; a probe of it by default.
+  readonly held?: (field: string) => unknown;
 }
 
 // What the upcasts made of the probe, with the fields they read that it does not hold, or the
@@ -115,14 +116,21 @@ export interface ProbeUpcastsFunction {
   (args: ProbeUpcastsArgs): UpcastProbe;
 }
 
-// Runs the upcasts over a payload whose fields, but those `nulled`, hold a value that takes any
-// read, call or conversion. A probe that nulls a field against one that nulls nothing tells
-// whether the upcasts read that field's `null`; `probedFrom` tells which field each value of the
-// shape came from. A probe that throws with nothing nulled tells nothing.
-export const probeUpcasts: ProbeUpcastsFunction = ({ upcasts, from, context, fields, nulled }) =>
+// Runs the upcasts over a payload whose fields, but those `nulled`, hold what `held` gives, by
+// default a value that takes any read, call or conversion. A probe that nulls a field against one
+// that nulls nothing tells whether the upcasts read that field's `null`; `probedFrom` tells which
+// field each value of the shape came from. A probe that throws with nothing nulled tells nothing.
+export const probeUpcasts: ProbeUpcastsFunction = ({
+  upcasts,
+  from,
+  context,
+  fields,
+  nulled,
+  held = probeValue,
+}) =>
   probing((): UpcastProbe => {
     const strays = new Set<string>();
-    let shape: unknown = payloadOf(fields, nulled, strays);
+    let shape: unknown = payloadOf(fields, nulled, held, strays);
     for (let step = from - 1; step < upcasts.length; step += 1) {
       try {
         shape = (upcasts[step] as (payload: unknown, context: UpcastContext) => unknown)(
@@ -177,6 +185,10 @@ export const probeContext: ProbeContextFunction = (stored, strays) => {
 
 type Nulling = (nulled: readonly string[]) => number | undefined;
 
+// What the probed fields hold, tried in turn until the upcasts read them: a probe, then, for an
+// upcast that throws on one, as one that checks what it reads does, plain text, then a plain number.
+const HELD: readonly ((field: string) => unknown)[] = [probeValue, () => "1", () => 1];
+
 // Where the upcasts throw on every candidate alone, those; where they throw on none alone but on
 // all of them, the fewest they still throw on.
 const throwsOf = (candidates: readonly string[], threw: Nulling): readonly Throw[] => {
@@ -208,15 +220,19 @@ const nullReadsOf = (
   for (const stored of names) {
     const context = probeContext(stored);
     for (let from = 1; from <= event.upcasts.length; from += 1) {
-      const threw: Nulling = (nulled) =>
-        probeUpcasts({
-          upcasts: event.upcasts,
-          from,
-          context,
-          fields: candidates,
-          nulled: new Set(nulled),
-        }).threw;
-      if (threw([]) !== undefined) continue;
+      const threw = HELD.map(
+        (held): Nulling =>
+          (nulled) =>
+            probeUpcasts({
+              upcasts: event.upcasts,
+              from,
+              context,
+              fields: candidates,
+              nulled: new Set(nulled),
+              held,
+            }).threw,
+      ).find((nulling) => nulling([]) === undefined);
+      if (threw === undefined) continue;
       for (const { fields, step } of throwsOf(candidates, threw)) {
         const key = JSON.stringify([fields, step]);
         if (!found.has(key)) found.set(key, { stored, from, fields, step });

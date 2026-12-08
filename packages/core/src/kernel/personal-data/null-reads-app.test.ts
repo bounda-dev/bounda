@@ -24,9 +24,19 @@ interface Given {
   readonly email: string | null;
 }
 
-// The email given with the consent to use it, lowered since where that consent is given: by an
-// upcast that reads a forgotten email as `null`, or, `careless`, cannot.
-const registryOf = (careless: boolean): Registry =>
+// What an upcast makes of an email it lowers: one that reads a forgotten email as `null`, one that
+// cannot, and one that cannot either, checking what it reads as a schema's parse does.
+const LOWERED = {
+  careful: (email: string | null) => email?.toLowerCase() ?? null,
+  careless: (email: string | null) => (email as string).toLowerCase(),
+  checking: (email: string | null) => {
+    if (typeof email !== "string") throw new TypeError("not an email");
+    return email.toLowerCase();
+  },
+};
+
+// The email given with the consent to use it, lowered since where that consent is given.
+const registryOf = (lowered: keyof typeof LOWERED): Registry =>
   stamped({
     aggregates: {
       customer: {
@@ -46,11 +56,7 @@ const registryOf = (careless: boolean): Registry =>
             upcasts: [
               ({ consent, email }: Given) => ({
                 consent,
-                email: consent
-                  ? careless
-                    ? (email as string).toLowerCase()
-                    : (email?.toLowerCase() ?? null)
-                  : null,
+                email: consent ? LOWERED[lowered](email) : null,
               }),
             ],
           },
@@ -105,7 +111,7 @@ const configOf = (adapter: Adapter) =>
 const written = async (): Promise<Adapter> => {
   const adapter = memory();
   const app = await createApp({
-    registry: registryOf(false),
+    registry: registryOf("careful"),
     config: configOf(adapter),
     ids: createSequentialIdGenerator({ prefix: "app" }),
     clock: createFixedClock(START),
@@ -121,18 +127,24 @@ const written = async (): Promise<Adapter> => {
 
 describe("an upcast that cannot read null in a field marked personal", () => {
   it("refuses a test app, and starts one whose upcast reads it", async () => {
-    await expect(createTestApp({ registry: registryOf(true) })).rejects.toThrow(
+    await expect(createTestApp({ registry: registryOf("careless") })).rejects.toThrow(
       new ConfigurationError(REFUSAL),
     );
-    const { app } = await createTestApp({ registry: registryOf(false) });
+    const { app } = await createTestApp({ registry: registryOf("careful") });
     stops.push(() => app.stop());
+  });
+
+  it("refuses a test app whose upcast checks it reads a string", async () => {
+    await expect(createTestApp({ registry: registryOf("checking") })).rejects.toThrow(
+      new ConfigurationError(REFUSAL),
+    );
   });
 
   it("refuses a rebuild of a read model, and rebuilds it with an upcast that reads it", async () => {
     const adapter = await written();
     const rebuild = (careless: boolean) =>
       rebuildReadModel({
-        registry: registryOf(careless),
+        registry: registryOf(careless ? "careless" : "careful"),
         config: configOf(adapter),
         name: "customers",
       });
@@ -157,7 +169,7 @@ describe("an upcast that cannot read null in a field marked personal", () => {
     const prune = (careless: boolean) =>
       pruneTenantForgetLedger({
         logger: silentLogger,
-        registry: registryOf(careless),
+        registry: registryOf(careless ? "careless" : "careful"),
         config: configOf(adapter),
         now: new Date(START.getTime() + 32 * 86_400_000),
       });
