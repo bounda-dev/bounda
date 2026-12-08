@@ -41,7 +41,7 @@ import { kvTenantKeys } from "../src/tenant-keys.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/worker-runtime.ts";
 import { quietRegistry } from "./app.ts";
 import { clock } from "./clock.ts";
-import { logs } from "./logs.ts";
+import { logs, recordingLogger } from "./logs.ts";
 import { KEPT_FOR_MS, keptConfig, keptWorker } from "./test-worker.ts";
 
 const storage = cloudflare();
@@ -796,6 +796,142 @@ describe("a keeper whose tenant's object sleeps", () => {
     expect(next).toBeLessThanOrEqual(Date.now() + KEPT_FOR_MS / 4);
   });
 
+  it("wakes it at the very time the oldest entry is as old as the object copies at", async () => {
+    const tenant = `${fresh()}on-time`;
+    const own = env.UNBOUND_KEEPER.get(env.UNBOUND_KEEPER.idFromName(`tenant:${tenant}`));
+    const keepForMs = 8 * 60 * 60_000;
+    const now = Date.now();
+    logs.error.length = 0;
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    try {
+      await runInDurableObject(own, async (object) => {
+        await object.retainLedger(tenant, keepForMs);
+        await object.appendLedger(tenant, [
+          {
+            personId: "c-1",
+            categories: null,
+            eventId: "e-1",
+            forgottenAt: new Date(now - keepForMs / 2).toISOString(),
+            reason: "requested",
+          },
+        ]);
+        await object.alarm();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(logs.error).toEqual([["bounda keeper has no such binding", { binding: "NO_STORE" }]]);
+  });
+
+  it("wakes nothing, and arms no alarm, once its alarm removed every entry", async () => {
+    const tenant = `${fresh()}emptied`;
+    const own = env.UNBOUND_KEEPER.get(env.UNBOUND_KEEPER.idFromName(`tenant:${tenant}`));
+    const keepForMs = 60 * 60_000;
+    logs.error.length = 0;
+    const after = await runInDurableObject(own, async (object, state) => {
+      await object.retainLedger(tenant, keepForMs);
+      await object.appendLedger(tenant, [
+        {
+          personId: "c-1",
+          categories: null,
+          eventId: "e-1",
+          forgottenAt: new Date(Date.now() - 2 * keepForMs).toISOString(),
+          reason: "requested",
+        },
+      ]);
+      await object.alarm();
+      return {
+        left: await unwrap(object.readLedger(tenant, { limit: 10 })),
+        alarm: await state.storage.getAlarm(),
+      };
+    });
+    expect(after).toEqual({ left: [], alarm: null });
+    expect(logs.error).toEqual([]);
+  });
+
+  it("forgets when it last woke the object only once told another keepFor or reconcileEvery", async () => {
+    const tenant = `${fresh()}retold-alike`;
+    const own = env.UNBOUND_KEEPER.get(env.UNBOUND_KEEPER.idFromName(`tenant:${tenant}`));
+    const keepForMs = 8 * 60 * 60_000;
+    const alarms = await runInDurableObject(own, async (object, state) => {
+      await object.retainLedger(tenant, keepForMs);
+      await object.appendLedger(tenant, [
+        {
+          personId: "c-1",
+          categories: null,
+          eventId: "e-1",
+          forgottenAt: new Date(Date.now() - keepForMs / 2 - 60_000).toISOString(),
+          reason: "requested",
+        },
+      ]);
+      // Woken for the oldest, which this keeper cannot: tried again later.
+      await object.alarm();
+      const tried = await state.storage.getAlarm();
+      await object.retainLedger(tenant, keepForMs);
+      const alike = await state.storage.getAlarm();
+      await object.retainLedger(tenant, keepForMs, 10 * 60_000);
+      return { tried, alike, other: await state.storage.getAlarm() };
+    });
+    expect(alarms.alike).toBe(alarms.tried);
+    // Woken for again at once: the oldest is past the age the object copies at.
+    expect(alarms.other).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("logs why it could not wake the object as BOUNDA_ERROR_TEXT in its environment says, or as the configuration does under one it does not know", async () => {
+    const keepForMs = 4 * 60 * 60_000;
+    // A keeper built in the context of an empty object, so it reads the environment the test hands it.
+    const failedWake = (
+      variables: Readonly<Record<string, string>>,
+      errorText: "omit" | "include",
+    ) => {
+      const tenant = `${fresh()}error-text`;
+      return runInDurableObject(
+        env.BARE.get(env.BARE.idFromName(`tenant:${tenant}`)),
+        async (_bare, state) => {
+          const Keeper = createBoundaKeeper({
+            config: {
+              storage: cloudflare({ binding: "OLDER_STORE" }),
+              runtime: { telemetry: { errorText } },
+            },
+            registry: quietRegistry,
+            logger: recordingLogger,
+          });
+          const object = new Keeper(state, { ...env, ...variables } as Cloudflare.Env);
+          await object.retainLedger(tenant, keepForMs);
+          await object.appendLedger(tenant, [
+            {
+              personId: "c-1",
+              categories: null,
+              eventId: "e-1",
+              forgottenAt: new Date(Date.now() - keepForMs / 2 - 60_000).toISOString(),
+              reason: "requested",
+            },
+          ]);
+          logs.error.length = 0;
+          await object.alarm();
+          return [...logs.error];
+        },
+      );
+    };
+    const withText = [
+      [
+        "bounda keeper could not wake its tenant's object",
+        expect.objectContaining({
+          errorMessage: expect.any(String),
+          errorStack: expect.any(String),
+        }),
+      ],
+    ];
+    expect(await failedWake({ BOUNDA_ERROR_TEXT: "include" }, "omit")).toEqual(withText);
+    expect(await failedWake({ BOUNDA_ERROR_TEXT: "loud" }, "include")).toEqual(withText);
+    expect(await failedWake({}, "omit")).toEqual([
+      [
+        "bounda keeper could not wake its tenant's object",
+        expect.not.objectContaining({ errorStack: expect.anything() }),
+      ],
+    ]);
+  });
+
   it.each([
     [
       "whose object refuses to start",
@@ -813,7 +949,8 @@ describe("a keeper whose tenant's object sleeps", () => {
     "tries again an hour later, the failure logged, %s",
     async (_name, binding, message, fields) => {
       const tenant = `${fresh()}unwoken`;
-      const keepForMs = 4 * 60 * 60_000;
+      // Long enough that a wake that worked would come again only past the hour.
+      const keepForMs = 8 * 60 * 60_000;
       const own = env[binding].get(env[binding].idFromName(`tenant:${tenant}`));
       logs.error.length = 0;
       const before = Date.now();
