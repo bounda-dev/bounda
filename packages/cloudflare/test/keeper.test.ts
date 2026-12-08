@@ -1,15 +1,21 @@
 import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+  type CommandPayloadArgs,
   ConfigurationError,
   createApp,
+  createFixedClock,
+  createSequentialIdGenerator,
   type DataLocation,
+  type EventPayloadArgs,
   FORGET_LEDGER_GRACE_MS,
   type PersonalDataForgottenPayload,
   personalDataInventory,
+  type Registry,
+  silentLogger,
   type TenantExportPart,
 } from "@bounda-dev/core";
-import type { TenantKeyRecord, TenantKeyStore } from "@bounda-dev/core/adapter";
+import type { ForgetLedgerEntry, TenantKeyRecord, TenantKeyStore } from "@bounda-dev/core/adapter";
 import { forgetLedgerContract, tenantKeyStoreContract } from "@bounda-dev/core/adapter/testing";
 import {
   type Config,
@@ -18,6 +24,7 @@ import {
   masterKey,
 } from "@bounda-dev/core/config";
 import { memory } from "@bounda-dev/core/memory";
+import { createTestKeys } from "@bounda-dev/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { configForObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
@@ -465,6 +472,158 @@ describe("the forget ledger in keeper objects", () => {
     expect(await ledger.read({ limit: 1 })).toEqual([]);
     expect(await ledger.read({ limit: 1 })).toEqual([]);
     expect(calls).toBe(2);
+  });
+});
+
+describe("a redaction the keeper's ledger holds, which the app can never apply whole", () => {
+  const DAY_MS = 24 * 60 * 60_000;
+  const KEEP_FOR_DAYS = 30;
+  const same = ({ state }: { readonly state: object }) => state;
+  const valued = {
+    payload: ({ z, personal }: EventPayloadArgs) => z.object({ value: personal(z.string()) }),
+    evolve: same,
+  };
+  const customerApp = (customer: object) =>
+    ({
+      aggregates: { customer: { literals: {}, policies: {}, processes: {}, ...customer } },
+      readModels: {},
+    }) as unknown as Registry;
+  const setting = (event: string) => ({
+    module: {
+      payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+        z.object({ customerId: notPersonal(z.string()), value: notPersonal(z.string()) }),
+      handler: ({
+        command,
+        events,
+      }: {
+        command: { payload: { value: string } };
+        events: Record<string, (payload: object) => unknown>;
+      }) => [events[event]?.({ value: command.payload.value })],
+    },
+  });
+  // An address and a phone, each its own event.
+  const before = customerApp({
+    state: { initialState: {} },
+    events: { addressSet: valued, phoneSet: valued },
+    commands: { setAddress: setting("addressSet"), setPhone: setting("phoneSet") },
+  });
+  // The address renamed and upcast since; the phone as it was.
+  const after = customerApp({
+    state: { initialState: {} },
+    events: {
+      contactSet: {
+        payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+          z.object({
+            address: personal(z.string()).optional(),
+            floors: notPersonal(z.number()).optional(),
+          }),
+        evolve: same,
+      },
+      phoneSet: valued,
+    },
+    upcasts: {
+      contactSet: {
+        formerly: ["AddressSet"],
+        upcasts: [({ value }: { value: string | null }) => ({ address: value, floors: 2 })],
+      },
+    },
+    commands: {},
+  });
+
+  it("is carried under a later time, so the keeper's alarm erases it past keepFor and the app still keeps it", async () => {
+    const tenant = `${fresh()}carried`;
+    const adapter = memory();
+    const keys = createTestKeys();
+    // Told no keepFor, the keeper arms no alarm until the test tells it.
+    const keptForGood = defineForgetLedger(({ env: bound }) =>
+      durableObjectForgetLedger({ storage }).create({ env: bound, tenant }),
+    );
+    const now = Date.now();
+    const start = async (registry: Registry, at: number) => {
+      const app = await createApp({
+        registry,
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              ...keys,
+              forgetLedger: { store: keptForGood, keepFor: `${KEEP_FOR_DAYS}d` },
+            },
+          },
+        },
+        env,
+        tenant,
+        clock: createFixedClock(new Date(at)),
+        ids: createSequentialIdGenerator({ prefix: `carried-${at}` }),
+        logger: silentLogger,
+      });
+      await app.runUntilIdle();
+      return app;
+    };
+    const send = (app: { commands: object }, name: string, payload: object) =>
+      (app.commands as Record<string, (payload: object) => Promise<unknown>>)[name]?.(payload);
+
+    // The address and the phone, then the walk writing the address in its current shape.
+    const first = await start(before, now - 3 * KEEP_FOR_DAYS * DAY_MS);
+    await send(first, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await send(first, "setPhone", { customerId: "c-1", value: "600" });
+    await first.runUntilIdle();
+    const [addressSet, phoneSet] = await first.events.read({ limit: 10 });
+    await first.stop();
+    await (await start(after, now - 2 * KEEP_FOR_DAYS * DAY_MS)).stop();
+    // Redacted as code before named them, a day older than keepFor.
+    const redactedAt = new Date(now - (KEEP_FOR_DAYS + 1) * DAY_MS).toISOString();
+    const ledger = await durableObjectForgetLedger({ storage }).create({ env, tenant });
+    const target = (event: typeof addressSet, type: string) => ({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type,
+      id: event?.id,
+      fields: ["value"],
+      schemaVersion: 1,
+    });
+    await ledger.append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "by-hand",
+        forgottenAt: redactedAt,
+        reason: "requested",
+        committed: false,
+        redaction: {
+          events: [target(addressSet, "AddressSet"), target(phoneSet, "PhoneSet")],
+        },
+      } as ForgetLedgerEntry,
+    ]);
+
+    const app = await start(after, now);
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
+    // Told keepFor, as the app's own ledger tells it, the keeper erases on its alarm what is past it.
+    await (
+      await durableObjectForgetLedger({ storage }).create({
+        env,
+        tenant,
+        keepForMs: KEEP_FOR_DAYS * DAY_MS,
+      })
+    ).read({ limit: 1 });
+    await runInDurableObject(keeper(`tenant:${tenant}`), (object) => object.alarm());
+
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      expect.objectContaining({
+        forgottenAt: new Date(now).toISOString(),
+        committed: false,
+        appliedAgain: { eventId: "by-hand", forgottenAt: redactedAt },
+      }),
+    ]);
+    await app.stop();
+    const again = await start(after, now + DAY_MS);
+    expect((await again.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
+    expect(
+      (await again.events.read({ limit: 10 })).filter(
+        ({ type }) => type === "PersonalDataRedacted",
+      ),
+    ).toHaveLength(1);
+    await again.stop();
   });
 });
 
