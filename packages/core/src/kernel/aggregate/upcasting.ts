@@ -8,8 +8,14 @@ import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { contextOf, readAs } from "./as-stored.ts";
-import type { AggregatesRuntime } from "./runtime.ts";
-import { knownVersionOf, type StoredTypes, stateHistoryOf } from "./stored-types.ts";
+import type { AggregatesRuntime, ShapeRuntime } from "./runtime.ts";
+import {
+  holderOf,
+  knownVersionOf,
+  type StoredTypes,
+  stateHistoryOf,
+  withHolder,
+} from "./stored-types.ts";
 
 export interface UpcastPayloadFunction {
   (
@@ -90,21 +96,41 @@ interface GuardArgs extends WithUpcastingArgs {
   readonly current: boolean;
 }
 
-// The fields of `changed` that those of `event` a redaction sealed for good give.
+// The fields of what holds those of `changed` that those of `event` a redaction sealed for good give.
 type RedactedAs = (
   event: StoredEvent,
   changed: StoredEvent,
   redacted: readonly string[],
 ) => readonly string[];
 
-// The event with each of `fields` it holds `null`, as a redaction that sealed it for good leaves it.
-const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEvent =>
-  fields.length === 0 || !isRecord(event.payload)
+// The event with each of `fields` its holder holds `null`, as a redaction that sealed it for good
+// leaves it.
+const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEvent => {
+  const holder = holderOf(event);
+  return fields.length === 0 || holder === null
     ? event
     : {
         ...event,
-        payload: { ...event.payload, ...Object.fromEntries(fields.map((f) => [f, null])) },
+        payload: withHolder(event, {
+          ...holder,
+          ...Object.fromEntries(fields.map((f) => [f, null])),
+        }),
       };
+};
+
+// The fields of the current shape of what holds an event's fields, its payload or its process's
+// state, that what a redaction sealed for good in its older shape gives. One a redaction sealed
+// fields of holds them in a record.
+const feedsOf =
+  (shape: ShapeRuntime, from: number): RedactedAs =>
+  (read, changed, redacted) =>
+    redactedFeeds({
+      upcast: (holder) => upcastPayload(shape.upcasts, from, holder, contextOf(read)),
+      payload: holderOf(read) as Readonly<Record<string, unknown>>,
+      current: holderOf(changed),
+      redacted,
+      marked: shape.personal?.fields ?? [],
+    }).fields;
 
 // What `change` makes of an event read, and of its variant that reads what a forgetting kept as
 // `null`, each carrying what the personal-data store knew of the event, with what a redaction
@@ -120,13 +146,11 @@ const rewritten = (
   const held = retainedHidden(event);
   const hidden = held === null ? undefined : change(held);
   const redacted = redactedIn(event);
-  const { payload } = changed;
+  const holder = holderOf(changed);
   const named =
     redactedAs === undefined || redacted.length === 0
       ? undefined
-      : redactedAs(event, changed, redacted).filter(
-          (field) => isRecord(payload) && payload[field] !== undefined,
-        );
+      : redactedAs(event, changed, redacted).filter((field) => holder?.[field] !== undefined);
   const read = redactedAway(changed, named ?? []);
   const readHidden = hidden === undefined ? undefined : redactedAway(hidden, named ?? []);
   for (const each of [read, readHidden]) if (each !== undefined) readAs(each, event);
@@ -163,43 +187,42 @@ const guarded = ({
     const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
     if (runtime === undefined) {
       const state = stateHistoryOf({ aggregates, aggregateType, type });
+      const handedOut = (held: StoredEvent): StoredEvent => {
+        const payload = handedOutPayload(held, { aggregates, processes });
+        return payload === held.payload ? held : { ...held, payload };
+      };
+      if (state === null || from === state.schemaVersion) {
+        return { event: rewritten(event, handedOut) };
+      }
       return {
-        event: rewritten(event, (held) => {
-          const payload = handedOutPayload(held, { aggregates, processes });
-          if (state === null || from === state.schemaVersion || !isRecord(payload)) {
-            return payload === held.payload ? held : { ...held, payload };
-          }
-          return {
-            ...held,
-            payload: {
-              ...payload,
-              state: upcastPayload(state.upcasts, from, payload.state, contextOf(held)),
-            },
-            metadata: { ...held.metadata, schemaVersion: state.schemaVersion },
-          };
-        }),
+        event: rewritten(
+          event,
+          (held) => {
+            const out = handedOut(held);
+            if (!isRecord(out.payload)) return out;
+            return {
+              ...out,
+              payload: {
+                ...out.payload,
+                state: upcastPayload(state.upcasts, from, out.payload.state, contextOf(held)),
+              },
+              metadata: { ...held.metadata, schemaVersion: state.schemaVersion },
+            };
+          },
+          feedsOf(state, from),
+        ),
       };
     }
     if (from === known) return { event: rewritten(event, named) };
-    const upcast = (held: StoredEvent, payload: unknown): unknown =>
-      upcastPayload(runtime.upcasts, from, payload, contextOf(held));
     return {
       event: rewritten(
         event,
         (held) => ({
           ...named(held),
-          payload: upcast(held, held.payload),
+          payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
           metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
         }),
-        // One a redaction sealed fields of holds them in a record.
-        (read, changed, redacted) =>
-          redactedFeeds({
-            upcast: (payload) => upcast(read, payload),
-            payload: read.payload as Readonly<Record<string, unknown>>,
-            current: changed.payload,
-            redacted,
-            marked: runtime.personal?.fields ?? [],
-          }).fields,
+        feedsOf(runtime, from),
       ),
     };
   };

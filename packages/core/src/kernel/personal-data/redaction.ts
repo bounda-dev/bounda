@@ -20,8 +20,8 @@ import {
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
-import { typeOfStored } from "../aggregate/lineage.ts";
-import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
+import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import { holderOf, shapeRuntimeOf, withHolder } from "../aggregate/stored-types.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -64,7 +64,6 @@ import {
   shapeHolding,
   sourcesOf,
 } from "./older-shapes.ts";
-import { lifecycleStateOf } from "./process-state.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { dropWaitsRows, holdsBack, waitsRowOf } from "./redaction-waits.ts";
@@ -291,9 +290,8 @@ const holdingOf = (
   if (event === null) return "the store holds no such event";
   if (event.type !== target.type) return `it is a ${event.type}, not a ${target.type}`;
   if (event.person !== personId) return `it does not name the person ${personId}`;
-  const holder =
-    processOfStream(event.aggregateType) === null ? event.payload : lifecycleStateOf(event.payload);
-  return isRecord(holder) ? { event, holder } : "it holds no fields";
+  const holder = holderOf(event);
+  return holder === null ? "it holds no fields" : { event, holder };
 };
 
 const holdsValue = (value: unknown): boolean => value !== undefined && value !== null;
@@ -495,11 +493,14 @@ const rewriteWith =
     rewriting: Rewriting,
   ): Rewrite =>
   async (fields, widened) => {
-    const payload = (await rewriting.payload(plan, event)) as Readonly<Record<string, unknown>>;
-    if (strict) checkFields(payload, fields, target, personId);
+    const payload = await rewriting.payload(plan, event);
+    const holder = holderOf({ aggregateType: event.aggregateType, payload }) as Readonly<
+      Record<string, unknown>
+    >;
+    if (strict) checkFields(holder, fields, target, personId);
     return {
       event,
-      holder: payload,
+      holder,
       fields,
       rewritten: plan.schemaVersion,
       current: null,
@@ -678,13 +679,10 @@ const reachOlder = async ({
   };
 };
 
-// What this code runs of the event's type; `null` for one it has no module for, as a retired type.
-const moduleOf = (aggregates: AggregatesRuntime, event: StoredEvent): EventRuntime | null => {
-  if (event.metadata.system) return null;
-  const { aggregateType } = event;
-  const type = typeOfStored({ aggregates, aggregateType, type: event.type });
-  return aggregates.byName[aggregateType]?.eventsByType[type] ?? null;
-};
+// What this code runs of the event's type, or of the state its process's lifecycle event carries;
+// `null` for one it has no module for, as a retired type.
+const moduleOf = (aggregates: AggregatesRuntime, event: StoredEvent): ShapeRuntime | null =>
+  shapeRuntimeOf({ aggregates, event });
 
 export interface CurrentNamingOfArgs {
   readonly aggregates: AggregatesRuntime;
@@ -817,7 +815,6 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
     const why = `it names its fields as schema version ${version} held them, and is stored in version ${stored} since, which no upcaster reads back`;
     return { blocked: runtimeText(refusal(target, why)), ahead: null, held: held() };
   }
-  // A process's lifecycle event is of no aggregate, so never in an older shape.
   const older = olderShapeOf({ event, aggregates });
   const named = version === undefined ? null : version - stored;
   if (older !== null && upcast !== null) {
@@ -1081,10 +1078,7 @@ const resealEvent = async (
   const { event, rewritten, current, widened } = reached;
   return {
     event,
-    payload:
-      processOfStream(event.aggregateType) === null
-        ? done.holder
-        : { ...(event.payload as object), state: done.holder },
+    payload: withHolder(event, done.holder),
     fields: done.fields,
     ...(rewritten === null ? {} : { schemaVersion: rewritten }),
     current,

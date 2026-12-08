@@ -15,8 +15,9 @@ import type { AtRestSealer } from "./at-rest.ts";
 import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { sealUnderAll } from "./errors.ts";
+import { envelopesIn } from "./event-store.ts";
 import { personOfEvent } from "./persons.ts";
-import { statePersonOf } from "./process-state.ts";
+import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
   type ChosenKey,
   createResealKeys,
@@ -103,9 +104,10 @@ export interface CreateResealBatchesArgs {
    */
   readonly storage: Pick<Storage, "transact" | "eventStore" | "personalKeys" | "idempotencyStore">;
   /**
-   * The events as handlers read them, opened and upcast: what a process routes an event by.
+   * The events as handlers read them, opened and upcast: what a process routes an event by, and
+   * the state of its instance.
    */
-  readonly reading: Pick<EventStore, "readOne">;
+  readonly reading: Pick<EventStore, "readOne" | "load">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly wrapping: PersonalKeyWrapping;
@@ -469,7 +471,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   };
 
   // Whom the state of a process letter's instance names, as the marks of now name them, as it
-  // stood when the step failed: the instance the event routes to, or the deadline's own.
+  // stood when the step failed: the instance the event routes to, or the deadline's own. Read as a
+  // handler reads it, in its current shape, where the marks name its fields.
   const instanceStatePerson = async (letter: StoredDeadLetter): Promise<string | null> => {
     const process = processes.byName[letter.handler];
     if (process === undefined || process.personal === null) return null;
@@ -496,23 +499,28 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
     }
     if (instanceId === null) return null;
-    const { events } = await storage.eventStore.load({ aggregateType, aggregateId: instanceId });
+    const { events } = await reading.load({ aggregateType, aggregateId: instanceId });
     const failed = events.findIndex(
       (event) =>
         event.type === PROCESS_EVENTS.failed &&
         isRecord(event.payload) &&
         event.payload.letterId === letter.id,
     );
+    const before = failed === -1 ? events : events.slice(0, failed);
     const { state } = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
-      events: failed === -1 ? events : events.slice(0, failed),
+      events: before,
     });
-    return statePersonOf({
+    const named = statePersonOf({
       marks: process.personal,
       state: state as Readonly<Record<string, unknown>>,
       instanceId,
     });
+    if (named !== null || process.personal.person !== null) return named;
+    // A value forgotten since reads `null`, but the state that held it sealed named the instance.
+    const last = before.findLast((event) => lifecycleStateOf(event.payload) !== null);
+    return last !== undefined && Object.keys(envelopesIn(last)).length > 0 ? instanceId : null;
   };
 
   // A policy or process letter that failed since these marks ran named nobody under them, and its

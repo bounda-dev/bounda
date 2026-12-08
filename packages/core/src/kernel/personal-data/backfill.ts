@@ -127,7 +127,7 @@ export interface CreatePersonalDataBackfillArgs {
   /**
    * The events as handlers read them, opened and upcast: what a process routes an event by.
    */
-  readonly reading: Pick<EventStore, "readOne">;
+  readonly reading: Pick<EventStore, "readOne" | "load">;
   /**
    * What answers that name nobody are sealed under and keys are filed by.
    */

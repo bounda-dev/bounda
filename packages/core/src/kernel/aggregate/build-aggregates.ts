@@ -11,6 +11,7 @@ import { categoryNamesOf } from "../personal-data/categories.ts";
 import { personalMarksOf } from "../personal-data/marks.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import type { ModulePorts } from "../ports/ports.ts";
+import { compileProcessState } from "../process/state-schema.ts";
 import type {
   AggregateRuntime,
   AggregateSnapshotRuntime,
@@ -119,7 +120,11 @@ const buildAggregate = (
     processStates: Object.fromEntries(
       Object.entries(entry.processes).map(([key, process]) => {
         const upcasts = process.stateUpcasts?.upcasts ?? [];
-        return [key, { upcasts, schemaVersion: upcasts.length + 1 }];
+        const { schema, personal } = compileProcessState(
+          `aggregates.${name}.processes.${key}`,
+          process,
+        );
+        return [key, { upcasts, schemaVersion: upcasts.length + 1, schema, personal }];
       }),
     ),
   };

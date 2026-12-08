@@ -16,9 +16,8 @@ import {
 } from "../../modules/bounda-events.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { knownVersionOf } from "../aggregate/stored-types.ts";
+import { holderOf, shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { processOfStream } from "../process/lifecycle.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { ChangeReport } from "./access.ts";
@@ -28,7 +27,6 @@ import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { olderShapeOf } from "./older-shapes.ts";
-import { lifecycleStateOf } from "./process-state.ts";
 import {
   checkReachable,
   currentNamingOf,
@@ -403,13 +401,12 @@ const currentHolding = (
   equal: (value: unknown) => boolean,
 ): Naming => {
   const current = olderShapeOf({ event, aggregates })?.shapesOf(opened)?.at(-1);
-  const schemaVersion = knownVersionOf({
-    aggregates,
-    aggregateType: event.aggregateType,
-    type: event.type,
-  });
-  if (!isRecord(current) || schemaVersion === null) return { fields: [] };
-  return { fields: Object.keys(current).filter((field) => equal(current[field])), schemaVersion };
+  const runtime = shapeRuntimeOf({ aggregates, event });
+  if (!isRecord(current) || runtime === null) return { fields: [] };
+  return {
+    fields: Object.keys(current).filter((field) => equal(current[field])),
+    schemaVersion: runtime.schemaVersion,
+  };
 };
 
 // The stored fields that hold an old value, where no field of the current shape holds it as it is,
@@ -451,11 +448,8 @@ const writtenSince = async (
       limit: batchSize,
     });
     for (const event of batch) {
-      const holder =
-        processOfStream(event.aggregateType) === null
-          ? event.payload
-          : lifecycleStateOf(event.payload);
-      if (!isRecord(holder)) continue;
+      const holder = holderOf(event);
+      if (holder === null) continue;
       const opened: Record<string, unknown> = { ...holder };
       const holding: string[] = [];
       for (const field of Object.keys(holder)) {

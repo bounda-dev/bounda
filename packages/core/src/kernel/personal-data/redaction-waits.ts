@@ -2,6 +2,7 @@ import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoi
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { RedactedEvent } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { stateHistoryOf } from "../aggregate/stored-types.ts";
 import { needsUpcastRewrite } from "./resealing.ts";
 
 const WAITS_ROW = "redaction-waits:";
@@ -90,7 +91,10 @@ export interface HoldsBackFunction {
 // in the shape of this code's version, past the one the target names its fields in by then, as
 // `current` names them once the event is stored at its version.
 export const holdsBack: HoldsBackFunction = ({ aggregates, target, event }) => {
-  const runtime = aggregates.byName[event.aggregateType]?.eventsByType[event.type];
+  const { aggregateType, type } = event;
+  const runtime =
+    stateHistoryOf({ aggregates, aggregateType, type }) ??
+    aggregates.byName[aggregateType]?.eventsByType[type];
   if (runtime === undefined || !needsUpcastRewrite({ event, aggregates })) return false;
   const written = runtime.schemaVersion;
   const named =

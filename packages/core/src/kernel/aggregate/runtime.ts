@@ -19,18 +19,25 @@ export interface SchemaHistory {
   readonly schemaVersion: number;
 }
 
-export interface EventRuntime extends SchemaHistory {
+/**
+ * What this code reads the fields of a stored event in that hold personal data: an event's
+ * payload, or the state a process's lifecycle event carries.
+ */
+export interface ShapeRuntime extends SchemaHistory {
+  readonly schema: z.ZodType | null;
+  /**
+   * `null` for one without personal marks.
+   */
+  readonly personal: PersonalMarks | null;
+}
+
+export interface EventRuntime extends ShapeRuntime {
   readonly key: string;
   readonly type: string;
-  readonly schema: z.ZodType | null;
   readonly begin: ((args: { readonly event: StoredEvent }) => unknown) | null;
   readonly evolve:
     | ((args: { readonly state: object; readonly event: StoredEvent }) => unknown)
     | null;
-  /**
-   * `null` for an event without personal marks.
-   */
-  readonly personal: PersonalMarks | null;
 }
 
 export interface CommandRuntime {
@@ -83,9 +90,10 @@ export interface AggregateRuntime {
   readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
-  // By process key, the schema history of each process's state, which the lifecycle events that
-  // carry it are written and read in: here, since what reads the store knows only the aggregates.
-  readonly processStates: Readonly<Record<string, SchemaHistory>>;
+  // By process key, each process's state as the lifecycle events that carry it are written and read
+  // in: here, since what reads the store knows only the aggregates. Its schema takes `null` for a
+  // personal field, as a forgetting leaves it.
+  readonly processStates: Readonly<Record<string, ShapeRuntime>>;
 }
 
 /**
