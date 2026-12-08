@@ -1503,23 +1503,23 @@ text sealed for good. An instance whose code has no module for a type the redact
 one still running the previous code while a deploy adds that type, leaves the entry to code that
 reads it, which rebuilds the read models that derive from it, as its reconciliation waits for what
 newer code wrote; a type of an aggregate this code dropped, which the store held when it started,
-waits only while an instance on other marks runs. Every release running counts, its read models
-with personal fields and what they project: the entry waits until those of each release an instance
-still runs have passed the redaction, each release's worker rebuilding its own, so a read model only
-newer code has, which derives from a type both read, is rebuilt before the old values go. An
-instance tells that its release still serves them as its worker polls and as it projects, for as
-long as a lease; a release no instance told so for that long, as one a deploy replaced, is not
-waited for. An instance of such a release started again, as after a rollback, or one that told
-nothing for that long, as an instance serving only requests that sat idle, rebuilds each of its read
-models that may hold what a redaction settled meanwhile took away before it serves it: a read that
-needs one runs a slice of its rebuild, as many events as the worker's, and until the rebuild is
-done is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing, or fails
-with the rebuild's error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the
-worker rebuilds them a few batches a pass, and a read of the other read models is served
-meanwhile. The entry is part of the database, so a crash or a restart only pauses it; a
-read model that fails keeps it, and with it the old values, until it projects the redaction, and a
-rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
-worker's log, show both.
+waits only while an instance on other marks runs. Every release whose worker runs counts, its read
+models with personal fields and what they project: the entry waits until those of each such release
+have passed the redaction, each release's worker rebuilding its own, so a read model only newer code
+has, which derives from a type both read, is rebuilt before the old values go. An instance that runs
+the worker tells that its release still serves them as its worker polls, for as long as a lease,
+since only the worker passes a redaction; a release no instance told so for that long, as one a
+deploy replaced or one whose instances all run with `role: "web"`, is not waited for. An instance
+of such a release, started again as after a rollback or serving only requests, or one that told
+nothing for that long, rebuilds each of its read models that may hold what a redaction settled
+meanwhile took away before it serves it: a read that needs one runs a slice of its rebuild, as many
+events as the worker's, and until the rebuild is done is refused with
+[`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing, or fails with the rebuild's
+error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the worker rebuilds them
+a few batches a pass, and a read of the other read models is served meanwhile. The entry is part of
+the database, so a crash or a restart only pauses it; a read model that fails keeps it, and with it
+the old values, until it projects the redaction, and a rebuild that fails is tried again a poll
+later: the lag in `getLag` and `bounda status`, and the worker's log, show both.
 
 A person who [contested the accuracy](#restricting-processing) of their data is usually restricted
 while it is checked: `redact` is allowed then, as `forget` and the export are, and the command that

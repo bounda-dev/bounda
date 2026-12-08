@@ -460,7 +460,7 @@ describe.each(stores)("%s", (_, store) => {
       const older = await start(data, before);
       const newer = await start(data, measured, older);
       await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-      await newer.app.catchUpReadModels();
+      await newer.app.runUntilIdle();
       expect(await lengthsOf(adapter, "addressLengths")).toEqual([
         { customerId: "c-1", length: 6 },
       ]);
@@ -482,7 +482,7 @@ describe.each(stores)("%s", (_, store) => {
       const older = await start(data, before);
       const newer = await start(data, measured, older);
       await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-      await newer.app.catchUpReadModels();
+      await newer.app.runUntilIdle();
       await newer.app.stop();
       await redactLast(older.app, adapter, "customer", "AddressSet");
 
@@ -492,6 +492,24 @@ describe.each(stores)("%s", (_, store) => {
       older.clock.advance(LEASE_MS);
       await older.app.runUntilIdle();
       expect(await scrubsOf(adapter)).toEqual([]);
+    });
+
+    it("is settled by the code before it beside instances serving the read model that run no worker, which rebuild it before they answer", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const older = await start(data, before);
+      const web = await start(data, measured, older);
+      await send(web.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await web.app.catchUpReadModels();
+      await redactLast(older.app, adapter, "customer", "AddressSet");
+      await web.app.catchUpReadModels();
+
+      await older.app.runUntilIdle({ maxPasses: 5 });
+      expect(await scrubsOf(adapter)).toEqual([]);
+      expect(await lengthsOf(adapter, "addressLengths")).toEqual([
+        { customerId: "c-1", length: 6 },
+      ]);
+      expect(await ask(web.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
     });
   });
 
@@ -693,7 +711,7 @@ describe.each(stores)("%s", (_, store) => {
       const older = await start(data, before);
       const newer = await start(data, measured, older);
       await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
-      await newer.app.catchUpReadModels();
+      await newer.app.runUntilIdle();
       await redactLast(older.app, adapter, "customer", "AddressSet");
       await older.app.runUntilIdle({ maxPasses: 5 });
       newer.clock.advance(1_000);

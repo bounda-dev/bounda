@@ -65,8 +65,8 @@ export const servingDigest: ServingDigestFunction = (readModels) => {
  */
 export interface Serving {
   /**
-   * Renews this code's row once half a lease is spent: before a read model writes, and on each
-   * pass of the worker.
+   * Renews this code's row once half a lease is spent, on each pass of the worker, which alone
+   * passes a redaction.
    */
   renew(): Promise<void>;
   passed(position: number): Promise<void>;

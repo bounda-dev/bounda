@@ -1009,12 +1009,10 @@ describe("policies and processes follow the stream from when they are deployed",
     ]);
     expect(lag.maxLag).toBe(0);
     const { checkpointStore } = await storage.createStorage();
-    // The generation the restore watch moved after the pass that projected the order, the row that
-    // tells other code this code serves its read model, and where the stream stood when the read
-    // model's table started to fill.
+    // The generation the restore watch moved after the pass that projected the order, and where
+    // the stream stood when the read model's table started to fill.
     expect((await checkpointStore.list()).map((checkpoint) => checkpoint.subscriber)).toEqual([
       "runtime:generation",
-      expect.stringMatching(/^read-models:serving:/),
       redactedFromMark("orderSummary"),
       "projection:orderSummary",
     ]);

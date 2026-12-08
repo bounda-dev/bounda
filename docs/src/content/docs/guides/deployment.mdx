@@ -299,9 +299,10 @@ event types tells each instance which events it can read
   then retire it. A personal-data category is [retired](/guides/personal-data/#retiring-a-category)
   rather than deleted, in any deploy.
 - A [redaction](/guides/personal-data/#correcting-a-persons-data) made during the deploy keeps
-  the old values until the read models of every release an instance still runs have passed it, so
-  a read model only the new code has, which derives from a type both read, is rebuilt before they
-  go. A release no instance has run for as long as a lease is not waited for.
+  the old values until the read models of every release whose worker an instance still runs have
+  passed it, so a read model only the new code has, which derives from a type both read, is rebuilt
+  before they go. A release no instance has run the worker of for as long as a lease is not waited
+  for; its instances rebuild such a read model before they serve it.
 - Roll forward, never back: once the new code wrote an event, only code that reads it can serve;
   code brought back also rebuilds, before it serves them, each of its read models a redaction made
   meanwhile may have left holding the old value. To take the change back, deploy code that still

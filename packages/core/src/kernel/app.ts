@@ -1609,7 +1609,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     let tenantCheck: () => Promise<void> = async () => undefined;
     const subscribers = subscribersOf({
       readModels,
-      serving,
       hosts,
       ownDatabase,
       following,
