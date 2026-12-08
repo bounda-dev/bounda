@@ -8,6 +8,7 @@ import {
   type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
+import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
   CategoryAheadError,
@@ -2166,9 +2167,11 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     {
       entries = [waiting],
       categories = NO_CATEGORIES,
+      reconcileEveryMs = EVERY,
     }: {
       readonly entries?: readonly ForgetLedgerEntry[];
       readonly categories?: typeof NO_CATEGORIES;
+      readonly reconcileEveryMs?: number;
     } = {},
   ) => {
     const storage = await memory().createStorage();
@@ -2194,7 +2197,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       concurrencyRetries: 3,
       categories,
       batchSize: 10,
-      reconcileEveryMs: EVERY,
+      reconcileEveryMs,
       keepForMs,
     });
     const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
@@ -2228,6 +2231,19 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       carried("carried-2", KEEP_FOR_MS),
     ]);
     expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+  });
+
+  it("is copied once keepFor less reconcileEvery old, when that comes before half of keepFor", async () => {
+    const keepForMs = 8 * 60_000;
+    const carriedAtMs = keepForMs - DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS;
+    const { ledger, reconcileAt } = await setUpKept(keepForMs, {
+      reconcileEveryMs: DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
+    });
+    await reconcileAt(carriedAtMs - 1);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting]);
+    // The round after, one reconcileEvery later, still finds it before keepFor.
+    await reconcileAt(carriedAtMs);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", carriedAtMs)]);
   });
 
   it("is not copied again while its copy is young", async () => {

@@ -69,6 +69,7 @@ export const openLedgerInForce: OpenLedgerInForceFunction = async ({
       env,
       tenant: tenantId,
       keepForMs: keepForMs ?? undefined,
+      reconcileEveryMs: ledgerConfig.reconcileEveryMs,
     });
     watching?.onForgetLedger(ledger);
     if (ledger.close !== undefined) closing(ledger.close.bind(ledger));
@@ -145,6 +146,7 @@ export const formerLedgersOf: FormerLedgersOfFunction = ({
               tenant: tenantId,
               // As every walk opens it: a keeper keeps what it is opened with.
               keepForMs: keepForMs ?? undefined,
+              reconcileEveryMs: forgetLedger?.config.reconcileEveryMs,
             }),
           former: (store) => {
             watching?.onForgetLedger(store);

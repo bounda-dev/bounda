@@ -1356,7 +1356,8 @@ again on every pass, so `bounda forget-ledger stranded` does not list it,
 [freezing the tenant](#freezing-a-tenant) is refused while it waits, `status().forgetLedger.waiting`
 counts it, and the prune, the app's and `bounda forget-ledger prune`, keeps it past `keepFor`, with
 every entry after it; for a [keeper](#keeping-the-ledger-short)'s alarm and a ledger that expires
-its entries on its own, the reconciliation copies it under a later time once half of `keepFor` old.
+its entries on its own, the reconciliation copies it under a later time once half of `keepFor` old,
+or `keepFor` less `reconcileEvery` when that comes sooner.
 This holds while an instance of the previous code
 reconciles beside it too: that code leaves the entry where it stands, applying none of it, as
 [below](#redactions-across-releases).
@@ -3802,8 +3803,8 @@ store or a replica read before it caught up (point a database's ledger at its pr
 keep one, whatever delay it would declare: a
 ledger that still sets `visibilityDelayMs` fails the start with `ConfigurationError`, and the
 type refuses it. A ledger of your own receives the host's
-environment, the tenant (`default` for an app that names none) and `keepForMs` when the app
-starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
+environment, the tenant (`default` for an app that names none), `keepForMs` and
+`reconcileEveryMs` when the app starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
 reason and the fingerprints included, which the reconciliation decides by, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
 after which it reads committed whatever is appended again, and an intention's `reached`, where the
@@ -3998,13 +3999,16 @@ keeper prunes its own on its alarm.
 
 A ledger that erases its entries on its own, the keeper or one without `prune`, would let go an
 entry the rounds leave to apply later once it is `keepFor` old, whatever the app's prune keeps. So
-a round that leaves an entry half of `keepFor` old copies it under its own time and a new id: an
+a round that leaves an entry half of `keepFor` old, or `keepFor` less `reconcileEvery` when that
+comes sooner, so the round after still finds it, copies it under its own time and a new id: an
 entry that names it in `appliedAgain`, which every reconciliation, the prunes and
-`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Each
-half after, it copies the latest copy again, so one stands for the entry until code that can apply
-it runs. A round that fails on an entry only newer code can read, as code rolled back to an earlier
-release does, copies the same way that entry and every entry it reads after it that the database
-does not hold, without reading their events.
+`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Once
+the latest copy is that old, it copies that one again, so one stands for the entry until code that
+can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core` gives that age, for a host that
+wakes the app by then. A
+round that fails on an entry only newer code can read, as code rolled back to an earlier release
+does, copies the same way that entry and every entry it reads after it that the database does not
+hold, without reading their events.
 
 A ledger in a SQL database is pruned by an app of its tenant that runs. For a
 tenant whose app does not run, a stopped one, one that starts only now and then, or a forgotten one

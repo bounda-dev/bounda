@@ -243,7 +243,7 @@ export const durableObjectTenantKeys: DurableObjectTenantKeysFunction = (options
 export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (options) => {
   const { binding = DEFAULT_KEEPER_BINDING } = options;
   const { jurisdiction, placement } = placeOf(options, "durableObjectForgetLedger()");
-  return defineForgetLedger(({ env, tenant, keepForMs }): ForgetLedger => {
+  return defineForgetLedger(({ env, tenant, keepForMs, reconcileEveryMs }): ForgetLedger => {
     const { keeper } = keepersIn(
       env,
       binding,
@@ -252,14 +252,16 @@ export const durableObjectForgetLedger: DurableObjectForgetLedgerFunction = (opt
       LEDGER_IN_OBJECT,
     );
     const own = keeper(keeperNameOf(tenant));
-    // The keeper is told how long to keep the entries before the first call, and again after a
-    // call that failed before it was.
+    // The keeper is told how long to keep the entries, and how often the app reads them, before
+    // the first call, and again after a call that failed before it was.
     let retained: Promise<unknown> | undefined;
     const retain = (): Promise<unknown> => {
-      retained ??= unwrap(own.retainLedger(tenant, keepForMs ?? null)).catch((error: unknown) => {
-        retained = undefined;
-        throw error;
-      });
+      retained ??= unwrap(own.retainLedger(tenant, keepForMs ?? null, reconcileEveryMs)).catch(
+        (error: unknown) => {
+          retained = undefined;
+          throw error;
+        },
+      );
       return retained;
     };
     return {

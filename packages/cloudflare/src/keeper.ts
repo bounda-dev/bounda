@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   ConfigurationError,
   errorFields,
+  FORGET_LEDGER_CARRY_SHARE,
+  forgetLedgerCarryAge,
   forgetLedgerPruneLogOf,
   type Logger,
   type Registry,
@@ -25,7 +27,7 @@ import type {
   VersionedTenantKeyRecord,
 } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX, quoteIdentifier } from "@bounda-dev/core/adapter/sql";
-import type { Config } from "@bounda-dev/core/config";
+import { type Config, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import { cloudflareStorageOf } from "./definition.ts";
@@ -48,10 +50,23 @@ export const keeperNameOf: KeeperNameOfFunction = (tenant) => `${TENANT_KEEPER}$
 const DIRECTORY_TABLE = quoteIdentifier(`${DEFAULT_TABLE_PREFIX}keeper_tenants`);
 // Where a tenant's keeper keeps how long its ledger keeps each entry, in its key-value storage.
 const KEEP_FOR_KEY = "bounda:ledger-keep-for";
+// And how often the tenant's app reads it again.
+const RECONCILE_EVERY_KEY = "bounda:ledger-reconcile-every";
 // And the time before which it does not wake the tenant's object again.
 const WAKE_AFTER_KEY = "bounda:ledger-wake-after";
 // How long it waits to wake the object again after it could not, at most.
 const WAKE_RETRY_MS = 60 * 60_000;
+// The share of `keepFor` a wake comes after the last while an entry is past the age the app copies
+// it at: half of what `keepFor` leaves after that age at its latest, so an entry that reaches it
+// just after a wake is woken for again before the alarm removes it.
+const WAKE_AGAIN_SHARE = (1 - FORGET_LEDGER_CARRY_SHARE) / 2;
+
+// How long the keeper keeps each entry, and how often the tenant's app reads them, as its ledger
+// told it.
+interface Retention {
+  readonly keepForMs: number;
+  readonly reconcileEveryMs: number;
+}
 
 /**
  * What a keeper object answers over RPC, each method an outcome as a Bounda object's are. A
@@ -104,12 +119,20 @@ export interface BoundaKeeperMethods {
   /**
    * Keeps each of the tenant's entries `keepForMs` after its `forgottenAt`, `null` until the ledger
    * is cleared: the keeper's alarm removes it then, whether the tenant's object is awake or not.
+   * `reconcileEveryMs`, how often the tenant's app reads the ledger again, defaults to
+   * `DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS`; with `keepForMs`, it tells the alarm when to wake
+   * the tenant's object, as `forgetLedgerCarryAge` gives.
    */
-  retainLedger(tenant: string, keepForMs: number | null): Promise<RpcOutcome<null>>;
+  retainLedger(
+    tenant: string,
+    keepForMs: number | null,
+    reconcileEveryMs?: number,
+  ): Promise<RpcOutcome<null>>;
   /**
    * Removes the tenant's entries past the time `retainLedger` set, records the removal in the
-   * access log, wakes the tenant's object once its oldest entry is half that old, and arms itself
-   * for the next. Called by the platform.
+   * access log, wakes the tenant's object once its oldest entry is as old as
+   * `forgetLedgerCarryAge` gives for what `retainLedger` set, and arms itself for the next. Called
+   * by the platform.
    */
   alarm(): Promise<void>;
 }
@@ -182,11 +205,12 @@ export interface CreateBoundaKeeperFunction {
  * safeguard; restoring a tenant's object to an earlier time leaves its keeper as it is. Use it
  * through `durableObjectTenantKeys` and `durableObjectForgetLedger`. With `keepFor`, a keeper
  * removes each entry of its ledger once past it on its own alarm, its tenant's object asleep or
- * not, and records each removal in the access log of `registry`; once its oldest entry is half of
- * `keepFor` old, the alarm wakes the tenant's object, through the binding `cloudflare()` names,
- * and again each quarter of it after while one is, so the object copies an entry it leaves to
- * apply later before the alarm removes it. Throws `ConfigurationError` for a configuration `cloudflare()` refuses, such as one whose
- * tenant key store or forget ledger is kept elsewhere without a safeguard. A keeper created in
+ * not, and records each removal in the access log of `registry`; once its oldest entry is as old as
+ * `forgetLedgerCarryAge` gives for `keepFor` and `reconcileEvery`, the alarm wakes the tenant's
+ * object, through the binding `cloudflare()` names, and again while one is, often enough that the
+ * object copies an entry it leaves to apply later before the alarm removes it. Throws
+ * `ConfigurationError` for a configuration `cloudflare()` refuses, such as one whose tenant key
+ * store or forget ledger is kept elsewhere without a safeguard. A keeper created in
  * another jurisdiction than its store names, or reached by a name the stores never give, refuses
  * every call with `ConfigurationError`. Throws `ConfigurationError` too when the registry's
  * `bounda.audit.ts` does not export `onPersonalDataAccess`.
@@ -306,12 +330,21 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
       });
     }
 
-    // When the tenant's object is next woken: once the oldest entry is half of `keepForMs` old,
-    // and a quarter of it after the last wake, so every entry is half that old at a wake before the
-    // alarm removes it, and the object copies what it leaves of it.
-    async #wakeAt(oldest: number, keepForMs: number): Promise<number> {
+    async #retention(): Promise<Retention | null> {
+      const stored = await this.ctx.storage.get<number>([KEEP_FOR_KEY, RECONCILE_EVERY_KEY]);
+      const keepForMs = stored.get(KEEP_FOR_KEY);
+      if (keepForMs === undefined) return null;
+      const reconcileEveryMs =
+        stored.get(RECONCILE_EVERY_KEY) ?? DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS;
+      return { keepForMs, reconcileEveryMs };
+    }
+
+    // When the tenant's object is next woken: once the oldest entry is as old as the object copies
+    // an entry it leaves to apply later, and `WAKE_AGAIN_SHARE` of `keepFor` after the last wake, so
+    // every entry is that old at a wake before the alarm removes it.
+    async #wakeAt(oldest: number, { keepForMs, reconcileEveryMs }: Retention): Promise<number> {
       const after = (await this.ctx.storage.get<number>(WAKE_AFTER_KEY)) ?? 0;
-      return Math.max(oldest + keepForMs / 2, after);
+      return Math.max(oldest + forgetLedgerCarryAge({ keepForMs, reconcileEveryMs }), after);
     }
 
     // Whether the tenant's object was woken: it starts, reconciling, when it sleeps.
@@ -341,14 +374,16 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
     // The alarm is armed for when the oldest entry left passes the time it is kept, or for the
     // wake before then, and cleared when there is none, or no such time.
     async #armExpiry(ledger: ForgetLedger): Promise<void> {
-      const keepForMs = await this.ctx.storage.get<number>(KEEP_FOR_KEY);
-      const [oldest] = keepForMs === undefined ? [] : await ledger.read({ limit: 1 });
-      if (keepForMs === undefined || oldest === undefined) {
+      const retention = await this.#retention();
+      const [oldest] = retention === null ? [] : await ledger.read({ limit: 1 });
+      if (retention === null || oldest === undefined) {
         await this.ctx.storage.deleteAlarm();
         return;
       }
       const at = Date.parse(oldest.forgottenAt);
-      await this.ctx.storage.setAlarm(Math.min(at + keepForMs, await this.#wakeAt(at, keepForMs)));
+      await this.ctx.storage.setAlarm(
+        Math.min(at + retention.keepForMs, await this.#wakeAt(at, retention)),
+      );
     }
 
     appendLedger(
@@ -364,11 +399,20 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
       });
     }
 
-    retainLedger(tenant: string, keepForMs: number | null): Promise<RpcOutcome<null>> {
+    retainLedger(
+      tenant: string,
+      keepForMs: number | null,
+      reconcileEveryMs: number = DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
+    ): Promise<RpcOutcome<null>> {
       return settle(async () => {
         const ledger = await this.#forgetLedger(tenant);
-        if (keepForMs === null) await this.ctx.storage.delete(KEEP_FOR_KEY);
-        else await this.ctx.storage.put(KEEP_FOR_KEY, keepForMs);
+        if (keepForMs === null) await this.ctx.storage.delete([KEEP_FOR_KEY, RECONCILE_EVERY_KEY]);
+        else {
+          await this.ctx.storage.put({
+            [KEEP_FOR_KEY]: keepForMs,
+            [RECONCILE_EVERY_KEY]: reconcileEveryMs,
+          });
+        }
         await this.#armExpiry(ledger);
         return null;
       });
@@ -378,10 +422,10 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
       // Only a tenant's keeper arms an alarm: any other refuses it, as it refuses its ledger.
       const tenant = String(this.ctx.id.name).slice(TENANT_KEEPER.length);
       const ledger = await this.#forgetLedger(tenant);
-      const keepForMs = await this.ctx.storage.get<number>(KEEP_FOR_KEY);
-      if (keepForMs !== undefined) {
+      const retention = await this.#retention();
+      if (retention !== null) {
         const now = Date.now();
-        const before = new Date(now - keepForMs).toISOString();
+        const before = new Date(now - retention.keepForMs).toISOString();
         // A keeper's ledger, in its own SQLite, always prunes.
         const entries = await (ledger.prune as NonNullable<ForgetLedger["prune"]>).call(ledger, {
           before,
@@ -390,10 +434,10 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
         const [oldest] = await ledger.read({ limit: 1 });
         if (
           oldest !== undefined &&
-          now >= (await this.#wakeAt(Date.parse(oldest.forgottenAt), keepForMs))
+          now >= (await this.#wakeAt(Date.parse(oldest.forgottenAt), retention))
         ) {
           const woken = await this.#wake(tenant);
-          const again = keepForMs / 4;
+          const again = retention.keepForMs * WAKE_AGAIN_SHARE;
           await this.ctx.storage.put(
             WAKE_AFTER_KEY,
             now + (woken ? again : Math.min(WAKE_RETRY_MS, again)),

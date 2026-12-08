@@ -69,6 +69,7 @@ export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
   named,
 }) => {
   const keepForMs = config.runtime.personalData.forgetLedger?.keepForMs ?? undefined;
+  const reconcileEveryMs = config.runtime.personalData.forgetLedger?.reconcileEveryMs;
   const through =
     (source: ForgetLedgerSource, by: string, store: unknown) => (): Promise<LedgerThrough> =>
       openForgetLedgerThrough({
@@ -77,6 +78,7 @@ export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
         env,
         tenant,
         keepForMs,
+        reconcileEveryMs,
         through: by,
         store,
       });
@@ -94,6 +96,7 @@ export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
           env,
           tenant,
           keepForMs,
+          reconcileEveryMs,
         });
         store = physicalStoreOf(ledger, source);
         await ledger.close?.();

@@ -19,6 +19,7 @@ import type { ForgetLedgerEntry, TenantKeyRecord, TenantKeyStore } from "@bounda
 import { forgetLedgerContract, tenantKeyStoreContract } from "@bounda-dev/core/adapter/testing";
 import {
   type Config,
+  DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
   defineForgetLedger,
   defineTenantKeyStore,
   masterKey,
@@ -400,10 +401,12 @@ describe("the forget ledger in keeper objects", () => {
     });
     const now = Date.now();
     const alarm = () => runInDurableObject(own, (_object, state) => state.storage.getAlarm());
+    // Read again more often than half of keepFor, as a configuration that keeps entries a minute.
     const keptFor = await durableObjectForgetLedger({ storage }).create({
       env,
       tenant,
       keepForMs: 60_000,
+      reconcileEveryMs: 10_000,
     });
     // Told before the first call, the keeper has nothing to expire yet.
     expect(await keptFor.read({ limit: 10 })).toEqual([]);
@@ -689,6 +692,36 @@ describe("a keeper whose tenant's object sleeps", () => {
     expect(cleared).toBeLessThanOrEqual(Date.now());
   });
 
+  it("wakes it once the oldest entry is keepFor less reconcileEvery old, when that comes before half of keepFor", async () => {
+    const tenant = `${fresh()}short`;
+    const own = keeper(`tenant:${tenant}`);
+    const alarm = () => runInDurableObject(own, (_object, state) => state.storage.getAlarm());
+    const keepForMs = 8 * 60_000;
+    const forgottenAt = Date.now() - 60_000;
+    // Told no reconcileEvery, the keeper takes the default.
+    const ledger = await durableObjectForgetLedger({ storage }).create({ env, tenant, keepForMs });
+    await ledger.append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "e-1",
+        forgottenAt: new Date(forgottenAt).toISOString(),
+        reason: "requested",
+      },
+    ]);
+    expect(await alarm()).toBe(forgottenAt + keepForMs - DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS);
+    // As the app's ledger tells it.
+    await (
+      await durableObjectForgetLedger({ storage }).create({
+        env,
+        tenant,
+        keepForMs,
+        reconcileEveryMs: 6 * 60_000,
+      })
+    ).read({ limit: 1 });
+    expect(await alarm()).toBe(forgottenAt + 2 * 60_000);
+  });
+
   it.each([
     [
       "whose object refuses to start",
@@ -907,7 +940,7 @@ describe("a keeper object", () => {
       reason: "requested" as const,
     });
     const now = Date.now();
-    await own.retainLedger(tenant, 60_000);
+    await own.retainLedger(tenant, 60_000, 10_000);
     await own.appendLedger(tenant, [entry("e-1", new Date(now).toISOString())]);
     await own.raiseLedgerMark(tenant, "m", { value: 3, raisedAt: MARKED_AT });
     expect(await alarm()).toBe(now + 30_000);

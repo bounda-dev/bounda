@@ -5,6 +5,7 @@ import type {
   ReadForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
+import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, TenantConfigArgs } from "../../config/types.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
@@ -84,11 +85,11 @@ describe("the forget ledgers' stores left behind", () => {
     ]);
   });
 
-  it("open each former store once, by definition and by storeId, with the tenant's keepFor", async () => {
-    const opened: (number | undefined)[] = [];
+  it("open each former store once, by definition and by storeId, with the tenant's keepFor and reconcileEvery", async () => {
+    const opened: (number | undefined)[][] = [];
     const held = createMemoryForgetLedgers();
-    const counted = defineForgetLedger(({ tenant, keepForMs }) => {
-      opened.push(keepForMs);
+    const counted = defineForgetLedger(({ tenant, keepForMs, reconcileEveryMs }) => {
+      opened.push([keepForMs, reconcileEveryMs]);
       return held.ledgerOf(tenant);
     });
     const byId = () =>
@@ -114,7 +115,7 @@ describe("the forget ledgers' stores left behind", () => {
       tenant: "acme",
       named: null,
     });
-    expect(opened).toEqual([30 * 86_400_000]);
+    expect(opened).toEqual([[30 * 86_400_000, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS]]);
     expect(openedById).toBe(1);
     expect(left.stores.map(({ namedBy, former }) => [namedBy, former])).toEqual([
       ["acme", true],
@@ -122,7 +123,10 @@ describe("the forget ledgers' stores left behind", () => {
       ["acme", true],
     ]);
     await reached(left);
-    expect(opened).toEqual([30 * 86_400_000, 30 * 86_400_000]);
+    expect(opened).toEqual([
+      [30 * 86_400_000, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS],
+      [30 * 86_400_000, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS],
+    ]);
   });
 
   it("tell a former store apart by its storeId, and name the tenant unreached for one that cannot be opened", async () => {

@@ -140,8 +140,8 @@ export interface ForgetLedgerEntry {
   /**
    * Present on an entry that stands for another under a later time: one applied again by hand, as
    * `bounda forget-ledger apply` and `bounda forget --from` apply them, or one carried while it
-   * waits to apply, which the reconciliation copies once half of `keepFor` old so a store that
-   * erases entries on its own does not lose it. That entry's `eventId` and `forgottenAt`, under
+   * waits to apply, which the reconciliation copies once as old as `forgetLedgerCarryAge` says so a
+   * store that erases entries on its own does not lose it. That entry's `eventId` and `forgottenAt`, under
    * which the database holds or is to hold what it records, while this entry's own are a new id and
    * when it was made. Every other field is that entry's, and a carried one stays an intention. It
    * is read as that entry, by the reconciliation of a copy taken before then too, and pruned

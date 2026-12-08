@@ -262,10 +262,11 @@ the object. A read sees every write at once, and with `keepFor` the keeper remov
 past it on its own alarm, whether the tenant's object is awake or not. An entry the object's
 reconciliation leaves to apply later, as a redaction it can never apply whole, it
 [copies under a later time](/guides/personal-data/#keeping-the-ledger-short) once half of
-`keepFor` old, so a copy outlives the alarm. For an object asleep that long, the keeper's alarm
-wakes it, through the binding `cloudflare()` names, once the oldest entry is half of `keepFor` old
-and each quarter of `keepFor` after while one is; a wake that fails, or a Worker without that
-binding, is logged through the keeper's `logger` and tried again within the hour. The periodic
+`keepFor` old, or `keepFor` less `reconcileEvery` when that comes sooner, so a copy outlives the
+alarm. For an object asleep that long, the keeper's alarm wakes it, through the binding
+`cloudflare()` names, once the oldest entry is that old and each quarter of `keepFor` after while
+one is; a wake that fails, or a Worker without that binding, is logged through the keeper's
+`logger` and tried again within the hour. The periodic
 reconciliation never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;

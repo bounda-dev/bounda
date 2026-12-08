@@ -654,7 +654,7 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
   if (ledgerConfig === null) {
     throw refused("Pruning the forget ledger needs runtime.personalData.forgetLedger");
   }
-  const { keepForMs } = ledgerConfig;
+  const { keepForMs, reconcileEveryMs } = ledgerConfig;
   if (keepForMs === null) {
     throw refused(
       "Pruning the forget ledger needs runtime.personalData.forgetLedger.keepFor: without it, entries are kept until their tenant is forgotten",
@@ -667,6 +667,7 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
     env,
     tenant,
     keepForMs,
+    reconcileEveryMs,
     through: (store === undefined ? undefined : through) ?? tenant,
   });
   const { prune } = ledger;
@@ -817,10 +818,18 @@ const pruneOpened = async ({
   });
   const { ledger, prune, keepForMs, resolved } = opened;
   const { storage } = resolved;
+  const reconcileEveryMs = resolved.runtime.personalData.forgetLedger?.reconcileEveryMs;
   // The ledger the configuration names, when another is pruned: opened once, when first needed.
   let named: Promise<ForgetLedger> | undefined;
   const namedLedger = (): Promise<ForgetLedger> => {
-    named ??= openForgetLedger({ source: opened.named, storage, env, tenant, keepForMs });
+    named ??= openForgetLedger({
+      source: opened.named,
+      storage,
+      env,
+      tenant,
+      keepForMs,
+      reconcileEveryMs,
+    });
     return named;
   };
   try {
@@ -845,7 +854,8 @@ const pruneOpened = async ({
           sources: resolved.runtime.personalData.formerForgetLedgers,
           source: opened.source,
           ledger,
-          open: (source) => openForgetLedger({ source, storage, env, tenant, keepForMs }),
+          open: (source) =>
+            openForgetLedger({ source, storage, env, tenant, keepForMs, reconcileEveryMs }),
         })))();
       return formerTold;
     };

@@ -27,6 +27,13 @@ export interface CreateForgetLedgerFromEnvArgs {
    * entries until `clear`. Only a ledger without `prune` uses it, to expire its entries itself.
    */
   readonly keepForMs?: number | undefined;
+  /**
+   * How often the running app reads the ledger again, from `reconcileEvery`, given with
+   * `keepForMs`. A ledger that expires its entries itself and wakes an app that sleeps, as the
+   * keeper of `@bounda-dev/cloudflare` does, wakes it once an entry is as old as
+   * `forgetLedgerCarryAge` gives for the two.
+   */
+  readonly reconcileEveryMs?: number | undefined;
 }
 
 /**
@@ -168,6 +175,7 @@ export const openForgetLedger: OpenForgetLedgerFunction = async ({
   env,
   tenant,
   keepForMs,
+  reconcileEveryMs,
 }) => {
   if (source.kind === "bounda-adapter" && sharesStorage(source, storage)) {
     throw new ConfigurationError(
@@ -175,7 +183,7 @@ export const openForgetLedger: OpenForgetLedgerFunction = async ({
     );
   }
   const ledger = await (source.kind === "bounda-forget-ledger"
-    ? source.create({ env, tenant, keepForMs })
+    ? source.create({ env, tenant, keepForMs, reconcileEveryMs })
     : source.createForgetLedger({ tenant, keepForMs }));
   try {
     strongForgetLedger(ledger);

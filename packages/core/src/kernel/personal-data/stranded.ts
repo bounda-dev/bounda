@@ -137,12 +137,20 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
   });
   const own = ledgers.get(tenant);
   const keepForMs = ledgerConfig?.keepForMs ?? undefined;
+  const reconcileEveryMs = ledgerConfig?.reconcileEveryMs;
   let rules: ReconciliationRules | undefined;
   // Without a ledger in force, none whose reconciliation reads anything, as an empty one.
   const named =
     ledgerConfig === null
       ? null
-      : await openForgetLedger({ source: ledgerConfig.store, storage, env, tenant, keepForMs });
+      : await openForgetLedger({
+          source: ledgerConfig.store,
+          storage,
+          env,
+          tenant,
+          keepForMs,
+          reconcileEveryMs,
+        });
   // What a store reached could not be opened for the tenant with: it may hold entries `entries`
   // lacks, as one only its tenant's ledger reaches.
   const unopened: UnreachedTenant[] = [];
@@ -188,6 +196,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
               env,
               tenant,
               keepForMs,
+              reconcileEveryMs,
               through,
               store,
             });

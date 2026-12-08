@@ -39,6 +39,7 @@ import {
   type ForgetIntentions,
 } from "./intention.ts";
 import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
+import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
@@ -890,12 +891,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // A store that erases an entry on its own `keepFor` after its time, as a keeper does whatever the
   // app's prune keeps, would lose one left to apply later: once the latest entry standing for it is
-  // half of that old, a copy under a later time takes its place, an intention read as the entry it
-  // names, which tells no restore.
+  // as old as `forgetLedgerCarryAge` says, a copy under a later time takes its place, an intention
+  // read as the entry it names, which tells no restore.
+  const carryAgeMs =
+    keepForMs === null ? null : forgetLedgerCarryAge({ keepForMs, reconcileEveryMs });
   const carry = async (latest: Iterable<ForgetLedgerEntry>, at: number): Promise<void> => {
-    if (keepForMs === null) return;
+    if (carryAgeMs === null) return;
     for (const entry of latest) {
-      if (at - Date.parse(entry.forgottenAt) < keepForMs / 2) continue;
+      if (at - Date.parse(entry.forgottenAt) < carryAgeMs) continue;
       await intentions.record(
         entryAgain(entry, { eventId: ids.next(), forgottenAt: new Date(at).toISOString() }),
       );
