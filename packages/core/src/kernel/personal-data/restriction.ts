@@ -3,7 +3,7 @@ import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage
 import type { StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
-import { parseDuration } from "../../contracts/duration.ts";
+import { type LooseDurationInput, parseDuration } from "../../contracts/duration.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -20,7 +20,6 @@ import {
   type ProcessingRestriction,
   RESTRICTION_GROUNDS,
   type RestrictionGround,
-  type RestrictionNotice,
   type RestrictOptions,
   type UnrestrictOptions,
 } from "../../modules/personal-data.ts";
@@ -114,7 +113,7 @@ const matches =
   (ground: RestrictionGround | undefined, categories: readonly string[] | null) =>
   (row: StoredRestriction): boolean =>
     (ground === undefined || row.ground === ground) &&
-    (categories === null || (row.category !== null && categories.includes(row.category)));
+    (categories === null || categories.some((category) => category === row.category));
 
 const sameAs = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -183,24 +182,20 @@ const checkGround = (ground: unknown, subject: string): RestrictionGround => {
 };
 
 // Positive: a lift announced for now would tell the person once it is done.
-const noticeMs = (notice: RestrictionNotice | undefined): number | "given" => {
+const noticeMs = (notice: unknown): number | "given" => {
   if (notice === "given") return notice;
-  const invalid = () =>
-    new ValidationError('unrestrict needs a notice: a positive duration, or "given"', [
-      {
-        path: ["notice"],
-        message: 'Expected a positive duration, or "given" for a person told already',
-      },
-    ]);
-  if (notice === undefined) throw invalid();
-  let ms: number;
   try {
-    ms = parseDuration(notice);
+    const ms = parseDuration(notice as LooseDurationInput);
+    if (ms > 0) return ms;
   } catch {
-    throw invalid();
+    // Not a duration at all: refused as one that is not positive.
   }
-  if (!(ms > 0)) throw invalid();
-  return ms;
+  throw new ValidationError('unrestrict needs a notice: a positive duration, or "given"', [
+    {
+      path: ["notice"],
+      message: 'Expected a positive duration, or "given" for a person told already',
+    },
+  ]);
 };
 
 const versionOf = async (transaction: StorageTransaction, personId: string): Promise<number> =>
@@ -312,6 +307,19 @@ const categoriesOn = (
 ): readonly (string | null)[] =>
   rows.filter((row) => row.ground === ground).map((row) => row.category);
 
+// What a restriction on the ground calls off: the lifts announced of it as a whole, of the
+// categories it held and of those the restriction names.
+const callOffLifts = (
+  transaction: StorageTransaction,
+  personId: string,
+  ground: RestrictionGround,
+  held: readonly StoredRestriction[],
+  named: readonly string[] | null,
+): Promise<void> => {
+  const on = categoriesOn(held, ground);
+  return cancelLifts(transaction, personId, ground, named === null ? on : [...on, ...named]);
+};
+
 // A lift cancels the lifts announced of what it lifted, and has the dead letters the restriction
 // caused retried.
 const lifted = async (
@@ -370,16 +378,20 @@ interface ChangeArgs {
 // due or whose category was lifted meanwhile lifts nothing more, which `liftsPending` tells from
 // the rows.
 const pendingLifts = (events: readonly StoredEvent[]): PendingLifts => {
-  const pending = new Map<RestrictionGround, ReadonlySet<string | null>>();
+  const pending = new Map<RestrictionGround, Set<string | null>>();
   for (const event of events) {
     const restriction = { type: event.type, payload: event.payload } as LedgerRestriction;
-    if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
-      const { grounds, categories } = restriction.payload;
-      for (const ground of grounds) {
-        pending.set(ground, new Set([...(pending.get(ground) ?? []), ...(categories ?? [null])]));
-      }
-    } else if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
-      pending.delete(restriction.payload.ground);
+    switch (restriction.type) {
+      case PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT:
+        for (const ground of restriction.payload.grounds) {
+          const lifts = pending.get(ground) ?? new Set();
+          for (const category of restriction.payload.categories ?? [null]) lifts.add(category);
+          pending.set(ground, lifts);
+        }
+        break;
+      case PROCESSING_RESTRICTED_EVENT:
+        pending.delete(restriction.payload.ground);
+        break;
     }
   }
   return pending;
@@ -393,11 +405,16 @@ const liftsPending = (
   pending: PendingLifts,
   rows: readonly StoredRestriction[],
   ground: RestrictionGround,
-): boolean =>
-  [...(pending.get(ground) ?? [])].some(
-    (category) =>
-      category === null || rows.some((row) => row.ground === ground && row.category === category),
+): boolean => {
+  const lifts = pending.get(ground);
+  return (
+    lifts !== undefined &&
+    [...lifts].some(
+      (category) =>
+        category === null || rows.some((row) => row.ground === ground && row.category === category),
+    )
   );
+};
 
 interface RestrictionState {
   readonly persons: Pick<Storage["persons"], "restrictions">;
@@ -517,7 +534,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
   checkPersonId(personId, "restrict");
   const ground = checkGround(options?.ground, "restrict");
   const categories =
-    options?.categories === undefined
+    options.categories === undefined
       ? null
       : checkCategoryNames({ categories: known, asked: options.categories, operation: "restrict" });
   // Every name is the app's: `checkCategoryNames` refused any other.
@@ -571,10 +588,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
             categories,
             since: new Date(at),
           });
-          await cancelLifts(transaction, personId, ground, [
-            ...categoriesOn(rows, ground),
-            ...(categories ?? []),
-          ]);
+          await callOffLifts(transaction, personId, ground, rows, categories);
         },
       };
     },
@@ -605,10 +619,7 @@ const liftPlan =
     return {
       restriction: { type: PROCESSING_RESTRICTION_LIFTED_EVENT, payload },
       apply: async (transaction, event) => {
-        await transaction.persons.unrestrict(personId, {
-          ...(ground === undefined ? {} : { ground }),
-          categories,
-        });
+        await transaction.persons.unrestrict(personId, { ground, categories });
         await lifted(transaction, event, payload, rows);
       },
     };
@@ -638,9 +649,9 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   checkPersonId(personId, "unrestrict");
   const notice = noticeMs(options?.notice);
   const ground =
-    options?.ground === undefined ? undefined : checkGround(options.ground, "unrestrict");
+    options.ground === undefined ? undefined : checkGround(options.ground, "unrestrict");
   const categories =
-    options?.categories === undefined
+    options.categories === undefined
       ? null
       : checkCategoryNames({
           categories: known,
@@ -850,10 +861,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       }
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const { ground, categories } = restriction.payload;
-        await cancelLifts(transaction, personId, ground, [
-          ...categoriesOn(before, ground),
-          ...(categories ?? []),
-        ]);
+        await callOffLifts(transaction, personId, ground, before, categories);
       } else {
         await lifted(transaction, event, restriction.payload, before);
       }

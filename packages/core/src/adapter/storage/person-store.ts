@@ -76,7 +76,7 @@ export interface UnrestrictArgs {
   /**
    * Every ground when omitted.
    */
-  readonly ground?: RestrictionGround;
+  readonly ground?: RestrictionGround | undefined;
   /**
    * Removes the rows of these categories alone; every row of the grounds when `null`.
    */
@@ -87,11 +87,11 @@ export interface ListIdleArgs {
   /**
    * Only the persons last active at or before it; every one when omitted.
    */
-  readonly activeBefore?: Date;
+  readonly activeBefore?: Date | undefined;
   /**
    * Leaves out the persons held past it; holds are not looked at when omitted.
    */
-  readonly releasedBy?: Date;
+  readonly releasedBy?: Date | undefined;
   readonly limit: number;
 }
 

@@ -8,11 +8,7 @@ import type {
   PersonStore,
   StoredPerson,
 } from "../../adapter/storage/person-store.ts";
-import {
-  DEFAULT_PERSONAL_CATEGORY,
-  type DueKey,
-  type PersonalKeyStore,
-} from "../../adapter/storage/personal-key-store.ts";
+import type { DueKey, PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { type Retention, retentionEnd, retentionStart } from "../../contracts/duration.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -141,8 +137,7 @@ export const retentionDueOf: RetentionDueOfFunction =
     const row = await stores.persons.get(personId);
     const past =
       keys === null
-        ? isIdle(row) &&
-          isPast(row.lastActiveAt, categories.of(DEFAULT_PERSONAL_CATEGORY)?.retention ?? null, now)
+        ? isIdle(row) && isPast(row.lastActiveAt, categories.default.retention, now)
         : (row?.restrictedSince ?? null) === null &&
           keys.every(({ category, lastActiveAt }) =>
             isPast(lastActiveAt, categories.of(category)?.retention ?? null, now),
@@ -266,6 +261,10 @@ export interface CreateRetentionSweepFunction {
 
 type Outcome = "forgotten" | "skipped" | "undone";
 
+// What `listIdle` and `listRetained` say of what they list, which their types leave open.
+type IdlePerson = StoredPerson & { readonly lastActiveAt: string };
+type RetainedKey = DueKey & { readonly retainedSince: string };
+
 // Where a forgetting is checked: on the store before its intention, and again in its transaction.
 type CheckedStores = Pick<StorageTransaction, "persons" | "personalKeys" | "eventStore">;
 
@@ -281,11 +280,11 @@ interface Swept {
 interface Sweepable<Due> {
   // The latest last activity due at `at`; every one is when omitted.
   activeBefore(at: number): Date | undefined;
-  // When one listed comes due; `null` for one with no activity recorded.
-  deadlineOf(due: Due): number | null;
+  // When one listed comes due.
+  deadlineOf(due: Due): number;
   list(args: {
-    readonly activeBefore?: Date;
-    readonly releasedBy?: Date;
+    readonly activeBefore?: Date | undefined;
+    readonly releasedBy?: Date | undefined;
     readonly limit: number;
   }): Promise<readonly Due[]>;
   // How many `list` lists with `activeBefore`, whatever their holds.
@@ -394,13 +393,11 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     return "forgotten";
   };
 
-  const persons = (retention: Retention): Sweepable<StoredPerson> => ({
+  const persons = (retention: Retention): Sweepable<IdlePerson> => ({
     activeBefore: (at) => new Date(retentionStart(at, retention)),
-    deadlineOf: ({ lastActiveAt }) =>
-      lastActiveAt === null ? null : retentionEnd(Date.parse(lastActiveAt), retention),
-    list: (args) => storage.persons.listIdle(args),
-    count: (activeBefore) =>
-      storage.persons.countIdle(activeBefore === undefined ? {} : { activeBefore }),
+    deadlineOf: ({ lastActiveAt }) => retentionEnd(Date.parse(lastActiveAt), retention),
+    list: (args) => storage.persons.listIdle(args) as Promise<readonly IdlePerson[]>,
+    count: (activeBefore) => storage.persons.countIdle({ activeBefore }),
     nextHoldEnd: (after) => storage.persons.nextHoldEnd(after),
     holdOf: (person) => person.hold,
     forget: (person, through) =>
@@ -408,17 +405,14 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
         person.person,
         { kind: "whole" },
         async (transaction) => {
-          const row = await transaction.persons.get(person.person);
-          if (row === null || row.restrictedSince !== null || row.forgottenAt !== null) {
-            return "skipped";
-          }
+          if (!isIdle(await transaction.persons.get(person.person))) return "skipped";
           return (await rowIsCurrent(transaction.eventStore, person.person, through, batchSize))
             ? "go"
             : "undone";
         },
         true,
       ),
-    hold: (person, hold) => storage.persons.hold(person.person, person.lastActiveAt ?? "", hold),
+    hold: (person, hold) => storage.persons.hold(person.person, person.lastActiveAt, hold),
     describe: (person) => ({ personId: person.person }),
   });
 
@@ -428,10 +422,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       deadlineOf: ({ lastActiveAt }) => retentionEnd(Date.parse(lastActiveAt), category.retention),
       list: (args) => storage.personalKeys.listDue({ ...args, category: category.name }),
       count: (activeBefore) =>
-        storage.personalKeys.countDue({
-          category: category.name,
-          ...(activeBefore === undefined ? {} : { activeBefore }),
-        }),
+        storage.personalKeys.countDue({ category: category.name, activeBefore }),
       nextHoldEnd: (after) =>
         storage.personalKeys.nextDueHoldEnd({ category: category.name, after }),
       holdOf: (due) => due.hold,
@@ -469,15 +460,13 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     ...exempt,
     ...(await storage.personalKeys.recordedCategories()).filter((name) => categories.ahead(name)),
   ];
-  const keptBeyond: Sweepable<DueKey> = {
+  const keptBeyond: Sweepable<RetainedKey> = {
     activeBefore: () => undefined,
-    deadlineOf: ({ retainedSince }) => Date.parse(retainedSince ?? ""),
+    deadlineOf: ({ retainedSince }) => Date.parse(retainedSince),
     list: async ({ releasedBy, limit }) =>
-      storage.personalKeys.listRetained({
-        except: await spared(),
-        ...(releasedBy === undefined ? {} : { releasedBy }),
-        limit,
-      }),
+      storage.personalKeys.listRetained({ except: await spared(), releasedBy, limit }) as Promise<
+        readonly RetainedKey[]
+      >,
     count: async () => storage.personalKeys.countRetained({ except: await spared() }),
     nextHoldEnd: async (after) =>
       storage.personalKeys.nextRetainedHoldEnd({ except: await spared(), after }),
@@ -546,8 +535,13 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   ): Promise<{ readonly forgotten: boolean; readonly kept: boolean }> => {
     try {
       const outcome = await sweepable.forget(due, through);
-      if (outcome !== "undone") return { forgotten: outcome === "forgotten", kept: true };
-      return { forgotten: false, kept: await hold(sweepable, due, at, false) };
+      switch (outcome) {
+        case "forgotten":
+        case "skipped":
+          return { forgotten: outcome === "forgotten", kept: true };
+        case "undone":
+          return { forgotten: false, kept: await hold(sweepable, due, at, false) };
+      }
     } catch (error) {
       // Newer code forgets it, or keeps it: no attempt is spent waiting for that code.
       if (metNewerCode(error)) {
@@ -574,9 +568,8 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     through: () => Promise<number>,
   ): Promise<Swept> => {
     const at = now.getTime();
-    const activeBefore = sweepable.activeBefore(at);
     const due = await sweepable.list({
-      ...(activeBefore === undefined ? {} : { activeBefore }),
+      activeBefore: sweepable.activeBefore(at),
       releasedBy: now,
       limit: RETENTION_SWEEP_LIMIT,
     });
@@ -606,12 +599,12 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
               sweepable.count(sweepable.activeBefore(now.getTime())),
               sweepable.list({ limit: 1 }),
             ]);
-            const deadline = first === undefined ? null : sweepable.deadlineOf(first);
             return {
               category: category.name,
               retention: formatRetention(category.retention),
               due,
-              nextDueAt: deadline === null ? null : new Date(deadline).toISOString(),
+              nextDueAt:
+                first === undefined ? null : new Date(sweepable.deadlineOf(first)).toISOString(),
             };
           },
         }),
@@ -656,7 +649,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   // wakes once too early, finds the hold over, and from then on reads the deadline of those free.
   const nextDueOf = async <Due>(sweepable: Sweepable<Due>, now: Date): Promise<number> => {
     const deadlineOf = (due: Due | undefined): number =>
-      (due === undefined ? null : sweepable.deadlineOf(due)) ?? Number.POSITIVE_INFINITY;
+      due === undefined ? Number.POSITIVE_INFINITY : sweepable.deadlineOf(due);
     const [first] = await sweepable.list({ limit: 1 });
     if (first === undefined || isReleasedBy(sweepable.holdOf(first), now)) {
       return deadlineOf(first);
