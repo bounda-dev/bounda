@@ -2226,9 +2226,10 @@ describe("redactedFeeds", () => {
       marked,
     });
 
-  it("tells the fields of the current shape a redacted field gives, as it is, made over, or read into", () => {
+  it("tells the marked fields of the current shape a redacted field gives, as it is, made over, or read into", () => {
     const stored = { value: null, kind: "home" };
-    expect(fedBy(({ value, kind }) => ({ address: value, kind }), stored)).toEqual({
+    const marked = ["address", "copy", "label"];
+    expect(fedBy(({ value, kind }) => ({ address: value, kind }), stored, marked)).toEqual({
       fields: ["address"],
       guessed: false,
     });
@@ -2239,11 +2240,16 @@ describe("redactedFeeds", () => {
           floors: 2,
         }),
         stored,
+        marked,
       ),
     ).toEqual({ fields: ["address"], guessed: false });
     // Read only once a text.
     expect(
-      fedBy(({ value }) => ({ address: typeof value === "string" ? value.trim() : null }), stored),
+      fedBy(
+        ({ value }) => ({ address: typeof value === "string" ? value.trim() : null }),
+        stored,
+        marked,
+      ),
     ).toEqual({ fields: ["address"], guessed: false });
     // Read only as a contact, which no text is.
     expect(
@@ -2253,13 +2259,18 @@ describe("redactedFeeds", () => {
           copy: value,
         }),
         stored,
+        marked,
       ),
     ).toEqual({ fields: ["copy", "address"], guessed: false });
     // A value made of it and of a field in the clear.
-    expect(fedBy(({ value, kind }) => ({ label: `${kind}: ${value}` }), stored)).toEqual({
+    expect(fedBy(({ value, kind }) => ({ label: `${kind}: ${value}` }), stored, marked)).toEqual({
       fields: ["label"],
       guessed: false,
     });
+    // Never a field the current shape does not mark, though made of it.
+    expect(
+      fedBy(({ value, kind }) => ({ address: value, kind, held: value !== null }), stored, marked),
+    ).toEqual({ fields: ["address"], guessed: false });
   });
 
   it("tells them by text alone where the upcasts never end on what they read of a value that takes any read", () => {

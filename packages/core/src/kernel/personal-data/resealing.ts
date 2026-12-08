@@ -363,11 +363,9 @@ export interface ResealPlan<Value> {
 export interface OpenedReseal<Value> {
   readonly categories: readonly string[];
   readonly movedFrom: readonly string[];
-  /**
-   * The fields sealed for good again in the shape the record is rewritten in, where its upcasts
-   * could not tell which of them what a redaction sealed for good gives: every marked one left
-   * `null`.
-   */
+  // The fields sealed for good again in the shape the record is rewritten in, where its upcasts
+  // could not tell which of them what a redaction sealed for good gives: every marked one left
+  // `null`.
   readonly guessed?: readonly string[];
   seal(keyOf: (category: string) => PersonalKey): Promise<Value>;
 }

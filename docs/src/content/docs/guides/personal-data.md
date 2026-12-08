@@ -1338,13 +1338,15 @@ readable where it is stored: `its upcasts cannot read "address" once what it com
 once that instance has stopped, the same call reaches it.
 
 A field sealed so stays redacted once its event is read or written in its current shape: the fields
-of that shape the sealed ones give read as `null` and are listed in `redacted` by the export, and
-the [backfill](#marking-a-field-later), writing the event in that shape, seals them for good again,
-under a key made for it and let go at once. Where the upcasters do not tell which fields those are,
-as when they read a sealed field only to decide on another, every field the type marks that they
-leave `null` counts, and the backfill logs it as a warning, `the upcasts of an event a redaction
-reached in an older shape do not tell which fields of its current shape what it sealed gives ...`,
-with the event's id and those fields.
+that shape marks that the sealed ones give read as `null` and are listed in `redacted` by the
+export, as a whole, `address` of `[street, city].join(" ")` with `street` sealed, and the same
+before the [backfill](#marking-a-field-later) writes the event in that shape as after, since the
+backfill seals them for good again, under a key made for it and let go at once. A field the shape
+does not mark reads as the upcasters make it, as `hasEmail` of `email !== null` reads `false`.
+Where the upcasters do not tell which fields those are, as when they read a sealed field only to
+decide on another, every field the type marks that they leave `null` counts, and the backfill logs
+it as a warning, `the upcasts of an event a redaction reached in an older shape do not tell which
+fields of its current shape what it sealed gives ...`, with the event's id and those fields.
 
 A redaction applied again, by a reconciliation or `applyAgain`, never applies some of its fields
 and not the others, which would count it applied and leave the rest readable. One that would

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type { Table } from "../../adapter/storage/table.ts";
 import type { Config, RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
@@ -15,7 +16,7 @@ import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataRedactedPayload, RedactedEvent } from "../../modules/bounda-events.ts";
-import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
@@ -2036,7 +2037,8 @@ describe.each([
       expect(await redactedOf(adapter)).toEqual([
         [{ type: "NameGiven", fields: ["first", "last"] }],
       ]);
-      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ fullName: "" }]);
+      // Null, as the field is once the walk writes it in its current shape, sealed for good.
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ fullName: null }]);
       expect(await contactData(older.app)).toEqual([
         {
           type: "NameGiven",
@@ -2148,10 +2150,7 @@ describe.each([
         expect(await redactedOf(adapter)).toEqual([
           [{ type: "AddressGiven", fields: ["street", "city"] }],
         ]);
-        const emptied = { street: null, city: null };
-        expect((await contactData(app)).map(({ data }) => data)).toEqual([
-          { address: deep ? { home: emptied } : emptied },
-        ]);
+        expect((await contactData(app)).map(({ data }) => data)).toEqual([{ address: null }]);
         expect(await contactData(older.app)).toEqual([
           {
             type: "AddressGiven",
@@ -2177,7 +2176,7 @@ describe.each([
       expect(redactedIn(kept, "name")).toBe(true);
       expect(kept?.payload).toMatchObject({ optIn: true });
       expect(await redactedOf(adapter)).toEqual([[{ type: "NameGiven", fields: ["name"] }]]);
-      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ greeting: "Hi " }]);
+      expect((await contactData(app)).map(({ data }) => data)).toEqual([{ greeting: null }]);
     });
 
     it("names what it sealed in the stored shape both as stored, for code before it, and as the current shape names it", async () => {
@@ -3431,6 +3430,238 @@ describe("an upcast that never ends on what it reads of a value that takes any r
     expect(heard).toEqual([
       { by: "policy", events: [{ type: "PhoneGiven", fields: ["phone"], schemaVersion: 1 }] },
     ]);
-    expect(await contactData(app)).toMatchObject([{ type: "PhoneGiven", redacted: ["phone"] }]);
+    expect(await contactData(app)).toEqual([
+      { type: "PhoneGiven", data: { phone: null }, redacted: ["phone"] },
+    ]);
   });
 });
+
+interface Row extends Readonly<Record<string, unknown>> {
+  readonly customerId: string;
+}
+
+// A read model of the customer's event in its current shape, `fields` its columns but the id, each
+// copied from the event, with a query of a customer's row.
+const copiedBy = (
+  event: string,
+  fields: Readonly<Record<string, (f: FieldsArgs["f"]) => unknown>>,
+) => ({
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      customerId: f.string().primaryKey().person(),
+      ...Object.fromEntries(Object.entries(fields).map(([field, column]) => [field, column(f)])),
+    }),
+  },
+  projections: {
+    customer: {
+      [event]: {
+        project: ({
+          event: { aggregateId, payload },
+          table,
+        }: {
+          readonly event: { readonly aggregateId: string; readonly payload: Row };
+          readonly table: Table<Row>;
+        }) =>
+          table.upsert({
+            customerId: aggregateId,
+            ...Object.fromEntries(Object.keys(fields).map((field) => [field, payload[field]])),
+          }),
+      },
+    },
+  },
+  queries: {
+    [`${event}Of`]: {
+      payload: ({ z }: PayloadArgs) => z.object({ customerId: z.string() }),
+      handler: ({
+        query,
+        table,
+      }: {
+        readonly query: { readonly payload: { readonly customerId: string } };
+        readonly table: Table<Row>;
+      }) => table.findOne({ customerId: query.payload.customerId }),
+    },
+  },
+});
+
+// An email of then; the code of now also says, in the clear, whether one was given, which a read
+// model keeps in a column that holds no `null`.
+const flaggedAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        emailGiven: {
+          payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+            z.object({
+              email: personal(z.string()).nullable(),
+              hasEmail: notPersonal(z.boolean()),
+            }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        emailGiven: {
+          upcasts: [({ email }: { email: string | null }) => ({ email, hasEmail: email !== null })],
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {
+    emails: copiedBy("emailGiven", {
+      email: (f) => f.string().optional().personal(),
+      hasEmail: (f) => f.boolean(),
+    }),
+  },
+} as unknown as Registry);
+
+// An address of then in two parts; one since, joined of them, which reads a part forgotten as
+// nothing.
+const streetedBefore = registryOf({
+  state: { initialState: {} },
+  events: {
+    addressGiven: {
+      payload: ({ z, personal }: EventPayloadArgs) =>
+        z.object({ street: personal(z.string()), city: personal(z.string()) }),
+      evolve: same,
+    },
+  },
+  commands: {
+    giveAddress: command("addressGiven", ["customerId", "street", "city"], ({ street, city }) => ({
+      street,
+      city,
+    })),
+  },
+  policies: {},
+  processes: {},
+});
+
+const joinedAfter = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        addressGiven: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({ address: personal(z.string()) }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        addressGiven: {
+          upcasts: [
+            ({ street, city }: { street: string | null; city: string | null }) => ({
+              address: [street, city].join(" "),
+            }),
+          ],
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {
+    places: copiedBy("addressGiven", { address: (f) => f.string().optional().personal() }),
+  },
+} as unknown as Registry);
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])(
+  "an event stored in an older shape whose fields code before it redacted, read by the code of now, on %s",
+  (_name, storeOf) => {
+    // What `write` wrote by code before, redacted by it beside the code of now, as each field of
+    // `fields`, read by the code of now: through its export and a rebuild of `readModel`, beside
+    // that code and once the walk wrote the event in its current shape.
+    const readBeforeAndAfter = async (
+      then: Registry,
+      now: Registry,
+      write: readonly [string, object],
+      fields: readonly string[],
+      readModel: string,
+    ) => {
+      const store = storeOf();
+      const first = await start(store, then);
+      await send(first.app, write[0], write[1]);
+      await first.app.runUntilIdle();
+      await first.stop();
+      const older = await start(store, then);
+      const beside = await start(store, now, { beside: older });
+      const [stored] = await contactOf(beside.adapter);
+      await older.app.redact("c-1", {
+        events: [
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: stored?.type,
+            id: stored?.id,
+            fields,
+          },
+        ],
+      } as never);
+      await beside.app.runUntilIdle();
+      const read = async (app: BoundaApp<Registry>) => {
+        await app.rebuildReadModel(readModel);
+        const queries = app.queries as unknown as Record<string, (payload: object) => unknown>;
+        return {
+          exported: await contactData(app),
+          row: await queries[`${stored?.type.charAt(0).toLowerCase()}${stored?.type.slice(1)}Of`]?.(
+            {
+              customerId: "c-1",
+            },
+          ),
+        };
+      };
+      const before = await read(beside.app);
+      await older.stop();
+      await beside.stop();
+      const later = await start(store, now);
+      await later.app.runUntilIdle();
+      const [walked] = await contactOf(later.adapter);
+      expect(walked?.metadata.schemaVersion).toBe(2);
+      return { before, after: await read(later.app), walked };
+    };
+
+    it("keeps a field the current shape does not mark as the upcast makes it of what was redacted, never sealing it", async () => {
+      const { before, after, walked } = await readBeforeAndAfter(
+        emailedBefore,
+        flaggedAfter,
+        ["giveEmail", { customerId: "c-1", email: "ann@example.com" }],
+        ["email"],
+        "emails",
+      );
+
+      // A row holds no column that reads `null`.
+      const read = {
+        exported: [{ type: "EmailGiven", data: { email: null }, redacted: ["email"] }],
+        row: { customerId: "c-1", hasEmail: false },
+      };
+      expect(before).toEqual(read);
+      expect(after).toEqual(read);
+      expect(redactedIn(walked, "email")).toBe(true);
+      expect(walked?.payload).toMatchObject({ hasEmail: false });
+    });
+
+    it("reads a marked field what was redacted gives as redacted, beside code before it as once the walk wrote it", async () => {
+      const { before, after, walked } = await readBeforeAndAfter(
+        streetedBefore,
+        joinedAfter,
+        ["giveAddress", { customerId: "c-1", street: "Kale Nagusia", city: "Bilbao" }],
+        ["street"],
+        "places",
+      );
+
+      const read = {
+        exported: [{ type: "AddressGiven", data: { address: null }, redacted: ["address"] }],
+        row: { customerId: "c-1" },
+      };
+      expect(before).toEqual(read);
+      expect(after).toEqual(read);
+      expect(redactedIn(walked, "address")).toBe(true);
+    });
+  },
+);

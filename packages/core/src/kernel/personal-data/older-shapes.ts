@@ -445,7 +445,7 @@ export interface RedactedFeedsArgs {
   readonly current: unknown;
   // The stored fields a redaction sealed for good.
   readonly redacted: readonly string[];
-  // The fields the current shape marks.
+  // The fields the current shape marks: no other is ever fed.
   readonly marked: readonly string[];
 }
 
@@ -464,7 +464,7 @@ export interface RedactedFeedsFunction {
 // conversion, as a contact the upcasts read an address of.
 const HELD_BEFORE: readonly ((field: string) => unknown)[] = [() => "redacted", probeValue];
 
-// The fields of the current shape that the redacted fields of an event stored in an older shape
+// The fields the current shape marks that the redacted fields of an event stored in an older shape
 // give: those that change once those read a value again in place of `null`, or that hold it.
 export const redactedFeeds: RedactedFeedsFunction = ({
   upcast,
@@ -494,6 +494,7 @@ export const redactedFeeds: RedactedFeedsFunction = ({
       if (origin !== null && redacted.includes(origin)) fed.add(field);
     }
   }
-  if (fed.size > 0) return { fields: [...fed], guessed: false };
+  const fields = [...fed].filter((field) => marked.includes(field));
+  if (fields.length > 0) return { fields, guessed: false };
   return { fields: marked.filter((field) => current[field] === null), guessed: true };
 };

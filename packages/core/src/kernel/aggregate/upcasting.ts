@@ -6,6 +6,7 @@ import { carryOpening, redactedIn, retainedHidden } from "../personal-data/event
 import { redactedFeeds } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { isRecord } from "../shared/merge-fields.ts";
 import { contextOf, readAs } from "./as-stored.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
 import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
@@ -96,9 +97,19 @@ type RedactedAs = (
   redacted: readonly string[],
 ) => readonly string[];
 
+// The event with each of `fields` it holds `null`, as a redaction that sealed it for good leaves it.
+const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEvent =>
+  fields.length === 0 || !isRecord(event.payload)
+    ? event
+    : {
+        ...event,
+        payload: { ...event.payload, ...Object.fromEntries(fields.map((f) => [f, null])) },
+      };
+
 // What `change` makes of an event read, and of its variant that reads what a forgetting kept as
 // `null`, each carrying what the personal-data store knew of the event, with what a redaction
-// sealed for good named as `redactedAs` names it, and what it was read from.
+// sealed for good named as `redactedAs` names it, and what it was read from. Each field
+// `redactedAs` names reads `null`, as once the event is written in that shape it is sealed for good.
 const rewritten = (
   event: StoredEvent,
   change: (held: StoredEvent) => StoredEvent,
@@ -108,16 +119,18 @@ const rewritten = (
   if (changed === event) return event;
   const held = retainedHidden(event);
   const hidden = held === null ? undefined : change(held);
-  for (const each of [changed, hidden]) if (each !== undefined) readAs(each, event);
   const redacted = redactedIn(event);
-  return carryOpening(
-    event,
-    changed,
-    hidden,
+  const { payload } = changed;
+  const named =
     redactedAs === undefined || redacted.length === 0
       ? undefined
-      : redactedAs(event, changed, redacted),
-  );
+      : redactedAs(event, changed, redacted).filter(
+          (field) => isRecord(payload) && payload[field] !== undefined,
+        );
+  const read = redactedAway(changed, named ?? []);
+  const readHidden = hidden === undefined ? undefined : redactedAway(hidden, named ?? []);
+  for (const each of [read, readHidden]) if (each !== undefined) readAs(each, event);
+  return carryOpening(event, read, readHidden, named);
 };
 
 const guarded = ({
