@@ -24,6 +24,8 @@ import {
   checkRetiredMarks,
   checkStoredTypes,
   knownVersionOf,
+  processStateHistory,
+  stateHistoryOf,
   storedTypesOf,
 } from "./stored-types.ts";
 
@@ -170,6 +172,19 @@ describe("knownVersionOf", () => {
     for (const type of [...Object.values(BOUNDA_EVENTS), TENANT_FORGOTTEN_EVENT]) {
       expect(RUNTIME_EVENT_TYPES as readonly string[], type).toContain(type);
     }
+  });
+});
+
+describe("stateHistoryOf", () => {
+  it("gives the state a process's lifecycle event carries, and none to an aggregate's own event, whatever it is named", () => {
+    expect(
+      stateHistoryOf({ aggregates: withProcesses, aggregateType: PAYMENT, type: "ProcessStarted" })
+        ?.schemaVersion,
+    ).toBe(3);
+    expect(
+      stateHistoryOf({ aggregates: withProcesses, aggregateType: "order", type: "ProcessStarted" }),
+    ).toBeNull();
+    expect(processStateHistory(withProcesses, "order")).toBeNull();
   });
 });
 

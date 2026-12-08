@@ -1615,6 +1615,32 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     });
   });
 
+  it("names the instance while its state holds a personal value in the clear, and nobody for one that never held any, when its marks name no person", async () => {
+    const storage: Storage = await memory().createStorage();
+    const stream = processAggregateType("shop.anonymous");
+    const start = (instance: string, phone: string | null): PendingEvent => ({
+      ...event(stream, instance, 1, "ProcessStarted", { state: { phone }, eventId: "e" }),
+      metadata: { ...metadata, system: true },
+    });
+    await appendAll(storage, start("i-1", "+34"), start("i-2", null));
+    await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    for (const instance of ["i-1", "i-2"]) {
+      await storage.deadLetterStore.add({
+        ...deadlineLetter("shop.anonymous", stream),
+        id: `l-${instance}`,
+        aggregateId: instance,
+      });
+    }
+    const sealed = await reseal(storage).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
+    expect(sealed.resealed).toBe(1);
+    expect(await storage.deadLetterStore.get("l-i-1")).toMatchObject({ statePerson: "i-1" });
+    expect(await storage.deadLetterStore.get("l-i-2")).not.toHaveProperty("statePerson");
+  });
+
   it("names the instance whose state held a value sealed when its marks name no person, though that value is forgotten since", async () => {
     const storage: Storage = await memory().createStorage();
     const stream = processAggregateType("shop.anonymous");
@@ -1637,6 +1663,16 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
           metadata: { ...metadata, system: true },
         },
       ],
+    });
+    // An event that carries no state after it: what held the state is the start.
+    await appendAll(storage, {
+      ...event(stream, "i-1", 2, "ProcessEventParked", {
+        eventId: "p-1",
+        eventType: "OrderPlaced",
+        aggregateType: "shop",
+        aggregateId: "s-1",
+      }),
+      metadata: { ...metadata, system: true },
     });
     expect(await removeKeys(storage.personalKeys, "i-1")).toBe(true);
     await storage.personalKeys.add("c-1", "default", await newStoredKey());

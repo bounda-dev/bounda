@@ -1359,6 +1359,13 @@ describe("planUpcastReseal", () => {
       payload: { mail: "a@b.c" },
     });
     expect(byAggregate).toMatchObject({ person: "c-3" });
+    // Whether or not it holds a value there yet, as the store names it as it appends.
+    expect(
+      plan(upcasting({ person: null, fields: ["email"], categories: {} }), {
+        aggregateId: "c-4",
+        payload: {},
+      }),
+    ).toMatchObject({ person: "c-4" });
     if (byAggregate === null || byAggregate === "unsealable" || "bare" in byAggregate) {
       throw new Error("no plan");
     }
@@ -1695,6 +1702,21 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
     expect(planUpcastReseal({ event: lifecycle({ email: "ana@example.com" }), aggregates })).toBe(
       "unsealable",
     );
+  });
+
+  it("names the instance only while the state holds a personal value, when its marks name no person field", () => {
+    const aggregates = withState({ person: null, fields: ["contact"], categories: {} });
+    expect(planUpcastReseal({ event: lifecycle({ email: null }), aggregates })).toEqual({
+      bare: {
+        state: { contact: null, customerId: null },
+        eventId: "e-9",
+        eventType: "SignupStarted",
+      },
+      schemaVersion: 2,
+    });
+    expect(
+      planUpcastReseal({ event: lifecycle({ email: "ana@example.com" }), aggregates }),
+    ).toMatchObject({ person: "o-1", schemaVersion: 2 });
   });
 
   it("seals the field its upcasts rename under the person the current state names, keeping unopened an envelope they carry to a key the schema no longer declares", async () => {

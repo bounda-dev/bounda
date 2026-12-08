@@ -843,41 +843,39 @@ describe("handedOutPayload", () => {
 });
 
 // A customer whose onboarding's state held `email`, `contact` since, with `step` beside it.
-const onboarding = buildAggregates({
-  registry: {
-    aggregates: {
-      customer: {
-        state: { initialState: {} },
-        events: {},
-        commands: {},
-        policies: {},
-        processes: {
-          onboarding: {
-            module: {
-              config: () => ({ startedBy: [] }),
-              state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
-                z.object({
-                  contact: personal(z.string()).nullable().default(null),
-                  step: notPersonal(z.string()).default("new"),
-                }),
-            },
-            handlers: {},
-            stateUpcasts: {
-              upcasts: [
-                ({ email, ...rest }: { readonly email: string | null }) => ({
-                  ...rest,
-                  contact: email,
-                }),
-              ],
+const onboardingWith = (
+  upcast: (state: { readonly email: string | null }, context: UpcastContext) => unknown,
+) =>
+  buildAggregates({
+    registry: {
+      aggregates: {
+        customer: {
+          state: { initialState: {} },
+          events: {},
+          commands: {},
+          policies: {},
+          processes: {
+            onboarding: {
+              module: {
+                config: () => ({ startedBy: [] }),
+                state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
+                  z.object({
+                    contact: personal(z.string()).nullable().default(null),
+                    step: notPersonal(z.string()).default("new"),
+                  }),
+              },
+              handlers: {},
+              stateUpcasts: { upcasts: [upcast] },
             },
           },
         },
       },
-    },
-    readModels: {},
-  } as unknown as Registry,
-  ports: {},
-});
+      readModels: {},
+    } as unknown as Registry,
+    ports: {},
+  });
+
+const onboarding = onboardingWith(({ email, ...rest }) => ({ ...rest, contact: email }));
 
 const contactGiven = {
   aggregateType: "process:customer.onboarding",
@@ -908,5 +906,18 @@ describe("redaction targets of a process's state", () => {
     expect(handedOut(onboarding, now)).toBe(now);
     const ahead = { ...now, schemaVersion: 3 };
     expect(handedOut(onboarding, ahead)).toBe(ahead);
+  });
+
+  it("are handed out through upcasts that read the lifecycle event's type, which is never renamed", () => {
+    const typed = onboardingWith(({ email, ...rest }, { type }) => ({
+      ...rest,
+      contact: email,
+      step: type === PROCESS_EVENTS.started ? "new" : "going",
+    }));
+    expect(handedOut(typed, { ...contactGiven, fields: ["email"], schemaVersion: 1 })).toEqual({
+      ...contactGiven,
+      fields: ["contact"],
+      schemaVersion: 2,
+    });
   });
 });

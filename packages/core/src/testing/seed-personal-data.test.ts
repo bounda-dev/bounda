@@ -9,7 +9,7 @@ import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
-import { createTestApp, type SeededEvent } from "./index.ts";
+import { createTestApp, type SeededEvent, type SeededMarks } from "./index.ts";
 import { stamped } from "./stamped.ts";
 
 const same = ({ state }: { readonly state: object }) => state;
@@ -380,6 +380,37 @@ describe("createTestApp events of a process's stream with personal data", () => 
     await app.runUntilIdle();
 
     expect(steps).toEqual([{ customerId: "c-1", email: "c-1@example.com" }]);
+    await app.stop();
+  });
+
+  it("seals each value its marks name beside a field that holds nothing, and names nobody for a state that holds nothing personal", async () => {
+    const adapter = memory();
+    const started = (aggregateId: string, state: object, marks: SeededMarks): SeededEvent => ({
+      aggregateType: "process:customer.onboarding",
+      aggregateId,
+      type: "ProcessStarted",
+      payload: { state, eventId: `e-${aggregateId}` },
+      marks,
+    });
+    const { app } = await createTestApp({
+      registry: onboarding,
+      adapter,
+      events: [
+        started(
+          "c-2",
+          { customerId: "c-2", phone: null, email: "c-2@example.com" },
+          { person: "customerId", fields: ["phone", "email"] },
+        ),
+        started("c-3", { email: null }, { fields: ["email"] }),
+      ],
+    });
+    const [named, nobody] = await stored(adapter);
+    const state = fieldOf(named, "state") as Record<string, unknown>;
+    expect(named?.person).toBe("c-2");
+    expect(state.phone).toBeNull();
+    expect(isSealed(state.email)).toBe(true);
+    expect(nobody?.person).toBeNull();
+    expect(fieldOf(nobody, "state")).toEqual({ email: null });
     await app.stop();
   });
 });

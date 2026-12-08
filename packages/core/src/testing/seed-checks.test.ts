@@ -119,6 +119,7 @@ describe("createTestApp events that no version could have stored", () => {
         registered({ marks: { person: "phone", fields: ["email"] } }),
         registered({ marks: { person: "customerId", fields: ["email"] }, person: "c-2" }),
         registered({ marks: { person: "customerId", fields: ["email"] }, person: "c-1" }),
+        registered({ payload: {}, marks: { person: "customerId", fields: ["email"] } }),
       ]),
     ).toEqual(
       refused(
@@ -130,6 +131,7 @@ describe("createTestApp events that no version could have stored", () => {
         `${label(4)} gives "phone" a category, but does not mark it`,
         `${label(5)} names no person in "phone"`,
         `${label(6)} names the person "c-2", but its marks name "c-1"`,
+        `${label(8)} names no person in "customerId"`,
       ),
     );
   });
@@ -216,6 +218,16 @@ describe("createTestApp events that no version could have stored", () => {
           marks: { fields: ["email"] },
           person: "c-2",
         },
+      ],
+    });
+    await app.stop();
+  });
+
+  it("accepts marks of an event that holds none of the fields they mark, naming its stream's id", async () => {
+    const { app } = await createTestApp({
+      registry,
+      events: [
+        registered({ payload: { customerId: "c-1" }, marks: { fields: ["email"] }, person: "c-1" }),
       ],
     });
     await app.stop();
