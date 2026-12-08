@@ -95,14 +95,14 @@ export const recordLineageStatements: RecordLineageStatementsFunction = ({
   return statements;
 };
 
-export interface SelectLineageNamesFunction {
+export interface SelectLineageNamesStatementFunction {
   (table: string): string;
 }
 
 /**
  * The statement that reads every name of every lineage, each row one `lineageNameOfRow` decodes.
  */
-export const selectLineageNamesStatement: SelectLineageNamesFunction = (table) =>
+export const selectLineageNamesStatement: SelectLineageNamesStatementFunction = (table) =>
   `SELECT "kind", "scope", "name", "identity", "role" FROM ${table}`;
 
 export interface LineageNameOfRowFunction {

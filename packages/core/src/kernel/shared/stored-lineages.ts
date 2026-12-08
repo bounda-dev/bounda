@@ -95,8 +95,8 @@ interface Held {
  * of it. A lineage keeps the identity the store recorded for its names other than those it merges
  * in; one the store records none of takes its oldest former name, or its current or retired name.
  * A lineage that merges in names of another recorded identity takes in every name recorded of it,
- * those it no longer declares too. A name recorded in a lineage is never another's: every rule
- * below keeps it so, refusing rather than reading one lineage's events as another's.
+ * those it no longer declares too. A name recorded in a lineage is never another's: the conflicts
+ * keep it so, refusing rather than reading one lineage's events as another's.
  */
 export const resolveLineages: ResolveLineagesFunction = ({ declared, stored }) => {
   const rows = new Map(stored.map((row) => [keyOf(row.kind, row.scope, row.name), row]));

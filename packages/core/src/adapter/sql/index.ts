@@ -122,7 +122,7 @@ export type {
   LineageNamesTableStatementFunction,
   RecordLineageStatementsArgs,
   RecordLineageStatementsFunction,
-  SelectLineageNamesFunction,
+  SelectLineageNamesStatementFunction,
 } from "./lineage-names.ts";
 export {
   lineageNameOfRow,
