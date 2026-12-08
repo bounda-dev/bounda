@@ -41,6 +41,7 @@ import {
   forgetAgain,
   NEVER_DUE,
 } from "./reconciliation.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 // Each error line as its message, marked when it carries no error.
@@ -2169,11 +2170,13 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       categories = NO_CATEGORIES,
       reconcileEveryMs = EVERY,
       pageSize,
+      logger = silentLogger,
     }: {
       readonly entries?: readonly ForgetLedgerEntry[];
       readonly categories?: typeof NO_CATEGORIES;
       readonly reconcileEveryMs?: number;
       readonly pageSize?: number;
+      readonly logger?: Logger;
     } = {},
   ) => {
     const storage = await memory().createStorage();
@@ -2187,12 +2190,24 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       readsSince = 0;
       fails = which;
     };
+    let transactionsFail = false;
+    let appendsFail = false;
     const ids = createSequentialIdGenerator({ prefix: "carried" });
     const reconciliation = createForgetLedgerReconciliation({
       recipients: NO_RECIPIENTS,
       intentions: createForgetIntentions({
         categories: unrecordedCategories,
-        ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+        ledger: boundForgetLedger({
+          ledger: {
+            ...ledger,
+            append: async (appended) => {
+              if (appendsFail) throw new Error("ledger takes no entry");
+              return ledger.append(appended);
+            },
+          },
+          timeoutMs: 1_000,
+          clock,
+        }),
         ids,
         clock,
         logger: silentLogger,
@@ -2206,10 +2221,14 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
           return ledger.readLanded(args);
         },
       },
-      storage,
+      storage: {
+        ...storage,
+        transact: (work) =>
+          transactionsFail ? Promise.reject(new Error("database is down")) : storage.transact(work),
+      },
       ids,
       clock,
-      logger: silentLogger,
+      logger,
       concurrencyRetries: 3,
       categories,
       batchSize: 10,
@@ -2218,7 +2237,20 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       ...(pageSize === undefined ? {} : { pageSize }),
     });
     const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
-    return { storage, ledger, reconciliation, reconcileAt, failReads };
+    return {
+      storage,
+      ledger,
+      reconciliation,
+      reconcileAt,
+      failReads,
+      reads: () => readsSince,
+      failTransactions: () => {
+        transactionsFail = true;
+      },
+      failAppends: () => {
+        appendsFail = true;
+      },
+    };
   };
 
   const carried = (eventId: string, ms: number): ForgetLedgerEntry => ({
@@ -2293,6 +2325,34 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     ]);
   });
 
+  it("is not copied again by a round that fails before its young copy, however many pages past the failure the copy lies", async () => {
+    const lacked = entry("c-2", "e-2", NOW.toISOString());
+    const { ledger, reconcileAt, failReads } = await setUpKept(KEEP_FOR_MS, {
+      entries: [waiting, lacked],
+      pageSize: 1,
+    });
+    await reconcileAt(HALF_MS);
+    failReads((read) => read === 2);
+    expect(await reconcileAt(HALF_MS + 1_000)).toEqual({ failed: new Error("ledger is down") });
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      waiting,
+      lacked,
+      carried("carried-1", HALF_MS),
+    ]);
+  });
+
+  it("is looked for past a failed read page by page, up to the first short one", async () => {
+    const { reconcileAt, failReads, reads } = await setUpKept(KEEP_FOR_MS, {
+      entries: [waiting, entry("c-2", "e-2", NOW.toISOString())],
+      pageSize: 2,
+    });
+    await reconcileAt(HALF_MS);
+    failReads((read) => read === 2);
+    await reconcileAt(HALF_MS + 1_000);
+    // The first page, the one that fails, and the copy's alone, which is short.
+    expect(reads()).toBe(3);
+  });
+
   it("is copied from the last copy once the store erased it on its own", async () => {
     const { ledger, reconcileAt } = await setUpKept();
     await reconcileAt(HALF_MS);
@@ -2340,6 +2400,86 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
         committed: false,
       },
     ]);
+  });
+
+  it("is not copied again while its young copy stands for it, though the copy landed before it", async () => {
+    const copy = carried("copied", HALF_MS);
+    const { ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, { entries: [copy, waiting] });
+    await reconcileAt(HALF_MS + 1_000);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, copy]);
+  });
+
+  it("is never an intention left for being young, though older than a short keepFor copies at", async () => {
+    const young = intended("c-2", "e-2", NOW.toISOString());
+    const { ledger, reconcileAt } = await setUpKept(4_000, {
+      entries: [young],
+      reconcileEveryMs: 1_000,
+    });
+    await reconcileAt(FORGET_LEDGER_GRACE_MS - 1);
+    expect(await ledger.read({ limit: 10 })).toEqual([young]);
+  });
+
+  it("is neither a refused redaction's intention nor its withdrawal in a round that fails on newer code", async () => {
+    const ahead = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+    const intention = {
+      ...intended("c-2", "r-1", NOW.toISOString()),
+      redaction: {
+        events: [{ id: "e-2", aggregateType: "c", aggregateId: "c-2", type: "T", fields: ["f"] }],
+      },
+    };
+    const withdrawal = { ...withdrawalOf(intention), committed: false as const };
+    const { storage, ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, {
+      entries: [ahead, intention, withdrawal],
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          version: 1,
+          id: "e-1",
+        }),
+      ],
+    });
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+    expect(await ledger.read({ limit: 10 })).toEqual([ahead, intention, withdrawal]);
+  });
+
+  it("is not what a round makes of an entry it fails to apply for any reason but newer code", async () => {
+    const lacked = entry("c-2", "e-2", NOW.toISOString());
+    const { storage, ledger, reconcileAt, failTransactions } = await setUpKept(KEEP_FOR_MS, {
+      entries: [lacked],
+    });
+    await keyed(storage, ["c-2"]);
+    failTransactions();
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new Error("database is down") });
+    expect(await ledger.read({ limit: 10 })).toEqual([lacked]);
+  });
+
+  it("is left as it was by a round that cannot write its copy, which fails with why, or logs why and fails with what failed first", async () => {
+    const errors: unknown[] = [];
+    const { ledger, reconcileAt, failReads, failAppends } = await setUpKept(KEEP_FOR_MS, {
+      pageSize: 1,
+      logger: loggingErrors(errors),
+    });
+    failAppends();
+    expect(await reconcileAt(HALF_MS)).toEqual({
+      failed: expect.any(ForgetLedgerUnavailableError),
+    });
+    failReads((read) => read === 2);
+    expect(await reconcileAt(HALF_MS + 1_000)).toEqual({ failed: new Error("ledger is down") });
+    const failed =
+      "forget ledger could not be reconciled; persons a restored backup brought back are not forgotten yet";
+    expect(errors).toEqual([
+      failed,
+      "forget ledger's entries left to apply later could not be carried",
+      failed,
+    ]);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting]);
   });
 
   it("is never copied in a ledger that keeps every entry", async () => {
