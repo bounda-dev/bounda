@@ -16,6 +16,7 @@ import {
 } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
+import type { ProcessEntry } from "./process.ts";
 import { projectedTypes, projectionTriggers } from "./projection.ts";
 import type { Registry } from "./registry.ts";
 
@@ -110,6 +111,32 @@ const requireImplementations = (
         problems.push({ path: at, message: 'missing export "default" or "create"' });
       }
     }
+  }
+};
+
+// The exports an event's upcast module may have besides `upcasts`, which a state's may not.
+const EVENT_ONLY_EXPORTS = ["formerly", "merged", "retired"] as const;
+
+const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: string): void => {
+  const module = process.stateUpcasts as object;
+  const besides = EVENT_ONLY_EXPORTS.filter((name) => Reflect.get(module, name) !== undefined);
+  if (besides.length > 0) {
+    problems.push({
+      path,
+      message: `exports ${besides.map((name) => `"${name}"`).join(", ")}: state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+    });
+  }
+  if (process.module.state === undefined) {
+    problems.push({ path, message: "the process declares no state to upcast" });
+  }
+  const upcasts: unknown = Reflect.get(module, "upcasts");
+  if (upcasts === undefined) {
+    problems.push({ path, message: 'missing export "upcasts"' });
+  } else if (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction)) {
+    problems.push({
+      path,
+      message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
+    });
   }
 };
 
@@ -244,6 +271,9 @@ const validateAggregate = (
     }
     for (const [field, handler] of Object.entries(process.deadlines ?? {})) {
       requireFunction(problems, handler, `${base}.processes.${key}.deadlines.${field}`, "handler");
+    }
+    if (process.stateUpcasts !== undefined) {
+      validateStateUpcasts(problems, process, `${base}.processes.${key}.stateUpcasts`);
     }
   }
 };

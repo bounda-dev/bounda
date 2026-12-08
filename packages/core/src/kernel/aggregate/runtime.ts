@@ -5,7 +5,21 @@ import type { Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 
-export interface EventRuntime {
+/**
+ * The schema history of what an event carries: its payload, or a process's state.
+ */
+export interface SchemaHistory {
+  /**
+   * Oldest first; empty for one that never changed.
+   */
+  readonly upcasts: readonly Upcast<never, unknown>[];
+  /**
+   * `upcasts.length + 1`: what new events are written with.
+   */
+  readonly schemaVersion: number;
+}
+
+export interface EventRuntime extends SchemaHistory {
   readonly key: string;
   readonly type: string;
   readonly schema: z.ZodType | null;
@@ -13,14 +27,6 @@ export interface EventRuntime {
   readonly evolve:
     | ((args: { readonly state: object; readonly event: StoredEvent }) => unknown)
     | null;
-  /**
-   * The event's schema history, oldest first; empty for an event whose payload never changed.
-   */
-  readonly upcasts: readonly Upcast<never, unknown>[];
-  /**
-   * `upcasts.length + 1`: what new events of this type are written with.
-   */
-  readonly schemaVersion: number;
   /**
    * `null` for an event without personal marks.
    */
@@ -77,6 +83,9 @@ export interface AggregateRuntime {
   readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
+  // By process key, the schema history of each process's state, which the lifecycle events that
+  // carry it are written and read in: here, since what reads the store knows only the aggregates.
+  readonly processStates: Readonly<Record<string, SchemaHistory>>;
 }
 
 /**

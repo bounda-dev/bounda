@@ -10,10 +10,10 @@ import { toKebabCase } from "../../modules/naming.ts";
 import { fieldCategory } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
-import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { PROCESS_EVENTS, PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { typeOfStored } from "./lineage.ts";
-import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, SchemaHistory } from "./runtime.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -21,11 +21,29 @@ const BOUNDA_TYPES: ReadonlySet<string> = new Set(
 
 const PROCESS_TYPES: ReadonlySet<string> = new Set(Object.values(PROCESS_EVENTS));
 
+const STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
+
 export interface KnownVersionArgs {
   readonly aggregates: AggregatesRuntime;
   readonly aggregateType: string;
   readonly type: string;
 }
+
+export interface StateHistoryOfFunction {
+  (args: KnownVersionArgs): SchemaHistory | null;
+}
+
+/**
+ * The schema history of the process state a lifecycle event of that kind carries: that of the
+ * process whose instances the aggregate type holds. `null` for a kind that carries none, and for a
+ * process the registry does not have.
+ */
+export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) => {
+  const process = processOfStream(aggregateType);
+  if (process === null || !STATE_TYPES.has(type)) return null;
+  const dot = process.indexOf(".");
+  return aggregates.byName[process.slice(0, dot)]?.processStates[process.slice(dot + 1)] ?? null;
+};
 
 export interface KnownVersionFunction {
   (args: KnownVersionArgs): number | null;
@@ -34,16 +52,22 @@ export interface KnownVersionFunction {
 /**
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
- * version the runtime writes them in, and a type stored under a former or merged name in its
- * event's. The aggregate type and the type alone tell whose a kind is, as the catalogue keeps it,
- * since no event of the app can be named `ScheduledCommandFailed`, nor formerly or merged.
+ * version the runtime writes them in, but for those that carry the process's state, read in the
+ * state's, and in any version for a process the registry does not have; a type stored under a
+ * former or merged name in its event's. The aggregate type and the type alone tell whose a kind
+ * is, as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`,
+ * nor formerly or merged.
  */
 export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
     return BOUNDA_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
   if (processOfStream(aggregateType) !== null) {
-    return PROCESS_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
+    if (!PROCESS_TYPES.has(type)) return null;
+    if (!STATE_TYPES.has(type)) return RUNTIME_SCHEMA_VERSION;
+    return (
+      stateHistoryOf({ aggregates, aggregateType, type })?.schemaVersion ?? Number.POSITIVE_INFINITY
+    );
   }
   if (type === SCHEDULED_COMMAND_FAILED_EVENT) return RUNTIME_SCHEMA_VERSION;
   const current = typeOfStored({ aggregates, aggregateType, type });
@@ -181,7 +205,11 @@ const problemOf = (
         : `Carry those ${type} had into ${fileOf(current)}.upcast.ts`
     }`;
   }
-  return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
+  const carries =
+    stateHistoryOf({ aggregates, aggregateType, type }) === null
+      ? "was written"
+      : `carries the state of the process ${processOfStream(aggregateType)}`;
+  return `${qualified} ${carries} in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
 };
 
 /**

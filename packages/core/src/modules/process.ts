@@ -7,6 +7,7 @@ import type { EmptyPayload, PayloadArgs } from "./payload.ts";
 import type { NotPersonalFunction, PersonalFunction, PersonFunction } from "./personal.ts";
 import type { RestrictionBasis } from "./personal-data.ts";
 import type { ReactionForgetFunction } from "./policy.ts";
+import type { Upcasts } from "./upcast.ts";
 
 /**
  * The event modules of every aggregate of the app, keyed by aggregate.
@@ -152,12 +153,24 @@ export interface ProcessHandlerModule {
   readonly handler: (args: never) => unknown;
 }
 
+/**
+ * A process's `state.upcast.ts`: the schema history of its state, one function per version the
+ * state has had, oldest first, the last one producing what the `state` schema takes today. The
+ * lifecycle events that carry the state are written with `upcasts.length + 1` as their
+ * `schemaVersion`, and a state stored with version `v` is passed through the upcasts from index
+ * `v - 1` on when it is read, then parsed with the schema.
+ */
+export interface ProcessStateUpcastsModule {
+  readonly upcasts: Upcasts<unknown>;
+}
+
 export interface ProcessEntry {
   readonly module: ProcessModule;
   // By the event's aggregate, then its camelCase name: `handlers.payment.paymentFailed`.
   readonly handlers: Readonly<Record<string, Readonly<Record<string, ProcessHandlerModule>>>>;
   // By field, with `timeout` for `at-timeout.ts`.
   readonly deadlines?: Readonly<Record<string, ProcessHandlerModule>>;
+  readonly stateUpcasts?: ProcessStateUpcastsModule;
 }
 
 /**
@@ -168,6 +181,18 @@ export type ProcessStateOf<Module> = Module extends {
 }
   ? Schema extends z.ZodType
     ? z.output<Schema>
+    : never
+  : EmptyPayload;
+
+/**
+ * What a process's `state` schema takes: its input, before defaults fill it, which the last upcast
+ * of its `state.upcast.ts` returns. Empty when it declares no state.
+ */
+export type ProcessStateInputOf<Module> = Module extends {
+  readonly state: (args: never) => infer Schema;
+}
+  ? Schema extends z.ZodType
+    ? z.input<Schema>
     : never
   : EmptyPayload;
 

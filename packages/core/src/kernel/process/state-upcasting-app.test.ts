@@ -1,0 +1,370 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { PendingEvent } from "../../adapter/storage/event-store.ts";
+import type { RuntimeConfig } from "../../config/types.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { memory } from "../../memory/index.ts";
+import type { CommandPayloadArgs } from "../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
+import type { Registry } from "../../modules/registry.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
+import { createTestApp, createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
+import { PROCESS_EVENTS } from "./lifecycle.ts";
+
+type State = Readonly<Record<string, unknown>>;
+
+interface StepArgs {
+  readonly state: State;
+  readonly after: (delay: string) => string;
+}
+
+type Step = (args: StepArgs) => unknown;
+
+// What one deployment of the app declares for the process `order.orderPayment`.
+interface Version {
+  readonly state?: (args: ProcessStateArgs) => unknown;
+  readonly stateUpcasts?: readonly ((state: never, context: UpcastContext) => unknown)[];
+  readonly handlers?: Readonly<Record<string, Step>>;
+  readonly deadlines?: Readonly<Record<string, Step>>;
+  // Without the process, as code that removed it.
+  readonly removed?: boolean;
+}
+
+const seen: { readonly step: string; readonly state: State }[] = [];
+const contexts: UpcastContext[] = [];
+
+const record =
+  (step: string, returns: (state: State) => unknown = () => undefined): Step =>
+  ({ state }) => {
+    seen.push({ step, state });
+    return returns(state);
+  };
+
+const command = (event: string) => ({
+  module: {
+    payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+      z.object({ orderId: notPersonal(z.string()) }),
+    handler: ({ events }: { events: Record<string, () => unknown> }) => [events[event]?.()],
+  },
+});
+
+const kept = { evolve: ({ state }: { state: object }) => state };
+
+const steps = (byKey: Readonly<Record<string, Step>>) =>
+  Object.fromEntries(Object.entries(byKey).map(([key, handler]) => [key, { handler }]));
+
+const registryOf = ({ state, stateUpcasts, handlers = {}, deadlines, removed }: Version) =>
+  stamped({
+    aggregates: {
+      order: {
+        events: { orderPlaced: kept, orderPaid: kept, orderArchived: kept },
+        commands: {
+          placeOrder: command("orderPlaced"),
+          payOrder: command("orderPaid"),
+          archiveOrder: command("orderArchived"),
+        },
+        policies: {},
+        processes: removed
+          ? {}
+          : {
+              orderPayment: {
+                module: {
+                  config: ({
+                    events,
+                  }: {
+                    events: { order: Record<"OrderPlaced" | "OrderArchived", string> };
+                  }) => ({
+                    startedBy: [events.order.OrderPlaced],
+                    completedBy: [events.order.OrderArchived],
+                    timeout: "48h",
+                  }),
+                  ...(state === undefined ? {} : { state }),
+                },
+                handlers: { order: steps(handlers) },
+                ...(deadlines === undefined ? {} : { deadlines: steps(deadlines) }),
+                ...(stateUpcasts === undefined ? {} : { stateUpcasts: { upcasts: stateUpcasts } }),
+              },
+            },
+        ports: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+const HOUR_MS = 60 * 60 * 1000;
+const START = new Date("2026-01-01T00:00:00.000Z");
+const REMINDER_AT = "2026-01-01T01:00:00.000Z";
+
+// The state the instances were first written with: an `amount`, and a reminder an hour on.
+const first: Version = {
+  state: ({ z, deadline }) => z.object({ amount: z.int().default(0), reminder: deadline() }),
+  handlers: { orderPlaced: ({ after }) => ({ amount: 5, reminder: after("1h") }) },
+  deadlines: { reminder: () => ({ reminder: null }) },
+};
+
+interface FirstState {
+  readonly amount: number;
+  readonly reminder: string | null;
+}
+
+interface SecondState {
+  readonly total: number;
+  readonly reminder: string | null;
+}
+
+// `amount` became `total`, and the state took a currency, defaulted.
+const second = (overrides: Partial<Version> = {}): Version => ({
+  state: ({ z, deadline, notPersonal }) =>
+    z.object({
+      total: z.int().default(0),
+      currency: notPersonal(z.string()).default("EUR"),
+      reminder: deadline(),
+    }),
+  stateUpcasts: [
+    (state: FirstState, context: UpcastContext): SecondState => {
+      contexts.push(context);
+      return { total: state.amount, reminder: state.reminder };
+    },
+  ],
+  handlers: {
+    orderPaid: record("paid", (state) => ({ total: Number(state.total) + 1 })),
+  },
+  deadlines: { reminder: record("reminder", () => ({ reminder: null })) },
+  ...overrides,
+});
+
+interface Store {
+  readonly open: () => Adapter;
+  readonly personalData: NonNullable<RuntimeConfig["personalData"]>;
+}
+
+const databases: DatabaseSync[] = [];
+const directories: string[] = [];
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  seen.length = 0;
+  contexts.length = 0;
+  for (const stop of stops.splice(0)) await stop();
+  for (const database of databases.splice(0)) if (database.isOpen) database.close();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true });
+});
+
+const inMemory = (): Store => {
+  const adapter = memory();
+  return { open: () => adapter, personalData: {} };
+};
+
+// Every deployment opens the file anew; the keys outlive them, as a deployment's do.
+const onFile = (): Store => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-process-state-"));
+  directories.push(directory);
+  const file = join(directory, "store.db");
+  return {
+    open: () => {
+      const sqlite = createNodeSqliteAdapter(file);
+      databases.push(sqlite.db);
+      return sqlite.adapter;
+    },
+    personalData: { ...createTestKeys(), forgetLedger: { store: memory() } },
+  };
+};
+
+const deploy = async (store: Store, version: Version, now = START) => {
+  const adapter = store.open();
+  const deployed = await createTestApp({
+    registry: registryOf(version),
+    adapter,
+    now,
+    config: { runtime: { personalData: store.personalData } },
+  });
+  stops.push(() => deployed.app.stop());
+  return { ...deployed, adapter };
+};
+
+type AppOf = Awaited<ReturnType<typeof deploy>>["app"];
+
+const send = async (app: AppOf, type: string): Promise<void> => {
+  await (
+    app.commands as unknown as Record<string, (payload: { orderId: string }) => Promise<unknown>>
+  )[type]?.({ orderId: "o-1" });
+  await app.runUntilIdle();
+};
+
+const INSTANCE = { aggregateType: "process:order.orderPayment", aggregateId: "o-1" };
+
+// The instance's stream as stored: each event's type, schema version and state.
+const stored = async (adapter: Adapter) =>
+  (await (await adapter.createStorage()).eventStore.load(INSTANCE)).events.map(
+    ({ type, metadata, payload }) => [
+      type,
+      metadata.schemaVersion,
+      (payload as { readonly state?: unknown }).state,
+    ],
+  );
+
+// What code that writes the state in a version past this one's appends to the instance.
+const writtenAhead = async (adapter: Adapter, schemaVersion: number): Promise<StoredEvent> => {
+  const storage = await adapter.createStorage();
+  const { version } = await storage.eventStore.load(INSTANCE);
+  const event: PendingEvent = {
+    id: "ahead",
+    ...INSTANCE,
+    version: version + 1,
+    type: PROCESS_EVENTS.handled,
+    payload: { state: { total: 9, reminder: REMINDER_AT }, eventId: "elsewhere", eventType: "X" },
+    timestamp: START.toISOString(),
+    metadata: { correlationId: "c", causationId: "c", depth: 0, schemaVersion, system: true },
+    person: null,
+  };
+  const { events } = await storage.eventStore.append({
+    ...INSTANCE,
+    expectedVersion: version,
+    events: [event],
+  });
+  return events[0] as StoredEvent;
+};
+
+describe.each([
+  ["memory", inMemory],
+  ["a SQLite file", onFile],
+])("a process state an earlier version wrote, on %s", (_name, storeOf) => {
+  it("reaches each handler through state.upcast.ts, each step told the instance, and is written on in the state's version", async () => {
+    const store = storeOf();
+    const before = await deploy(store, first);
+    await send(before.app, "placeOrder");
+    await before.app.stop();
+    const { app, adapter, clock } = await deploy(store, second());
+
+    await send(app, "payOrder");
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+    await send(app, "archiveOrder");
+
+    expect(seen).toEqual([
+      { step: "paid", state: { total: 5, currency: "EUR", reminder: REMINDER_AT } },
+      { step: "reminder", state: { total: 6, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    // Every lifecycle event that read the state as stored was upcast, told its own place.
+    expect(contexts.map(({ type, aggregateId, version }) => [type, aggregateId, version])).toEqual(
+      expect.arrayContaining([
+        [PROCESS_EVENTS.started, "o-1", 1],
+        [PROCESS_EVENTS.handled, "o-1", 2],
+      ]),
+    );
+    expect(await stored(adapter)).toEqual([
+      [PROCESS_EVENTS.started, 1, { amount: 0, reminder: null }],
+      [PROCESS_EVENTS.handled, 1, { amount: 5, reminder: REMINDER_AT }],
+      [PROCESS_EVENTS.handled, 2, { total: 6, currency: "EUR", reminder: REMINDER_AT }],
+      [PROCESS_EVENTS.deadlineReached, 2, { total: 6, currency: "EUR", reminder: null }],
+      [PROCESS_EVENTS.completed, 1, undefined],
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+  });
+
+  it("fails the step with VALIDATION_FAILED, never SCHEMA_AHEAD, when what the upcasts hand the schema is refused", async () => {
+    const store = storeOf();
+    const before = await deploy(store, first);
+    await send(before.app, "placeOrder");
+    await before.app.stop();
+    const { app } = await deploy(
+      store,
+      second({ stateUpcasts: [(state: FirstState) => ({ total: String(state.amount) })] }),
+    );
+
+    await send(app, "payOrder");
+
+    expect(seen).toEqual([]);
+    expect(await app.deadLetters.list()).toMatchObject([
+      { handler: "order.orderPayment", errorType: "terminal", errorCode: "VALIDATION_FAILED" },
+    ]);
+  });
+
+  it("waits on a state newer code wrote after the start, giving up nothing, until the code that reads it runs the step", async () => {
+    const store = storeOf();
+    const { app, adapter, clock } = await deploy(store, first);
+    await send(app, "placeOrder");
+    const ahead = await writtenAhead(adapter, 2);
+
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+
+    // The reminder came due, but the instance cannot be read: nothing failed, nothing ran.
+    // The deadline waits a back-off, its attempts untouched.
+    expect(await (await adapter.createStorage()).scheduler.list()).toMatchObject([
+      { command: { payload: { field: "reminder" } }, attempts: 0 },
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+    expect((await stored(adapter)).map(([type]) => type)).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.handled,
+    ]);
+    expect((await app.getLag()).subscribers).toContainEqual(
+      expect.objectContaining({
+        failing: expect.objectContaining({
+          eventId: ahead.id,
+          eventType: PROCESS_EVENTS.handled,
+          errorCode: "SCHEMA_AHEAD",
+        }),
+      }),
+    );
+    await app.stop();
+
+    // Past the back-off the deadline waits with.
+    const deployed = await deploy(store, second(), clock.now());
+    deployed.clock.advance(HOUR_MS);
+    await deployed.app.runUntilIdle();
+
+    expect(seen).toEqual([
+      { step: "reminder", state: { total: 9, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    expect((await stored(deployed.adapter)).at(-1)).toEqual([
+      PROCESS_EVENTS.deadlineReached,
+      2,
+      { total: 9, currency: "EUR", reminder: null },
+    ]);
+    expect(await deployed.app.deadLetters.list()).toEqual([]);
+    expect((await deployed.app.getLag()).maxLag).toBe(0);
+  });
+
+  it("refuses to start over a state newer code wrote, naming the process", async () => {
+    const store = storeOf();
+    const newer = await deploy(store, second());
+    await send(newer.app, "placeOrder");
+    await newer.app.stop();
+
+    const start = deploy(store, first);
+
+    await expect(start).rejects.toThrow(ConfigurationError);
+    await expect(start).rejects.toThrow(
+      "process:order.orderPayment.ProcessStarted carries the state of the process order.orderPayment in schema version 2, past the 1 this code reads: newer code wrote it",
+    );
+  });
+
+  it("reads the instances of a process the code no longer has as stored, whatever version wrote their state", async () => {
+    const store = storeOf();
+    const newer = await deploy(
+      store,
+      second({ stateUpcasts: [(state) => state, (state) => state] }),
+    );
+    await send(newer.app, "placeOrder");
+    await newer.app.stop();
+
+    const { app, adapter } = await deploy(store, { removed: true });
+    await send(app, "payOrder");
+
+    expect((await stored(adapter)).map(([type, version]) => [type, version])).toEqual([
+      [PROCESS_EVENTS.started, 3],
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+    expect((await app.getLag()).maxLag).toBe(0);
+  });
+});

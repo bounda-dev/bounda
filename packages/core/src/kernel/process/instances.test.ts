@@ -23,6 +23,7 @@ const process: ProcessRuntime = {
   handlerTimeoutMs: 30_000,
   initialState: {},
   stateSchema: null,
+  stateVersion: 1,
   personal: null,
   handlers: {},
   deadlineFields: [],

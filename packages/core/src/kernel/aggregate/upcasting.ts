@@ -9,7 +9,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { contextOf, readAs } from "./as-stored.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
-import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
+import { knownVersionOf, type StoredTypes, stateHistoryOf } from "./stored-types.ts";
 
 export interface UpcastPayloadFunction {
   (
@@ -157,14 +157,26 @@ const guarded = ({
     }
     if (known === null || from > known) return { unreadable: event, known };
     if (!current) return { event: rewritten(event, named) };
-    // The runtime's own events have no module, and only ever one version; what they copied of the
-    // app's types reads as those read.
+    // The runtime's own events have no module, and only ever one version but for the process
+    // state some carry, which has a history of its own; what they copied of the app's types reads
+    // as those read.
     const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
     if (runtime === undefined) {
+      const state = stateHistoryOf({ aggregates, aggregateType, type });
       return {
         event: rewritten(event, (held) => {
           const payload = handedOutPayload(held, { aggregates, processes });
-          return payload === held.payload ? held : { ...held, payload };
+          if (state === null || from === state.schemaVersion || !isRecord(payload)) {
+            return payload === held.payload ? held : { ...held, payload };
+          }
+          return {
+            ...held,
+            payload: {
+              ...payload,
+              state: upcastPayload(state.upcasts, from, payload.state, contextOf(held)),
+            },
+            metadata: { ...held.metadata, schemaVersion: state.schemaVersion },
+          };
         }),
       };
     }
@@ -269,8 +281,8 @@ const guarded = ({
 /**
  * So `evolve`, policies, processes, projections and everything else that reads only ever see
  * current names and payloads. An event stored under a former name is read under its current one,
- * upcast from the version it was stored in, and the types the runtime's own events copied read as
- * theirs do. An event newer code wrote after the app started, a schema version past the one this
+ * upcast from the version it was stored in, a process's lifecycle event carries its state upcast
+ * so, and the types the runtime's own events copied read as theirs do. An event newer code wrote after the app started, a schema version past the one this
  * code reads or a kind it has no module for, rejects every read that meets it with
  * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
  * catalogue held at the start, and a retired type in any version, is read as stored, the latter

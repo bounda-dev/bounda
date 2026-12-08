@@ -400,7 +400,8 @@ export interface LifecycleEntries {
 }
 
 // The entries below that carry the state, which a redaction reaches: one added there that does
-// goes here too.
+// goes here too. They are written in the state's schema version, so what the runtime writes beside
+// the state cannot change by a version of its own: a change to it takes a type of its own.
 export const PROCESS_STATE_EVENTS: readonly ProcessStateEventType[] = [
   PROCESS_EVENTS.started,
   PROCESS_EVENTS.handled,

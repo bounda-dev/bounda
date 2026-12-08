@@ -116,6 +116,12 @@ const buildAggregate = (
     eventBuilders: createEventBuilders(entry.events) as AggregateRuntime["eventBuilders"],
     ports,
     commands: buildCommands(name, entry),
+    processStates: Object.fromEntries(
+      Object.entries(entry.processes).map(([key, process]) => {
+        const upcasts = process.stateUpcasts?.upcasts ?? [];
+        return [key, { upcasts, schemaVersion: upcasts.length + 1 }];
+      }),
+    ),
   };
 };
 

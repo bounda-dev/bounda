@@ -32,6 +32,11 @@ export interface ProcessRuntime {
   readonly initialState: object;
   readonly stateSchema: z.ZodType | null;
   /**
+   * What the lifecycle events that carry the state are written with: one more than the upcasts of
+   * its `state.upcast.ts`.
+   */
+  readonly stateVersion: number;
+  /**
    * What the state schema marks with `personal()` and `person()`; `null` when it marks nothing.
    */
   readonly personal: PersonalMarks | null;
@@ -420,6 +425,7 @@ const buildProcess = (
     handlerTimeoutMs: config.forAggregate(aggregate).processes.handlerTimeoutMs,
     initialState: state.initial,
     stateSchema: state.schema,
+    stateVersion: (entry.stateUpcasts?.upcasts.length ?? 0) + 1,
     personal: state.personal,
     handlers,
     deadlineFields,

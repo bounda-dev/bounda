@@ -12,9 +12,12 @@ import {
   foldProcess,
   type LifecycleEntry,
   type ParkedEvent,
+  PROCESS_STATE_EVENTS,
   type ProcessInstance,
   processAggregateType,
 } from "./lifecycle.ts";
+
+const STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
 
 /**
  * The streams `process:<aggregate>.<process>:<instanceId>`, appended at the version the instance
@@ -115,7 +118,13 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
         type: entry.type,
         payload: entry.payload,
         timestamp: clock.now().toISOString(),
-        metadata: { ...entry.context, schemaVersion: RUNTIME_SCHEMA_VERSION, system: true },
+        metadata: {
+          ...entry.context,
+          schemaVersion: STATE_TYPES.has(entry.type)
+            ? process.stateVersion
+            : RUNTIME_SCHEMA_VERSION,
+          system: true,
+        },
         person: null,
       })),
     });

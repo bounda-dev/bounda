@@ -12,7 +12,11 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
-import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
+import {
+  PROCESS_EVENTS,
+  PROCESS_STATE_EVENTS,
+  processAggregateType,
+} from "../process/lifecycle.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
@@ -36,6 +40,31 @@ const aggregates = buildAggregates({
 });
 
 const PROCESS = processAggregateType("order.payment");
+
+// The order aggregate with two processes: `orderPayment`, whose state has had three versions, and
+// `reminder`, whose state never changed.
+const withProcesses = buildAggregates({
+  registry: {
+    ...registry,
+    aggregates: {
+      order: {
+        ...registry.aggregates.order,
+        processes: {
+          orderPayment: {
+            module: { config: () => ({ startedBy: [] }) },
+            handlers: {},
+            stateUpcasts: { upcasts: [(state: unknown) => state, (state: unknown) => state] },
+          },
+          reminder: { module: { config: () => ({ startedBy: [] }) }, handlers: {} },
+        },
+      },
+    },
+  } as unknown as Registry,
+  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
+});
+
+const PAYMENT = processAggregateType("order.orderPayment");
+const REMINDER = processAggregateType("order.reminder");
 
 const kind = (aggregateType: string, type: string, schemaVersion = 1, opened = false) => ({
   aggregateType,
@@ -77,16 +106,37 @@ const beginning = buildAggregates({
 });
 
 describe("knownVersionOf", () => {
-  it("reads every event of the runtime's aggregate, and every lifecycle event of a process, in the runtime's version", () => {
+  it("reads every event of the runtime's aggregate, and every lifecycle event of a process that carries no state, in the runtime's version", () => {
     for (const type of RUNTIME_EVENT_TYPES.filter((t) => t !== SCHEDULED_COMMAND_FAILED_EVENT)) {
       expect(knownVersionOf({ aggregates, aggregateType: BOUNDA_AGGREGATE, type }), type).toBe(
         RUNTIME_SCHEMA_VERSION,
       );
     }
-    for (const type of Object.values(PROCESS_EVENTS)) {
-      expect(knownVersionOf({ aggregates, aggregateType: PROCESS, type }), type).toBe(
-        RUNTIME_SCHEMA_VERSION,
-      );
+    for (const type of Object.values(PROCESS_EVENTS).filter(
+      (t) => !(PROCESS_STATE_EVENTS as readonly string[]).includes(t),
+    )) {
+      for (const aggregateType of [PROCESS, PAYMENT, REMINDER]) {
+        expect(knownVersionOf({ aggregates: withProcesses, aggregateType, type }), type).toBe(
+          RUNTIME_SCHEMA_VERSION,
+        );
+      }
+    }
+  });
+
+  it("reads the lifecycle events that carry a process's state in the state's version, one more than its upcasts, and those of a process the registry does not have in any", () => {
+    expect(PROCESS_STATE_EVENTS).toEqual([
+      "ProcessStarted",
+      "ProcessHandled",
+      "ProcessDeadlineReached",
+      "ProcessTimedOut",
+    ]);
+    for (const type of PROCESS_STATE_EVENTS) {
+      const known = (aggregateType: string) =>
+        knownVersionOf({ aggregates: withProcesses, aggregateType, type });
+      expect(known(PAYMENT), type).toBe(3);
+      expect(known(REMINDER), type).toBe(1);
+      expect(known(PROCESS), type).toBe(Number.POSITIVE_INFINITY);
+      expect(known(processAggregateType("invoice.payment")), type).toBe(Number.POSITIVE_INFINITY);
     }
   });
 
@@ -191,6 +241,37 @@ describe("checkStoredTypes", () => {
         "- order.OrderPlaced was written in schema version 2, 3, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
         "- order.ScheduledCommandFailed was written in schema version 2, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
         "- process:order.payment.ProcessExploded is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses the start for a process state newer code wrote, naming the process, and accepts one of a process the registry does not have in any version", () => {
+    const accepted = [
+      kind(PAYMENT, PROCESS_EVENTS.started, 1),
+      kind(PAYMENT, PROCESS_EVENTS.handled, 3),
+      kind(PAYMENT, PROCESS_EVENTS.completed, 1),
+      kind(REMINDER, PROCESS_EVENTS.timedOut, 1),
+      kind(PROCESS, PROCESS_EVENTS.deadlineReached, 9),
+    ];
+    expect(() => checkStoredTypes({ aggregates: withProcesses, types: accepted })).not.toThrow();
+    const check = () =>
+      checkStoredTypes({
+        aggregates: withProcesses,
+        types: [
+          ...accepted,
+          kind(PAYMENT, PROCESS_EVENTS.handled, 5),
+          kind(PAYMENT, PROCESS_EVENTS.handled, 4),
+          kind(REMINDER, PROCESS_EVENTS.started, 2),
+          kind(PAYMENT, PROCESS_EVENTS.completed, 2),
+        ],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      [
+        "The store holds events this code does not account for:",
+        "- process:order.orderPayment.ProcessCompleted was written in schema version 2, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
+        "- process:order.orderPayment.ProcessHandled carries the state of the process order.orderPayment in schema version 4, 5, past the 3 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
+        "- process:order.reminder.ProcessStarted carries the state of the process order.reminder in schema version 2, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
       ].join("\n"),
     );
   });
@@ -489,6 +570,7 @@ describe("checkRetiredMarks", () => {
           state: { initialState: {} },
           events: {},
           commands: {},
+          processes: {},
           retired: { zeta: { retired: true } },
         },
         order: {

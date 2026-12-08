@@ -73,6 +73,53 @@ describe("validateRegistry", () => {
     ).toThrow(/must be a non-empty array of functions/);
   });
 
+  it("takes a process's state upcast module only with a non-empty upcasts, beside a state, and with nothing an event's exports", () => {
+    const upcast = (state: unknown): unknown => state;
+    const payment = order.processes
+      .orderPayment as Registry["aggregates"][string]["processes"][string];
+    const withState = (stateUpcasts: object, declaresState = true): Registry =>
+      withOrder({
+        processes: {
+          orderPayment: {
+            ...payment,
+            module: { ...payment.module, ...(declaresState ? { state: noop } : {}) },
+            stateUpcasts: stateUpcasts as never,
+          },
+        },
+      });
+    expect(() => validateRegistry(withState({ upcasts: [upcast] }))).not.toThrow();
+    const path = "  aggregates.order.processes.orderPayment.stateUpcasts";
+    expect(() =>
+      validateRegistry(
+        withState({ upcasts: [upcast], formerly: ["OrderPayment"], retired: true }, false),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          `${path}: exports "formerly", "retired": state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+          `${path}: the process declares no state to upcast`,
+        ].join("\n"),
+      ),
+    );
+    expect(() => validateRegistry(withState({ merged: ["OrderPayment"] }))).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          `${path}: exports "merged": state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+          `${path}: missing export "upcasts"`,
+        ].join("\n"),
+      ),
+    );
+    for (const upcasts of [[], [upcast, "v2"], "nope"]) {
+      expect(() => validateRegistry(withState({ upcasts }))).toThrow(
+        new ConfigurationError(
+          `Invalid registry:\n${path}: export "upcasts" must be a non-empty array of functions, oldest version first`,
+        ),
+      );
+    }
+  });
+
   it("takes a retired event type only as a module exporting retired true, and no other module of that name", () => {
     const upcast = (payload: unknown): unknown => payload;
     expect(() =>

@@ -642,6 +642,212 @@ describe("withReadGuard", () => {
   });
 });
 
+describe("the state a process's lifecycle event carries", () => {
+  interface StateV1 {
+    readonly amount: number;
+  }
+  interface StateV2 {
+    readonly total: number;
+  }
+  interface StateV3 {
+    readonly total: number;
+    readonly currency: string;
+  }
+
+  const contexts: UpcastContext[] = [];
+  const stateUpcasts = [
+    (state: StateV1, given: UpcastContext): StateV2 => {
+      contexts.push(given);
+      return { total: state.amount };
+    },
+    (state: StateV2): StateV3 => ({ ...state, currency: "EUR" }),
+  ] satisfies Upcasts<StateV3>;
+
+  const process = (upcasts?: readonly unknown[]) => ({
+    module: { config: () => ({ startedBy: [] }) },
+    handlers: {},
+    ...(upcasts === undefined ? {} : { stateUpcasts: { upcasts } }),
+  });
+
+  const withProcesses = buildAggregates({
+    registry: {
+      ...registry,
+      aggregates: {
+        order: {
+          ...registry.aggregates.order,
+          processes: { payment: process(stateUpcasts), reminder: process() },
+        },
+      },
+    } as unknown as Registry,
+    ports: choosePorts(registry, config),
+  });
+
+  const PAYMENT = "process:order.payment";
+
+  const lifecycle = (
+    type: string,
+    version: number,
+    schemaVersion: number,
+    payload: object,
+    aggregateType = PAYMENT,
+  ): PendingEvent =>
+    stored({
+      id: `${aggregateType}-${version}`,
+      aggregateType,
+      aggregateId: "o-1",
+      version,
+      type,
+      payload,
+      schemaVersion,
+      system: true,
+    });
+
+  const appended = async (events: readonly PendingEvent[]) => {
+    const raw = (await memory().createStorage()).eventStore;
+    for (const event of events) {
+      const { aggregateType, aggregateId, version } = event;
+      await raw.append({
+        aggregateType,
+        aggregateId,
+        expectedVersion: version - 1,
+        events: [event],
+      });
+    }
+    return raw;
+  };
+
+  it("hands it out upcast from the version it was stored in, each step told the lifecycle event's context, under the state's version, and the rest of the event as stored", async () => {
+    contexts.length = 0;
+    const raw = await appended([
+      lifecycle("ProcessStarted", 1, 1, { state: { amount: 5 }, eventId: "e-1", timeoutAt: "t" }),
+      lifecycle("ProcessHandled", 2, 2, { state: { total: 6 }, eventId: "e-2", eventType: "X" }),
+      lifecycle("ProcessDeadlineReached", 3, 3, {
+        field: "due",
+        at: "t",
+        state: { total: 7, currency: "USD" },
+      }),
+      lifecycle("ProcessTimedOut", 4, 1, { state: { amount: 8 } }),
+      lifecycle("ProcessCompleted", 5, 1, { eventId: "e-3" }),
+    ]);
+    const store = withUpcasting({
+      eventStore: raw,
+      aggregates: withProcesses,
+      stored: storedTypesOf([]),
+    });
+
+    const { events } = await store.load({ aggregateType: PAYMENT, aggregateId: "o-1" });
+
+    expect(
+      events.map(({ type, payload, metadata }) => [type, payload, metadata.schemaVersion]),
+    ).toEqual([
+      [
+        "ProcessStarted",
+        { state: { total: 5, currency: "EUR" }, eventId: "e-1", timeoutAt: "t" },
+        3,
+      ],
+      [
+        "ProcessHandled",
+        { state: { total: 6, currency: "EUR" }, eventId: "e-2", eventType: "X" },
+        3,
+      ],
+      [
+        "ProcessDeadlineReached",
+        { field: "due", at: "t", state: { total: 7, currency: "USD" } },
+        3,
+      ],
+      ["ProcessTimedOut", { state: { total: 8, currency: "EUR" } }, 3],
+      ["ProcessCompleted", { eventId: "e-3" }, 1],
+    ]);
+    expect(contexts).toEqual([
+      {
+        type: "ProcessStarted",
+        aggregateId: "o-1",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        version: 1,
+      },
+      {
+        type: "ProcessTimedOut",
+        aggregateId: "o-1",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        version: 4,
+      },
+    ]);
+    // Through the guard of what writes in place, as stored.
+    const asStored = withReadGuard({
+      eventStore: raw,
+      aggregates: withProcesses,
+      stored: storedTypesOf([]),
+    });
+    expect(
+      (await asStored.load({ aggregateType: PAYMENT, aggregateId: "o-1" })).events.map(
+        ({ payload, metadata }) => [payload, metadata.schemaVersion],
+      ),
+    ).toEqual(
+      (await raw.load({ aggregateType: PAYMENT, aggregateId: "o-1" })).events.map(
+        ({ payload, metadata }) => [payload, metadata.schemaVersion],
+      ),
+    );
+  });
+
+  it("refuses a state past the version this code reads with SCHEMA_AHEAD, naming the state's version, and the rest of a lifecycle past the runtime's", async () => {
+    const raw = await appended([
+      lifecycle("ProcessStarted", 1, 3, { state: { total: 1, currency: "EUR" } }),
+      lifecycle("ProcessHandled", 2, 4, { state: { total: 1, currency: "EUR" } }),
+    ]);
+    const store = withUpcasting({
+      eventStore: raw,
+      aggregates: withProcesses,
+      stored: storedTypesOf([]),
+    });
+    await expect(store.load({ aggregateType: PAYMENT, aggregateId: "o-1" })).rejects.toThrow(
+      new SchemaAheadError({
+        eventId: `${PAYMENT}-2`,
+        aggregateType: PAYMENT,
+        aggregateId: "o-1",
+        type: "ProcessHandled",
+        position: 2,
+        schemaVersion: 4,
+        known: 3,
+      }).message,
+    );
+    const reminder = await appended([
+      lifecycle("ProcessStarted", 1, 2, { state: {} }, "process:order.reminder"),
+      lifecycle("ProcessCompleted", 1, 2, {}, "process:order.gone"),
+    ]);
+    const guarded = withUpcasting({
+      eventStore: reminder,
+      aggregates: withProcesses,
+      stored: storedTypesOf([]),
+    });
+    for (const aggregateType of ["process:order.reminder", "process:order.gone"]) {
+      await expect(guarded.load({ aggregateType, aggregateId: "o-1" })).rejects.toMatchObject({
+        code: "SCHEMA_AHEAD",
+        known: 1,
+        schemaVersion: 2,
+      });
+    }
+  });
+
+  it("reads one of a process the registry does not have as stored, whatever version wrote it, though the start never saw it", async () => {
+    const gone = "process:order.gone";
+    const raw = await appended([
+      lifecycle("ProcessStarted", 1, 7, { state: { amount: 1 }, eventId: "e-1" }, gone),
+    ]);
+    for (const guard of [withUpcasting, withReadGuard]) {
+      const store = guard({
+        eventStore: raw,
+        aggregates: withProcesses,
+        stored: storedTypesOf([]),
+      });
+      expect(
+        (await store.load({ aggregateType: gone, aggregateId: "o-1" })).events.map(
+          ({ payload, metadata }) => [payload, metadata.schemaVersion],
+        ),
+      ).toEqual([[{ state: { amount: 1 }, eventId: "e-1" }, 7]]);
+    }
+  });
+});
+
 describe("events stored under a former name", () => {
   const contexts: UpcastContext[] = [];
   const renamed = {

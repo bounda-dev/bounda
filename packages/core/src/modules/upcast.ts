@@ -64,49 +64,75 @@ export interface UpcastsError<Message extends string> {
   readonly [upcastsError]: Message;
 }
 
+// How a chain's errors name what it upcasts, and the type its upcasts are declared against.
+interface ChainWords {
+  readonly event: {
+    readonly carried: "payload";
+    readonly current: "the event's current payload";
+    readonly empty: "an event that never changed has no upcast module";
+    readonly declared: "Event.Upcasts";
+  };
+  readonly state: {
+    readonly carried: "state";
+    readonly current: "the process's current state";
+    readonly empty: "a process state that never changed has no state.upcast.ts";
+    readonly declared: "Process.StateUpcasts";
+  };
+}
+
+type ChainOf = keyof ChainWords;
+
 type LinkCheck<
   Links,
   Payload,
   Previous,
   Index extends readonly unknown[],
+  Of extends ChainOf,
 > = Links extends readonly [infer Link, ...infer Rest]
   ? Link extends (...args: infer Args) => infer Result
     ? Link extends Upcast<never, unknown>
       ? Index extends readonly []
-        ? NextLink<Rest, Payload, Result, Index>
+        ? NextLink<Rest, Payload, Result, Index, Of>
         : Args extends readonly []
-          ? UpcastsError<`upcasts[${Index["length"]}] declares no payload parameter, so it cannot accept what the previous upcast returns`>
+          ? UpcastsError<`upcasts[${Index["length"]}] declares no ${ChainWords[Of]["carried"]} parameter, so it cannot accept what the previous upcast returns`>
           : [Previous] extends [Args[0]]
-            ? NextLink<Rest, Payload, Result, Index>
+            ? NextLink<Rest, Payload, Result, Index, Of>
             : UpcastsError<`upcasts[${Index["length"]}] does not accept what the previous upcast returns`>
-      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the payload and an UpcastContext`>
+      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the ${ChainWords[Of]["carried"]} and an UpcastContext`>
     : UpcastsError<`upcasts[${Index["length"]}] is not a function`>
   : true;
 
-type NextLink<Rest, Payload, Result, Index extends readonly unknown[]> = Rest extends readonly []
+type NextLink<
+  Rest,
+  Payload,
+  Result,
+  Index extends readonly unknown[],
+  Of extends ChainOf,
+> = Rest extends readonly []
   ? [Result] extends [Payload]
     ? true
-    : UpcastsError<"the last upcast does not return the event's current payload">
-  : LinkCheck<Rest, Payload, Result, [...Index, unknown]>;
+    : UpcastsError<`the last upcast does not return ${ChainWords[Of]["current"]}`>
+  : LinkCheck<Rest, Payload, Result, [...Index, unknown], Of>;
 
-// What `UpcastsCheck` holds `upcasts` to: the chain itself when every link fits, else the error.
-export type ChainCheck<Links, Payload> = Links extends readonly []
-  ? UpcastsError<"upcasts is empty: an event that never changed has no upcast module">
+// What `UpcastsCheck` and `StateUpcastsCheck` hold `upcasts` to: the chain itself when every link
+// fits, else the error.
+export type ChainCheck<Links, Payload, Of extends ChainOf = "event"> = Links extends readonly []
+  ? UpcastsError<`upcasts is empty: ${ChainWords[Of]["empty"]}`>
   : Links extends readonly unknown[]
     ? number extends Links["length"]
       ? Links extends readonly [...unknown[], unknown]
-        ? UpcastsError<"upcasts is annotated with a type that hides its links: declare it with `satisfies Event.Upcasts` or `as const`, without an annotation">
-        : UpcastsError<"upcasts is a plain array, not a tuple: declare it with `satisfies Event.Upcasts` or `as const`">
-      : LinkCheck<Links, Payload, never, []> extends infer Outcome
+        ? UpcastsError<`upcasts is annotated with a type that hides its links: declare it with \`satisfies ${ChainWords[Of]["declared"]}\` or \`as const\`, without an annotation`>
+        : UpcastsError<`upcasts is a plain array, not a tuple: declare it with \`satisfies ${ChainWords[Of]["declared"]}\` or \`as const\``>
+      : LinkCheck<Links, Payload, never, [], Of> extends infer Outcome
         ? Outcome extends true
           ? Links
           : Outcome
         : never
     : UpcastsError<"upcasts is not an array">;
 
-type ExpectedModule<Payload, Module> = {
+type ExpectedModule<Payload, Module, Of extends ChainOf> = {
   readonly [Key in keyof Module]: Key extends "upcasts"
-    ? ChainCheck<Module[Key], Payload>
+    ? ChainCheck<Module[Key], Payload, Of>
     : Module[Key];
 };
 
@@ -121,5 +147,16 @@ type ExpectedModule<Payload, Module> = {
  */
 export type UpcastsCheck<
   Payload,
-  Module extends ExpectedModule<Payload, Module> & { readonly upcasts: unknown },
+  Module extends ExpectedModule<Payload, Module, "event"> & { readonly upcasts: unknown },
+> = Module;
+
+/**
+ * Checks a process's `state.upcast.ts` link by link, as `UpcastsCheck` checks an event's: the last
+ * upcast must return what the process's `state` schema takes today, its input, `State`, and
+ * `upcasts` must be a tuple (declare it with `satisfies Process.StateUpcasts` or `as const`). The
+ * generated `+types` file of the process's `index.ts` uses it for every process with one.
+ */
+export type StateUpcastsCheck<
+  State,
+  Module extends ExpectedModule<State, Module, "state"> & { readonly upcasts: unknown },
 > = Module;

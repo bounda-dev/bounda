@@ -22,8 +22,11 @@ export const SCHEDULED_COMMAND_FAILED_EVENT: "ScheduledCommandFailed" = "Schedul
 
 /**
  * The schema version of every event the runtime writes itself: those of `bounda`,
- * `ScheduledCommandFailed` and a process's lifecycle. One of them stored in a later version was
- * written by a newer Bounda, and reading it rejects with `SchemaAheadError`.
+ * `ScheduledCommandFailed` and a process's lifecycle, but for the four lifecycle events that carry
+ * the process's state, `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and
+ * `ProcessTimedOut`, written in the version of the state its `state.upcast.ts` gives. One of them
+ * stored in a later version was written by newer code, and reading it rejects with
+ * `SchemaAheadError`.
  */
 export const RUNTIME_SCHEMA_VERSION: number = 1;
 
