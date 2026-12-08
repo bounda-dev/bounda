@@ -400,6 +400,84 @@ const unretired = registryOf(
   {},
 );
 
+// The phone kept apart from the address, in a category of its own.
+const phonesDeclared = {
+  automatedDecisions: {},
+  categories: {
+    phones: {
+      basis: "contract",
+      retention: "2y",
+      purposes: ["Call the customer"],
+      sources: ["data-subject"],
+    },
+  },
+};
+
+const phonesRegistryOf = (contact: object) =>
+  stamped({
+    personalData: phonesDeclared,
+    aggregates: { order: orderOf("marked"), customer: contact },
+    readModels: {},
+  } as unknown as Registry);
+
+const phoneValue = (args: EventPayloadArgs, phone: "phones" | "clear") =>
+  phone === "clear"
+    ? args.notPersonal(args.z.string())
+    : args.personal(args.z.string(), { category: "phones" as never });
+
+// The address and the phone, each its own event: the phone's value in `phones`, or, in a first
+// version, not personal.
+const splitPhonesOf = (phone: "phones" | "clear") =>
+  phonesRegistryOf({
+    ...contactBefore,
+    events: {
+      addressSet: contactBefore.events.addressSet,
+      phoneSet: {
+        payload: (args: EventPayloadArgs) => args.z.object({ value: phoneValue(args, phone) }),
+        evolve: same,
+      },
+    },
+  });
+
+// Both merged into one event, which holds no `value`, unless it declares it, optional, in `phones`.
+const mergedPhonesOf = (value: "declared" | "dropped") =>
+  phonesRegistryOf({
+    ...contactAfter,
+    events: {
+      contactSet: {
+        payload: (args: EventPayloadArgs) =>
+          args.z.object({
+            address: args.personal(args.z.string()).optional(),
+            phone: phoneValue(args, "phones").optional(),
+            ...(value === "declared" ? { value: phoneValue(args, "phones").optional() } : {}),
+          }),
+        evolve: same,
+      },
+    },
+  });
+
+// The merged event retired, its upcast module keeping its names.
+const phonesRetired = phonesRegistryOf({
+  state: { initialState: {} },
+  events: {
+    customerNamed: {
+      payload: ({ z, notPersonal }: EventPayloadArgs) =>
+        z.object({ name: notPersonal(z.string()) }),
+      evolve: same,
+    },
+  },
+  retired: { contactSet: { retired: true } },
+  upcasts: { contactSet: { formerly: ["AddressSet"], merged: ["PhoneSet"] } },
+  commands: {},
+  policies: {},
+  processes: {},
+});
+
+const unsettledValue = [
+  "The store holds events of retired types this code cannot seal:",
+  `- customer.ContactSet is retired, but its recorded marks give "value" different categories (default, phones), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring value, optional and marked in the category to keep, let the backfill catch up, then retire it`,
+].join("\n");
+
 // The data an app runs on, opened by each start as a restart opens it.
 interface Store {
   readonly open: () => Adapter;
@@ -578,6 +656,31 @@ const noteData = async (app: BoundaApp<Registry>) =>
 // The note an event holds as stored, sealed or not.
 const noteIn = (event: StoredEvent | undefined): unknown =>
   (event?.payload as Record<string, unknown> | undefined)?.note;
+
+// Starts `registry` once, runs `act` on it, walks when asked and stops.
+const deployed = async (
+  store: Store,
+  registry: Registry,
+  {
+    act,
+    walk = true,
+  }: { readonly act?: (app: BoundaApp<Registry>) => unknown; readonly walk?: boolean } = {},
+) => {
+  const started = await start(store, registry);
+  await act?.(started.app);
+  if (walk) await started.app.runUntilIdle();
+  await started.stop();
+};
+
+const setContact = async (app: BoundaApp<Registry>) => {
+  await send(app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+  await send(app, "setPhone", { customerId: "c-1", value: "600" });
+};
+
+const contactData = async (app: BoundaApp<Registry>) =>
+  (await app.exportPersonalData("c-1")).events
+    .filter(({ aggregateType }) => aggregateType === "customer")
+    .map(({ data, categories }) => ({ data, categories }));
 
 const target = (event: StoredEvent | undefined, type = event?.type) => {
   if (event === undefined || type === undefined) throw new Error("no such event");
@@ -919,9 +1022,80 @@ describe.each([
       { type: "CommentAdded", aggregateId: "o-1", note: "ring twice" },
     ]);
   });
+
+  it.each([
+    [
+      "after the walk that rewrote them",
+      true,
+      [
+        { data: { address: "Bilbao" }, categories: { address: "default" } },
+        { data: { phone: "600" }, categories: { phone: "phones" } },
+      ],
+    ],
+    [
+      "before any walk",
+      false,
+      [
+        { data: { value: "Bilbao" }, categories: { value: "default" } },
+        { data: { value: "600" }, categories: { value: "phones" } },
+      ],
+    ],
+  ])(
+    "retires a type merged from two that marked a field of one name in different categories, none of whose events held it in the clear, %s",
+    async (_when, walk, data) => {
+      const store = storeOf();
+      await deployed(store, splitPhonesOf("phones"), { act: setContact });
+      await deployed(store, mergedPhonesOf("dropped"), { walk });
+
+      const { app } = await start(store, phonesRetired);
+      await app.runUntilIdle();
+      expect(await contactData(app)).toEqual(data);
+    },
+  );
+
+  it("refuses to retire it while a version that held the field in the clear may have left it so, and retires it once a walk under a version that declares the field, optional and marked, caught up", async () => {
+    const store = storeOf();
+    await deployed(store, splitPhonesOf("clear"), {
+      act: (app) => send(app, "setPhone", { customerId: "c-1", value: "600" }),
+    });
+    await deployed(store, splitPhonesOf("phones"), {
+      act: (app) => send(app, "setAddress", { customerId: "c-1", value: "Bilbao" }),
+    });
+    await deployed(store, mergedPhonesOf("dropped"));
+    await expect(start(store, phonesRetired)).rejects.toThrow(unsettledValue);
+
+    await deployed(store, mergedPhonesOf("declared"));
+    const { app } = await start(store, phonesRetired);
+    await app.runUntilIdle();
+    expect(await contactData(app)).toEqual([
+      { data: { phone: "600" }, categories: { phone: "phones" } },
+      { data: { address: "Bilbao" }, categories: { address: "default" } },
+    ]);
+  });
 });
 
 describe("personal data of an event type that was renamed, restored from a copy", () => {
+  it("refuses to retire a merged type whose field a version held in the clear on a copy from before the walk that settled it, and retires it on one from after", async () => {
+    const store = onFile();
+    await deployed(store, splitPhonesOf("clear"), {
+      act: (app) => send(app, "setPhone", { customerId: "c-1", value: "600" }),
+    });
+    await deployed(store, splitPhonesOf("phones"));
+    await deployed(store, mergedPhonesOf("dropped"));
+    const backup = store.copy?.();
+    if (backup === undefined) throw new Error("no copy");
+    await deployed(store, mergedPhonesOf("declared"));
+    const after = store.copy?.();
+    if (after === undefined) throw new Error("no copy");
+
+    await expect(start(backup, phonesRetired)).rejects.toThrow(unsettledValue);
+    const { app } = await start(after, phonesRetired);
+    await app.runUntilIdle();
+    expect(await contactData(app)).toEqual([
+      { data: { phone: "600" }, categories: { phone: "phones" } },
+    ]);
+  });
+
   it("leaves to code after the rename what that code redacted of an event stored under the name of before, in a schema version code from before it does not read", async () => {
     const store = onFile();
     const first = await start(store, before);

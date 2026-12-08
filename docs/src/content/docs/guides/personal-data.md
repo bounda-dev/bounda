@@ -635,8 +635,9 @@ every start records, once per set, what each type it has a module for marks pers
 `bounda_event_marks`, and a type keeps those sets once its module is gone. A field takes the category
 every recorded set that marks it gives it; where sets disagree, the one of the set under which a
 walk last sealed the whole store with no instance on other marks running, which the store keeps as
-that set's `sealed_through`; where none settles it, the app refuses to start, as [a retired
-type](/guides/changing-events/#what-a-start-refuses) says. The value is sealed for the person the
+that set's `sealed_through`; where none settles it and a deploy may have left the field in the
+clear, the app refuses to start, as [a retired type](/guides/changing-events/#what-a-start-refuses)
+says. The value is sealed for the person the
 event names, or else the one that set's person field names, or else the one the newest set that
 names somebody does; what is sealed already keeps its envelope. An app whose schemas mark nothing
 any more, but whose store holds events of types an earlier deploy marked, still holds personal data:

@@ -1419,6 +1419,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       person: "customerId",
       fields: ["email", "name"],
       categories: { email: "contact", name: "default" },
+      holds: ["customerId", "email", "name"],
     };
     const OTHER_MARKS = { person: null, fields: ["note"], categories: { note: "default" } };
     const T1 = "2026-01-01T00:00:00.000Z";
@@ -1480,6 +1481,43 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       expect(await store.marksOf()).toEqual([
         { ...marksOf("OrderPlaced", "a"), begins: true, firstSeenAt: T1, sealedThrough: null },
         { ...marksOf("OrderPaid", "x"), begins: true, firstSeenAt: T3, sealedThrough: null },
+      ]);
+    });
+
+    it("widens what a set holds by the fields of the same set recorded again with more, in code-point order, two at once included, never narrows it, and leaves a set recorded without them without", async () => {
+      const holding = (holds: readonly string[]) => ({ ...MARKS, holds });
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "a")], at: T1 });
+      await store.recordMarks({
+        marks: [{ ...marksOf("OrderPlaced", "a", holding(["total", "email"])), begins: true }],
+        at: T2,
+      });
+      await Promise.all([
+        store.recordMarks({ marks: [marksOf("OrderPlaced", "a", holding(["Total"]))], at: T2 }),
+        store.recordMarks({ marks: [marksOf("OrderPlaced", "a", holding(["note"]))], at: T2 }),
+      ]);
+      await store.recordMarks({ marks: [marksOf("OrderPlaced", "a", holding(["email"]))], at: T3 });
+      await store.recordMarks({ marks: [marksOf("OrderPaid", "x", OTHER_MARKS)], at: T1 });
+      await store.recordMarks({
+        marks: [marksOf("OrderPaid", "x", { ...OTHER_MARKS, holds: ["note"] })],
+        at: T2,
+      });
+      expect(await store.marksOf()).toEqual([
+        {
+          ...marksOf(
+            "OrderPlaced",
+            "a",
+            holding(["Total", "customerId", "email", "name", "note", "total"]),
+          ),
+          begins: true,
+          firstSeenAt: T1,
+          sealedThrough: null,
+        },
+        {
+          ...marksOf("OrderPaid", "x", OTHER_MARKS),
+          begins: false,
+          firstSeenAt: T1,
+          sealedThrough: null,
+        },
       ]);
     });
 

@@ -1,4 +1,4 @@
-import { withSealed } from "../adapter/sql/event-marks.ts";
+import { widenedHolds, withSealed } from "../adapter/sql/event-marks.ts";
 import { kindsOfEvents } from "../adapter/sql/event-types.ts";
 import { codePointOrder } from "../adapter/sql/order.ts";
 import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
@@ -7,6 +7,7 @@ import type {
   AppendArgs,
   AppendResult,
   EventStore,
+  RecordedPersonalMarks,
   StoredEventType,
   StoredEventTypeMarks,
 } from "../adapter/storage/event-store.ts";
@@ -90,6 +91,9 @@ const restore = ({ payload, metadata, ...rest }: Kept): StoredEvent => ({
   payload: JSON.parse(payload),
   metadata: JSON.parse(metadata),
 });
+
+const parsedMarks = (json: string | null): RecordedPersonalMarks | null =>
+  json === null ? null : (JSON.parse(json) as RecordedPersonalMarks);
 
 export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   onAppend,
@@ -296,8 +300,16 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       for (const set of sorted) {
         const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
         const held = marks.get(key);
-        if (held === undefined) marks.set(key, set);
-        else if (set.begins && !held.begins) marks.set(key, { ...held, begins: true });
+        if (held === undefined) {
+          marks.set(key, set);
+          continue;
+        }
+        const widened = widenedHolds(parsedMarks(held.marks), parsedMarks(set.marks));
+        marks.set(key, {
+          ...held,
+          begins: held.begins || set.begins,
+          ...(widened === null ? {} : { marks: toJson(widened) }),
+        });
       }
     },
     marksOf: async (of) =>

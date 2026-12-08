@@ -134,6 +134,12 @@ export interface RecordedPersonalMarks {
   readonly person: string | null;
   readonly fields: readonly string[];
   readonly categories: Readonly<Record<string, string>>;
+  /**
+   * The top-level fields of every payload schema the set was recorded with, in code-point order:
+   * those its events can hold. Not part of the fingerprint, so `recordMarks` widens it. Left out
+   * of a set recorded before Bounda kept it, which says nothing of the fields its events hold.
+   */
+  readonly holds?: readonly string[];
 }
 
 /**
@@ -252,8 +258,9 @@ export interface EventStore {
   /**
    * Records, in one transaction, each set of marks its aggregate type, type and fingerprint have
    * no set for yet, and leaves a set already recorded as it is, whatever the new one holds but for
-   * `begins`, which a set given with it raises: a set is written once and never removed, and only
-   * `recordSealed` and `begins` change it. Each set recorded takes the next place in the order
+   * `begins`, which a set given with it raises, and `marks.holds`, which takes the fields of the
+   * one given it lacks, in code-point order, unless the set recorded has none: a set is written
+   * once and never removed, and only `recordSealed`, `begins` and `holds` change it. Each set recorded takes the next place in the order
    * `marksOf` reads, never by a clock; those of one call in the code-point order of their
    * aggregate type, type and fingerprint, so two callers recording the same sets at once never
    * wait on each other in a loop. A write, refused behind the tenant's fence as `append` is.

@@ -426,7 +426,10 @@ export const formerly = ["OrderCreated"];
 
 Its events, under any of its names, are read as stored, and the marks a start recorded under any
 of them seal them. Without the upcast module, the events stored as `OrderCreated` are of a type no
-module names, and the start refuses the store.
+module names, and the start refuses the store. A type merged from two that marked a field of one
+name in different categories, an address's `value` and a phone's, retires as soon as no deploy may
+have left that field in the clear, as [marks that disagree](#what-a-start-refuses) says: each value
+keeps the category it was sealed in.
 
 Taking a retired type back under another name is a rename as well: delete its retired module, and
 list its name in the `formerly` of the event that takes it. If it was itself renamed before it was
@@ -480,7 +483,7 @@ A retired type whose events the store holds is then checked against the marks th
 The store holds events of retired types this code cannot seal:
 - order.OrderNoted is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it
 - order.OrderNoted is retired, and its recorded marks seal values in the category "notes", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true
-- order.OrderNoted is retired, but its recorded marks give "note" different categories (default, notes) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it
+- order.OrderNoted is retired, but its recorded marks give "note" different categories (default, notes), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring note, optional and marked in the category to keep, let the backfill catch up, then retire it
 ```
 
 - **No marks recorded.** No start of this Bounda ran with the type's module, or only starts on a
@@ -489,11 +492,16 @@ The store holds events of retired types this code cannot seal:
 - **A category dropped.** The marks seal values in a category `bounda.personal-data.ts` no longer
   declares, so nothing would say how long to keep them: [retire the
   category](/guides/personal-data/#retiring-a-category) instead of deleting it.
-- **Marks that disagree.** Different deploys marked a field in different categories, and the
-  values it still holds in the clear would be sealed under whichever the store recorded, not under
-  the one the last code meant. A set of marks under which a backfill walk last sealed the whole
-  store, with no instance on other marks running, settles it: deploy once with the module marking
-  the field in the category to keep, wait for `caughtUp`, then retire it.
+- **Marks that disagree.** Different deploys marked a field in different categories, and a deploy
+  whose schema held the field without marking it, or that marked nothing of the type, may have
+  left values of it in the clear, which would be sealed under whichever the store recorded, not
+  under the one the last code meant. Every set of marks records the top-level fields of the
+  schemas it was seen with; one an older Bounda recorded says nothing of them, so it counts as
+  holding the field. A field every deploy either marked or did not hold is settled: each value of
+  it was sealed as it was appended. So is one marked by the set under which a backfill walk last
+  sealed the whole store, with no instance on other marks running: deploy once with the module
+  declaring the field, optional and marked in the category to keep, wait for `caughtUp`, then
+  retire it.
 
 The backfill, an export and a redaction check a retired type again against the marks the store
 holds when they run, since a walk of other code may have recorded more since the start: on such a

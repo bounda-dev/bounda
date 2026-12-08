@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -215,6 +216,39 @@ describe("unsettledFields", () => {
     expect(unsettledFields({ sets: [first, elsewhere], authority: first })).toEqual([]);
     expect(unsettledFields({ sets: [first, elsewhere], authority: elsewhere })).toEqual([]);
   });
+
+  it("leaves out a field no set may have written in the clear: one each set marks, or says it holds no such field, whatever a walk sealed", () => {
+    const asDefault = set(null, { body: "default" });
+    const asInvoice = set(null, { body: "invoices" });
+    const holding = (holds: readonly string[]) => ({ ...set(null, { phone: "default" }), holds });
+    expect(unsettledFields({ sets: [asDefault, asInvoice], authority: null })).toEqual([]);
+    expect(
+      unsettledFields({ sets: [asDefault, asInvoice, holding(["phone"])], authority: null }),
+    ).toEqual([]);
+    const narrower = holding(["phone", "topic"]);
+    expect(
+      unsettledFields({ sets: [asDefault, narrower, asInvoice], authority: narrower }),
+    ).toEqual([]);
+  });
+
+  it("names one a set holds without marking it, one that predates sets saying what they hold, or one that marks nothing may have written in the clear", () => {
+    const asDefault = set(null, { body: "default" });
+    const asInvoice = set(null, { body: "invoices" });
+    const unsettled = [{ field: "body", categories: ["default", "invoices"] }];
+    const phone = set(null, { phone: "default" });
+    expect(
+      unsettledFields({
+        sets: [asDefault, asInvoice, { ...phone, holds: ["body", "phone"] }],
+        authority: null,
+      }),
+    ).toEqual(unsettled);
+    expect(unsettledFields({ sets: [asDefault, asInvoice, phone], authority: null })).toEqual(
+      unsettled,
+    );
+    expect(unsettledFields({ sets: [asDefault, null, asInvoice], authority: null })).toEqual(
+      unsettled,
+    );
+  });
 });
 
 describe("marksAgree", () => {
@@ -280,7 +314,7 @@ describe("marksSetFingerprint", () => {
 });
 
 describe("currentMarkSets", () => {
-  it("lists every event type of every aggregate, one that marks nothing too, its fields sorted with their categories, and whether its module exports begin", () => {
+  it("lists every event type of every aggregate, one that marks nothing too, its fields sorted with their categories, the fields its schema holds, outside the fingerprint, and whether its module exports begin", () => {
     const aggregates = {
       byName: {
         conversation: {
@@ -289,6 +323,13 @@ describe("currentMarkSets", () => {
             MessagePosted: {
               type: "MessagePosted",
               begin: null,
+              schema: z.object({
+                sentAt: z.string(),
+                phone: z.string(),
+                authorId: z.string(),
+                Body: z.string(),
+                body: z.string(),
+              }),
               personal: {
                 person: "authorId",
                 fields: ["phone", "body"],
@@ -314,6 +355,7 @@ describe("currentMarkSets", () => {
           person: "authorId",
           fields: ["body", "phone"],
           categories: { body: DEFAULT_PERSONAL_CATEGORY, phone: "invoices" },
+          holds: ["Body", "authorId", "body", "phone", "sentAt"],
         },
         begins: false,
       },
