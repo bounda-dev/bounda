@@ -104,11 +104,11 @@ export interface ListDueArgs {
   /**
    * Only the keys last active at or before it; every one when omitted.
    */
-  readonly activeBefore?: Date;
+  readonly activeBefore?: Date | undefined;
   /**
    * Leaves out the keys held past it; holds are not looked at when omitted.
    */
-  readonly releasedBy?: Date;
+  readonly releasedBy?: Date | undefined;
   readonly limit: number;
 }
 
@@ -123,7 +123,7 @@ export interface ListRetainedArgs {
   /**
    * Leaves out the keys held past it; holds are not looked at when omitted.
    */
-  readonly releasedBy?: Date;
+  readonly releasedBy?: Date | undefined;
   readonly limit: number;
 }
 

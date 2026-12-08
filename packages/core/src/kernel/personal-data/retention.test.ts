@@ -664,10 +664,86 @@ describe("createRetentionSweep", () => {
     });
     advance(21);
     await touch("c-1");
+    const sweptAt = clock.now().getTime();
     expect(await sweep.sweep(clock.now())).toBe(1);
     expect((await storage.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
       "profile",
     ]);
+    expect(await storage.personalKeys.listDue({ category: "profile", limit: 10 })).toEqual([
+      expect.objectContaining({
+        hold: { until: new Date(sweptAt + HOLD_MS).toISOString(), attempts: 0 },
+      }),
+    ]);
+  });
+
+  it("leaves alone a key destroyed after the list was read", async () => {
+    const live = await memory().createStorage();
+    let change: (() => Promise<unknown>) | undefined;
+    const { sweep, record, touch, advance, clock, forgettings, entries } = await setUp(
+      {
+        ...live,
+        personalKeys: {
+          ...live.personalKeys,
+          listDue: async (args) => {
+            const listed = await live.personalKeys.listDue(args);
+            const next = change;
+            change = undefined;
+            await next?.();
+            return listed;
+          },
+        },
+      },
+      {
+        retentionMs: null,
+        module: {
+          automatedDecisions: {},
+          categories: {
+            profile: {
+              basis: "consent",
+              retention: "30d",
+              purposes: ["Serve the person"],
+              sources: ["data-subject"],
+            },
+          },
+        },
+      },
+    );
+    await live.personalKeys.add("c-1", "profile", testPersonalKey("1"));
+    await touch("c-1");
+    await record();
+    advance(31);
+    change = () => live.personalKeys.remove("c-1", testPersonalKey("1").fingerprint);
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    expect(await live.personalKeys.list("c-1")).toEqual([]);
+    expect(await forgettings()).toEqual([]);
+    expect(entries.filter(({ level }) => level === "error")).toEqual([]);
+  });
+
+  it("destroys a due key of a person the store keeps no row of", async () => {
+    const { storage, sweep, advance, clock, entries } = await setUp(undefined, {
+      retentionMs: null,
+      module: {
+        automatedDecisions: {},
+        categories: {
+          invoices: {
+            basis: "legal-obligation",
+            retention: "30d",
+            purposes: ["Serve the person"],
+            sources: ["data-subject"],
+          },
+        },
+      },
+    });
+    await storage.personalKeys.add("c-1", "invoices", testPersonalKey("1"));
+    await storage.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
+      since: day(0),
+      lastActiveAt: day(0),
+    });
+    advance(31);
+    expect(await storage.persons.get("c-1")).toBeNull();
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await storage.personalKeys.list("c-1")).toEqual([]);
+    expect(entries.filter(({ level }) => level === "error")).toEqual([]);
   });
 
   it("never lists a kept key of a category only newer code declares, while one of a category the store held at the start goes", async () => {
@@ -732,6 +808,32 @@ describe("createRetentionSweep", () => {
     };
     expect(await sweep.sweep(clock.now())).toBe(0);
     expect(await forgettings()).toEqual([]);
+    expect(entries.filter(({ level }) => level === "error")).toEqual([]);
+  });
+
+  it("leaves a key the store no longer says a forgetting kept, once it reads it after the list", async () => {
+    const live = await memory().createStorage();
+    const { sweep, clock, forgettings, entries } = await setUp(
+      {
+        ...live,
+        personalKeys: {
+          ...live.personalKeys,
+          find: async (person, fingerprint) => {
+            const key = await live.personalKeys.find(person, fingerprint);
+            return key === null ? null : { ...key, retainedSince: null };
+          },
+        },
+      },
+      { retentionMs: null, module: { automatedDecisions: {}, categories: {} } },
+    );
+    await live.personalKeys.add("c-1", "orders", testPersonalKey("1"));
+    await live.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
+      since: day(0),
+      lastActiveAt: day(0),
+    });
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    expect(await forgettings()).toEqual([]);
+    expect(await live.personalKeys.list("c-1")).toHaveLength(1);
     expect(entries.filter(({ level }) => level === "error")).toEqual([]);
   });
 
@@ -1090,6 +1192,21 @@ describe("createRetentionSweep", () => {
     expect(await longer.nextDueAt()).toEqual(new Date(Date.parse(day(60))));
   });
 
+  it("names the deadline of the next person free when the hold it read is gone once it asks for its end", async () => {
+    const live = await memory().createStorage();
+    const { touch, record, advance, sweepOver } = await setUp(live);
+    await touch("c-1");
+    advance(1);
+    await touch("c-2");
+    await record();
+    await live.persons.hold("c-1", day(0), { until: day(40), attempts: 1 });
+    const sweep = sweepOver({
+      ...live,
+      persons: { ...live.persons, nextHoldEnd: async () => null },
+    });
+    expect(await sweep.nextDueAt()).toEqual(new Date(Date.parse(day(31))));
+  });
+
   it("has nothing due without a person active once and not forgotten since, and reads no checkpoint", async () => {
     const live = await memory().createStorage();
     const asked: string[] = [];
@@ -1308,6 +1425,10 @@ describe("createRetentionSweep", () => {
     expect(await changed.sweep.sweep(changed.clock.now())).toBe(2);
     expect(await live.personalKeys.list("c-1")).toEqual([]);
     expect(await live.personalKeys.list("c-2")).toEqual([]);
+    expect(await live.persons.get("c-1")).toMatchObject({
+      lastActiveAt: day(0),
+      forgottenAt: null,
+    });
     expect((await changed.forgettings()).map(({ payload }) => payload).slice(-2)).toEqual([
       expect.objectContaining({ reason: "retention", whole: false, expired: ["invoices"] }),
       expect.objectContaining({ reason: "retention", whole: false, expired: ["orders"] }),
@@ -1318,7 +1439,7 @@ describe("createRetentionSweep", () => {
   it("holds a key it could not destroy on the key, so the person's other keys and row stay free", async () => {
     const live = await memory().createStorage();
     let failing = true;
-    const { storage, sweep, record, touch, advance, clock } = await setUp(
+    const { storage, sweep, record, touch, advance, clock, entries } = await setUp(
       failingForgets(live, () => failing),
       {
         module: {
@@ -1347,6 +1468,15 @@ describe("createRetentionSweep", () => {
       }),
     ]);
     expect((await storage.persons.get("c-1"))?.hold).toBeNull();
+    expect(entries).toContainEqual({
+      level: "error",
+      message: "personal data past the retention could not be forgotten",
+      fields: expect.objectContaining({
+        personId: "c-1",
+        category: "profile",
+        errorMessage: "disk full",
+      }),
+    });
     expect(await sweep.nextDueAt()).toEqual(new Date(failedAt + HOLD_MS));
     failing = false;
     clock.set(new Date(failedAt + HOLD_MS));
@@ -1836,6 +1966,39 @@ describe("the retention across instances", () => {
     expect(await other.nextDueAt()).toEqual(new Date(leased));
     await one.release();
     expect(await other.sweep(clock.now())).toBe(1);
+  });
+
+  it("leaves a lease that has just lapsed alone while nobody is due", async () => {
+    const { storage, sweepOver, touch, record, advance, clock } = await idle(["c-1"]);
+    const one = sweepOver(storage);
+    const other = sweepOver(storage);
+    const leased = clock.now().getTime() + LEASE_MS;
+    expect(await one.sweep(clock.now())).toBe(1);
+    advance(-31);
+    await touch("c-2");
+    await record();
+    advance(31);
+    expect(await other.sweep(clock.now())).toBe(0);
+    expect(await one.sweep(clock.now())).toBe(1);
+    clock.set(new Date(leased));
+    expect(await other.sweep(clock.now())).toBe(0);
+    expect(await storage.checkpointStore.get(RETENTION_LEASE)).toBe(leased);
+  });
+
+  it("forgets, after a restore, the lease it knew another instance held", async () => {
+    const { storage, sweepOver, touch, record, advance, clock } = await idle(["c-1"]);
+    const one = sweepOver(storage);
+    const other = sweepOver(storage);
+    const leased = clock.now().getTime() + LEASE_MS;
+    expect(await one.sweep(clock.now())).toBe(1);
+    advance(-31);
+    await touch("c-2");
+    await record();
+    advance(31);
+    expect(await other.sweep(clock.now())).toBe(0);
+    expect(await other.nextDueAt()).toEqual(new Date(leased));
+    await other.restored(false);
+    expect(await other.nextDueAt()).toEqual(new Date(Date.parse(day(30))));
   });
 
   it("hands the rest to another instance when its lease lapses mid-way, forgetting nobody twice", async () => {

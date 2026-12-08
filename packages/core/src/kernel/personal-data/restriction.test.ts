@@ -6,6 +6,7 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import {
   ConcurrencyError,
   ProcessingRestrictedError,
+  TenantFrozenError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -215,6 +216,44 @@ describe("restrictProcessing", () => {
         },
       ],
     });
+  });
+
+  it("adds a category to a ground that holds another, and says both since the first", async () => {
+    const { storage, clock, restrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] });
+    clock.advance(1_000);
+    expect(
+      (await restrict("c-1", { ground: "legal-claims", categories: ["marketing", "invoices"] }))
+        .eventTypes,
+    ).toEqual(["ProcessingRestricted"]);
+    expect((await events(storage)).at(-1)?.payload).toEqual({
+      personId: "c-1",
+      ground: "legal-claims",
+      categories: ["marketing", "invoices"],
+      restrictions: [
+        {
+          ground: "legal-claims",
+          categories: ["invoices", "marketing"],
+          since: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: "marketing", since: "2026-01-01T00:00:00.000Z" },
+      { ground: "legal-claims", category: "invoices", since: "2026-01-01T00:00:01.000Z" },
+    ]);
+  });
+
+  it("rejects with the freeze of a tenant frozen before anything of the change was committed", async () => {
+    const live = await memory().createStorage();
+    const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
+    const { restrict, recorded } = await setup({
+      ...live,
+      transact: () => Promise.reject(frozen),
+    });
+    await expect(restrict("c-1")).rejects.toBe(frozen);
+    expect(recorded).toHaveLength(1);
+    expect(await live.eventStore.lastPosition()).toBe(0);
   });
 
   it("restricts as a whole a ground restricted in categories, replacing them, beside the other grounds", async () => {
@@ -455,6 +494,36 @@ describe("a change of restrictions planned on rows that changed before it commit
     expect(pending.recorded).toHaveLength(1);
     expect(await live.persons.restrictions("c-1")).toHaveLength(2);
   });
+
+  it("plans it again when its transaction found it done already, on rows that changed once more since", async () => {
+    const live = await memory().createStorage();
+    const other = await setup(live);
+    await other.restrict("c-1", { ground: "legal-claims" });
+    // Another instance lifts the restriction once this one's transaction has read it held.
+    let lift: (() => Promise<unknown>) | undefined = () => other.unrestrict("c-1");
+    const { restrict, recorded } = await setup({
+      ...staleOnce(live, []),
+      transact: async (work) => {
+        const result = await live.transact(work);
+        const next = lift;
+        lift = undefined;
+        await next?.();
+        return result;
+      },
+    });
+    expect((await restrict("c-1", { ground: "legal-claims" })).eventTypes).toEqual([
+      "ProcessingRestricted",
+    ]);
+    expect(recorded).toHaveLength(2);
+    expect(await live.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: null, since: "2026-01-01T00:00:00.000Z" },
+    ]);
+    expect((await events(live)).map(({ type }) => type)).toEqual([
+      "ProcessingRestricted",
+      "ProcessingRestrictionLifted",
+      "ProcessingRestricted",
+    ]);
+  });
 });
 
 describe("unrestrictProcessing", () => {
@@ -644,6 +713,34 @@ describe("unrestrictProcessing", () => {
     expect(await storage.persons.restrictions("c-1")).toEqual([]);
   });
 
+  it("lifts every category it names at once, and leaves the others", async () => {
+    const { storage, restrict, unrestrict } = await setup();
+    await restrict("c-1", {
+      ground: "legal-claims",
+      categories: ["marketing", "invoices", "default"],
+    });
+    await unrestrict("c-1", { notice: "given", categories: ["marketing", "invoices"] });
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: "default", since: "2026-01-01T00:00:00.000Z" },
+    ]);
+  });
+
+  it("names the grounds of a lift and of its announcement in one order, whichever was restricted first", async () => {
+    const { storage, clock, restrict, unrestrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims" });
+    clock.advance(1_000);
+    await restrict("c-1", { ground: "accuracy-contested" });
+    expect((await storage.persons.restrictions("c-1")).map(({ ground }) => ground)).toEqual([
+      "legal-claims",
+      "accuracy-contested",
+    ]);
+    await unrestrict("c-1", { notice: "7d" });
+    await unrestrict("c-1", { notice: "given" });
+    const [, , announced, lifted] = await events(storage);
+    expect(announced?.payload).toMatchObject({ grounds: ["accuracy-contested", "legal-claims"] });
+    expect(lifted?.payload).toMatchObject({ grounds: ["accuracy-contested", "legal-claims"] });
+  });
+
   it("refuses categories of a person restricted as a whole on a ground it lifts, and a notice that is missing or not positive", async () => {
     const { storage, restrict, unrestrict } = await setup();
     await restrict("c-1", { ground: "objection-pending" });
@@ -682,6 +779,14 @@ describe("unrestrictProcessing", () => {
         'unrestrict needs a notice: a positive duration, or "given"',
       );
     }
+    await expect(unrestrict("c-1", null as unknown as UnrestrictOptions)).rejects.toThrow(
+      new ValidationError('unrestrict needs a notice: a positive duration, or "given"', [
+        {
+          path: ["notice"],
+          message: 'Expected a positive duration, or "given" for a person told already',
+        },
+      ]),
+    );
     await expect(
       unrestrict("c-1", { notice: "given", ground: "because" } as unknown as UnrestrictOptions),
     ).rejects.toThrow("unrestrict needs a ground of article 18(1)");
@@ -815,6 +920,42 @@ describe("unrestrictProcessing", () => {
         dedupeKey.startsWith("lift-restriction:"),
       ),
     ).toEqual([]);
+  });
+
+  it("keeps a lift announced earlier on a ground pending beside a later one", async () => {
+    const { restrict, unrestrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing", "invoices"] });
+    await unrestrict("c-1", { notice: "1d", categories: ["marketing"] });
+    await unrestrict("c-1", { notice: "2d", categories: ["invoices"] });
+    await unrestrict("c-1", { notice: "given", categories: ["invoices"] });
+    expect(
+      (await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] })).eventTypes,
+    ).toEqual(["ProcessingRestricted"]);
+  });
+
+  it("cancels the lift announced of a ground as a whole once the ground is lifted in full, though another ground stays restricted", async () => {
+    const { storage, restrict, unrestrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] });
+    await restrict("c-1", { ground: "accuracy-contested", categories: ["invoices"] });
+    await unrestrict("c-1", { notice: "7d", ground: "legal-claims" });
+    await unrestrict("c-1", { notice: "7d", ground: "accuracy-contested" });
+    await unrestrict("c-1", { notice: "given", ground: "legal-claims" });
+    expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
+      "retry-restricted:c-1",
+      liftRestrictionKey("c-1", "accuracy-contested", null),
+    ]);
+  });
+
+  it("cancels the lift announced of a category lifted at once, and keeps the one announced of its ground as a whole", async () => {
+    const { storage, restrict, unrestrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing", "invoices"] });
+    await unrestrict("c-1", { notice: "7d" });
+    await unrestrict("c-1", { notice: "7d", categories: ["marketing"] });
+    await unrestrict("c-1", { notice: "given", categories: ["marketing"] });
+    expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
+      "retry-restricted:c-1",
+      liftRestrictionKey("c-1", "legal-claims", null),
+    ]);
   });
 
   it("cancels a pending lift of a ground lifted at once in full, and keeps one whose ground is still restricted", async () => {
@@ -1049,6 +1190,52 @@ describe("restrictAgain", () => {
     expect(await storage.scheduler.list()).toEqual([]);
     expect(await again(storage, restrictedEntry("e-1", T1))).toBeNull();
     expect(await storage.eventStore.lastPosition()).toBe(1);
+  });
+
+  it("cancels the lifts announced of the categories its ground held, and of those it names", async () => {
+    const storage = await memory().createStorage();
+    await storage.persons.restrict("c-1", {
+      ground: "legal-claims",
+      categories: ["marketing"],
+      since: new Date(T1),
+    });
+    await storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["orders"],
+      since: new Date(T1),
+    });
+    const announced = [
+      liftRestrictionKey("c-1", "legal-claims", "marketing"),
+      liftRestrictionKey("c-1", "legal-claims", "invoices"),
+      liftRestrictionKey("c-1", "accuracy-contested", "orders"),
+    ];
+    for (const dedupeKey of announced) {
+      await storage.scheduler.schedule({
+        dedupeKey,
+        command: { type: LIFT_RESTRICTION_COMMAND, aggregateId: "c-1", payload: {} },
+        executeAt: new Date(T2),
+        scheduledAt: new Date(T2),
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+      });
+    }
+    const entry = restrictedEntry("e-1", T2);
+    await again(storage, {
+      ...entry,
+      restriction: {
+        ...entry.restriction,
+        payload: {
+          ...entry.restriction.payload,
+          categories: ["invoices"],
+          restrictions: [
+            { ground: "accuracy-contested", categories: ["orders"], since: T1 },
+            { ground: "legal-claims", categories: ["invoices", "marketing"], since: T1 },
+          ],
+        },
+      },
+    });
+    expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
+      liftRestrictionKey("c-1", "accuracy-contested", "orders"),
+    ]);
   });
 
   it("commits nothing a later change superseded, nor what the store already holds", async () => {
