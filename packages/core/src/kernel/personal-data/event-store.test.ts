@@ -886,6 +886,16 @@ describe("withPersonalData", () => {
     await store.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
     await store.recordSealed({ sets: [marked], through: 2 });
     expect(await storage.eventStore.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
+    const lineage = {
+      kind: "event",
+      scope: "order",
+      name: "OrderNoted",
+      identity: "OrderNoted",
+      role: "current",
+    } as const;
+    await store.recordLineage({ names: [lineage] });
+    expect(await store.lineageNames()).toEqual([lineage]);
+    expect(await storage.eventStore.lineageNames()).toEqual([lineage]);
   });
 
   it("names the person on the event it seals, with every marked field absent too, and reads their events by person", async () => {

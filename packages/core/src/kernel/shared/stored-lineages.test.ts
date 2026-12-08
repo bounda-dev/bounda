@@ -46,6 +46,18 @@ describe("resolveLineages", () => {
     ]);
   });
 
+  it("records the names in the code-point order of their kind, scope and name", () => {
+    const process: DeclaredLineage = {
+      kind: "process",
+      scope: "a",
+      names: [{ name: "P", role: "current" }],
+    };
+    expect(resolve([process, declared("Z")]).changes).toEqual([
+      row("Z", "Z", "current"),
+      row("P", "P", "current", { kind: "process", scope: "a" }),
+    ]);
+  });
+
   it("keeps the identity the store recorded across a rename back and a reorder, recording only the roles that changed", () => {
     // A, renamed B, renamed back A.
     const back = resolve(
@@ -126,6 +138,15 @@ describe("resolveLineages", () => {
         [row("A", "A", "current"), row("B", "B", "current")],
       ).conflicts,
     ).toEqual([]);
+    // With no identity its own, nor is one it merges in told apart from its own names.
+    expect(
+      resolve(
+        [declared("C", { A: "former", B: "former", M: "merged" })],
+        [row("A", "A", "current"), row("B", "B", "current"), row("M", "A", "former")],
+      ).conflicts,
+    ).toEqual([
+      { kind: "event", scope: "order", head: "C", conflict: "joined", names: ["A", "B"] },
+    ]);
   });
 
   it("refuses a lineage that leaves out the current or retired name of one it touches, which no lineage declares", () => {
@@ -162,6 +183,30 @@ describe("resolveLineages", () => {
         absorbed: true,
       },
     ]);
+    // Of the names it holds, those of that one alone.
+    expect(
+      resolve(
+        [declared("C", { A: "merged" })],
+        [row("A", "B", "former"), row("B", "B", "current"), row("C", "C", "current")],
+      ).conflicts,
+    ).toEqual([
+      {
+        kind: "event",
+        scope: "order",
+        head: "C",
+        conflict: "headless",
+        names: ["A"],
+        missing: ["B"],
+        absorbed: true,
+      },
+    ]);
+    // Renamed back with a name merged in, the merge takes nothing in whole.
+    expect(
+      resolve(
+        [declared("X", { M: "merged" })],
+        [row("X", "X", "former"), row("M", "X", "merged"), row("Y", "X", "current")],
+      ).conflicts,
+    ).toEqual([{ ...headless, names: ["M", "X"] }]);
   });
 
   it("refuses a name the store recorded as retired that comes back as a current name, but not as another's former one", () => {
@@ -201,6 +246,20 @@ describe("resolveLineages", () => {
     expect(resolve([declared("B", { A: "merged" })], renamed).conflicts).toEqual([
       remerged("B", "A", "former"),
     ]);
+    // Into the name the store holds the event under, whatever its identity.
+    expect(
+      resolve(
+        [declared("B", { A: "former", M: "former" })],
+        [row("A", "A", "former"), row("B", "A", "current"), row("M", "A", "merged")],
+      ).conflicts,
+    ).toEqual([remerged("B", "M", "merged")]);
+  });
+
+  it("keeps a name of the lineage's own identity it no longer declares as recorded", () => {
+    const stored = [row("A", "A", "former"), row("B", "A", "current"), row("Gone", "A", "former")];
+    const resolved = resolve([declared("B", { A: "former" })], stored);
+    expect(resolved.conflicts).toEqual([]);
+    expect(resolved.changes).toEqual([]);
   });
 
   it("moves to the identity of a lineage every name of one it merges in whole, those it no longer declares too", () => {
@@ -229,5 +288,12 @@ describe("resolveLineages", () => {
       row("C", "C", "current"),
       row("Gone", "C", "merged"),
     ]);
+    // What that one had merged in moves with it.
+    expect(
+      resolve(
+        [declared("B", { A: "merged" })],
+        [row("A", "A", "current"), row("X", "A", "merged"), row("B", "B", "current")],
+      ).changes,
+    ).toEqual([row("A", "B", "merged"), row("X", "B", "merged")]);
   });
 });

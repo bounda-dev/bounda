@@ -117,6 +117,16 @@ describe("storedLineageOf", () => {
     ]);
     expect(
       problems([
+        row("OrderCreated", "OrderCreated", "former"),
+        row("OrderImported", "OrderCreated", "merged"),
+        row("OrderMade", "OrderCreated", "former"),
+        row("OrderBooked", "OrderCreated", "current"),
+      ]),
+    ).toEqual([
+      'order.OrderPlaced: it takes "OrderCreated", "OrderImported" and "OrderMade", which the store holds as names of the event "OrderBooked", which this code does not declare: if OrderPlaced is that event renamed back, list "OrderBooked" in its formerly; if it is a new event, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
+    ]);
+    expect(
+      problems([
         row("OrderImported", "OrderBought", "former"),
         row("OrderBought", "OrderBought", "current"),
       ]),
