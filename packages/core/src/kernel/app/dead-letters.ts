@@ -24,8 +24,8 @@ export interface CreateDeadLetterHandlingArgs {
   readonly aggregates: AggregatesRuntime;
   readonly policies: PoliciesRuntime;
   readonly policyExecutor: PolicyExecutor;
-  readonly processes: ProcessRunner;
-  readonly processDefinitions: ProcessesRuntime;
+  readonly processRunner: ProcessRunner;
+  readonly processes: ProcessesRuntime;
   readonly recipients: RecipientsRuntime;
   readonly notices: RecipientNotices;
   readonly recordAccess: RecordAccess;
@@ -51,8 +51,8 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
   aggregates,
   policies,
   policyExecutor,
-  processes,
-  processDefinitions,
+  processRunner: processes,
+  processes: processDefinitions,
   recipients,
   notices,
   recordAccess,
