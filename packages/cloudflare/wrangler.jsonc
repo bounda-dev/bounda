@@ -33,7 +33,11 @@
       { "name": "LEDGER_MOVED_STORE", "class_name": "LedgerMovedStore" },
       { "name": "FORMER_LEDGER_KEEPER", "class_name": "FormerLedgerKeeper" },
       { "name": "LEDGER_KEEPER", "class_name": "LedgerKeeper" },
-      { "name": "OLDER_STORE", "class_name": "OlderStore" }
+      { "name": "OLDER_STORE", "class_name": "OlderStore" },
+      { "name": "KEPT_FOR_STORE", "class_name": "KeptForStore" },
+      { "name": "KEPT_FOR_KEEPER", "class_name": "KeptForKeeper" },
+      { "name": "REFUSED_KEEPER", "class_name": "RefusedKeeper" },
+      { "name": "UNBOUND_KEEPER", "class_name": "UnboundKeeper" }
     ]
   },
   "migrations": [
@@ -53,6 +57,10 @@
     { "tag": "v12", "new_sqlite_classes": ["MovedStore", "FormerKeeper"] },
     { "tag": "v14", "new_sqlite_classes": ["LedgerMovedStore", "FormerLedgerKeeper"] },
     { "tag": "v15", "new_sqlite_classes": ["LedgerKeeper"] },
-    { "tag": "v16", "new_sqlite_classes": ["OlderStore"] }
+    { "tag": "v16", "new_sqlite_classes": ["OlderStore"] },
+    {
+      "tag": "v17",
+      "new_sqlite_classes": ["KeptForStore", "KeptForKeeper", "RefusedKeeper", "UnboundKeeper"]
+    }
   ]
 }

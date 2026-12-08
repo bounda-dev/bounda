@@ -19,7 +19,7 @@ import type { BoundaStub } from "./client.ts";
 import { cloudflareStorageOf } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
-import { findBoundaNamespace } from "./tenant-stub.ts";
+import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
 import { hostLogger } from "./witnesses.ts";
 
 export interface TenantOfFunction {
@@ -171,24 +171,8 @@ const isActor = (actor: unknown): boolean => {
   return true;
 };
 
-// The id of an object reached without a name, which names its tenant then.
-const OBJECT_ID = /^[0-9a-f]{64}$/;
-
 // How many objects the schedule wakes at once.
 const WAKE_BATCH = 50;
-
-// A tenant's object: by its id when the name is one, else by its name, a name that only looks
-// like an id included.
-const objectIdOf = (namespace: DurableObjectNamespace, tenant: string): DurableObjectId => {
-  if (OBJECT_ID.test(tenant)) {
-    try {
-      return namespace.idFromString(tenant);
-    } catch {
-      // A name of 64 hexadecimal digits: an id of no object of this namespace.
-    }
-  }
-  return namespace.idFromName(tenant);
-};
 
 const route = (pathname: string): { readonly kind: string; readonly name: string } | null => {
   const match = /^\/(commands|queries)\/([A-Za-z][A-Za-z0-9]*)\/?$/.exec(pathname);

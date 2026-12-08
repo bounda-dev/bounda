@@ -371,6 +371,54 @@ export const LedgerMovedStore = createBoundaObject({
 });
 
 /**
+ * How long the keepers of `KEPT_FOR_KEEPER` keep each entry of `KeptForStore`'s ledgers.
+ */
+export const KEPT_FOR_MS = 30 * 24 * 60 * 60_000;
+
+const keptFor = cloudflare({ binding: "KEPT_FOR_STORE" });
+
+export const KeptForKeeper = createBoundaKeeper({
+  config: { storage: keptFor },
+  registry: quietRegistry,
+});
+
+/**
+ * An app whose tenants' ledgers the keeper keeps for `KEPT_FOR_MS`, on the wall clock, as the
+ * keeper's alarm runs.
+ */
+export const KeptForStore = createBoundaObject({
+  registry: quietRegistry,
+  config: {
+    storage: keptFor,
+    runtime: {
+      personalData: {
+        ...keys,
+        forgetLedger: {
+          store: durableObjectForgetLedger({ storage: keptFor, binding: "KEPT_FOR_KEEPER" }),
+          keepFor: "30d",
+        },
+      },
+    },
+  },
+});
+
+/**
+ * A keeper whose tenants' objects refuse to start, and one whose Worker has no binding for them:
+ * neither wakes a tenant's object.
+ */
+export const RefusedKeeper = createBoundaKeeper({
+  config: { storage: cloudflare({ binding: "OLDER_STORE" }) },
+  registry: quietRegistry,
+  logger: recordingLogger,
+});
+
+export const UnboundKeeper = createBoundaKeeper({
+  config: { storage: cloudflare({ binding: "NO_STORE" }) },
+  registry: quietRegistry,
+  logger: recordingLogger,
+});
+
+/**
  * An object with no app in it: an empty SQLite for the storage contracts.
  */
 export class Bare extends DurableObject {}

@@ -40,7 +40,7 @@ import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/work
 import { quietRegistry } from "./app.ts";
 import { clock } from "./clock.ts";
 import { logs } from "./logs.ts";
-import { keptConfig, keptWorker } from "./test-worker.ts";
+import { KEPT_FOR_MS, keptConfig, keptWorker } from "./test-worker.ts";
 
 const storage = cloudflare();
 const eu = cloudflare({ jurisdiction: "eu" });
@@ -408,12 +408,12 @@ describe("the forget ledger in keeper objects", () => {
     // Told before the first call, the keeper has nothing to expire yet.
     expect(await keptFor.read({ limit: 10 })).toEqual([]);
     expect(await alarm()).toBeNull();
-    await keptFor.append([entry("e-old", at(now - 120_000)), entry("e-new", at(now - 30_000))]);
+    await keptFor.append([entry("e-old", at(now - 120_000)), entry("e-new", at(now - 20_000))]);
     // Past already: armed for at once.
     expect(await alarm()).toBeLessThanOrEqual(Date.now());
     logs.info.length = 0;
     await runInDurableObject(own, (object) => object.alarm());
-    expect(await keptFor.read({ limit: 10 })).toEqual([entry("e-new", at(now - 30_000))]);
+    expect(await keptFor.read({ limit: 10 })).toEqual([entry("e-new", at(now - 20_000))]);
     // Recorded in the access log, as work of the runtime that names no one.
     const pruned = () =>
       logs.info.flatMap(([message, fields]) =>
@@ -429,7 +429,8 @@ describe("the forget ledger in keeper objects", () => {
         detail: { before: expect.any(String), entries: 1, named: true, former: false },
       }),
     ]);
-    expect(await alarm()).toBe(now + 30_000);
+    // Armed for when the oldest entry left is half of keepFor old, to wake the tenant's object.
+    expect(await alarm()).toBe(now + 10_000);
     await keptFor.prune?.({ before: at(now) });
     expect(await alarm()).toBeNull();
 
@@ -627,6 +628,109 @@ describe("a redaction the keeper's ledger holds, which the app can never apply w
   });
 });
 
+describe("a keeper whose tenant's object sleeps", () => {
+  it("wakes it once the oldest entry is half of keepFor old, so it copies an entry it leaves to apply later before the alarm removes it", async () => {
+    const tenant = `${fresh()}woken`;
+    const stub = env.KEPT_FOR_STORE.get(env.KEPT_FOR_STORE.idFromName(tenant));
+    const store = connect<typeof quietRegistry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "no bell" });
+    const [placed] = (await store.exportPersonalData("ada")).events;
+    // Asleep: its next call starts it anew.
+    await runInDurableObject(stub, (_object, state) => state.abort()).catch(() => undefined);
+    const own = env.KEPT_FOR_KEEPER.get(env.KEPT_FOR_KEEPER.idFromName(`tenant:${tenant}`));
+    const ledger = await durableObjectForgetLedger({
+      storage: cloudflare({ binding: "KEPT_FOR_STORE" }),
+      binding: "KEPT_FOR_KEEPER",
+    }).create({ env, tenant, keepForMs: KEPT_FOR_MS });
+    // Named in a schema version only newer code reads: the object leaves it to apply later.
+    const waiting = {
+      personId: "ada",
+      categories: null,
+      eventId: "r-1",
+      forgottenAt: new Date(Date.now() - KEPT_FOR_MS / 2 - 60_000).toISOString(),
+      reason: "requested",
+      committed: false,
+      redaction: {
+        events: [
+          {
+            aggregateType: "order",
+            aggregateId: placed?.aggregateId,
+            type: "OrderPlaced",
+            id: placed?.id,
+            fields: ["note"],
+            schemaVersion: 2,
+          },
+        ],
+      },
+    } as ForgetLedgerEntry;
+    const before = Date.now();
+    const next = await runInDurableObject(own, async (object, state) => {
+      await object.appendLedger(tenant, [waiting]);
+      await object.alarm();
+      return state.storage.getAlarm();
+    });
+
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      waiting,
+      expect.objectContaining({
+        appliedAgain: { eventId: "r-1", forgottenAt: waiting.forgottenAt },
+        committed: false,
+      }),
+    ]);
+    // Not woken again for a quarter of keepFor.
+    expect(next).toBeGreaterThanOrEqual(before + KEPT_FOR_MS / 4);
+    expect(next).toBeLessThanOrEqual(Date.now() + KEPT_FOR_MS / 4);
+    // A ledger cleared forgets when it woke the object.
+    const cleared = await runInDurableObject(own, async (object, state) => {
+      await object.clearLedger(tenant);
+      await object.appendLedger(tenant, [waiting]);
+      return state.storage.getAlarm();
+    });
+    expect(cleared).toBeLessThanOrEqual(Date.now());
+  });
+
+  it.each([
+    [
+      "whose object refuses to start",
+      "REFUSED_KEEPER",
+      "bounda keeper could not wake its tenant's object",
+      (tenant: string) => ({ tenant }),
+    ],
+    [
+      "without the binding of its objects",
+      "UNBOUND_KEEPER",
+      "bounda keeper has no such binding",
+      () => ({ binding: "NO_STORE" }),
+    ],
+  ] as const)(
+    "tries again an hour later, the failure logged, %s",
+    async (_name, binding, message, fields) => {
+      const tenant = `${fresh()}unwoken`;
+      const keepForMs = 4 * 60 * 60_000;
+      const own = env[binding].get(env[binding].idFromName(`tenant:${tenant}`));
+      logs.error.length = 0;
+      const before = Date.now();
+      const next = await runInDurableObject(own, async (object, state) => {
+        await object.retainLedger(tenant, keepForMs);
+        await object.appendLedger(tenant, [
+          {
+            personId: "c-1",
+            categories: null,
+            eventId: "e-1",
+            forgottenAt: new Date(Date.now() - keepForMs / 2 - 60_000).toISOString(),
+            reason: "requested",
+          },
+        ]);
+        await object.alarm();
+        return state.storage.getAlarm();
+      });
+      expect(logs.error).toEqual([[message, expect.objectContaining(fields(tenant))]]);
+      expect(next).toBeGreaterThanOrEqual(before + 60 * 60_000);
+      expect(next).toBeLessThanOrEqual(Date.now() + 60 * 60_000);
+    },
+  );
+});
+
 describe("the keeper stores' configuration", () => {
   it("refuses a storage that is not cloudflare(), and a binding the Worker does not have", async () => {
     const memoryStorage = { kind: "bounda-adapter", name: "memory", options: {} } as never;
@@ -806,14 +910,14 @@ describe("a keeper object", () => {
     await own.retainLedger(tenant, 60_000);
     await own.appendLedger(tenant, [entry("e-1", new Date(now).toISOString())]);
     await own.raiseLedgerMark(tenant, "m", { value: 3, raisedAt: MARKED_AT });
-    expect(await alarm()).toBe(now + 60_000);
+    expect(await alarm()).toBe(now + 30_000);
     expect(await own.clearLedger(tenant)).toEqual({ ok: true, value: null });
     expect(await own.readLedger(tenant, { limit: 10 })).toEqual({ ok: true, value: [] });
     expect(await own.readLedgerMark(tenant, "m")).toEqual({ ok: true, value: [] });
     expect(await alarm()).toBeNull();
-    // An entry appended after still expires on its own.
+    // An entry appended after is still kept for keepFor, the alarm armed again.
     await own.appendLedger(tenant, [entry("e-2", new Date(now).toISOString())]);
-    expect(await alarm()).toBe(now + 60_000);
+    expect(await alarm()).toBe(now + 30_000);
   });
 
   it("starts where workerd has no jurisdictions, as the app's binding tells, and refuses every call without it", async () => {
