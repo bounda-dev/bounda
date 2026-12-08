@@ -2,8 +2,9 @@ import { v7 as uuidV7 } from "uuid";
 
 /**
  * Produces the identifiers the runtime assigns to events, commands and executions. None may end
- * with `:refused`, the form the forget ledger keeps for the withdrawal of a refused redaction: the
- * app refuses such an id with `ConfigurationError`.
+ * with `:refused`, the form the forget ledger keeps for the withdrawal of an intention, a refused
+ * redaction's or that of a change of restrictions given up: the app refuses such an id with
+ * `ConfigurationError`.
  */
 export interface IdGenerator {
   next(): string;

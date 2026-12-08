@@ -369,7 +369,7 @@ describe("createRetentionSweep", () => {
           concurrencyRetries: 0,
           personId,
           categories,
-          intentions: { record: async () => {} },
+          intentions: { record: async () => {}, withdraw: async () => {} },
           portOf: (port) => port,
           options: { ground: "accuracy-contested" },
         });

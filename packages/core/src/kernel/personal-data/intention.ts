@@ -17,6 +17,7 @@ import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import { withdrawalOf } from "./redaction-withdrawal.ts";
 
 // A disclosure as the ledger keeps it, with its transfer as it was first recorded, and whose data.
 export interface PersonLedgerDisclosure extends LedgerDisclosure {
@@ -62,6 +63,13 @@ export interface ForgetIntentions {
    * it with the fence's error.
    */
   record(entry: ForgetLedgerEntry): Promise<void>;
+  /**
+   * Withdraws an intention its request gave up, so nothing applies it: recorded in the ledger as
+   * the withdrawal of a refused redaction is. Rejects as `record` does.
+   */
+  withdraw(
+    intention: Pick<ForgetLedgerEntry, "personId" | "eventId" | "forgottenAt">,
+  ): Promise<void>;
   /**
    * Records each disclosure in the ledger, under an id derived from what tells it apart, so
    * recording it again changes nothing. A ledger that does not take them rejects with
@@ -197,6 +205,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
       return { eventId, forgottenAt, reason, fingerprints };
     },
     record,
+    withdraw: (intention) => record(withdrawalOf(intention)),
     disclose: (disclosures, at) =>
       append(async () =>
         disclosures.map(({ person, ...disclosure }) => ({

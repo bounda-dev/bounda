@@ -260,7 +260,9 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
       redaction: entry.eventId,
     });
   }
-  if (restriction !== undefined) return restrictionDue(storage, { ...entry, restriction });
+  if (restriction !== undefined) {
+    return !(await withdrawn(ledger, entry)) && restrictionDue(storage, { ...entry, restriction });
+  }
   // Only the newer code that declares the category can tell whether it holds the forgetting.
   if (entry.categories?.some((category) => rules.categories.ahead(category))) return true;
   const coverage = coverageOf(entry, rules.categories);

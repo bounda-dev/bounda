@@ -29,8 +29,9 @@ const withdrawalAt = (forgottenAt: string): string => {
   return Number.isFinite(at) ? new Date(at + 1).toISOString() : forgottenAt;
 };
 
-// The entry that withdraws the intention of a redaction its transaction refused: a redaction of no
-// event, after the intention in the ledger's order, under an id derived from the intention's.
+// The entry that withdraws an intention, of a redaction its transaction refused or of a change of
+// restrictions given up: a redaction of no event, after the intention in the ledger's order, under
+// an id derived from the intention's.
 export const withdrawalOf: WithdrawalOfFunction = ({ personId, eventId, forgottenAt }) => ({
   personId,
   categories: null,
@@ -145,9 +146,11 @@ export interface IsWithdrawalFunction {
 export const isWithdrawal: IsWithdrawalFunction = (entry) =>
   entry.eventId.endsWith(WITHDRAWN) && entry.redaction?.events.length === 0;
 
-// A redaction's intention, the only entry a withdrawal withdraws.
+// The intention of a redaction, or of a change of restrictions: the entries a withdrawal withdraws.
 const withdrawable = (entry: ForgetLedgerEntry): boolean =>
-  entry.redaction !== undefined && entry.committed === false && !isWithdrawal(entry);
+  (entry.redaction !== undefined || entry.restriction !== undefined) &&
+  entry.committed === false &&
+  !isWithdrawal(entry);
 
 export interface WithoutWithdrawalIdsFunction {
   (ids: IdGenerator): IdGenerator;
@@ -190,8 +193,8 @@ export interface WithdrawnFunction {
   (ledger: Pick<ForgetLedger, "read">, entry: ForgetLedgerEntry): Promise<boolean>;
 }
 
-// Whether the ledger holds the withdrawal of the entry, the intention of a redaction its
-// transaction refused, which nothing applies: the refusal was told once the ledger took it.
+// Whether the ledger holds the withdrawal of the entry, an intention nothing applies then: a
+// redaction's refusal was told once the ledger took it.
 export const withdrawn: WithdrawnFunction = async (ledger, entry) => {
   if (!withdrawable(entry)) return false;
   const { eventId, forgottenAt } = withdrawalOf(entry);

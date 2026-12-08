@@ -111,9 +111,10 @@ export interface ForgetLedgerEntry {
    * `forgottenAt` are its `PersonalDataRedacted`'s, `reason` `requested` and `categories` `null`:
    * a value made unreadable has to stay so after a restore as a forgotten one does. One that names
    * no event withdraws the intention whose `eventId` its own ends `:refused` after, a millisecond
-   * after its `forgottenAt`: the runtime writes it once the redaction's transaction committed its
-   * refusal, before the refusal is told, so no reconciliation applies that intention after a
-   * restore either.
+   * after its `forgottenAt`: the runtime writes it once the transaction of a redaction committed
+   * its refusal, before the refusal is told, or that of a change of restrictions gave its
+   * intention up for another change, so no reconciliation applies that intention after a restore
+   * either.
    */
   readonly redaction?: LedgerRedaction;
   /**
@@ -289,8 +290,8 @@ export interface ForgetLedger {
    * log records: what the runtime calls with every periodic reconciliation when `keepFor` is set,
    * and `pruneTenantForgetLedger` with no app running. A store that expires entries on its own
    * leaves it out and expires each entry `keepForMs` after its `forgottenAt` instead, never one
-   * before an entry of an earlier `forgottenAt`, so the withdrawal of a refused redaction outlives
-   * its intention.
+   * before an entry of an earlier `forgottenAt`, so the withdrawal of an intention outlives
+   * it.
    */
   prune?(args: PruneForgetLedgerArgs): Promise<number>;
   /**

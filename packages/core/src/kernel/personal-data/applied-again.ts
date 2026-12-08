@@ -46,8 +46,9 @@ export interface AppliedAgain {
    * person holds no key the forgetting covers and names, or the retention would not forget them
    * now; a later change of the person's restrictions is held, the restrictions held are already
    * what it left, or, for an intention whose commit never happened, it would no longer change
-   * them; no field the redaction names holds a value the person's keys open, or the redaction was
-   * refused when it was asked; the disclosure's category was forgotten since.
+   * them or the change that wrote it gave it up; no field the redaction names holds a value the
+   * person's keys open, or the redaction was refused when it was asked; the disclosure's category
+   * was forgotten since.
    */
   readonly outcome: "applied" | "held" | "reconciled" | "inapplicable";
 }

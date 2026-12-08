@@ -1190,9 +1190,9 @@ An entry the database holds is held already, so the same list applies again safe
 the configuration names holds where its reconciliation reads is left to the reconciliation, which
 counts the restore its loss tells; one nothing applies any more, a forgetting of a person who holds
 no key it names, a change of restrictions a later one followed, a redaction whose fields open for
-no one, a disclosure whose category was forgotten since, a redaction its transaction refused, whose
-withdrawal the file, the ledger the configuration names or a store it names before it holds, and
-that withdrawal, is refused. A copy of the database taken
+no one, a disclosure whose category was forgotten since, a redaction its transaction refused or a
+change of restrictions another one overtook, whose withdrawal the file, the ledger the configuration
+names or a store it names before it holds, and that withdrawal, is refused. A copy of the database taken
 between an entry's time and when it was applied again lacks it, and its cursor read past the
 entry's time, but not past the record's: restored, its reconciliation reads the record and applies
 the entry again, as it applies any entry a restore lost, with nothing to run by hand. The prune keeps

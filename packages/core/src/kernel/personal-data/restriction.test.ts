@@ -64,9 +64,14 @@ const setup = async (storage?: Storage, known = categories, prefix = "id") => {
   const clock = createFixedClock();
   const ids = createSequentialIdGenerator({ prefix });
   const recorded: ForgetLedgerEntry[] = [];
+  // The intentions the instance gave up, by their event's id.
+  const withdrawn: string[] = [];
   const intentions = {
     record: async (entry: ForgetLedgerEntry) => {
       recorded.push(entry);
+    },
+    withdraw: async ({ eventId }: Pick<ForgetLedgerEntry, "eventId">) => {
+      withdrawn.push(eventId);
     },
   };
   const base = (personId: string) => ({
@@ -88,6 +93,7 @@ const setup = async (storage?: Storage, known = categories, prefix = "id") => {
     logger,
     intentions,
     recorded,
+    withdrawn,
     restrict: (personId: string, options: RestrictOptions = { ground: "accuracy-contested" }) =>
       restrictProcessing({ ...base(personId), options }),
     unrestrict: (personId: string, options: UnrestrictOptions = { notice: "given" }) =>
@@ -520,8 +526,9 @@ describe("a change of restrictions planned on rows that changed before it commit
       "ProcessingRestricted",
     ]);
     expect(recorded).toHaveLength(2);
+    // Dated past the lift it follows, whose id the ledger orders after its own at the same time.
     expect(await live.persons.restrictions("c-1")).toEqual([
-      { ground: "legal-claims", category: null, since: "2026-01-01T00:00:00.000Z" },
+      { ground: "legal-claims", category: null, since: "2026-01-01T00:00:00.001Z" },
     ]);
     expect((await events(live)).map(({ type }) => type)).toEqual([
       "ProcessingRestricted",
@@ -546,14 +553,16 @@ describe("a change of restrictions planned on rows that changed before it commit
   // ledger reads one whose commit it never saw.
   const committedAgain = (
     live: Storage,
-    { ids, clock, recorded }: Awaited<ReturnType<typeof setup>>,
+    { ids, clock, logger, intentions, recorded }: Awaited<ReturnType<typeof setup>>,
   ) => {
     expect(recorded).toHaveLength(1);
     return restrictAgain({
       storage: live,
       ids,
       clock,
+      logger,
       concurrencyRetries: 1,
+      intentions,
       entry: { ...recorded[0], committed: false } as Parameters<typeof restrictAgain>[0]["entry"],
       portOf: (port) => port,
     });
@@ -1257,7 +1266,9 @@ describe("restrictAgain", () => {
       storage,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(),
+      logger: createRecordingLogger().logger,
       concurrencyRetries: 1,
+      intentions: { record: async () => {}, withdraw: async () => {} },
       entry,
       portOf: (port) => port,
     });

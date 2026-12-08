@@ -181,6 +181,7 @@ describe("the records of hand applications", () => {
       record: async () => {
         throw fence;
       },
+      withdraw: async () => undefined,
       disclose: async () => undefined,
     };
     const ids = createSequentialIdGenerator();

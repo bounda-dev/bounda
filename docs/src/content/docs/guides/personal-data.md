@@ -2464,13 +2464,35 @@ each of the three by the runtime (article 19). They are typed
 ### Restrictions and restores
 
 Every change of a person's restrictions is in the [forget ledger](#backups) before it commits, as a
-forgetting is: a restore of a copy taken before a restriction restricts the person
-again, and one taken before a lift lifts them again, each change with its id and time, in order.
-A change the ledger holds whose commit never happened is committed by the next reconciliation,
-unless a later change of the person's restrictions is in the store, or it would no longer change
-them: a restriction that adds nothing and calls off no announced lift, a lift or an announcement
-with nothing left to lift. That is the change another one overtook, whose caller was answered that
-nothing changed, so it restricts, narrows or lifts nothing later.
+forgetting is, with the id and the time its event will have. That time is the clock's, or the
+millisecond after the person's latest change when the clock of the instance is not past it: the
+changes of a person are dated in the order they commit, whichever instance's clock reads each, and
+`since` and `liftsAt` follow that time.
+
+A change commits only while the person's restrictions are those it was planned on and no other
+change of them committed since. One that another change overtook is planned again, under a new
+intention, and answers with what it then did. The intention it gave up is refused in the database
+and withdrawn in the ledger, as a [redaction refused](#correcting-a-persons-data) is, so nothing
+commits it later, though the person's restrictions come back to what it was planned on; so is the
+intention of an `unrestrict` rejected with `ValidationError` because another instance restricted
+the person as a whole meanwhile. A ledger that does not take the withdrawal fails nothing: a
+warning is logged, and the next reconciliation that reads the intention withdraws it.
+
+A restore of a copy taken before some of those changes commits each again, with its id and time,
+in the order the ledger took them and whether or not it still changes anything by then, so the
+person's stream holds them all. The person is left the grounds and the categories they had, each
+since when, and the lifts announced of them, whichever commits the ledger had read and though a
+change reaches it after one dated later. A category whose restriction the ledger no longer holds,
+[pruned](#the-forget-ledger) since, is restricted since its ground is.
+
+A change whose process stopped before its commit is settled by the next reconciliation of that
+database. It commits it, with its id and time, when no other change of the person's restrictions
+committed since. Otherwise a lift or an announcement is left to whoever asked, who was never
+answered, and a restriction is asked again beside what the person holds, in a new event dated
+then, unless a lift of its ground was made or announced since. A copy restored before that
+reconciliation cannot tell whether the change ever committed: it commits a restriction beside what
+the person holds, and a lift or an announcement as it was asked, short of what a later change
+restricted.
 
 ### From the command line
 
@@ -3475,7 +3497,7 @@ then hands out, in this order:
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |
-| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand and the copies of entries carried while they wait, each naming the one it stands for in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
+| `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand and the copies of entries carried while they wait, each naming the one it stands for in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions and of [changes of restrictions given up](#restrictions-and-restores), each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
 
 Every part names an event type by the name it has now, what was stored, filed or recorded before
@@ -3998,7 +4020,8 @@ waits](#correcting-a-persons-data), and every one after it, and a forgetting old
 is not appended at all. A ledger of your own without `prune`
 expires each entry on its own instead, `keepFor` after its forgetting, and never one before an
 entry of an earlier time, so the withdrawal of a [refused
-redaction](#correcting-a-persons-data), a millisecond after its intention, outlives it. A backup older than
+redaction](#correcting-a-persons-data), or of a change of restrictions given up, a millisecond
+after its intention, outlives it. A backup older than
 `keepFor` brings back whom the removed entries named, so when you keep backups longer, raise it
 first. Without `keepFor` entries are kept until their tenant is [forgotten](#forgetting-a-tenant):
 ids, times and fingerprints only, but still the ids of people who asked to be forgotten. The

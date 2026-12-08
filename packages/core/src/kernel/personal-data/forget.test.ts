@@ -837,6 +837,7 @@ describe("forgetIntended", () => {
       intentions: {
         intend: async () => intended,
         record: async () => undefined,
+        withdraw: async () => undefined,
         disclose: async () => undefined,
       },
       ids: createSequentialIdGenerator({ prefix: "other" }),

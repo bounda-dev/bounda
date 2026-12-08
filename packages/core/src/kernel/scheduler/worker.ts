@@ -125,7 +125,7 @@ export interface CreateScheduledCommandWorkerArgs {
   /**
    * Where the lift of an announced restriction is recorded before it commits.
    */
-  readonly intentions: Pick<ForgetIntentions, "record">;
+  readonly intentions: Pick<ForgetIntentions, "record" | "withdraw">;
   // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
   readonly portOf: (port: string) => string;
   /**

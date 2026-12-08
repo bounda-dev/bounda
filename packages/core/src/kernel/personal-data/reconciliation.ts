@@ -44,7 +44,12 @@ import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
 import { dropWaitsRows } from "./redaction-waits.ts";
-import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
+import {
+  isWithdrawal,
+  refusalRowOf,
+  tidyRedactionRows,
+  withdrawn,
+} from "./redaction-withdrawal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -374,7 +379,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
 export type AppliedEntryKind = "forgetting" | "restriction" | "redaction" | "disclosure";
 
 export interface ApplyEntryAgainArgs {
-  readonly storage: ForgetAgainArgs["storage"] & Pick<Storage, "recipients">;
+  readonly storage: ForgetAgainArgs["storage"] & Pick<Storage, "recipients" | "checkpointStore">;
   readonly intentions: ForgetIntentions;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -393,6 +398,9 @@ export interface ApplyEntryAgainArgs {
   // Whether the entry is written to the ledger first, once it is found due, as it is when it comes
   // from elsewhere than the ledger.
   readonly record: boolean;
+  // Whether the database stands where the entry was written, or past it, and went back to no copy
+  // since, which `restrictAgain` takes of an entry read from the ledger.
+  readonly stood?: boolean;
   readonly actor?: string | undefined;
 }
 
@@ -441,6 +449,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   ledger,
   entry,
   record,
+  stood = false,
   actor,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
@@ -528,6 +537,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   }
   if (entry.restriction !== undefined) {
     const restricting = { ...entry, restriction: entry.restriction };
+    // Given up by the change that wrote it, which the ledger took the withdrawal of.
+    if (ledger !== null && (await withdrawn(ledger, entry))) return null;
     if (record) {
       if (!(await restrictionDue(storage, restricting))) return null;
       // Where the database stands now, not where it stood when the entry was first written.
@@ -538,16 +549,30 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       storage,
       ids,
       clock,
+      logger,
       concurrencyRetries,
+      intentions,
       entry: restricting,
+      ...(record ? {} : { stands: stood ? ("written" as const) : ("behind" as const) }),
       actor,
       portOf: currentPort(recipients),
     });
+    // An intention the database refuses, given up by its change or overtaken where it was written:
+    // withdrawn in the ledger too, for a copy restored from before the refusal.
+    if (
+      !record &&
+      entry.committed === false &&
+      (await storage.checkpointStore.get(refusalRowOf(eventId))) > 0
+    ) {
+      await intentions.withdraw(entry);
+    }
     if (restricted === null) return null;
     logger.info("restriction committed again from the forget ledger", {
       personId,
       eventId,
       eventType: restricted.type,
+      // The restriction asked again in place of an intention another change overtook.
+      ...(restricted.id === eventId ? {} : { askedAgainAs: restricted.id }),
       ...actedBy(actor),
     });
     return "restriction";
@@ -831,6 +856,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
+    stood: boolean,
   ): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -847,6 +873,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       ledger,
       entry: appliedEntryOf(entry),
       record: false,
+      stood,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
     return kind;
@@ -1124,7 +1151,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
             try {
-              kind = await appliedAgain(entry, store);
+              kind = await appliedAgain(entry, store, await stood(entry, covered, started));
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;
@@ -1252,6 +1279,21 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     );
     return ahead.length === 0 ? null : Math.max(...ahead.map(({ reached }) => reached.generation));
   };
+
+  // Whether the database stands where the intention of a change of restrictions was written, or
+  // past it, having gone back to no copy since: the rows are then those it was planned on, or
+  // others that overtook it, never those a copy brought back.
+  const stood = async (
+    { restriction, committed, reached, forgottenAt }: ForgetLedgerEntry,
+    covered: number,
+    started: DatabaseStand,
+  ): Promise<boolean> =>
+    restriction !== undefined &&
+    committed === false &&
+    reached !== undefined &&
+    Date.parse(forgottenAt) > covered &&
+    !standsShortOf(await standOf(storage), reached) &&
+    !(Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached));
 
   // No row reads as a hold that ended long ago, after no failure.
   const storedHold = async (): Promise<Hold> => {
