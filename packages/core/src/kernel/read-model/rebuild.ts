@@ -42,7 +42,12 @@ import { marksPersonalFields } from "../personal-data/marks.ts";
 import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import { buildProcesses } from "../process/build-processes.ts";
-import { projectBatch, projectionSubscriberName, withKeys } from "../projection/runner.ts";
+import {
+  projectBatch,
+  projectionSubscriberName,
+  redactedFromMark,
+  withKeys,
+} from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { actedBy } from "../shared/causation.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
@@ -61,6 +66,7 @@ import { digest, fingerprintReadModel } from "./fingerprint.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
+import { leftBehind, settledTypes } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -161,16 +167,8 @@ export interface RebuildMarkFunction {
 export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-started:${name}`;
 
 // Where the stream stood when the last rebuild of the read model to take the live table's place
-// started: every redaction committed before then reads as redacted in that table.
+// started, which a reseal waits to pass.
 export const rebuiltMark: RebuildMarkFunction = (name) => `read-model:rebuilt:${name}`;
-
-// The position of the last redaction whose scrub was settled while the read model had yet to
-// project it: the old values it holds no longer have a scrub to write over them.
-export const unredactedMark: RebuildMarkFunction = (name) => `read-model:unredacted:${name}`;
-
-// As `unredactedMark`, for the shadow of a rebuild under way that started before the redaction.
-export const shadowUnredactedMark: RebuildMarkFunction = (name) =>
-  `read-model:shadow-unredacted:${name}`;
 
 export interface RebuildsPassedArgs {
   // Every checkpoint of the read model's database.
@@ -229,8 +227,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       }
       await checkpointStore.remove(startedMark(name));
       await checkpointStore.remove(rebuiltMark(name));
-      await checkpointStore.remove(unredactedMark(name));
-      await checkpointStore.remove(shadowUnredactedMark(name));
+      await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(subscriber, 0);
     },
@@ -394,7 +391,7 @@ const checkedTypes = async (
   return stored;
 };
 
-// A shadow that started before a redaction whose scrub was settled before the shadow projected it.
+// A shadow that started before a redaction of a type it projects whose scrub was settled.
 class StaleShadow extends Error {}
 
 export interface RebuildReadModelWithFunction {
@@ -505,13 +502,12 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
           await rebuild.checkpointStore.remove(subscriber);
         }
       }
+      const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       const stale = async (): Promise<void> => {
-        if ((await rebuild.checkpointStore.get(shadowUnredactedMark(name))) > startedAt) {
-          throw new StaleShadow();
-        }
+        const settled = await settledTypes(storage.checkpointStore, aggregates);
+        if (leftBehind({ readModel, settled, from: startedAt })) throw new StaleShadow();
       };
       if (rebuild.resumed) await stale();
-      const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();
@@ -574,6 +570,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         subscriber,
         position,
         marks: {
+          [redactedFromMark(name)]: startedAt,
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           ...(layout.personal.length === 0
             ? {}

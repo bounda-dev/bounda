@@ -1,4 +1,4 @@
-import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
@@ -18,16 +18,15 @@ import {
 } from "../personal-data/redaction.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { projectionSubscriberName } from "../projection/runner.ts";
+import { projectionSubscriberName, redactedFromMark } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "../read-model/build-read-models.ts";
 import {
   REDACTION_REBUILD_BATCHES,
   type RebuildReadModelResult,
   rebuildsPassed,
-  rebuiltMark,
 } from "../read-model/rebuild.ts";
 import type { Serving } from "../read-model/serving.ts";
-import { markUnredacted, recordSettled, type SettledScrubs } from "../read-model/settled-scrubs.ts";
+import { recordSettled, type SettledScrubs } from "../read-model/settled-scrubs.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RedactionScrubs } from "../scheduler/worker.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
@@ -37,8 +36,6 @@ export interface CreateRedactionsArgs {
   readonly processes: ProcessesRuntime;
   // Those a scrub passes, as `scrubbedReadModels` lists them.
   readonly readModels: readonly ReadModelRuntime[];
-  // The checkpoints of every database this code's read models live in, the stream's among them.
-  readonly stores: readonly CheckpointStore[];
   readonly serving: Serving;
   readonly settledScrubs: Pick<SettledScrubs, "step">;
   readonly written: GuardedStorage;
@@ -73,7 +70,6 @@ export const createRedactions: CreateRedactionsFunction = ({
   aggregates,
   processes: processDefinitions,
   readModels,
-  stores,
   serving,
   settledScrubs,
   written,
@@ -133,7 +129,7 @@ export const createRedactions: CreateRedactionsFunction = ({
             if (!rebuildsPassed({ checkpoints, name, position })) return "waiting";
             continue;
           }
-          if (at(rebuiltMark(name)) >= position) continue;
+          if (at(redactedFromMark(name)) >= position) continue;
           // A rebuild under way that started before the redaction hides the person's values in
           // its shadow as it projects it, and another one follows it.
           try {
@@ -153,7 +149,6 @@ export const createRedactions: CreateRedactionsFunction = ({
       },
       settle: async (entry) => {
         const { position, types } = entry.command.payload as RedactionScrubPayload;
-        await markUnredacted({ stores, position });
         // Code that came back since `advance` read its row is waited for.
         if (
           !(await serving.decide(position, (checkpoints) =>

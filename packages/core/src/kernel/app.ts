@@ -1492,14 +1492,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       aggregates,
       processes: processDefinitions,
       readModels: scrubbed,
-      stores: [
-        written.checkpointStore,
-        ...new Map(
-          Object.values(readModels.byName)
-            .filter(({ name }) => ownDatabase(name))
-            .map(({ name, storage: own }) => [readModelAdapter(name), own.checkpointStore]),
-        ).values(),
-      ],
       serving,
       settledScrubs,
       written,

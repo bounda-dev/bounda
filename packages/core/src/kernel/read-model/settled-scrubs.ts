@@ -3,24 +3,19 @@ import type { Clock } from "../../contracts/clock.ts";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { projectionSubscriberName } from "../projection/runner.ts";
-import type { ReadModelRuntime } from "./build-read-models.ts";
 import {
-  type RebuildReadModelResult,
-  rebuildProgressOf,
-  rebuiltMark,
-  shadowUnredactedMark,
-  startedMark,
-  unredactedMark,
-} from "./rebuild.ts";
+  type ProjectionTarget,
+  projectionSubscriberName,
+  redactedFromMark,
+} from "../projection/runner.ts";
+import type { ReadModelRuntime } from "./build-read-models.ts";
+import type { RebuildReadModelResult } from "./rebuild.ts";
 import type { Serving } from "./serving.ts";
 
 // Rows of the stream's checkpoints: per type a settled scrub's redaction reached, as stored, the
 // position of the last; and how many scrubs were settled.
 const SETTLED_TYPE_PREFIX = "read-models:scrub-settled:";
 const SETTLED_COUNT = "read-models:scrubs-settled";
-
-const PROJECTION_PREFIX = projectionSubscriberName("");
 
 const raise = async (
   store: Pick<CheckpointStore, "get" | "compareAndSet">,
@@ -30,38 +25,6 @@ const raise = async (
   for (;;) {
     const held = await store.get(row);
     if (held >= position || (await store.compareAndSet(row, held, position))) return;
-  }
-};
-
-export interface MarkUnredactedArgs {
-  // The checkpoints of every database the read models live in, the stream's among them.
-  readonly stores: readonly CheckpointStore[];
-  readonly position: number;
-}
-
-export interface MarkUnredactedFunction {
-  (args: MarkUnredactedArgs): Promise<void>;
-}
-
-// Before a scrub is settled, every read model of any code that has yet to project the redaction,
-// and every rebuild under way that started before it and has yet to project it, keeps the old
-// values once their scrub is gone. Code that marks them before it decides the scrub may mark one
-// that is about to project it, which only costs a rebuild.
-export const markUnredacted: MarkUnredactedFunction = async ({ stores, position }) => {
-  for (const store of stores) {
-    const listed = await store.list();
-    const at = (row: string): number =>
-      listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
-    for (const { subscriber, position: stood } of listed) {
-      if (stood >= position) continue;
-      if (subscriber.startsWith(PROJECTION_PREFIX)) {
-        await raise(store, unredactedMark(subscriber.slice(PROJECTION_PREFIX.length)), position);
-      }
-      const rebuilding = rebuildProgressOf(subscriber);
-      if (rebuilding !== null && at(startedMark(rebuilding)) < position) {
-        await raise(store, shadowUnredactedMark(rebuilding), position);
-      }
-    }
   }
 };
 
@@ -81,6 +44,46 @@ export const recordSettled: RecordSettledFunction = async ({ checkpoints, positi
   for (const type of types) await raise(checkpoints, `${SETTLED_TYPE_PREFIX}${type}`, position);
   await checkpoints.set(SETTLED_COUNT, (await checkpoints.get(SETTLED_COUNT)) + 1);
 };
+
+export interface SettledTypesFunction {
+  (
+    checkpoints: Pick<CheckpointStore, "list">,
+    aggregates: AggregatesRuntime,
+  ): Promise<ReadonlyMap<string, number>>;
+}
+
+// From the stream's checkpoints, under the current name of each type, since a scrub scheduled
+// before a rename names its types as they were stored.
+export const settledTypes: SettledTypesFunction = async (checkpoints, aggregates) => {
+  const types = new Map<string, number>();
+  for (const { subscriber, position } of await checkpoints.list()) {
+    if (!subscriber.startsWith(SETTLED_TYPE_PREFIX)) continue;
+    const type = qualifiedUnderCurrentName(
+      aggregates,
+      subscriber.slice(SETTLED_TYPE_PREFIX.length),
+    );
+    types.set(type, Math.max(types.get(type) ?? 0, position));
+  }
+  return types;
+};
+
+export interface LeftBehindArgs {
+  readonly readModel: Pick<ProjectionTarget, "projectionsByEvent">;
+  readonly settled: ReadonlyMap<string, number>;
+  // Where the stream stood when the table started to fill, as `redactedFromMark` keeps it.
+  readonly from: number;
+}
+
+export interface LeftBehindFunction {
+  (args: LeftBehindArgs): boolean;
+}
+
+// Whether the table may hold what it derived from an old value that a redaction settled since it
+// started to fill took away: whatever code settled it, the old values went with the scrub.
+export const leftBehind: LeftBehindFunction = ({ readModel, settled, from }) =>
+  [...settled].some(
+    ([type, position]) => position > from && (readModel.projectionsByEvent[type]?.length ?? 0) > 0,
+  );
 
 /**
  * What this code does about the scrubs settled while it did not serve its read models, as when an
@@ -138,46 +141,15 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   let passedAt = Number.NEGATIVE_INFINITY;
   let passing: Promise<void> | null = null;
 
-  // A scrub scheduled before a rename names its types as they were stored.
-  const settledTypes = async (): Promise<ReadonlyMap<string, number>> => {
-    const types = new Map<string, number>();
-    for (const { subscriber, position } of await checkpointStore.list()) {
-      if (!subscriber.startsWith(SETTLED_TYPE_PREFIX)) continue;
-      const type = qualifiedUnderCurrentName(
-        aggregates,
-        subscriber.slice(SETTLED_TYPE_PREFIX.length),
-      );
-      types.set(type, Math.max(types.get(type) ?? 0, position));
-    }
-    return types;
-  };
-
-  // Whether the read model may hold what it derived from the old values of a redaction that
-  // reached a type it projects, settled since it was last rebuilt: it had yet to project the
-  // redaction when its scrub was settled, or projected it with no old value left to write over, or
-  // was kept past it by code that does not derive from the type.
-  const behind = async (
-    { name, storage, projectionsByEvent }: ReadModelRuntime,
-    types: ReadonlyMap<string, number>,
-  ): Promise<boolean> => {
-    const checkpoints = await storage.checkpointStore.list();
-    const at = (row: string): number =>
-      checkpoints.find(({ subscriber }) => subscriber === row)?.position ?? 0;
-    const rebuilt = at(rebuiltMark(name));
-    const left = at(unredactedMark(name)) > rebuilt;
-    const projected = at(projectionSubscriberName(name));
-    return [...types].some(
-      ([type, position]) =>
-        (projectionsByEvent[type]?.length ?? 0) > 0 &&
-        position > rebuilt &&
-        (left || projected >= position),
-    );
-  };
-
+  // A table the projection has yet to start holds nothing.
   const firstBehind = async (): Promise<string | null> => {
-    const types = await settledTypes();
+    const settled = await settledTypes(checkpointStore, aggregates);
     for (const readModel of readModels) {
-      if (await behind(readModel, types)) return readModel.name;
+      if (!leftBehind({ readModel, settled, from: 0 })) continue;
+      const checkpoints = readModel.storage.checkpointStore;
+      if ((await checkpoints.get(projectionSubscriberName(readModel.name))) === 0) continue;
+      const from = await checkpoints.get(redactedFromMark(readModel.name));
+      if (leftBehind({ readModel, settled, from })) return readModel.name;
     }
     return null;
   };

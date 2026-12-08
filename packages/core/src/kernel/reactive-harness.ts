@@ -265,6 +265,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
             budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
             // The harness does not watch a read model's database for a restore.
             marked: false,
+            stream: storage.eventStore,
           }),
         ),
         ...restrictedPersonsHosts({

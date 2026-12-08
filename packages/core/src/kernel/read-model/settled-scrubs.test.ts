@@ -6,7 +6,7 @@ import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
-import { createSettledScrubs, markUnredacted, recordSettled } from "./settled-scrubs.ts";
+import { createSettledScrubs, recordSettled } from "./settled-scrubs.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -21,31 +21,6 @@ const rows = async (store: CheckpointStore): Promise<Record<string, number>> =>
 const set = async (store: CheckpointStore, values: Record<string, number>): Promise<void> => {
   for (const [row, position] of Object.entries(values)) await store.set(row, position);
 };
-
-describe("markUnredacted", () => {
-  it("marks, in each database, every read model and every rebuild started before it that has yet to project the redaction", async () => {
-    const stream = await checkpoints();
-    const own = await checkpoints();
-    await set(stream, {
-      "projection:lengths": 5,
-      "projection:names": 9,
-      "rebuild:lengths:fp": 3,
-      "read-model:rebuild-started:lengths": 4,
-      "rebuild:names:fp": 2,
-      "read-model:rebuild-started:names": 8,
-    });
-    await set(own, { "projection:totals": 6, "read-model:unredacted:totals": 10 });
-
-    await markUnredacted({ stores: [stream, own], position: 7 });
-    expect(await rows(stream)).toMatchObject({
-      "read-model:unredacted:lengths": 7,
-      "read-model:shadow-unredacted:lengths": 7,
-    });
-    expect(Object.keys(await rows(stream))).not.toContain("read-model:unredacted:names");
-    expect(Object.keys(await rows(stream))).not.toContain("read-model:shadow-unredacted:names");
-    expect(await rows(own)).toEqual({ "projection:totals": 6, "read-model:unredacted:totals": 10 });
-  });
-});
 
 describe("recordSettled", () => {
   it("keeps per type the last redaction settled, and counts the scrubs", async () => {
@@ -97,7 +72,7 @@ const done =
     rebuilt.push(name);
     const store = readModels.find((readModel) => readModel.name === name)?.storage
       .checkpointStore as CheckpointStore;
-    await store.set(`read-model:rebuilt:${name}`, 1_000);
+    await store.set(`read-model:redacted-from:${name}`, 1_000);
     return { events: 0, position: 1_000, done: true };
   };
 
@@ -126,11 +101,11 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
 const settle = (stream: CheckpointStore, position: number, types: readonly string[]) =>
   recordSettled({ checkpoints: stream, position, types });
 
-// A stream where a scrub of a redaction that reached the address was settled while the lengths
-// had yet to project it.
+// A stream where a scrub of a redaction that reached the address was settled, and the lengths,
+// whose table holds no record of where it started to fill, projected from the address.
 const leftBehind = async () => {
   const stream = await checkpoints();
-  await set(stream, { "read-model:unredacted:lengths": 7 });
+  await set(stream, { "projection:lengths": 5 });
   await settle(stream, 7, ["customer.AddressSet"]);
   return { stream, lengths: readModel("lengths", stream, ["customer.AddressSet"]) };
 };
@@ -138,7 +113,7 @@ const leftBehind = async () => {
 describe("createSettledScrubs", () => {
   it("rebuilds before a read, once per count of scrubs settled, each read model left behind a redaction that reached a type it projects", async () => {
     const { stream, lengths } = await leftBehind();
-    await set(stream, { "read-model:unredacted:names": 7, "projection:lengths": 5 });
+    await set(stream, { "projection:names": 3, "read-model:redacted-from:names": 8 });
     const names = readModel("names", stream, ["customer.NameSet"]);
     const { settled, rebuilt } = gate({ stream, readModels: [lengths, names] });
     await settled.pass(["names"]);
@@ -146,36 +121,49 @@ describe("createSettledScrubs", () => {
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths"]);
 
-    // Rebuilt since, it is past it; the other still holds a mark newer than its last rebuild, and
-    // a type it projects was settled since.
+    // Rebuilt since, it is past it; the other started to fill before a redaction of a type it
+    // projects settled since.
     await settle(stream, 9, ["customer.AddressSet", "customer.NameSet"]);
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths", "names"]);
   });
 
-  it("rebuilds a read model that projected past a redaction it derives from without a rebuild since", async () => {
+  it("tells from the read model's own database whether its table started to fill before a redaction of a type it projects settled", async () => {
     const stream = await checkpoints();
     await settle(stream, 7, ["customer.AddressSet"]);
-    const passOn = async (values: Record<string, number>): Promise<readonly string[]> => {
+    const passOn = async (
+      values: Record<string, number>,
+      projects: readonly string[] = ["customer.AddressSet"],
+    ): Promise<readonly string[]> => {
       const store = await checkpoints();
       await set(store, values);
       const { settled, rebuilt } = gate({
         stream,
-        readModels: [readModel("lengths", store, ["customer.AddressSet"])],
+        readModels: [readModel("lengths", store, projects)],
       });
       await settled.pass(["lengths"]);
       return rebuilt;
     };
-    expect(await passOn({ "projection:lengths": 7, "read-model:rebuilt:lengths": 6 })).toEqual([
-      "lengths",
-    ]);
-    expect(await passOn({ "projection:lengths": 9, "read-model:rebuilt:lengths": 7 })).toEqual([]);
-    expect(await passOn({ "projection:lengths": 6 })).toEqual([]);
+    expect(
+      await passOn({ "projection:lengths": 9, "read-model:redacted-from:lengths": 6 }),
+    ).toEqual(["lengths"]);
+    // A table with no record counts as filled from the start of the stream.
+    expect(await passOn({ "projection:lengths": 3 })).toEqual(["lengths"]);
+    expect(
+      await passOn({ "projection:lengths": 9, "read-model:redacted-from:lengths": 7 }),
+    ).toEqual([]);
+    // Filled from the start after the scrub settled, as a read model added since.
+    expect(
+      await passOn({ "projection:lengths": 9, "read-model:redacted-from:lengths": 8 }),
+    ).toEqual([]);
+    // A table the projection has yet to start holds nothing.
+    expect(await passOn({})).toEqual([]);
+    expect(await passOn({ "projection:lengths": 9 }, ["customer.NameSet"])).toEqual([]);
   });
 
   it("reads the types a scrub named before a rename under their current names", async () => {
     const stream = await checkpoints();
-    await set(stream, { "read-model:unredacted:lengths": 7 });
+    await set(stream, { "projection:lengths": 5 });
     await settle(stream, 7, ["customer.AddressChanged"]);
     const aggregates = {
       byName: { customer: { lineage: new Map([["AddressChanged", { type: "AddressSet" }]]) } },
@@ -302,7 +290,7 @@ describe("createSettledScrubs", () => {
 
     // A step under way slices the next one; the read rebuilds the rest once it is over.
     await settle(stream, 9, ["customer.AddressSet"]);
-    await set(stream, { "read-model:unredacted:lengths": 9, "read-model:rebuilt:lengths": 0 });
+    await set(stream, { "read-model:redacted-from:lengths": 0 });
     let resume = (): void => undefined;
     const paused = new Promise<void>((resolve) => {
       resume = resolve;
@@ -357,8 +345,7 @@ describe("createSettledScrubs", () => {
     // The copy holds a scrub this instance never counted, under the count it passed.
     await set(stream, {
       "read-models:scrub-settled:customer.AddressSet": 150,
-      "read-model:unredacted:lengths": 150,
-      "read-model:rebuilt:lengths": 0,
+      "read-model:redacted-from:lengths": 0,
     });
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths"]);

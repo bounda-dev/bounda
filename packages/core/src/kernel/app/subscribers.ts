@@ -77,6 +77,7 @@ export const subscribersOf: SubscribersOfFunction = ({
         errorText,
         budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
         marked: ownDatabase(readModel.name),
+        stream: storage.eventStore,
       });
       // Whatever delivers it, a read-your-writes catch-up of a web instance included.
       return {

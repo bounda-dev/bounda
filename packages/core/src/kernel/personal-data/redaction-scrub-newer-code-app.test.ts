@@ -259,13 +259,16 @@ interface Deployment {
   readonly adapter: Adapter;
   readonly ledger: Adapter;
   readonly keys: ReturnType<typeof createTestKeys>;
+  // A database of their own, where the read models `apart` names live.
+  readonly reporting: Adapter;
+  readonly apart: readonly string[];
 }
 
 // An instance of the app, with ids of its own. Each start later than the one before, past the
 // lease of the backfill's walk it left, unless it starts `beside` one still running, at the same
 // time, as a rolling deploy starts it.
 const start = async (
-  { adapter, ledger, keys }: Deployment,
+  { adapter, ledger, keys, reporting, apart }: Deployment,
   registry: Registry,
   beside?: { readonly startedAt: Date },
 ) => {
@@ -276,6 +279,9 @@ const start = async (
     registry,
     config: {
       storage: adapter,
+      readModels: Object.fromEntries(
+        apart.filter((name) => name in registry.readModels).map((name) => [name, reporting]),
+      ),
       runtime: {
         policies: { retry: { strategy: "none" } },
         personalData: { ...keys, forgetLedger: { store: ledger } },
@@ -337,11 +343,16 @@ const ask = <Row>(app: BoundaApp<Registry>, query: string): Promise<readonly Row
 
 describe.each(stores)("%s", (_, store) => {
   // The data a deployment runs on: its store, its forget ledger and its keys.
-  const deployment = (): Deployment => ({
-    adapter: store(),
-    ledger: memory(),
-    keys: createTestKeys(),
-  });
+  const deployment = (apart: readonly string[] = []): Deployment => {
+    const adapter = store();
+    return {
+      adapter,
+      ledger: memory(),
+      keys: createTestKeys(),
+      reporting: apart.length === 0 ? adapter : store(),
+      apart,
+    };
+  };
 
   describe("the scrub of a redaction that reached a type newer code wrote", () => {
     it("waits, on an instance of the code before it, for code that reads the type, which rebuilds what derives from it", async () => {
@@ -452,8 +463,7 @@ describe.each(stores)("%s", (_, store) => {
   // Code that serves a read model the code before it does not, an instance of which wrote the
   // customer's address in and stopped serving it, and the redaction of that address the code before
   // it settled a lease later, with no instance of the other renewing its row.
-  const settledWithout = async (registry: Registry, stop = true) => {
-    const data = deployment();
+  const settledWithout = async (registry: Registry, stop = true, data = deployment()) => {
     const { adapter } = data;
     const older = await start(data, before);
     const newer = await start(data, registry, older);
@@ -471,6 +481,16 @@ describe.each(stores)("%s", (_, store) => {
     it("rebuilds, before it answers a query, a read model it derives from the type the redaction reached", async () => {
       const { data, adapter } = await settledWithout(measured);
       expect(await lengthsOf(adapter, "addressLengths")).toEqual([
+        { customerId: "c-1", length: 6 },
+      ]);
+
+      const back = await start(data, measured);
+      expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+
+    it("rebuilds so a read model in a database of its own, which the code that settled the scrub does not configure", async () => {
+      const { data } = await settledWithout(measured, true, deployment(["addressLengths"]));
+      expect(await lengthsOf(data.reporting, "addressLengths")).toEqual([
         { customerId: "c-1", length: 6 },
       ]);
 
@@ -528,6 +548,49 @@ describe.each(stores)("%s", (_, store) => {
       const back = await start(data, measured);
       expect(await back.app.rebuildReadModel("addressLengths")).toMatchObject({ done: true });
       expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+    });
+  });
+
+  describe("a read model whose table started to fill after a redaction's scrub was settled", () => {
+    it("is not rebuilt, as one a later release adds", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const first = await start(data, before);
+      await send(first.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await redactLast(first.app, adapter, "customer", "AddressSet");
+      await first.app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+      await first.app.stop();
+
+      const added = await start(data, measured);
+      await added.app.runUntilIdle();
+      const another = await start(data, measured, added);
+      expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+      await another.app.runUntilIdle();
+      expect(await rebuiltAt(adapter)).toBe(0);
+    });
+  });
+
+  describe("a rebuild under way", () => {
+    it("goes on from where it paused once a scrub of a type its read model does not project is settled", async () => {
+      const data = deployment();
+      const { adapter } = data;
+      const { app } = await start(data, measured);
+      await send(app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+      await send(app, "setPoints", { customerId: "c-1", value: "120" });
+      await app.catchUpReadModels();
+      const paused = await app.rebuildReadModel("addressLengths", { maxEvents: 1 });
+      expect(paused).toMatchObject({ done: false });
+      await redactLast(app, adapter, "loyalty", "PointsSet");
+      await app.runUntilIdle();
+      expect(await scrubsOf(adapter)).toEqual([]);
+
+      const head = await (await adapter.createStorage()).eventStore.lastPosition();
+      expect(await app.rebuildReadModel("addressLengths")).toEqual({
+        events: head - paused.position,
+        position: head,
+        done: true,
+      });
     });
   });
 
