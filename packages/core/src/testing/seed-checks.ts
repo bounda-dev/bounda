@@ -1,8 +1,39 @@
 import type { StoredEvent } from "../contracts/event.ts";
 import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
+import { processStateHistory } from "../kernel/aggregate/stored-types.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "../kernel/personal-data/marks.ts";
+import {
+  holdsPersonalValue,
+  lifecycleStateOf,
+  statePersonOf,
+} from "../kernel/personal-data/process-state.ts";
+import {
+  PROCESS_EVENTS,
+  PROCESS_STATE_EVENTS,
+  processOfStream,
+} from "../kernel/process/lifecycle.ts";
 import { isRecord } from "../kernel/shared/merge-fields.ts";
+import { RUNTIME_SCHEMA_VERSION } from "../modules/bounda-events.ts";
 import type { SeededEvent } from "./seed.ts";
+
+const PROCESS_TYPES: ReadonlySet<string> = new Set(Object.values(PROCESS_EVENTS));
+
+const STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
+
+export interface MarkedOfSeedFunction {
+  (
+    seeded: Pick<SeededEvent, "aggregateType" | "payload">,
+  ): Readonly<Record<string, unknown>> | null;
+}
+
+// What a seed's marks name fields of: the state a process's lifecycle event carries, the payload of
+// any other event; `null` when it is no object.
+export const markedOfSeed: MarkedOfSeedFunction = ({ aggregateType, payload }) =>
+  processOfStream(aggregateType) === null
+    ? isRecord(payload)
+      ? payload
+      : null
+    : lifecycleStateOf(payload);
 
 export interface MarksOfSeedFunction {
   (seeded: SeededEvent): PersonalMarks | null;
@@ -22,12 +53,16 @@ export interface PersonOfSeedFunction {
 }
 
 // Whom the marks name, as an append names them; `null` without marks, or with a person field that
-// holds no id, which the checks refuse.
+// holds no id, which the checks refuse unless the state of a process holds nothing personal.
 export const personOfSeed: PersonOfSeedFunction = (seeded) => {
   const marks = marksOfSeed(seeded);
-  if (marks === null) return null;
+  const marked = markedOfSeed(seeded);
+  if (marks === null || marked === null) return null;
+  if (processOfStream(seeded.aggregateType) !== null) {
+    return statePersonOf({ marks, state: marked, instanceId: seeded.aggregateId });
+  }
   if (marks.person === null) return seeded.aggregateId;
-  return isRecord(seeded.payload) ? personNamedBy(seeded.payload[marks.person]) : null;
+  return personNamedBy(marked[marks.person]);
 };
 
 export interface SeedProblemsArgs {
@@ -42,13 +77,38 @@ export interface SeedProblemsFunction {
 const labelOf = (seeded: SeededEvent, index: number): string =>
   `seed-${index + 1} (${seeded.aggregateType}.${seeded.type} of ${seeded.aggregateType}:${seeded.aggregateId})`;
 
+// What the runtime never wrote to a process's stream.
+const lifecycleProblemsOf = (seeded: SeededEvent): readonly string[] => {
+  const { type, schemaVersion, payload, begins } = seeded;
+  if (!PROCESS_TYPES.has(type)) return [`is no lifecycle event of a process`];
+  const problems =
+    begins === true ? ["begins its stream, which no lifecycle event of a process does"] : [];
+  if (STATE_TYPES.has(type)) {
+    if (lifecycleStateOf(payload) === null) {
+      problems.push(`carries the process's state, but its payload holds no object as "state"`);
+    }
+  } else if (schemaVersion !== undefined && schemaVersion !== RUNTIME_SCHEMA_VERSION) {
+    problems.push(
+      `has the schema version ${schemaVersion}, but the runtime writes a ${type} only in ${RUNTIME_SCHEMA_VERSION}`,
+    );
+  }
+  return problems;
+};
+
 // What no version could have stored: each is refused before anything is written.
 const problemsOf = (seeded: SeededEvent, aggregates: AggregatesRuntime): readonly string[] => {
   const problems: string[] = [];
-  if (aggregates.byName[seeded.aggregateType] === undefined) {
+  const process = processOfStream(seeded.aggregateType);
+  if (process === null && aggregates.byName[seeded.aggregateType] === undefined) {
     problems.push(
       `names the aggregate "${seeded.aggregateType}", which the registry does not have`,
     );
+  }
+  if (process !== null) {
+    if (processStateHistory(aggregates, seeded.aggregateType) === null) {
+      problems.push(`names the process "${process}", which the registry does not have`);
+    }
+    problems.push(...lifecycleProblemsOf(seeded));
   }
   const { schemaVersion } = seeded;
   if (schemaVersion !== undefined && !(Number.isInteger(schemaVersion) && schemaVersion >= 1)) {
@@ -63,8 +123,14 @@ const problemsOf = (seeded: SeededEvent, aggregates: AggregatesRuntime): readonl
     }
     return problems;
   }
-  if (!isRecord(seeded.payload)) {
-    return [...problems, "has marks, but its payload is no object, whose fields they could mark"];
+  const marked = markedOfSeed(seeded);
+  if (marked === null) {
+    return [
+      ...problems,
+      process === null
+        ? "has marks, but its payload is no object, whose fields they could mark"
+        : "has marks, but carries no state, whose fields they could mark",
+    ];
   }
   const seen = new Set<string>();
   for (const field of marks.fields) {
@@ -82,10 +148,16 @@ const problemsOf = (seeded: SeededEvent, aggregates: AggregatesRuntime): readonl
     if (!seen.has(field)) problems.push(`gives "${field}" a category, but does not mark it`);
   }
   const person = personOfSeed(seeded);
-  if (person === null) {
+  // A process's state names whom only once it holds something of theirs.
+  const unnamed = process === null || holdsPersonalValue(marks, marked);
+  if (person === null && unnamed) {
     problems.push(`names no person in "${marks.person}"`);
   } else if (seeded.person !== undefined && seeded.person !== person) {
-    problems.push(`names the person "${seeded.person}", but its marks name "${person}"`);
+    problems.push(
+      person === null
+        ? `names the person "${seeded.person}", but its marks name nobody`
+        : `names the person "${seeded.person}", but its marks name "${person}"`,
+    );
   }
   return problems;
 };

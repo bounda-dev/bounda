@@ -29,21 +29,31 @@ export interface KnownVersionArgs {
   readonly type: string;
 }
 
+export interface ProcessStateHistoryFunction {
+  (aggregates: AggregatesRuntime, aggregateType: string): SchemaHistory | null;
+}
+
+/**
+ * The schema history of the state of the process whose instances the aggregate type holds; `null`
+ * for an aggregate's own type, and for a process the registry does not have.
+ */
+export const processStateHistory: ProcessStateHistoryFunction = (aggregates, aggregateType) => {
+  const process = processOfStream(aggregateType);
+  if (process === null) return null;
+  const dot = process.indexOf(".");
+  return aggregates.byName[process.slice(0, dot)]?.processStates[process.slice(dot + 1)] ?? null;
+};
+
 export interface StateHistoryOfFunction {
   (args: KnownVersionArgs): SchemaHistory | null;
 }
 
 /**
- * The schema history of the process state a lifecycle event of that kind carries: that of the
- * process whose instances the aggregate type holds. `null` for a kind that carries none, and for a
- * process the registry does not have.
+ * The schema history of the process state a lifecycle event of that kind carries, as
+ * `processStateHistory` gives it; `null` for a kind that carries none.
  */
-export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) => {
-  const process = processOfStream(aggregateType);
-  if (process === null || !STATE_TYPES.has(type)) return null;
-  const dot = process.indexOf(".");
-  return aggregates.byName[process.slice(0, dot)]?.processStates[process.slice(dot + 1)] ?? null;
-};
+export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) =>
+  STATE_TYPES.has(type) ? processStateHistory(aggregates, aggregateType) : null;
 
 export interface KnownVersionFunction {
   (args: KnownVersionArgs): number | null;

@@ -14,7 +14,7 @@ import type { CommandPayloadArgs } from "../../modules/payload.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
-import { createTestApp, createTestKeys } from "../../testing/index.ts";
+import { createTestApp, createTestKeys, type SeededEvent } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 
@@ -177,13 +177,19 @@ const onFile = (): Store => {
   };
 };
 
-const deploy = async (store: Store, version: Version, now = START) => {
+const deploy = async (
+  store: Store,
+  version: Version,
+  now = START,
+  events: readonly SeededEvent[] = [],
+) => {
   const adapter = store.open();
   const deployed = await createTestApp({
     registry: registryOf(version),
     adapter,
     now,
     config: { runtime: { personalData: store.personalData } },
+    events,
   });
   stops.push(() => deployed.app.stop());
   return { ...deployed, adapter };
@@ -267,6 +273,51 @@ describe.each([
       [PROCESS_EVENTS.completed, 1, undefined],
     ]);
     expect(await app.deadLetters.list()).toEqual([]);
+  });
+
+  it("reads a seeded instance whose state an earlier version wrote as it is now, and schedules its deadline with its next step", async () => {
+    const seeded = (type: string, payload: object): SeededEvent => ({ ...INSTANCE, type, payload });
+    const { app, adapter, clock } = await deploy(storeOf(), second(), START, [
+      seeded(PROCESS_EVENTS.started, {
+        state: { amount: 0, reminder: null },
+        eventId: "placed",
+        timeoutAt: "2026-01-03T00:00:00.000Z",
+      }),
+      seeded(PROCESS_EVENTS.handled, {
+        state: { amount: 5, reminder: REMINDER_AT },
+        eventId: "placed",
+        eventType: "OrderPlaced",
+      }),
+    ]);
+
+    await send(app, "payOrder");
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([
+      { step: "paid", state: { total: 5, currency: "EUR", reminder: REMINDER_AT } },
+      { step: "reminder", state: { total: 6, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    expect((await stored(adapter)).map(([type, version]) => [type, version])).toEqual([
+      [PROCESS_EVENTS.started, 1],
+      [PROCESS_EVENTS.handled, 1],
+      [PROCESS_EVENTS.handled, 2],
+      [PROCESS_EVENTS.deadlineReached, 2],
+    ]);
+  });
+
+  it("refuses to boot on a seed whose state is in a version past the state's", async () => {
+    const start = deploy(storeOf(), second(), START, [
+      {
+        ...INSTANCE,
+        type: PROCESS_EVENTS.started,
+        payload: { state: { total: 1 }, eventId: "placed" },
+        schemaVersion: 3,
+      },
+    ]);
+    await expect(start).rejects.toThrow(
+      "process:order.orderPayment.ProcessStarted carries the state of the process order.orderPayment in schema version 3, past the 2 this code reads",
+    );
   });
 
   it("fails the step with VALIDATION_FAILED, never SCHEMA_AHEAD, when what the upcasts hand the schema is refused", async () => {
