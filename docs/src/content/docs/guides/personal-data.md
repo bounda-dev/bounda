@@ -1557,9 +1557,8 @@ state a lifecycle event carries: the current one when `redact` names them as the
 the stored one when the redaction sealed the fields of an event in the shape it is stored in. Code
 that reads the type only up to an earlier version, as the previous release while a deploy rolls
 out, or after a restore and a rollback, cannot tell what those names are in its own shape, so it
-applies none of the redaction: its
-reconciliation leaves the entry where it stands and counts it in `waiting`, reads no entry past it,
-its prune keeps it, and `freezeTenant` on it rejects with
+applies none of the redaction: its reconciliation leaves the entry where it stands and counts it in
+`waiting`, reads no entry past it, its prune keeps it, and `freezeTenant` on it rejects with
 [`SchemaAheadError`](/reference/errors/#codes), whose `redaction` is the entry's id. Code that reads
 the type up to that version or further reads each field in the shape that version names, through the
 upcasters from there, so a field renamed since, or a name given to another field since, is the one

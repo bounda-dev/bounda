@@ -305,12 +305,12 @@ const guarded = ({
  * So `evolve`, policies, processes, projections and everything else that reads only ever see
  * current names and payloads. An event stored under a former name is read under its current one,
  * upcast from the version it was stored in, a process's lifecycle event carries its state upcast
- * so, and the types the runtime's own events copied read as theirs do. An event newer code wrote after the app started, a schema version past the one this
- * code reads or a kind it has no module for, rejects every read that meets it with
- * `SchemaAheadError`, or `ConfigurationError` when no Bounda writer recorded its kind; a kind the
- * catalogue held at the start, and a retired type in any version, is read as stored, the latter
- * under its current name. Writes pass through untouched, since the pipeline stamps them with the
- * current version.
+ * so, and the types the runtime's own events copied read as theirs do. An event newer code wrote
+ * after the app started, a schema version past the one this code reads or a kind it has no module
+ * for, rejects every read that meets it with `SchemaAheadError`, or `ConfigurationError` when no
+ * Bounda writer recorded its kind; a kind the catalogue held at the start, and a retired type in
+ * any version, is read as stored, the latter under its current name. Writes pass through
+ * untouched, since the pipeline stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });
 

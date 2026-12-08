@@ -85,8 +85,9 @@ handler or write it again with `VALIDATION_FAILED`, which holds the instance as 
 ([a failed process](/guides/dead-letters/#a-failed-process)); an event that only completes a
 running instance still completes it. A field renamed or retyped takes a `state.upcast.ts`, which
 brings each stored state to the current shape before `state` parses it
-([a process's state](/guides/changing-events/#a-processs-state)). Since the state goes through `state` at every load and every step, a
-`.transform()` in it must take what it returns and return it unchanged.
+([a process's state](/guides/changing-events/#a-processs-state)). Since the state goes through
+`state` at every load and every step, a `.transform()` in it must take what it returns and return
+it unchanged.
 
 A state that holds personal data marks its fields with `personal()` and names whose they are with
 `person()`, both from `Process.StateArgs`, as an event's payload does: the marked fields are stored

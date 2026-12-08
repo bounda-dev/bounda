@@ -532,8 +532,8 @@ whenever it loads an instance
 ([a process's state on load](/guides/reacting-to-events/#which-instance-an-event-reaches)), so a
 field added with a default and a field taken out are read with no upcaster. A field renamed or
 retyped takes `state.upcast.ts` in the process directory, the history of the state as an upcast
-module is of a payload. Say `order-payment` counted its reminders as `reminderCount` before calling it
-`reminders`:
+module is of a payload. Say `order-payment` counted its reminders as `reminderCount` before
+calling it `reminders`:
 
 ```ts
 // app/domain/order/processes/order-payment/state.upcast.ts

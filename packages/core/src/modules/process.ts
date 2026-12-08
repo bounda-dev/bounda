@@ -153,13 +153,7 @@ export interface ProcessHandlerModule {
   readonly handler: (args: never) => unknown;
 }
 
-/**
- * A process's `state.upcast.ts`: the schema history of its state, one function per version the
- * state has had, oldest first, the last one producing what the `state` schema takes today. The
- * lifecycle events that carry the state are written with `upcasts.length + 1` as their
- * `schemaVersion`, and a state stored with version `v` is passed through the upcasts from index
- * `v - 1` on when it is read, then parsed with the schema.
- */
+// A process's `state.upcast.ts`: its state's upcasters, oldest first.
 export interface ProcessStateUpcastsModule {
   readonly upcasts: Upcasts<unknown>;
 }

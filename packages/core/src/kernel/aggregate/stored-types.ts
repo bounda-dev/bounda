@@ -36,10 +36,8 @@ export interface ProcessStateHistoryFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, aggregateType: string): ShapeRuntime | null;
 }
 
-/**
- * The state of the process whose instances the aggregate type holds, as this code reads it; `null`
- * for an aggregate's own type, and for a process the registry does not have.
- */
+// The state of the process whose instances the stream holds; `null` for an aggregate's stream,
+// and for a process the registry does not have.
 export const processStateHistory: ProcessStateHistoryFunction = (aggregates, aggregateType) => {
   const process = processOfStream(aggregateType);
   if (process === null) return null;
@@ -51,10 +49,7 @@ export interface StateHistoryOfFunction {
   (args: KnownVersionArgs): ShapeRuntime | null;
 }
 
-/**
- * The process state a lifecycle event of that kind carries, as `processStateHistory` gives it;
- * `null` for a kind that carries none.
- */
+// `null` for a kind of event that carries no process state.
 export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) =>
   STATE_TYPES.has(type) ? processStateHistory(aggregates, aggregateType) : null;
 
@@ -67,12 +62,9 @@ export interface ShapeRuntimeOfFunction {
   (args: ShapeRuntimeOfArgs): ShapeRuntime | null;
 }
 
-/**
- * What this code reads the fields of a stored event that hold personal data in, whose shape the
- * event's schema version names: the module of its event, under any name of its lineage, or the
- * state its process's lifecycle event carries. `null` for any other: the runtime's own events, a
- * retired type, and those of an aggregate or a process this code does not have.
- */
+// What this code reads a stored event's fields in, in the shape its schema version names: its
+// event's module, under any name of its lineage, or its process's state. `null` for the runtime's
+// own events, a retired type, and those of an aggregate or a process this code does not have.
 export const shapeRuntimeOf: ShapeRuntimeOfFunction = ({ aggregates, event }) => {
   const { aggregateType, type } = event;
   if (processOfStream(aggregateType) !== null) {
@@ -87,10 +79,8 @@ export interface HolderOfFunction {
   (event: Pick<StoredEvent, "aggregateType" | "payload">): Readonly<Record<string, unknown>> | null;
 }
 
-/**
- * What holds the fields of a stored event that `shapeRuntimeOf` reads: its payload, or the state
- * its process's lifecycle event carries; `null` where that is no record.
- */
+// Where the fields `shapeRuntimeOf` reads sit: the payload, or the state a process's lifecycle
+// event carries; `null` where that is no record.
 export const holderOf: HolderOfFunction = ({ aggregateType, payload }) => {
   if (processOfStream(aggregateType) !== null) return lifecycleStateOf(payload);
   return isRecord(payload) ? payload : null;
@@ -100,9 +90,7 @@ export interface WithHolderFunction {
   (event: Pick<StoredEvent, "aggregateType" | "payload">, holder: unknown): unknown;
 }
 
-/**
- * The event's payload with `holder` where `holderOf` finds what holds its fields.
- */
+// The payload with `holder` put where `holderOf` found the fields.
 export const withHolder: WithHolderFunction = ({ aggregateType, payload }, holder) =>
   processOfStream(aggregateType) === null ? holder : { ...(payload as object), state: holder };
 

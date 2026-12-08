@@ -5,9 +5,7 @@ import type { Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 
-/**
- * The schema history of what an event carries: its payload, or a process's state.
- */
+// The schema history of what an event carries: its payload, or a process's state.
 export interface SchemaHistory {
   /**
    * Oldest first; empty for one that never changed.
@@ -19,10 +17,7 @@ export interface SchemaHistory {
   readonly schemaVersion: number;
 }
 
-/**
- * What this code reads the fields of a stored event in that hold personal data: an event's
- * payload, or the state a process's lifecycle event carries.
- */
+// What this code reads an event's payload, or a process's state, in.
 export interface ShapeRuntime extends SchemaHistory {
   readonly schema: z.ZodType | null;
   /**

@@ -31,10 +31,7 @@ export interface ProcessRuntime {
   readonly handlerTimeoutMs: number;
   readonly initialState: object;
   readonly stateSchema: z.ZodType | null;
-  /**
-   * What the lifecycle events that carry the state are written with: one more than the upcasts of
-   * its `state.upcast.ts`.
-   */
+  // The schema version the lifecycle events that carry the state are written in.
   readonly stateVersion: number;
   /**
    * What the state schema marks with `personal()` and `person()`; `null` when it marks nothing.
