@@ -38,6 +38,7 @@ import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
+import type { ProcessingRestriction, RestrictionGround } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import {
@@ -53,6 +54,7 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   LANDED_PER_MS,
+  type LedgerRestriction,
 } from "../storage/forget-ledger.ts";
 import type { InspectedStore } from "../storage/inspection.ts";
 import type { Table } from "../storage/table.ts";
@@ -2885,6 +2887,105 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             .filter((event) => event.aggregateType === "bounda" && event.aggregateId === "cy")
             .map(({ id }) => id),
         ).toEqual(cyRestricted);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "commits at the restored start a lift of one category of a ground and the restriction of another ground after it, though the ledger never saw them commit",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const { definition, opened } = faultyLedger(target.forgetLedger);
+        const open = async (storage: Adapter) => {
+          const app = await createApp({
+            registry: categorized,
+            config: {
+              storage,
+              runtime: {
+                personalData: {
+                  keyWrapper: BEFORE_ROTATION,
+                  tenantKeys,
+                  forgetLedger: { store: definition, reconcileEvery: RECONCILE_EVERY_MS },
+                },
+              },
+            },
+            clock,
+            env,
+          });
+          stops.push(() => app.stop());
+          return app;
+        };
+        const first = await open(target.storage);
+        await (first.commands as unknown as Commands).billCustomer?.({
+          customerId: "dee",
+          ...billOf("dee"),
+        });
+        const day = (n: number) =>
+          new Date(START.getTime() - (5 - n) * 24 * 60 * 60_000).toISOString();
+        const change = (n: number, restriction: LedgerRestriction, seen: boolean) => ({
+          personId: "dee",
+          categories: null,
+          eventId: `019a6b1e-0000-7000-8000-00000000a7b${n}`,
+          forgottenAt: day(n),
+          reason: "requested" as const,
+          ...(seen ? {} : { committed: false as const }),
+          restriction,
+        });
+        const claims = (categories: readonly string[], since: string) => ({
+          ground: "legal-claims" as const,
+          categories,
+          since,
+        });
+        const restricted = (
+          ground: RestrictionGround,
+          categories: readonly string[] | null,
+          restrictions: readonly ProcessingRestriction[],
+        ): LedgerRestriction => ({
+          type: "ProcessingRestricted",
+          payload: { personId: "dee", ground, categories, restrictions },
+        });
+        // Legal claims restricted by category on two days, the first category lifted on the third
+        // and accuracy contested on the fourth: the ledger saw the first two commit, and a
+        // restriction applied again leaves its ground one `since`, the oldest.
+        await opened[0]?.append([
+          change(1, restricted("legal-claims", ["invoices"], [claims(["invoices"], day(1))]), true),
+          change(
+            2,
+            restricted("legal-claims", ["marketing"], [claims(["invoices", "marketing"], day(1))]),
+            true,
+          ),
+          change(
+            3,
+            {
+              type: "ProcessingRestrictionLifted",
+              payload: {
+                personId: "dee",
+                grounds: ["legal-claims"],
+                categories: ["invoices"],
+                restrictions: [claims(["marketing"], day(2))],
+              },
+            },
+            false,
+          ),
+          change(
+            4,
+            restricted("accuracy-contested", null, [
+              { ground: "accuracy-contested", categories: null, since: day(4) },
+              claims(["marketing"], day(2)),
+            ]),
+            false,
+          ),
+        ]);
+        await target.backUp();
+        await first.stop();
+
+        const restored = await open(await target.restore());
+        await restored.runUntilIdle();
+        expect((await restored.exportPersonalData("dee")).restrictions).toEqual([
+          { ground: "accuracy-contested", categories: null, since: day(4) },
+          { ground: "legal-claims", categories: ["marketing"], since: day(2) },
+        ]);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

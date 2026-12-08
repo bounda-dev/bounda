@@ -941,7 +941,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a change of restrictions' intention once the restrictions held no longer plan it", async () => {
+  it("removes a change of restrictions' intention once it would no longer change the restrictions held", async () => {
     const ground = "accuracy-contested";
     const lifting = { personId: "p-1", grounds: [ground], categories: null } as const;
     const restricted: LedgerRestriction = {

@@ -16,7 +16,6 @@ import {
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
   type ProcessingRestrictedPayload,
-  type ProcessingRestrictionLiftedPayload,
 } from "../../modules/bounda-events.ts";
 import {
   type ProcessingRestriction,
@@ -121,9 +120,6 @@ const matchesAny =
   (grounds: readonly RestrictionGround[], categories: readonly string[] | null) =>
   (row: StoredRestriction): boolean =>
     grounds.some((ground) => matches(ground, categories)(row));
-
-const groundsOf = (rows: readonly StoredRestriction[]): RestrictionGround[] =>
-  [...new Set(rows.map((row) => row.ground))].sort();
 
 const sameAs = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -437,19 +433,6 @@ const restrictedBy = (
 ): readonly StoredRestriction[] | null =>
   restricted(rows, ground, categories, at) ?? (liftsPending(pending, rows, ground) ? rows : null);
 
-// What lifting the rows that match leaves, `null` when none does.
-const liftedBy = (
-  rows: readonly StoredRestriction[],
-  match: (row: StoredRestriction) => boolean,
-): Pick<ProcessingRestrictionLiftedPayload, "grounds" | "restrictions"> | null => {
-  const lifting = rows.filter(match);
-  if (lifting.length === 0) return null;
-  return {
-    grounds: groundsOf(lifting),
-    restrictions: processingRestrictionsOf(rows.filter((row) => !match(row))),
-  };
-};
-
 interface RestrictionState {
   readonly persons: Pick<Storage["persons"], "restrictions">;
   readonly eventStore: Pick<Storage["eventStore"], "load">;
@@ -470,8 +453,8 @@ const stateOf = async (
 // The change is planned on the rows as they stand, written to the ledger with the id and time its
 // event will have, and committed while the rows still plan the same; rows changed meanwhile plan
 // it again, under a new intention, as a forgetting that finds a key given meanwhile does. An
-// intention left behind stays in the ledger: nothing commits it again while the rows do not plan
-// it, which `restrictionDue` asks.
+// intention left behind stays in the ledger: nothing commits it again once it would change nothing,
+// which `restrictionDue` asks.
 const change = async ({
   storage,
   ids,
@@ -637,13 +620,14 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
 const liftPlan =
   (personId: string, ground: RestrictionGround | undefined, categories: readonly string[] | null) =>
   (rows: readonly StoredRestriction[]): Planned | null => {
-    const left = liftedBy(rows, matches(ground, categories));
-    if (left === null) return null;
+    const match = matches(ground, categories);
+    const lifting = rows.filter(match);
+    if (lifting.length === 0) return null;
     const payload = {
       personId,
-      grounds: left.grounds,
+      grounds: [...new Set(lifting.map((row) => row.ground))].sort(),
       categories: categories as readonly StoredCategoryName[] | null,
-      restrictions: left.restrictions,
+      restrictions: processingRestrictionsOf(rows.filter((row) => !match(row))),
     };
     return {
       restriction: { type: PROCESSING_RESTRICTION_LIFTED_EVENT, payload },
@@ -709,7 +693,9 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
         );
       }
       if (notice === "given") return lift(rows);
-      const grounds = groundsOf(rows.filter(matches(ground, categories)));
+      const grounds = [
+        ...new Set(rows.filter(matches(ground, categories)).map((row) => row.ground)),
+      ].sort();
       if (grounds.length === 0) return null;
       const restriction: Announced = {
         type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
@@ -824,11 +810,14 @@ export interface RestrictionDueFunction {
   ): Promise<boolean>;
 }
 
-// Whether the rows still plan the change an intention recorded, at its time, which is what its
-// own transaction asks before it commits. No event's time tells an intention left behind from one
-// whose commit never happened: the change that superseded it may be dated before it, its clock
-// read first and its transaction committed after the intention was planned.
-const stillPlans = (
+// Whether the change an intention recorded would still change the rows: a restriction adds to
+// them or calls off a lift announced, a lift or its announcement finds something to lift. One that
+// would not was left behind by a change that overtook it, which no event's time tells: that change
+// may be dated before the intention, its clock read first and its transaction committed after the
+// intention was planned. Nothing else it recorded is compared with the rows: a restore of a copy
+// from before it applies it again on the rows the entries before it left, not those it was
+// planned on.
+const stillChanges = (
   {
     forgottenAt,
     restriction,
@@ -838,30 +827,18 @@ const stillPlans = (
   rows: readonly StoredRestriction[],
   pending: PendingLifts,
 ): boolean => {
-  switch (restriction.type) {
-    case PROCESSING_RESTRICTED_EVENT: {
-      const { ground, categories, restrictions } = restriction.payload;
-      const after = restrictedBy(rows, ground, categories, forgottenAt, pending);
-      return after !== null && sameAs(processingRestrictionsOf(after), restrictions);
-    }
-    case PROCESSING_RESTRICTION_LIFTED_EVENT: {
-      const { grounds, categories, restrictions } = restriction.payload;
-      const left = liftedBy(rows, matchesAny(grounds, categories));
-      return (
-        left !== null && sameAs(left.grounds, grounds) && sameAs(left.restrictions, restrictions)
-      );
-    }
-    case PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT: {
-      const { grounds, categories } = restriction.payload;
-      return sameAs(groundsOf(rows.filter(matchesAny(grounds, categories))), grounds);
-    }
+  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+    const { ground, categories } = restriction.payload;
+    return restrictedBy(rows, ground, categories, forgottenAt, pending) !== null;
   }
+  const { grounds, categories } = restriction.payload;
+  return rows.some(matchesAny(grounds, categories));
 };
 
 // Whether committing the entry again changes anything, read on the stores given: no change of the
-// person's restrictions from it on is held, and the rows still plan it, for an intention the ledger
-// never saw committed, or, for a restriction or a lift a restore undid, are not already what it
-// left.
+// person's restrictions from it on is held, and it would still change the rows, for an intention
+// the ledger never saw committed, or, for a restriction or a lift a restore undid, the rows are not
+// already what it left.
 export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
   const { personId, restriction } = entry;
   const { events } = await stores.eventStore.load({
@@ -870,7 +847,7 @@ export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
   });
   if (restrictionSettled(events, entry)) return false;
   const rows = await stores.persons.restrictions(personId);
-  if (entry.committed === false) return stillPlans(entry, rows, pendingLifts(events));
+  if (entry.committed === false) return stillChanges(entry, rows, pendingLifts(events));
   // An announcement says no restrictions, having changed none: it is due until a later change is
   // held.
   const { restrictions } = restriction.payload as Partial<ProcessingRestrictedPayload>;
@@ -881,8 +858,8 @@ export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
  * Commits again a change of restrictions the ledger holds and the store does not, with its id and
  * time, and resolves to the event it appended: due as `restrictionDue` says, decided in the
  * transaction that commits it. An intention whose commit never happened is committed the same
- * way, since it is what was asked, while the person's restrictions still plan it. Resolves `null`
- * for one not due.
+ * way, since it is what was asked, while it would still change the person's restrictions.
+ * Resolves `null` for one not due.
  */
 export const restrictAgain: RestrictAgainFunction = ({
   storage,
