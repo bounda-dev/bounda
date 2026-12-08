@@ -138,12 +138,14 @@ export interface ForgetLedgerEntry {
    */
   readonly reached?: LedgerReached;
   /**
-   * Present on an entry that records another applied again by hand, as `bounda forget-ledger apply`
-   * and `bounda forget --from` apply them: that entry's `eventId` and `forgottenAt`, under which
-   * the database holds what it records, while this entry's own are the application's, a new id and
-   * when it was made. Every other field is that entry's. Kept from when it was applied, it is read
-   * by the reconciliation of a copy taken before then, which applies that entry again, and pruned
-   * `keepFor` after it.
+   * Present on an entry that stands for another under a later time: one applied again by hand, as
+   * `bounda forget-ledger apply` and `bounda forget --from` apply them, or one carried while it
+   * waits to apply, which the reconciliation copies past half of `keepFor` so a store that erases
+   * entries on its own does not lose it. That entry's `eventId` and `forgottenAt`, under which the
+   * database holds or is to hold what it records, while this entry's own are a new id and when it
+   * was made. Every other field is that entry's, and a carried one stays an intention. It is read
+   * as that entry, by the reconciliation of a copy taken before then too, and pruned `keepFor`
+   * after its own time.
    */
   readonly appliedAgain?: ForgetLedgerPosition;
 }

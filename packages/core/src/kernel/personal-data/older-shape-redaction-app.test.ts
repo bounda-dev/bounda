@@ -3027,14 +3027,19 @@ describe("a redaction that names its fields in a shape older than the one its ev
     ]);
     clock.advance(PAST_KEEP_FOR_MS);
     await app.runUntilIdle();
-    expect((await ledgerOf(store)).map(({ eventId }) => eventId)).toEqual(["by-hand", "later"]);
+    // Carried under a later time too, which names it.
+    expect(
+      (await ledgerOf(store)).map(({ eventId, appliedAgain }) => appliedAgain?.eventId ?? eventId),
+    ).toEqual(["by-hand", "later", "by-hand"]);
 
     // Redacted again by the name the export gives it, it holds nothing the entry is kept for.
     await app.redact("c-1", { events: [address(walked)] } as never);
     clock.advance(PAST_KEEP_FOR_MS);
     await app.runUntilIdle();
     expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
-    expect((await ledgerOf(store)).map(({ eventId }) => eventId)).not.toContain("by-hand");
+    expect(
+      (await ledgerOf(store)).map(({ eventId, appliedAgain }) => appliedAgain?.eventId ?? eventId),
+    ).not.toContain("by-hand");
   });
 
   it("is applied by hand as one left to the reconciliation, and the prune of a stopped app keeps it", async () => {

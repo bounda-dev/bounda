@@ -20,7 +20,7 @@ import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
-import { appliedEntryOf } from "./applied-record.ts";
+import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
@@ -888,6 +888,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return held !== null;
   };
 
+  // A store that erases an entry on its own `keepFor` after its time, as a keeper does whatever the
+  // app's prune keeps, would lose one left to apply later: once the latest entry standing for it is
+  // past half of that, a copy under a later time takes its place, an intention read as the entry it
+  // names, which tells no restore.
+  const carry = async (latest: Iterable<ForgetLedgerEntry>, at: number): Promise<void> => {
+    if (keepForMs === null) return;
+    for (const entry of latest) {
+      if (at - Date.parse(entry.forgottenAt) <= keepForMs / 2) continue;
+      await intentions.record(
+        entryAgain(entry, { eventId: ids.next(), forgottenAt: new Date(at).toISOString() }),
+      );
+    }
+  };
+
   interface PassResult {
     readonly forgotten: number;
     readonly intended: number;
@@ -963,8 +977,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     let youngRedaction = false;
     let waits: BoundaError | null = null;
     let kept: string | null = null;
-    let waiting = 0;
-    let blocked = 0;
+    // By the entry each applies, so a copy carried or a record of a hand application and the entry
+    // it names count once.
+    const waiting = new Set<string>();
+    const blocked = new Set<string>();
+    // Of each entry left to apply later, the latest entry read that stands for it.
+    const standing = new Map<string, ForgetLedgerEntry>();
+    const leaveFor = (entry: ForgetLedgerEntry, reason: Set<string>): void => {
+      const { eventId } = appliedEntryOf(entry);
+      reason.add(eventId);
+      const known = standing.get(eventId);
+      if (known === undefined || Date.parse(entry.forgottenAt) > Date.parse(known.forgottenAt)) {
+        standing.set(eventId, entry);
+      }
+    };
     // Whether an entry of a page read through was written where the database had gone further than
     // it now stands, and the highest generation of those.
     let wentBack = false;
@@ -1039,7 +1065,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           );
           if (unknown !== undefined && !(await heldNow(entry))) {
             leave(entry);
-            waiting += 1;
+            leaveFor(entry, waiting);
             waits ??= new CategoryAheadError(unknown);
             continue;
           }
@@ -1048,13 +1074,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // can never apply whole holds no freeze, which nothing it waits for would end.
           if (kind !== null && typeof kind === "object") {
             leave(entry);
-            waiting += 1;
+            leaveFor(entry, waiting);
             waits ??= kind.waits;
             continue;
           }
           if (kind === "blocked") {
             leave(entry);
-            blocked += 1;
+            leaveFor(entry, blocked);
             continue;
           }
           if (kind !== null) tally.add(entry, kind);
@@ -1102,6 +1128,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         }
       }
       if (failure !== null) throw failure.error;
+      // Once every store is read, which holds every entry standing for one left.
+      await carry(standing.values(), at);
     } finally {
       if (wentBack) {
         undone += 1;
@@ -1115,8 +1143,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       youngRedaction,
       waits,
       kept,
-      waiting,
-      blocked,
+      waiting: waiting.size,
+      blocked: blocked.size,
     };
   };
 

@@ -2154,6 +2154,90 @@ describe("forgetAgain", () => {
   });
 });
 
+describe("an entry the reconciliation leaves to apply later, in a ledger kept for keepFor", () => {
+  const KEEP_FOR_MS = 4 * 60 * 60_000;
+  const HALF_MS = KEEP_FOR_MS / 2;
+  // For a category no code of now declares, as one newer code recorded.
+  const waiting = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+
+  const setUpKept = async (keepForMs: number | null = KEEP_FOR_MS) => {
+    const storage = await memory().createStorage();
+    const clock = createFixedClock(NOW);
+    const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    await ledger.append([waiting]);
+    const ids = createSequentialIdGenerator({ prefix: "carried" });
+    const reconciliation = createForgetLedgerReconciliation({
+      recipients: NO_RECIPIENTS,
+      intentions: createForgetIntentions({
+        categories: unrecordedCategories,
+        ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+        ids,
+        clock,
+        logger: silentLogger,
+      }),
+      retentionDue: NEVER_DUE,
+      ledger,
+      storage,
+      ids,
+      clock,
+      logger: silentLogger,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      reconcileEveryMs: EVERY,
+      keepForMs,
+    });
+    const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
+    return { ledger, reconciliation, reconcileAt };
+  };
+
+  const carried = (eventId: string, ms: number): ForgetLedgerEntry => ({
+    ...waiting,
+    eventId,
+    forgottenAt: new Date(NOW.getTime() + ms).toISOString(),
+    appliedAgain: { eventId: "e-1", forgottenAt: waiting.forgottenAt },
+    committed: false,
+  });
+
+  it("is copied under a later time once past half of keepFor, and once more each half after, the copy naming it", async () => {
+    const { ledger, reconciliation, reconcileAt } = await setUpKept();
+    await reconcileAt(HALF_MS);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting]);
+
+    await reconcileAt(HALF_MS + 1);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting, carried("carried-1", HALF_MS + 1)]);
+    // The copy is read as the entry it names, which waits as it does.
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+
+    await reconcileAt(KEEP_FOR_MS + 1);
+    expect(await ledger.read({ limit: 10 })).toHaveLength(2);
+    await reconcileAt(KEEP_FOR_MS + 2);
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      waiting,
+      carried("carried-1", HALF_MS + 1),
+      carried("carried-2", KEEP_FOR_MS + 2),
+    ]);
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+  });
+
+  it("is copied from the last copy once the store erased it on its own", async () => {
+    const { ledger, reconcileAt } = await setUpKept();
+    await reconcileAt(HALF_MS + 1);
+    await ledger.prune?.({ before: new Date(NOW.getTime() + 1).toISOString() });
+    await reconcileAt(KEEP_FOR_MS + 2);
+    expect(await ledger.read({ limit: 10 })).toEqual([
+      carried("carried-1", HALF_MS + 1),
+      carried("carried-2", KEEP_FOR_MS + 2),
+    ]);
+  });
+
+  it("is never copied in a ledger that keeps every entry", async () => {
+    const { ledger, reconcileAt } = await setUpKept(null);
+    await reconcileAt(10 * KEEP_FOR_MS);
+    expect(await ledger.read({ limit: 10 })).toEqual([waiting]);
+  });
+});
+
 describe("the reconciliation's status and restores", () => {
   it("counts the entries its last reconciliation left to apply later, never one left for being young", async () => {
     const { reconciliation } = await setUp({
