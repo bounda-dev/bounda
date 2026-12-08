@@ -1,6 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
-import type { TenantForgetting as Forgetting } from "../../adapter/storage/tenant-key-store.ts";
+import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
   CategoryAheadError,
@@ -37,11 +37,11 @@ import {
   type TenantFrozenResult,
 } from "../tenant-fences.ts";
 import type { ForgettingRecord } from "./forgetting-record.ts";
+import type { ForgettingSettlement } from "./forgetting-settlement.ts";
 import type { KeyCopies } from "./key-copies.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
-import type { TenantForgetting } from "./tenant-forgetting.ts";
 
 export interface CreateTenantOperationsArgs {
   readonly tenant: string;
@@ -52,7 +52,7 @@ export interface CreateTenantOperationsArgs {
   readonly categories: PersonalCategories;
   readonly fileEncryptions: FileEncryptions;
   readonly forgettingRecord: Pick<ForgettingRecord, "claimant" | "own">;
-  readonly tenantForgetting: Pick<TenantForgetting, "settle">;
+  readonly tenantForgetting: Pick<ForgettingSettlement, "settle">;
   readonly lifecycle: Pick<Lifecycle, "enterForgotten">;
   readonly keyCopies: Pick<KeyCopies, "copiesRemoved">;
   readonly forgottenError: () => TenantForgottenError;
@@ -166,7 +166,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
     changing();
     // Its record, which this call takes, or another instance once the claim runs out. A call that
     // finds the tenant forgotten by another first is recorded as one more call.
-    const forgetNow = (): Promise<Forgetting> => {
+    const forgetNow = (): Promise<TenantForgetting> => {
       const now = clock.now();
       const eventId = ids.next();
       forgettingRecord.own(eventId);

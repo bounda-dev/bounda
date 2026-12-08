@@ -5,12 +5,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
 import type { CallOutcome } from "../../modules/audit.ts";
-import type {
-  BoundaApp,
-  ForgetAgainOptions,
-  RebuildReadModelOptions,
-  RestoreDeclaration,
-} from "../app.ts";
+import type { BoundaApp, ForgetAgainOptions } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import {
@@ -28,16 +23,10 @@ import type { ForgetAgainEntry, RetentionDueFunction } from "../personal-data/re
 import type { Redactions } from "../personal-data/redact.ts";
 import { checkPersonId } from "../personal-data/transact.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
-import type { RebuildReadModelResult } from "../read-model/rebuild.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
-import type { RestoreWatch } from "../shared/restores.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
 
-export interface CreateOperationsArgs {
-  readonly rebuild: (
-    name: string,
-    options?: RebuildReadModelOptions & { readonly actor?: string },
-  ) => Promise<RebuildReadModelResult>;
+export interface CreateAppliedAgainArgs {
   readonly written: GuardedStorage;
   readonly ledger: BoundedForgetLedger | null;
   readonly formerLedgers: FormerLedgers | null;
@@ -47,8 +36,7 @@ export interface CreateOperationsArgs {
   readonly categories: PersonalCategories;
   readonly recipients: RecipientsRuntime;
   readonly wrapping: Pick<PersonalKeyWrapping, "drop">;
-  readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "restart" | "settle" | "reconcileFirst">;
+  readonly restoring: Pick<RestoreSettlement, "reconcileFirst">;
   readonly recordAccess: RecordAccess;
   readonly config: ResolvedConfig;
   readonly ids: IdGenerator;
@@ -56,15 +44,11 @@ export interface CreateOperationsArgs {
   readonly logger: Logger;
 }
 
-// What only the app runs by hand, never a client.
-export interface CreateOperationsFunction {
-  (
-    args: CreateOperationsArgs,
-  ): Pick<BoundaApp, "rebuildReadModel" | "forgetAgain" | "applyAgain" | "restored">;
+export interface CreateAppliedAgainFunction {
+  (args: CreateAppliedAgainArgs): Pick<BoundaApp, "forgetAgain" | "applyAgain">;
 }
 
-export const createOperations: CreateOperationsFunction = ({
-  rebuild,
+export const createAppliedAgain: CreateAppliedAgainFunction = ({
   written,
   ledger,
   formerLedgers,
@@ -74,8 +58,7 @@ export const createOperations: CreateOperationsFunction = ({
   categories: personalCategories,
   recipients,
   wrapping,
-  restores,
-  restoring: { restart: restartFound, settle: settleRestore, reconcileFirst },
+  restoring: { reconcileFirst },
   recordAccess,
   config,
   ids,
@@ -84,7 +67,6 @@ export const createOperations: CreateOperationsFunction = ({
 }) => {
   const { concurrencyRetries } = config.runtime.commands;
   return {
-    rebuildReadModel: rebuild,
     forgetAgain: async (
       entries: readonly ForgetAgainEntry[],
       { actor }: ForgetAgainOptions = {},
@@ -185,16 +167,6 @@ export const createOperations: CreateOperationsFunction = ({
           },
         }),
       );
-    },
-    restored: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
-      const declared = await restores.declare({ again });
-      // Counted nothing: the restore it would declare was handled already.
-      if (declared.counted) {
-        await restartFound(declared);
-        // Settled before it resolves, as no read is under way that the restore could have fed.
-        if (ledger !== null) await settleRestore();
-      }
-      return { counted: declared.counted };
     },
   };
 };

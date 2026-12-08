@@ -23,8 +23,8 @@ import type { RestoreWatch } from "../shared/restores.ts";
 import type { FenceWatch } from "../tenant-fences.ts";
 import type { DueTimes } from "./due.ts";
 import type { ForgettingRecord } from "./forgetting-record.ts";
+import type { ForgettingSettlement } from "./forgetting-settlement.ts";
 import type { Lag } from "./lag.ts";
-import type { TenantForgetting } from "./tenant-forgetting.ts";
 
 export interface CreateLifecycleArgs {
   readonly role: RuntimeRole;
@@ -40,7 +40,7 @@ export interface CreateLifecycleArgs {
   readonly pendingRetries: PendingRetries;
   // One list per `runUntilIdle` under way.
   readonly observers: Set<CommandRejection[]>;
-  readonly tenantForgetting: TenantForgetting;
+  readonly tenantForgetting: ForgettingSettlement;
   readonly forgettingRecord: Pick<ForgettingRecord, "takeOver">;
   readonly wrapping: Pick<PersonalKeyWrapping, "close">;
   readonly copies: CommittedCopies | null;

@@ -26,8 +26,11 @@ import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
-import { takeBackfillLease } from "./app/backfill-lease.ts";
+import { createAppliedAgain } from "./app/applied-again.ts";
+import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
 import { createClient } from "./app/client.ts";
+import { createCommands } from "./app/commands.ts";
+import { createDeadLetterHandling } from "./app/dead-letters.ts";
 import { checkDeclaredPersonalData } from "./app/declared-personal-data.ts";
 import { createDueTimes } from "./app/due.ts";
 import { createExports } from "./app/exports.ts";
@@ -38,23 +41,24 @@ import {
   unreadCategoriesAtStart,
 } from "./app/forget-ledgers.ts";
 import { createForgettingRecord } from "./app/forgetting-record.ts";
+import { createForgettingSettlement } from "./app/forgetting-settlement.ts";
 import { createKeyCopies } from "./app/key-copies.ts";
 import { createLag } from "./app/lag.ts";
+import { createLedgerReconciliation } from "./app/ledger-reconciliation.ts";
 import { createLifecycle } from "./app/lifecycle.ts";
-import { createOperations } from "./app/operations.ts";
 import { createPasses } from "./app/passes.ts";
+import { createReactions } from "./app/reactions.ts";
 import { createPendingWriters, declareRecipients } from "./app/recipient-declarations.ts";
-import { createRedactionScrubs } from "./app/redaction-scrubs.ts";
+import { createRedactions } from "./app/redactions.ts";
+import { createRekeying } from "./app/rekeying.ts";
 import { createRestoreLookout } from "./app/restore-lookout.ts";
 import { createRestoreSettlement } from "./app/restore-settlement.ts";
-import { createRunners } from "./app/runners.ts";
+import { createRetention } from "./app/retention.ts";
 import { reconcileAtStart } from "./app/start-reconciliation.ts";
 import { subscribersOf } from "./app/subscribers.ts";
-import { createTenantForgetting } from "./app/tenant-forgetting.ts";
 import { createTenantLiveness } from "./app/tenant-liveness.ts";
 import { createTenantOperations } from "./app/tenant-operations.ts";
 import { createThaw } from "./app/thaw.ts";
-import { createUpkeep } from "./app/upkeep.ts";
 import { watchedApp } from "./app/witnessed.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
@@ -119,6 +123,8 @@ import { createDelayedPolicies } from "./policy/delayed.ts";
 import { createPorts, type TestChoice } from "./ports/ports.ts";
 import { buildPortReturns, portsByCategory } from "./ports/returns.ts";
 import { buildProcesses } from "./process/build-processes.ts";
+import { buildQueries } from "./query/build-queries.ts";
+import { createQueryRunner } from "./query/runner.ts";
 import {
   adapterForReadModel,
   buildReadModels,
@@ -131,6 +137,7 @@ import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-
 import { type RebuildReadModelResult, rebuildReadModelWith } from "./read-model/rebuild.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { buildRecipients, currentPort } from "./recipients/build.ts";
+import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
 import {
   createRecipientCatchUp,
@@ -1264,7 +1271,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const tenantForgetting = createTenantForgetting({
+    const tenantForgetting = createForgettingSettlement({
       registry,
       project,
       unkeyed,
@@ -1355,47 +1362,80 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const {
-      marks,
-      earlierAnswers,
-      pipeline,
-      queryRunner,
-      processes,
-      policies,
-      policyExecutor,
-      following,
-      retries,
-    } = createRunners({
-      registry,
+    const disclosures =
+      recipients.all.length === 0
+        ? undefined
+        : createDisclosures({ recipients, storage, intentions, recordAccess, clock });
+    const { marks, earlierAnswers, pipeline } = createCommands({
       aggregates,
       processes: processDefinitions,
-      readModels,
-      readModelPorts: ports.byReadModel,
       loader,
       storage,
-      sealing,
-      categories: personalCategories,
-      recipients,
-      declaredRecipients,
+      disclosures,
       returns,
-      notices,
-      delivery,
-      intentions,
+      observers,
+      recordAccess,
+      config,
+      ids,
+      clock,
+      logger,
+      tracer: appTracer,
+    });
+    const queryRunner = createQueryRunner({
+      tracer: appTracer,
+      queries: buildQueries({ readModels }),
+      readModels,
+      sealing,
+      ports: ports.byReadModel,
+      recordAccess,
+      errorText,
+      disclosures,
+      returns,
+      persons: storage.persons,
       // The dispatcher is built further down; a query only asks once the app is assembled.
       standing: (subscriber) => dispatcher.positionOf(subscriber),
       vouch: {
         before: (readModel) => restoring.vouch.before(readModel),
         after: (readModel) => restoring.vouch.after(readModel),
       },
-      observers,
+    });
+    const { processes, policies, policyExecutor, following } = createReactions({
+      registry,
+      aggregates,
+      processes: processDefinitions,
+      pipeline,
+      storage,
+      categories: personalCategories,
+      recipients,
+      declaredRecipients,
+      returns,
+      disclosures,
+      delivery,
+      intentions,
       pendingRetries,
       recordAccess,
       config,
       ids,
       clock,
       logger,
-      errorText,
       tracer: appTracer,
+    });
+    const { retries, letterRetention } = createDeadLetterHandling({
+      storage,
+      written,
+      pipeline,
+      aggregates,
+      policies,
+      policyExecutor,
+      processRunner: processes,
+      processes: processDefinitions,
+      recipients,
+      notices,
+      recordAccess,
+      config,
+      ids,
+      clock,
+      logger,
     });
     // Read now: a frozen tenant's head stays where it is until the thaw, whose writes come after.
     const head = await storage.eventStore.lastPosition();
@@ -1420,42 +1460,84 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stored,
         ...options,
       });
-    const {
-      retention,
-      letterRetention,
-      redactions,
-      retentionDue,
-      reconciliation,
-      reseal,
-      rotation,
-      backfill,
-      recordsActivity,
-      othersRunning,
-    } = createUpkeep({
+    const { recordsActivity, retention, retentionDue } = createRetention({
       aggregates,
       processes: processDefinitions,
-      policies,
-      readModels,
-      storage,
       written,
       categories: personalCategories,
       recipients,
       intentions,
       wrapping,
-      hierarchy,
-      databaseKey,
+      recordAccess,
+      config,
+      ids,
+      clock,
+      logger,
+    });
+    const { redactions, scrubs: redactionScrubs } = createRedactions({
+      registry,
+      aggregates,
+      processes: processDefinitions,
+      readModels,
+      written,
+      recipients,
+      intentions,
+      wrapping,
+      forgetLedger,
+      walked,
+      heldAtStart: (aggregateType, type) =>
+        storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
+      rebuild,
+      onRedacted: watching?.onRedacted,
+      config,
+      ids,
+      clock,
+      logger,
+    });
+    const reconciliation = createLedgerReconciliation({
       forgetLedger,
       formerLedgers,
       keepForMs,
       tenantForgotten,
-      rebuild,
-      walked,
-      backfillLease,
-      marks,
-      onRedacted: watching?.onRedacted,
+      aggregates,
+      processes: processDefinitions,
+      written,
+      categories: personalCategories,
+      recipients,
+      intentions,
+      wrapping,
+      retentionDue,
+      redactions,
       recordAccess,
       config,
       ids,
+      clock,
+      logger,
+    });
+    const { reseal, rotation } = createRekeying({
+      hierarchy,
+      databaseKey,
+      written,
+      wrapping,
+      readModels,
+      rebuild,
+      recordAccess,
+      config,
+      clock,
+      logger,
+    });
+    const backfill = createBackfill({
+      walked,
+      backfillLease,
+      marks,
+      reconciliation,
+      aggregates,
+      processes: processDefinitions,
+      storage,
+      written,
+      wrapping,
+      recordsActivity,
+      config,
       clock,
       logger,
       errorText,
@@ -1600,17 +1682,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         storage: written,
         batchSize: config.runtime.dispatcher.batchSize,
       }),
-      redactionScrubs: createRedactionScrubs({
-        registry,
-        readModels,
-        aggregates,
-        heldAtStart: (aggregateType, type) =>
-          storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
-        othersRunning,
-        redactions,
-        rebuild,
-        config,
-      }),
+      redactionScrubs,
       restores,
       onRestored: async () => {
         dispatcher.restored();
@@ -1825,9 +1897,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       errorText,
       tracer: appTracer,
     });
-    const operations = liveness.guarded(
-      createOperations({
-        rebuild,
+    // What only the app runs by hand, never a client.
+    const operations = liveness.guarded({
+      rebuildReadModel: rebuild,
+      ...createAppliedAgain({
         written,
         ledger,
         formerLedgers,
@@ -1837,7 +1910,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         categories: personalCategories,
         recipients,
         wrapping,
-        restores,
         restoring,
         recordAccess,
         config,
@@ -1845,7 +1917,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         clock,
         logger,
       }),
-    );
+      restored: restoring.declare,
+    });
     const appMembers: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
       config,
       role,

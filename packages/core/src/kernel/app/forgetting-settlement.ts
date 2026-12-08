@@ -1,5 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
-import type { TenantForgetting as Forgetting } from "../../adapter/storage/tenant-key-store.ts";
+import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
 import type { ErrorText, ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { TenantForgottenError } from "../../contracts/errors.ts";
@@ -39,7 +39,7 @@ import type { LedgerInForce } from "./forget-ledgers.ts";
 import type { ForgettingRecord } from "./forgetting-record.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 
-export interface CreateTenantForgettingArgs {
+export interface CreateForgettingSettlementArgs {
   readonly registry: Registry;
   readonly project: AppProject | undefined;
   // As resolved before the tenant's keys opened its files.
@@ -77,22 +77,22 @@ export interface CreateTenantForgettingArgs {
   readonly tracer: TracerFunction;
 }
 
-export interface TenantForgetting {
+export interface ForgettingSettlement {
   // Settles the forgetting in the database, the read models and the ledgers, and writes the
   // declarations of recipients a freeze held.
   settle(
-    forgetting: Forgetting,
+    forgetting: TenantForgetting,
     options?: { readonly actor?: string | undefined; readonly mayBeCopy?: boolean },
   ): Promise<void>;
   // What the instance runs from then on: the notices to the tenant's recipients.
   runnerOf(keys: KeyHierarchy, recordAt: Date | null): ForgottenRunner;
 }
 
-export interface CreateTenantForgettingFunction {
-  (args: CreateTenantForgettingArgs): TenantForgetting;
+export interface CreateForgettingSettlementFunction {
+  (args: CreateForgettingSettlementArgs): ForgettingSettlement;
 }
 
-export const createTenantForgetting: CreateTenantForgettingFunction = ({
+export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
   registry,
   project,
   unkeyed,
@@ -159,7 +159,7 @@ export const createTenantForgetting: CreateTenantForgettingFunction = ({
                 : physicalStoreOf(forgetLedger.store, forgetLedger.config.store),
           });
   const settleForgotten = (
-    forgetting: Forgetting,
+    forgetting: TenantForgetting,
     {
       actor,
       mayBeCopy = true,
