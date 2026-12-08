@@ -486,11 +486,14 @@ describe("redact, in detail", () => {
     const ledgerOf = async (source: Adapter) =>
       source.createForgetLedger?.({ tenant: DEFAULT_TENANT });
     // Moves the app's clock through each wait between the withdrawal's attempts, once the attempt
-    // before it was made, until `pending` settles: exactly as long as each wait is.
+    // before it was made, until `pending` settles: exactly as long as each wait is. An attempt is
+    // waited for as long as the test lasts, however many turns it takes: a clock moved before the
+    // wait began leaves the wait standing for good.
     const throughWaits = async (
       clock: FixedClock,
       pending: Promise<unknown>,
       attempts: () => number,
+      signal: AbortSignal,
     ): Promise<void> => {
       let settled = false;
       const done = pending.then(
@@ -502,7 +505,7 @@ describe("redact, in detail", () => {
         },
       );
       for (let attempt = 1; attempt < WITHDRAWAL_ATTEMPTS && !settled; attempt += 1) {
-        for (let turn = 0; turn < 1_000 && !settled && attempts() < attempt; turn += 1) {
+        while (!settled && !signal.aborted && attempts() < attempt) {
           await new Promise((resolve) => setImmediate(resolve));
         }
         if (!settled) clock.advance(WITHDRAWAL_BACKOFF_MS * 2 ** (attempt - 1));
@@ -623,7 +626,9 @@ describe("redact, in detail", () => {
       );
     });
 
-    it("tells a refusal whose withdrawal the ledger never took, after its attempts, apart from one it did, and applies it no more while the database stands", async () => {
+    it("tells a refusal whose withdrawal the ledger never took, after its attempts, apart from one it did, and applies it no more while the database stands", async ({
+      signal,
+    }) => {
       seen.clear();
       const source = memory();
       let withdrawals = 0;
@@ -655,7 +660,7 @@ describe("redact, in detail", () => {
 
       now = () => clock.now().getTime();
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused, () => withdrawals);
+      await throughWaits(clock, refused, () => withdrawals, signal);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
       // Waiting longer each time, a backoff apart, then twice as long.
       expect(attempts.map((at) => at - (attempts[0] ?? 0))).toEqual([
@@ -708,7 +713,7 @@ describe("redact, in detail", () => {
       expect(await redactions()).toHaveLength(1);
     });
 
-    it("tells as the refusal's cause a freeze the withdrawal met", async () => {
+    it("tells as the refusal's cause a freeze the withdrawal met", async ({ signal }) => {
       seen.clear();
       const source = memory();
       const frozen = new TenantFrozenError(DEFAULT_TENANT, "2026-01-01T00:00:00.000Z");
@@ -732,7 +737,7 @@ describe("redact, in detail", () => {
       seen.set(registered.id, () => null);
 
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused, () => met);
+      await throughWaits(clock, refused, () => met, signal);
       await expect(refused).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
       await expect(refused).rejects.toHaveProperty("cause", frozen);
     });
@@ -776,7 +781,9 @@ describe("redact, in detail", () => {
       expect(await storage.checkpointStore.get(refusalRowOf("r-1"))).toBe(Date.parse(at));
     });
 
-    it("withdraws a refused redaction the ledger takes on a later attempt, and tells the refusal", async () => {
+    it("withdraws a refused redaction the ledger takes on a later attempt, and tells the refusal", async ({
+      signal,
+    }) => {
       seen.clear();
       const source = memory();
       let withdrawals = 0;
@@ -799,7 +806,7 @@ describe("redact, in detail", () => {
       seen.set(registered.id, () => null);
 
       const refused = app.redact("ana", { events: [target(registered, ["email"])] });
-      await throughWaits(clock, refused, () => withdrawals);
+      await throughWaits(clock, refused, () => withdrawals, signal);
       await expect(refused).rejects.toBeInstanceOf(ValidationError);
       expect(withdrawals).toBe(WITHDRAWAL_ATTEMPTS);
       const held =
