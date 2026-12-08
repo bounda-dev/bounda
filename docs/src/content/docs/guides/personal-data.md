@@ -1653,6 +1653,10 @@ export const project = async ({ event, table }: Projection.Args) => {
 };
 ```
 
+So does a read model that marks a column `.person()` and none `.personal()` while it projects an
+event with personal fields: what it derives from them, the length of a note or a hash of an email,
+is kept in the clear.
+
 What it does is the read model's business: delete the row, as here, keep it without the personal
 columns by upserting it again without them, or keep a count. Its payload says which
 [categories](#categories) went: `categories`, every one but those an exemption kept when the

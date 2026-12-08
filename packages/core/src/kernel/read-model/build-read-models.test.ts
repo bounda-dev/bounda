@@ -303,55 +303,51 @@ describe("checkReadModelPersons", () => {
     ).not.toThrow();
   });
 
-  it("finds the personal events a read model without a person projects by what each projection is handed", () => {
-    const registryWith = (projections: ReadModelEntry["projections"][string]): Registry =>
-      ({
-        aggregates: {
-          order: {
-            state: { initialState: {} },
-            events: {
-              orderPlaced: {
-                payload: ({ z, person, personal }: EventPayloadArgs) =>
-                  z.object({ customerId: person(z.string()), note: personal(z.string()) }),
-                begin: () => ({}),
-              },
-              orderPaid: { evolve: () => ({}) },
+  // A read model of an order whose placing names a customer and holds a personal note.
+  const checkOrders = (
+    projections: ReadModelEntry["projections"],
+    fields: (args: FieldsArgs) => FieldsRecord = ({ f: field }) => ({
+      orderId: field.string().primaryKey().notPersonal(),
+    }),
+  ) => {
+    const registry = {
+      aggregates: {
+        order: {
+          state: { initialState: {} },
+          events: {
+            orderPlaced: {
+              payload: ({ z, person, personal }: EventPayloadArgs) =>
+                z.object({ customerId: person(z.string()), note: personal(z.string()) }),
+              begin: () => ({}),
             },
-            upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
-            commands: {},
-            policies: {},
-            processes: {},
+            orderPaid: { evolve: () => ({}) },
           },
+          upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+          commands: {},
+          policies: {},
+          processes: {},
         },
-        readModels: {
-          totals: {
-            view: {
-              fields: ({ f: field }: FieldsArgs) => ({
-                orderId: field.string().primaryKey().notPersonal(),
-              }),
-            },
-            projections: { order: projections },
-            queries: {},
-          },
-        },
-      }) as unknown as Registry;
-    const check = (projections: ReadModelEntry["projections"][string]) => {
-      const registry = registryWith(projections);
-      checkReadModelPersons({
+      },
+      readModels: { totals: { view: { fields }, projections, queries: {} } },
+    } as unknown as Registry;
+    checkReadModelPersons({
+      registry,
+      aggregates: buildAggregates({
         registry,
-        aggregates: buildAggregates({
+        ports: choosePorts(
           registry,
-          ports: choosePorts(
-            registry,
-            resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
-          ),
-        }),
-      });
-    };
+          resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+        ),
+      }),
+    });
+  };
+  const project = () => undefined;
+
+  it("finds the personal events a read model without a person projects by what each projection is handed", () => {
+    const check = (order: ReadModelEntry["projections"][string]) => checkOrders({ order });
     const refused = new ConfigurationError(
       'Read model "totals" projects events with personal fields (order.orderPlaced), so it needs a field marked .person(), the id of the person each row is about, or export const holdsPersonalData = false from its view.ts when it keeps nothing derived from that data',
     );
-    const project = () => undefined;
     expect(() => check({ orderCreated: { project } })).toThrow(refused);
     expect(() => check({ summary: { on: ["OrderPaid", "OrderPlaced"], project } })).toThrow(
       refused,
@@ -361,6 +357,43 @@ describe("checkReadModelPersons", () => {
     ).toThrow(refused);
     expect(() =>
       check({ orderPaid: { project }, summary: { on: "OrderPaid", project } }),
+    ).not.toThrow();
+  });
+
+  it("refuses a read model with a person and nothing marked personal that projects personal events, unless a projection is handed PersonalDataForgotten", () => {
+    const owned = ({ f: field }: FieldsArgs) => ({
+      orderId: field.string().primaryKey(),
+      customerId: field.string().person(),
+    });
+    const refused = new ConfigurationError(
+      'Read model "totals" projects personal data (order.orderPlaced), so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts',
+    );
+    expect(() => checkOrders({ order: { orderCreated: { project } } }, owned)).toThrow(refused);
+    expect(() =>
+      checkOrders(
+        {
+          order: { orderPlaced: { project } },
+          bounda: { forgotten: { on: "PersonalDataRedacted", project } },
+        },
+        owned,
+      ),
+    ).toThrow(refused);
+    expect(() =>
+      checkOrders(
+        {
+          order: { orderPlaced: { project } },
+          bounda: { forgotten: { on: "PersonalDataForgotten", project } },
+        },
+        owned,
+      ),
+    ).not.toThrow();
+    expect(() => checkOrders({ order: { orderPaid: { project } } }, owned)).not.toThrow();
+    expect(() =>
+      checkOrders({ order: { orderPlaced: { project } } }, ({ f: field }) => ({
+        orderId: field.string().primaryKey(),
+        customerId: field.string().person(),
+        note: field.string().personal(),
+      })),
     ).not.toThrow();
   });
 

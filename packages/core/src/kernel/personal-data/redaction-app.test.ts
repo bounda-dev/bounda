@@ -5,6 +5,7 @@ import type { Table } from "../../adapter/storage/table.ts";
 import { IdempotentAnswerErasedError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -276,6 +277,17 @@ const registry = stamped({
               if (auditDown) throw new Error(`cannot index ${event.payload.email ?? "nobody"}`);
               return table.upsert({ customerId: event.aggregateId });
             },
+          },
+        },
+        bounda: {
+          personalDataForgotten: {
+            project: ({
+              event,
+              table,
+            }: {
+              event: PersonalDataForgottenEvent;
+              table: Table<{ customerId: string }>;
+            }) => table.delete({ customerId: event.payload.personId }),
           },
         },
       },

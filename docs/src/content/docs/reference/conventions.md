@@ -203,7 +203,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   id field in its payload or by `correlate`;
 - a policy and a process that share a key;
 - a read model that marks two fields `.person()`, marks a field `.personal()` and none
-  `.person()`, or keeps a field in the clear with `.personal({ clear: true })` and does not project
+  `.person()`, projects an event with a field marked `personal` and marks no field `.person()`
+  without exporting `holdsPersonalData = false`, or exports it and marks a field; one that keeps a
+  field in the clear with `.personal({ clear: true })`, or marks a field `.person()` and none
+  `.personal()` while it projects an event with a field marked `personal`, and does not project
   `PersonalDataForgotten`; one that seals its primary key, or names a field like the columns the
   runtime keeps beside personal ones, ending in `__key` or `__index`;
 - a `bounda.audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;

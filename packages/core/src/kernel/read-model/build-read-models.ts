@@ -135,7 +135,8 @@ const projectsForgetting = (entry: ReadModelEntry, aggregates: Registry["aggrega
   groupByEvent(entry.projections, aggregates)[FORGOTTEN] !== undefined;
 
 /**
- * Throws `ConfigurationError` for the marks `.bounda/types.ts` also fails to compile on.
+ * Throws `ConfigurationError` for the marks `.bounda/types.ts` also fails to compile on;
+ * `checkReadModelPersons` refuses what the events a read model projects decide.
  */
 export const personalDataOf: PersonalDataOfFunction = ({ name, entry, aggregates, fields }) => {
   const marked = (mark: string) =>
@@ -176,9 +177,11 @@ export interface CheckReadModelPersonsFunction {
   (args: CheckReadModelPersonsArgs): void;
 }
 
-// The rule `.bounda/types.ts` also fails to compile on: a read model that projects events with
-// personal fields says whose each row is, or that it keeps nothing derived from them, so a
-// redaction can tell which of its rows to hide.
+// The rules `.bounda/types.ts` also fails to compile on that the events a read model projects
+// decide. One that projects events with personal fields says whose each row is, or that it keeps
+// nothing derived from them, so a redaction can tell which of its rows to hide; one that says whose
+// with nothing marked `.personal()` keeps what it derives in the clear, so it projects
+// `PersonalDataForgotten` to remove it.
 export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry, aggregates }) => {
   for (const [name, entry] of Object.entries(registry.readModels)) {
     const marks = Object.values(entry.view.fields({ f: fieldBuilder })).map(({ mark }) => mark);
@@ -190,7 +193,8 @@ export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry,
       }
       continue;
     }
-    if (marks.includes("person")) continue;
+    const person = marks.includes("person");
+    if (person && marks.includes("personal")) continue;
     // By the events its projections are handed: a file may be named after a former name, or
     // export `on`.
     const personal = new Set(
@@ -204,9 +208,15 @@ export const checkReadModelPersons: CheckReadModelPersonsFunction = ({ registry,
         );
       }),
     );
-    if (personal.size > 0) {
+    if (personal.size === 0) continue;
+    if (!person) {
       throw new ConfigurationError(
         `Read model "${name}" projects events with personal fields (${[...personal].join(", ")}), so it needs a field marked .person(), the id of the person each row is about, or export const holdsPersonalData = false from its view.ts when it keeps nothing derived from that data`,
+      );
+    }
+    if (!projectsForgetting(entry, registry.aggregates)) {
+      throw new ConfigurationError(
+        `Read model "${name}" projects personal data (${[...personal].join(", ")}), so it needs fields marked .personal() or a projection of ${PERSONAL_DATA_FORGOTTEN_EVENT}, such as projections/bounda/personal-data-forgotten.ts`,
       );
     }
   }

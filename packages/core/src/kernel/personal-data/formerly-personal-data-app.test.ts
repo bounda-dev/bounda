@@ -13,7 +13,10 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
-import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
+import type {
+  PersonalDataForgottenEvent,
+  PersonalDataRedactedPayload,
+} from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -137,6 +140,17 @@ const noteLengths = {
             length: note === null ? null : note.length,
           });
         },
+      },
+    },
+    bounda: {
+      personalDataForgotten: {
+        project: ({
+          event,
+          table,
+        }: {
+          event: PersonalDataForgottenEvent;
+          table: { delete: (where: { customerId: string }) => Promise<void> };
+        }) => table.delete({ customerId: event.payload.personId }),
       },
     },
   },

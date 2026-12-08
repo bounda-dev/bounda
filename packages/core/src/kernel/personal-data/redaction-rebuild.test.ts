@@ -404,6 +404,30 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
     );
   });
 
+  it("refuses to start a read model that says whose its rows are and keeps what it derives from personal data in the clear, without a projection of PersonalDataForgotten", async () => {
+    const refused = createTestApp({
+      registry: {
+        ...registry,
+        readModels: {
+          ...registry.readModels,
+          notes: {
+            ...registry.readModels.notes,
+            view: {
+              fields: ({ f }: FieldsArgs) => ({
+                noteId: f.string().primaryKey().notPersonal(),
+                customerId: f.string().index().person(),
+                text: f.string().notPersonal(),
+              }),
+            },
+          },
+        },
+      } as Registry,
+    });
+    await expect(refused).rejects.toThrow(
+      'Read model "notes" projects personal data (customer.noteAdded), so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts',
+    );
+  });
+
   it("leaves a read model that projects no event the redaction reached as it is", async () => {
     const { app, commands, queries, registered, holding, rebuilt } = await setUp(adapterOf());
     await registered("ana", "ana@old.example");

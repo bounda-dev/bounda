@@ -5,6 +5,7 @@ import { createFixedClock } from "../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import type { LogFields } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
+import type { PersonalDataForgottenEvent } from "../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { CreateArgs } from "../modules/port.ts";
 import type { ProcessStateArgs } from "../modules/process.ts";
@@ -152,6 +153,17 @@ const registry = stamped({
         customer: {
           customerRegistered: {
             project: ({ event }: { event: Registered }) => refuse(event.payload.email),
+          },
+        },
+        bounda: {
+          personalDataForgotten: {
+            project: ({
+              event,
+              table,
+            }: {
+              event: PersonalDataForgottenEvent;
+              table: { delete: (where: { customerId: string }) => Promise<void> };
+            }) => table.delete({ customerId: event.payload.personId }),
           },
         },
       },
