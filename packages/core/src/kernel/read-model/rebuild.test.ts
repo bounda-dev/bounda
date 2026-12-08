@@ -22,6 +22,7 @@ import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../personal-data/tenant-key-source.ts";
+import { redactedFromMark } from "../projection/runner.ts";
 import {
   createRecordingLogger,
   orderAggregateEntry,
@@ -29,12 +30,14 @@ import {
 } from "../test-support.ts";
 import {
   pendingRebuilds,
+  rebuildProgressOf,
   rebuildReadModel,
   rebuiltMark,
   resetReadModel,
   startedMark,
 } from "./rebuild.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
+import { recordSettled } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 interface Row {
@@ -108,12 +111,40 @@ const setUp = async () => {
   return { adapter, app, storage, config, logger, entries, rows };
 };
 
+// A rebuild paused before a redaction's scrub of the type it projects was settled, and an order
+// placed since.
+const pausedBeforeSettled = async () => {
+  mode = "halved";
+  const setup = await setUp();
+  const { app, storage } = setup;
+  await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+  await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+  await app.runUntilIdle();
+  await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+  await recordSettled({
+    checkpoints: storage.checkpointStore,
+    position: (await storage.checkpointStore.get(startedMark("orderSummary"))) + 1,
+    types: ["order.OrderPlaced"],
+  });
+  await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+  mode = "ok";
+  return setup;
+};
+
 describe("rebuild marks", () => {
   it("names each per read model, as the deployment guide documents them", () => {
-    expect([startedMark("orders"), rebuiltMark("orders")]).toEqual([
+    expect([startedMark("orders"), rebuiltMark("orders"), redactedFromMark("orders")]).toEqual([
       "read-model:rebuild-started:orders",
       "read-model:rebuilt:orders",
+      "read-model:redacted-from:orders",
     ]);
+  });
+});
+
+describe("rebuildProgressOf", () => {
+  it("names the read model whose rebuild keeps its progress in the checkpoint, and none for another", () => {
+    expect(rebuildProgressOf("rebuild:orders:0000000000000001")).toBe("orders");
+    expect(rebuildProgressOf("projection:orders")).toBeNull();
   });
 });
 
@@ -544,6 +575,142 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
+  it("starts again from a fresh shadow when a redaction's scrub was settled before the one it resumes projected it", async () => {
+    mode = "halved";
+    const { app, storage, entries, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    await recordSettled({
+      checkpoints: storage.checkpointStore,
+      position: (await storage.checkpointStore.get(startedMark("orderSummary"))) + 1,
+      types: ["order.OrderPlaced"],
+    });
+    await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+
+    mode = "ok";
+    expect(await app.rebuildReadModel("orderSummary")).toEqual({
+      events: 3,
+      position: 3,
+      done: true,
+    });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    expect(entries).toContainEqual({
+      level: "info",
+      message: "read model rebuild started again from a fresh shadow",
+      fields: { readModel: "orderSummary" },
+    });
+    await app.stop();
+  });
+
+  it("starts again within the slice it was given, with what the app checked at its start", async () => {
+    const { app, storage } = await pausedBeforeSettled();
+    // As newer code that declares a category records it, which a start of this code refuses.
+    await storage.personalKeys.recordCategories(["loyalty"]);
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toEqual({
+      events: 1,
+      position: 1,
+      done: false,
+    });
+    await app.stop();
+  });
+
+  it("starts again for whom it runs", async () => {
+    const { app, config } = await pausedBeforeSettled();
+    const { logger, entries } = createRecordingLogger();
+    await rebuildReadModel({ registry, config, name: "orderSummary", logger, actor: "operator-1" });
+    expect(entries).toContainEqual({
+      level: "info",
+      message: "read model rebuilt",
+      fields: { readModel: "orderSummary", events: 3, position: 3, actor: "operator-1" },
+    });
+    await app.stop();
+  });
+
+  it("starts again from a fresh shadow when such a scrub is settled while it projects", async () => {
+    mode = "halved";
+    const { app, storage, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    const startedAt = await storage.checkpointStore.get(startedMark("orderSummary"));
+    await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+
+    mode = "ok";
+    holdProjection = async () => {
+      holdProjection = undefined;
+      await recordSettled({
+        checkpoints: storage.checkpointStore,
+        position: startedAt + 1,
+        types: ["order.OrderPlaced"],
+      });
+    };
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    await app.stop();
+  });
+
+  it("goes on with the shadow it resumes when the scrub settled since is of a type it does not project", async () => {
+    mode = "halved";
+    const { app, storage, entries, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    await recordSettled({
+      checkpoints: storage.checkpointStore,
+      position: (await storage.checkpointStore.get(startedMark("orderSummary"))) + 1,
+      types: ["order.OrderPaid", "customer.AddressSet"],
+    });
+    await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+
+    mode = "ok";
+    expect(await app.rebuildReadModel("orderSummary")).toEqual({
+      events: 2,
+      position: 3,
+      done: true,
+    });
+    // The first order was copied into the shadow before, halved.
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 5 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    expect(entries.map(({ message }) => message)).not.toContain(
+      "read model rebuild started again from a fresh shadow",
+    );
+    await app.stop();
+  });
+
+  it("records, with the table it puts in place, where the stream stood when it started", async () => {
+    mode = "ok";
+    const { app, storage } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    // As the live table's, filled later than the rebuild starts.
+    await storage.checkpointStore.set(redactedFromMark("orderSummary"), 99);
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(99);
+
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(1);
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(2);
+    await app.stop();
+  });
+
   it("keeps the checkpoint and the progress of a read model in a database of its own there", async () => {
     mode = "ok";
     const main = memory();
@@ -653,6 +820,7 @@ describe("rebuildReadModel", () => {
       fields,
       logger: silentLogger,
     });
+    await storage.checkpointStore.set(redactedFromMark("orderSummary"), 1);
     let release = (): void => undefined;
     const holding = new Promise<void>((started) => {
       void storage.transact({
@@ -681,8 +849,38 @@ describe("rebuildReadModel", () => {
     await reset;
     expect(await storage.table.findMany()).toEqual([]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(0);
+    expect(
+      (await storage.checkpointStore.list()).map(({ subscriber }) => subscriber),
+    ).not.toContain(redactedFromMark("orderSummary"));
     await app.runUntilIdle();
     expect(await storage.table.findMany()).toEqual([{ orderId: "o-1", total: 10 }]);
+    await app.stop();
+  });
+
+  it("records, as the projection fills the table from the start, where the stream stood before its first batch", async () => {
+    mode = "ok";
+    const { adapter, app, storage, logger } = await setUp();
+    for (const orderId of ["o-1", "o-2", "o-3"]) {
+      await app.commands.placeOrder({ orderId, total: 10 });
+    }
+    await app.runUntilIdle();
+    const fields = { orderId: f.string().primaryKey().notPersonal(), total: f.number() };
+    await resetReadModel({
+      readModel: {
+        name: "orderSummary",
+        storage: await adapter.createReadModel({ name: "orderSummary", fields, logger }),
+        layout: sealedLayoutOf({ readModel: "orderSummary", fields }),
+      },
+      adapter,
+      logger,
+    });
+    await app.runUntilIdle();
+    expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(3);
+    expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(3);
+
+    await app.commands.placeOrder({ orderId: "o-4", total: 10 });
+    await app.runUntilIdle();
+    expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(3);
     await app.stop();
   });
 

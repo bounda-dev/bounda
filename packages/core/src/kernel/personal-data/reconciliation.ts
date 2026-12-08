@@ -20,7 +20,7 @@ import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
-import { appliedEntryOf } from "./applied-record.ts";
+import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
@@ -39,6 +39,7 @@ import {
   type ForgetIntentions,
 } from "./intention.ts";
 import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
+import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
@@ -888,6 +889,24 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return held !== null;
   };
 
+  // A store that erases an entry on its own `keepFor` after its time, as a keeper does whatever the
+  // app's prune keeps, would lose one left to apply later: once the latest entry standing for it is
+  // as old as `forgetLedgerCarryAge` says, a copy under a later time takes its place, an intention
+  // read as the entry it names, which tells no restore.
+  const carryAgeMs =
+    keepForMs === null ? null : forgetLedgerCarryAge({ keepForMs, reconcileEveryMs });
+  const due = (latest: readonly ForgetLedgerEntry[], at: number): ForgetLedgerEntry[] =>
+    carryAgeMs === null
+      ? []
+      : latest.filter(({ forgottenAt }) => at - Date.parse(forgottenAt) >= carryAgeMs);
+  const carry = async (entries: readonly ForgetLedgerEntry[], at: number): Promise<void> => {
+    for (const entry of entries) {
+      await intentions.record(
+        entryAgain(entry, { eventId: ids.next(), forgottenAt: new Date(at).toISOString() }),
+      );
+    }
+  };
+
   interface PassResult {
     readonly forgotten: number;
     readonly intended: number;
@@ -963,8 +982,62 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     let youngRedaction = false;
     let waits: BoundaError | null = null;
     let kept: string | null = null;
-    let waiting = 0;
-    let blocked = 0;
+    // By the entry each applies, so a copy carried or a record of a hand application and the entry
+    // it names count once.
+    const waiting = new Set<string>();
+    const blocked = new Set<string>();
+    // Once an entry met newer code, the round fails, and each entry read after it that the
+    // database lacks is only carried, as one this code cannot apply is: the round never reads its
+    // events.
+    let met = false;
+    const unapplied = new Set<string>();
+    // Of each entry left, and of each young one, the latest entry read that stands for it: a copy
+    // carried a moment ago is young.
+    const standing = new Map<string, ForgetLedgerEntry>();
+    const stand = (entry: ForgetLedgerEntry): void => {
+      const { eventId } = appliedEntryOf(entry);
+      const known = standing.get(eventId);
+      if (known === undefined || Date.parse(entry.forgottenAt) > Date.parse(known.forgottenAt)) {
+        standing.set(eventId, entry);
+      }
+    };
+    const leaveFor = (entry: ForgetLedgerEntry, reason: Set<string>): void => {
+      reason.add(appliedEntryOf(entry).eventId);
+      stand(entry);
+    };
+    const toCarry = (): ForgetLedgerEntry[] =>
+      [...standing].flatMap(([eventId, entry]) =>
+        waiting.has(eventId) || blocked.has(eventId) || unapplied.has(eventId) ? [entry] : [],
+      );
+    // Each store whose read stopped on a failure, from the page it failed on: read on from there
+    // before the carry, applying nothing, for the latest entry standing for each one left, so a copy
+    // carried a moment ago past it keeps every round that fails there from carrying another.
+    const stopped: {
+      readonly store: ForgetLedger;
+      readonly at: ForgetLedgerLanding | undefined;
+    }[] = [];
+    const noteStanding = async (
+      store: ForgetLedger,
+      at: ForgetLedgerLanding | undefined,
+    ): Promise<void> => {
+      let after = at;
+      for (;;) {
+        const page = await store.readLanded({
+          ...(after === undefined ? {} : { after }),
+          limit: pageSize,
+        });
+        for (const entry of page) if (standing.has(appliedEntryOf(entry).eventId)) stand(entry);
+        const last = page.at(-1);
+        if (last === undefined || page.length < pageSize) return;
+        after = { landed: last.landed, eventId: last.eventId };
+      }
+    };
+    // Whether applying the entry again could commit anything: neither a withdrawal, nor a refused
+    // redaction's intention, nor what the database holds.
+    const applicable = async (entry: ForgetLedgerEntry, store: ForgetLedger): Promise<boolean> =>
+      !isWithdrawal(entry) && !(await withdrawn(store, entry)) && !(await heldNow(entry));
+    // Why the pass fails, once every store is read: the first error.
+    let failure: { readonly error: unknown } | null = null;
     // Whether an entry of a page read through was written where the database had gone further than
     // it now stands, and the highest generation of those.
     let wentBack = false;
@@ -1009,77 +1082,97 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         leftAt ??= entry.landed;
         if (inForce && (kept === null || entry.forgottenAt < kept)) kept = entry.forgottenAt;
       };
-      for (;;) {
-        const page = await store.readLanded({
-          ...(after === undefined ? {} : { after }),
-          limit: pageSize,
-        });
-        // Kept once the page is read through: a page that fails is read again, and tells it then.
-        let pageWentBack = false;
-        let pageReachedPast = 0;
-        const ahead = await behind(page, covered, started);
-        if (ahead !== null) {
-          pageWentBack = true;
-          pageReachedPast = ahead;
-        }
-        for (const entry of page) {
-          const time = Date.parse(entry.forgottenAt);
-          // A committed entry's event committed before the entry was written: only an intention
-          // may be of a forgetting still committing.
-          if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
-            youngest = Math.max(youngest ?? time, time);
-            youngRedaction ||= entry.redaction !== undefined;
-            leave(entry);
-            continue;
-          }
-          // Applying it would record a category this code cannot tell from one it dropped: it is
-          // left where the row stays, for the start to refuse, or for code that declares it.
-          const unknown = categoriesOfEntry(entry).find(
-            (name) => categories.of(name) === undefined,
-          );
-          if (unknown !== undefined && !(await heldNow(entry))) {
-            leave(entry);
-            waiting += 1;
-            waits ??= new CategoryAheadError(unknown);
-            continue;
-          }
-          const kind = await appliedAgain(entry, store);
-          // Left where the row stays, as a young one is, so a later read applies it. One this code
-          // can never apply whole holds no freeze, which nothing it waits for would end.
-          if (kind !== null && typeof kind === "object") {
-            leave(entry);
-            waiting += 1;
-            waits ??= kind.waits;
-            continue;
-          }
-          if (kind === "blocked") {
-            leave(entry);
-            blocked += 1;
-            continue;
-          }
-          if (kind !== null) tally.add(entry, kind);
-          if (kind !== null && kind !== "disclosure") applied(entry);
-          else if (toldLate(entry)) continue;
-          else if (await lost(entry, covered)) {
+      try {
+        for (;;) {
+          const page = await store.readLanded({
+            ...(after === undefined ? {} : { after }),
+            limit: pageSize,
+          });
+          // Kept once the page is read through: a page that fails is read again, and tells it then.
+          let pageWentBack = false;
+          let pageReachedPast = 0;
+          const ahead = await behind(page, covered, started);
+          if (ahead !== null) {
             pageWentBack = true;
-            pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
+            pageReachedPast = ahead;
           }
-        }
-        const last = page.at(-1);
-        if (last !== undefined) {
-          if (inForce) {
-            const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
-            if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
+          for (const entry of page) {
+            const time = Date.parse(entry.forgottenAt);
+            // A committed entry's event committed before the entry was written: only an intention
+            // may be of a forgetting still committing.
+            if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
+              youngest = Math.max(youngest ?? time, time);
+              youngRedaction ||= entry.redaction !== undefined;
+              leave(entry);
+              stand(entry);
+              continue;
+            }
+            if (met) {
+              if (await applicable(entry, store)) leaveFor(entry, unapplied);
+              continue;
+            }
+            // Applying it would record a category this code cannot tell from one it dropped: it is
+            // left where the row stays, for the start to refuse, or for code that declares it.
+            const unknown = categoriesOfEntry(entry).find(
+              (name) => categories.of(name) === undefined,
+            );
+            if (unknown !== undefined && !(await heldNow(entry))) {
+              leave(entry);
+              leaveFor(entry, waiting);
+              waits ??= new CategoryAheadError(unknown);
+              continue;
+            }
+            let kind: Awaited<ReturnType<typeof appliedAgain>>;
+            try {
+              kind = await appliedAgain(entry, store);
+            } catch (error) {
+              if (!metNewerCode(error)) throw error;
+              met = true;
+              failure ??= { error };
+              if (await applicable(entry, store)) leaveFor(entry, unapplied);
+              continue;
+            }
+            // Left where the row stays, as a young one is, so a later read applies it. One this code
+            // can never apply whole holds no freeze, which nothing it waits for would end.
+            if (kind !== null && typeof kind === "object") {
+              leave(entry);
+              leaveFor(entry, waiting);
+              waits ??= kind.waits;
+              continue;
+            }
+            if (kind === "blocked") {
+              leave(entry);
+              leaveFor(entry, blocked);
+              continue;
+            }
+            if (kind !== null) tally.add(entry, kind);
+            if (kind !== null && kind !== "disclosure") applied(entry);
+            else if (toldLate(entry)) continue;
+            else if (await lost(entry, covered)) {
+              pageWentBack = true;
+              pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
+            }
           }
-          if (inForce) await advance(FORGET_LEDGER_LANDED, last.landed);
-          if (row !== null) await advance(row, leftAt ?? last.landed);
+          const last = page.at(-1);
+          // A round that met newer code reads every entry again from there.
+          if (last !== undefined && !met) {
+            if (inForce) {
+              const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
+              if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
+            }
+            if (inForce) await advance(FORGET_LEDGER_LANDED, last.landed);
+            if (row !== null) await advance(row, leftAt ?? last.landed);
+          }
+          if (pageWentBack && !met) {
+            wentBack = true;
+            reachedPast = Math.max(reachedPast, pageReachedPast);
+          }
+          if (last === undefined || page.length < pageSize) return;
+          after = { landed: last.landed, eventId: last.eventId };
         }
-        if (pageWentBack) {
-          wentBack = true;
-          reachedPast = Math.max(reachedPast, pageReachedPast);
-        }
-        if (last === undefined || page.length < pageSize) return;
-        after = { landed: last.landed, eventId: last.eventId };
+      } catch (error) {
+        stopped.push({ store, at: after });
+        throw error;
       }
     };
 
@@ -1088,10 +1181,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     try {
       if (named !== null) await read({ ledger: named.ledger, row, inForce: true });
       // A former store that fails is left for the others, and fails the pass once they are read.
-      let failure: { readonly error: unknown } | null = null;
       if (formers !== undefined) {
         const opened = await formers();
-        failure = opened.failure;
+        failure ??= opened.failure;
         for (const former of opened.ledgers) {
           try {
             const formerRow = await former.landing.row();
@@ -1101,13 +1193,32 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
         }
       }
-      if (failure !== null) throw failure.error;
+    } catch (error) {
+      failure ??= { error };
     } finally {
       if (wentBack) {
         undone += 1;
         past = Math.max(past, reachedPast);
       }
     }
+    // Carried whatever failed, from what was read: the rounds that fail until code that applies an
+    // entry runs never read it again for long enough to carry it. Nothing is carried while a store
+    // cannot be read on where its read stopped, as a copy it holds past there may be young.
+    let standsKnown = true;
+    if (stopped.length > 0 && due(toCarry(), at).length > 0) {
+      try {
+        for (const { store, at: from } of stopped) await noteStanding(store, from);
+      } catch {
+        standsKnown = false;
+      }
+    }
+    try {
+      if (standsKnown) await carry(due(toCarry(), at), at);
+    } catch (error) {
+      if (failure === null) throw error;
+      logger.error("forget ledger's entries left to apply later could not be carried", { error });
+    }
+    if (failure !== null) throw failure.error;
     return {
       forgotten,
       intended,
@@ -1115,8 +1226,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       youngRedaction,
       waits,
       kept,
-      waiting,
-      blocked,
+      waiting: waiting.size,
+      blocked: blocked.size,
     };
   };
 

@@ -22,8 +22,8 @@ import { checkPersonId } from "./transact.ts";
 export interface AppliedAgain {
   readonly personId: string;
   /**
-   * The id the database holds what the entry records under: for an entry that records another
-   * applied again by hand, that entry's.
+   * The id the database holds what the entry records under: for an entry that stands for another,
+   * as its `appliedAgain` names it, that entry's.
    */
   readonly eventId: string;
   /**

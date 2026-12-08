@@ -14,6 +14,7 @@ import type {
   RecipientPort,
   RecipientStore,
   RecipientSummary,
+  RecordedPersonalMarks,
   ResealedSubscriberFailure,
   ResealIdempotencyRecordArgs,
   Storage,
@@ -27,6 +28,18 @@ import { isRetainedKey } from "@bounda-dev/core/adapter";
 import { describe, expectTypeOf, it } from "vitest";
 
 describe("an adapter of your own", () => {
+  it("keeps a set of marks recorded before Bounda kept what its schemas hold, as one without holds", () => {
+    expectTypeOf<{
+      readonly person: null;
+      readonly fields: readonly ["email"];
+      readonly categories: { readonly email: "default" };
+    }>().toExtend<RecordedPersonalMarks>();
+    expectTypeOf<RecordedPersonalMarks["holds"]>().toEqualTypeOf<readonly string[] | undefined>();
+    expectTypeOf<
+      Parameters<EventStore["recordMarks"]>[0]["marks"][number]["marks"]
+    >().toEqualTypeOf<RecordedPersonalMarks | null>();
+  });
+
   it("names the recipient store its storage and its transactions hold", () => {
     expectTypeOf<Storage["recipients"]>().toEqualTypeOf<RecipientStore>();
     expectTypeOf<StorageTransaction["recipients"]>().toEqualTypeOf<RecipientStore>();

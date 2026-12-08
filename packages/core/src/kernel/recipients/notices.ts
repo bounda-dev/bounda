@@ -20,13 +20,14 @@ import {
   RECIPIENT_HANDLERS,
   type RecipientHandlerName,
 } from "../../modules/recipient.ts";
-import { currentNamesIn } from "../aggregate/lineage.ts";
+
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { StoredCategoryName } from "../personal-data/categories.ts";
 import { sealError } from "../personal-data/errors.ts";
+import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import { keyedReturned } from "../personal-data/returned.ts";
 import { bindReturns, type PortReturns } from "../ports/returns.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
@@ -202,13 +203,13 @@ const disclosedTo = (
     }
   };
 
-// The event as a recipient's handler is told of it: the types it copied under their current names,
-// as every event of the app reads.
-const underCurrentNames = (
+// The event as a recipient's handler is told of it: what it copied of the app's types handed out as
+// every event of the app reads.
+const handedOutEvent = (
   aggregates: Pick<AggregatesRuntime, "byName">,
   event: StoredEvent,
 ): StoredEvent => {
-  const payload = currentNamesIn(event, { aggregates });
+  const payload = handedOutPayload(event, { aggregates });
   return payload === event.payload ? event : { ...event, payload };
 };
 
@@ -290,7 +291,7 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
             withTimeout({
               run: async (signal) => {
                 await (recipient.handlers[handler] as (args: unknown) => unknown)({
-                  event: underCurrentNames(aggregates, event),
+                  event: handedOutEvent(aggregates, event),
                   categories: told.categories,
                   ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
                     ? { retained: told.retained }

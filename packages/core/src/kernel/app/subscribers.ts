@@ -74,6 +74,7 @@ export const subscribersOf: SubscribersOfFunction = ({
         errorText,
         budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
         marked: ownDatabase(readModel.name),
+        stream: storage.eventStore,
       }),
     ),
     ...hosts.map((readModel) =>

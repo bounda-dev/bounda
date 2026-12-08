@@ -55,7 +55,7 @@ export const eventMarksTableStatement: EventMarksTableStatementFunction = ({ dia
   )`;
 
 export interface RecordMarksStatementsArgs {
-  readonly dialect: Pick<SqlDialect, "placeholder" | "encode">;
+  readonly dialect: Pick<SqlDialect, "name" | "placeholder" | "encode">;
   /**
    * Already quoted.
    */
@@ -97,10 +97,51 @@ export const markSetsInOrder: MarkSetsInOrderFunction = <Set extends EventTypeMa
   );
 };
 
+export interface WidenedHoldsFunction {
+  (
+    recorded: RecordedPersonalMarks | null,
+    given: RecordedPersonalMarks | null,
+  ): RecordedPersonalMarks | null;
+}
+
+// The marks recorded, their `holds` taking those of the marks given it lacks, in code-point order;
+// `null` when that changes nothing, or when the marks recorded have no `holds` to widen.
+export const widenedHolds: WidenedHoldsFunction = (recorded, given) => {
+  if (recorded?.holds === undefined || given?.holds === undefined) return null;
+  const held = new Set(recorded.holds);
+  if (given.holds.every((field) => held.has(field))) return null;
+  return { ...recorded, holds: [...new Set([...held, ...given.holds])].sort(codePointOrder) };
+};
+
+// Widens the `holds` of a set recorded with them by those of the set given, in one statement, so
+// two writers that widen it at once both land. `json_group_array` keeps the order of the rows it is
+// given, and SQLite's comparison is by code point.
+const widenHoldsStatement = (
+  dialect: Pick<SqlDialect, "name" | "placeholder" | "encode">,
+  table: string,
+  { aggregateType, type, fingerprint }: EventTypeMarks,
+  holdsGiven: readonly string[],
+): InsertStatement => {
+  const holds = dialect.encode("json", holdsGiven);
+  if (dialect.name === "sqlite") {
+    const recorded = `json_each(${table}."marks", '$.holds')`;
+    return {
+      sql: `UPDATE ${table} SET "marks" = json_set("marks", '$.holds', json((SELECT json_group_array("value") FROM (SELECT "value" FROM ${recorded} UNION SELECT "value" FROM json_each(?) ORDER BY 1)))) WHERE "aggregate_type" = ? AND "type" = ? AND "fingerprint" = ? AND json_type("marks", '$.holds') = 'array' AND EXISTS (SELECT 1 FROM json_each(?) AS "given" WHERE "given"."value" NOT IN (SELECT "value" FROM ${recorded}))`,
+      params: [holds, aggregateType, type, fingerprint, holds],
+    };
+  }
+  const [givenType, givenKind, givenFingerprint, given] = [1, 2, 3, 4].map(dialect.placeholder);
+  return {
+    sql: `UPDATE ${table} SET "marks" = jsonb_set("marks", '{holds}', (SELECT jsonb_agg("held" ORDER BY "held" COLLATE "C") FROM (SELECT jsonb_array_elements_text(${table}."marks"->'holds') AS "held" UNION SELECT jsonb_array_elements_text(${given}::jsonb)) AS "widened")) WHERE "aggregate_type" = ${givenType} AND "type" = ${givenKind} AND "fingerprint" = ${givenFingerprint} AND jsonb_typeof("marks"->'holds') = 'array' AND NOT ("marks"->'holds' @> ${given}::jsonb)`,
+    params: [aggregateType, type, fingerprint, holds],
+  };
+};
+
 /**
  * The statements that record each set of `marks` its aggregate type, type and fingerprint have
  * none for yet, leaving one already there as it is but for `begins`, which a set given with it
- * raises, an update that finds it raised writing nothing: run in one transaction.
+ * raises, and `holds`, which a set given with fields it lacks widens, an update that finds nothing
+ * to change writing nothing: run in one transaction.
  */
 export const recordMarksStatements: RecordMarksStatementsFunction = ({
   dialect,
@@ -127,11 +168,18 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
       ]),
     });
   }
-  for (const { aggregateType, type, fingerprint } of sets.filter(({ begins }) => begins)) {
-    statements.push({
-      sql: `UPDATE ${table} SET "begins" = TRUE WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "type" = ${dialect.placeholder(2)} AND "fingerprint" = ${dialect.placeholder(3)} AND NOT "begins"`,
-      params: [aggregateType, type, fingerprint],
-    });
+  // Each row's updates together, in the sets' order, so every writer locks the rows in that order.
+  for (const set of sets) {
+    const { aggregateType, type, fingerprint, begins, marks: given } = set;
+    if (begins === true) {
+      statements.push({
+        sql: `UPDATE ${table} SET "begins" = TRUE WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "type" = ${dialect.placeholder(2)} AND "fingerprint" = ${dialect.placeholder(3)} AND NOT "begins"`,
+        params: [aggregateType, type, fingerprint],
+      });
+    }
+    if (given?.holds !== undefined) {
+      statements.push(widenHoldsStatement(dialect, table, set, given.holds));
+    }
   }
   return statements;
 };

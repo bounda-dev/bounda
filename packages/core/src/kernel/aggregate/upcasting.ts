@@ -2,9 +2,12 @@ import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
-import { carryOpening, retainedHidden } from "../personal-data/event-store.ts";
+import { carryOpening, redactedIn, retainedHidden } from "../personal-data/event-store.ts";
+import { redactedFeeds } from "../personal-data/older-shapes.ts";
+import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { currentNamesIn } from "./lineage.ts";
+import { isRecord } from "../shared/merge-fields.ts";
+import { contextOf, readAs } from "./as-stored.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
 import { knownVersionOf, type StoredTypes } from "./stored-types.ts";
 
@@ -16,31 +19,6 @@ export interface UpcastPayloadFunction {
     context: UpcastContext,
   ): unknown;
 }
-
-// The type each event read under a former name was stored as, by the event read.
-const storedTypes = new WeakMap<StoredEvent, string>();
-
-export interface StoredTypeOfFunction {
-  (event: StoredEvent): string;
-}
-
-// The type `event` was stored under: a former name when a read handed it out under its current
-// one, else its `type`.
-export const storedTypeOf: StoredTypeOfFunction = (event) => storedTypes.get(event) ?? event.type;
-
-export interface ContextOfFunction {
-  (event: StoredEvent): UpcastContext;
-}
-
-// An upcast never sees the event's metadata, person or retained data, and cannot change what the
-// next one is handed.
-export const contextOf: ContextOfFunction = (event) =>
-  Object.freeze({
-    type: storedTypeOf(event),
-    aggregateId: event.aggregateId,
-    timestamp: event.timestamp,
-    version: event.version,
-  });
 
 /**
  * A payload stored with schema version `from`, passed through the upcasts from that version on.
@@ -112,18 +90,47 @@ interface GuardArgs extends WithUpcastingArgs {
   readonly current: boolean;
 }
 
+// The fields of `changed` that those of `event` a redaction sealed for good give.
+type RedactedAs = (
+  event: StoredEvent,
+  changed: StoredEvent,
+  redacted: readonly string[],
+) => readonly string[];
+
+// The event with each of `fields` it holds `null`, as a redaction that sealed it for good leaves it.
+const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEvent =>
+  fields.length === 0 || !isRecord(event.payload)
+    ? event
+    : {
+        ...event,
+        payload: { ...event.payload, ...Object.fromEntries(fields.map((f) => [f, null])) },
+      };
+
 // What `change` makes of an event read, and of its variant that reads what a forgetting kept as
-// `null`, each carrying what the personal-data store knew of the event and the name it was stored
-// under.
-const rewritten = (event: StoredEvent, change: (held: StoredEvent) => StoredEvent): StoredEvent => {
+// `null`, each carrying what the personal-data store knew of the event, with what a redaction
+// sealed for good named as `redactedAs` names it, and what it was read from. Each field
+// `redactedAs` names reads `null`, as once the event is written in that shape it is sealed for good.
+const rewritten = (
+  event: StoredEvent,
+  change: (held: StoredEvent) => StoredEvent,
+  redactedAs?: RedactedAs,
+): StoredEvent => {
   const changed = change(event);
   if (changed === event) return event;
   const held = retainedHidden(event);
   const hidden = held === null ? undefined : change(held);
-  for (const each of [changed, hidden]) {
-    if (each !== undefined) storedTypes.set(each, storedTypeOf(event));
-  }
-  return carryOpening(event, changed, hidden);
+  const redacted = redactedIn(event);
+  const { payload } = changed;
+  const named =
+    redactedAs === undefined || redacted.length === 0
+      ? undefined
+      : redactedAs(event, changed, redacted).filter(
+          (field) => isRecord(payload) && payload[field] !== undefined,
+        );
+  const read = redactedAway(changed, named ?? []);
+  const readHidden = hidden === undefined ? undefined : redactedAway(hidden, named ?? []);
+  for (const each of [read, readHidden]) if (each !== undefined) readAs(each, event);
+  return carryOpening(event, read, readHidden, named);
 };
 
 const guarded = ({
@@ -156,18 +163,32 @@ const guarded = ({
     if (runtime === undefined) {
       return {
         event: rewritten(event, (held) => {
-          const payload = currentNamesIn(held, { aggregates, processes });
+          const payload = handedOutPayload(held, { aggregates, processes });
           return payload === held.payload ? held : { ...held, payload };
         }),
       };
     }
     if (from === known) return { event: rewritten(event, named) };
+    const upcast = (held: StoredEvent, payload: unknown): unknown =>
+      upcastPayload(runtime.upcasts, from, payload, contextOf(held));
     return {
-      event: rewritten(event, (held) => ({
-        ...named(held),
-        payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
-        metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
-      })),
+      event: rewritten(
+        event,
+        (held) => ({
+          ...named(held),
+          payload: upcast(held, held.payload),
+          metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
+        }),
+        // One a redaction sealed fields of holds them in a record.
+        (read, changed, redacted) =>
+          redactedFeeds({
+            upcast: (payload) => upcast(read, payload),
+            payload: read.payload as Readonly<Record<string, unknown>>,
+            current: changed.payload,
+            redacted,
+            marked: runtime.personal?.fields ?? [],
+          }).fields,
+      ),
     };
   };
   // Asked of the catalogue only once an event cannot be read, through the store that read it, so a

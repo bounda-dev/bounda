@@ -1471,6 +1471,9 @@ describe("redact, in detail", () => {
     const { app, commands, register, target, redactions, ledgerRedactions, logged, appendsOf } =
       await setUp(2);
     const registered = await register("ana", "ana@old.example");
+    // Read models that hold the old value, so the scrub waits for their rebuild while the process
+    // handles what came after the redaction.
+    await app.catchUpReadModels();
     await app.redact("ana", { events: [target(registered, ["email"])] });
     // As commands decided on what was read before the redaction committed would.
     await commands.correctEmail?.({ customerId: "ana", email: "ana@other.example" });

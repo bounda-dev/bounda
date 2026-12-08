@@ -1,8 +1,9 @@
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
+import { contextOf } from "../aggregate/as-stored.ts";
 import { typeOfStored } from "../aggregate/lineage.ts";
+import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { contextOf } from "../aggregate/upcasting.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 
 // An event stored in an older shape than its type's current one, and the upcasts between.
@@ -190,12 +191,13 @@ const asItIs = (before: string, held: unknown, other: unknown, after: string): b
   return false;
 };
 
-// A field one reading holds as `null` and the other lacks differs too, though `textOf` reads both
-// alike.
-const differing = (
-  before: Readonly<Record<string, unknown>>,
-  after: Readonly<Record<string, unknown>>,
-): string[] =>
+export interface DifferingFunction {
+  (before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string[];
+}
+
+// The fields whose value differs between two readings of a shape. A field one holds as `null` and
+// the other lacks differs too, though `textOf` reads both alike.
+export const differing: DifferingFunction = (before, after) =>
   [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
     (field) =>
       (before[field] === undefined) !== (after[field] === undefined) ||
@@ -433,4 +435,67 @@ export const changedBy: ChangedByFunction = ({ shape, payload, at, nulled }) => 
   const after = shape.shapesOf(payload, nulled)?.[at];
   if (!isRecord(before) || !isRecord(after)) return [];
   return differing(before, after);
+};
+
+export interface RedactedFeedsArgs {
+  // What the upcasts make of a payload of the event as stored; may throw.
+  readonly upcast: (payload: Readonly<Record<string, unknown>>) => unknown;
+  // The stored payload as the upcasts read it: each field a redaction sealed for good `null`.
+  readonly payload: Readonly<Record<string, unknown>>;
+  // What the upcasts make of `payload`.
+  readonly current: unknown;
+  // The stored fields a redaction sealed for good.
+  readonly redacted: readonly string[];
+  // The fields the current shape marks: no other is ever fed.
+  readonly marked: readonly string[];
+}
+
+export interface RedactedFeeds {
+  readonly fields: readonly string[];
+  // Whether the upcasts did not tell them: then they are every marked field left `null`, which
+  // may be more than the redaction reached, never fewer.
+  readonly guessed: boolean;
+}
+
+export interface RedactedFeedsFunction {
+  (args: RedactedFeedsArgs): RedactedFeeds;
+}
+
+// Values a redacted field may have held before: text, and one that takes any read, call or
+// conversion, as a contact the upcasts read an address of.
+const HELD_BEFORE: readonly ((field: string) => unknown)[] = [() => "redacted", probeValue];
+
+// The fields the current shape marks that the redacted fields of an event stored in an older shape
+// give: those that change once those read a value again in place of `null`, or that hold it.
+export const redactedFeeds: RedactedFeedsFunction = ({
+  upcast,
+  payload,
+  current,
+  redacted,
+  marked,
+}) => {
+  if (!isRecord(current)) return { fields: [], guessed: false };
+  const fed = new Set<string>();
+  for (const held of HELD_BEFORE) {
+    let shape: unknown;
+    try {
+      shape = probing(() =>
+        upcast({
+          ...payload,
+          ...Object.fromEntries(redacted.map((field) => [field, held(field)])),
+        }),
+      );
+    } catch {
+      continue;
+    }
+    if (!isRecord(shape)) continue;
+    for (const field of differing(current, shape)) fed.add(field);
+    // Only the redacted fields hold a probe.
+    for (const [field, value] of Object.entries(shape)) {
+      if (probedFrom(value) !== null) fed.add(field);
+    }
+  }
+  const fields = [...fed].filter((field) => marked.includes(field));
+  if (fields.length > 0) return { fields, guessed: false };
+  return { fields: marked.filter((field) => current[field] === null), guessed: true };
 };

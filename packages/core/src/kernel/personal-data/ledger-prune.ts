@@ -18,6 +18,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { validateRegistry } from "../../modules/validate.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
@@ -635,6 +636,7 @@ export interface Prunable {
   readonly given: boolean;
   readonly prune: NonNullable<ForgetLedger["prune"]>;
   readonly keepForMs: number;
+  readonly reconcileEveryMs: number;
   readonly resolved: ResolvedConfig;
   readonly source: ForgetLedgerSource;
   // The store the configuration names.
@@ -653,7 +655,7 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
   if (ledgerConfig === null) {
     throw refused("Pruning the forget ledger needs runtime.personalData.forgetLedger");
   }
-  const { keepForMs } = ledgerConfig;
+  const { keepForMs, reconcileEveryMs } = ledgerConfig;
   if (keepForMs === null) {
     throw refused(
       "Pruning the forget ledger needs runtime.personalData.forgetLedger.keepFor: without it, entries are kept until their tenant is forgotten",
@@ -666,6 +668,7 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
     env,
     tenant,
     keepForMs,
+    reconcileEveryMs,
     through: (store === undefined ? undefined : through) ?? tenant,
   });
   const { prune } = ledger;
@@ -673,7 +676,17 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
     await close();
     throw refused("The forget ledger expires its entries on its own: there is nothing to prune");
   }
-  return { ledger, close, given, prune, keepForMs, resolved, source, named: ledgerConfig.store };
+  return {
+    ledger,
+    close,
+    given,
+    prune,
+    keepForMs,
+    reconcileEveryMs,
+    resolved,
+    source,
+    named: ledgerConfig.store,
+  };
 };
 
 /**
@@ -814,12 +827,19 @@ const pruneOpened = async ({
     store,
     through: through === undefined ? undefined : tenantIdOf(through),
   });
-  const { ledger, prune, keepForMs, resolved } = opened;
+  const { ledger, prune, keepForMs, reconcileEveryMs, resolved } = opened;
   const { storage } = resolved;
   // The ledger the configuration names, when another is pruned: opened once, when first needed.
   let named: Promise<ForgetLedger> | undefined;
   const namedLedger = (): Promise<ForgetLedger> => {
-    named ??= openForgetLedger({ source: opened.named, storage, env, tenant, keepForMs });
+    named ??= openForgetLedger({
+      source: opened.named,
+      storage,
+      env,
+      tenant,
+      keepForMs,
+      reconcileEveryMs,
+    });
     return named;
   };
   try {
@@ -844,7 +864,8 @@ const pruneOpened = async ({
           sources: resolved.runtime.personalData.formerForgetLedgers,
           source: opened.source,
           ledger,
-          open: (source) => openForgetLedger({ source, storage, env, tenant, keepForMs }),
+          open: (source) =>
+            openForgetLedger({ source, storage, env, tenant, keepForMs, reconcileEveryMs }),
         })))();
       return formerTold;
     };
@@ -999,6 +1020,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
         if ((await created.fence.read()).state !== "forgotten") {
           checkRetiredMarks({ types, aggregates: built });
         }
+        checkNullReads({ aggregates: built });
         checkRecordedCategories({ categories, recorded });
         return await work(withEventGuard({ storage: created, aggregates: built, stored }));
       } finally {

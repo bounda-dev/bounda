@@ -196,16 +196,32 @@ Some rules need the modules themselves, so the app checks them when it is create
   exports `on`; an event, a command or a process `state` that marks two fields
   with `person`, and a process `state` that starts with a `personal` or `person` field set; a
   field given two of `personal`, `person` and `notPersonal`; a field or a column that can hold
-  text and has none of them, and a payload or a state that holds text out of a mark's reach;
+  text and has none of them, and a payload or a state that holds text out of a mark's reach, which
+  `rebuildReadModel` refuses too;
+- an upcaster that throws once a field marked personal, by its event's `payload` or by marks the
+  store recorded for any name of the event, is `null`, alone or with the others, as forgetting the
+  person or redacting the field leaves it, where it reads any other value of the field:
+  `customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored
+  in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
+  does. `rebuildReadModel` and the forget ledger's prune refuse it too. The start tries each
+  upcaster on values that take any read, and one that throws on those, as one that checks it reads
+  a string does, on plain text, then on a plain number. One that throws on all of them, as one
+  that checks the form of an email does, is not judged: once the person is forgotten every read of
+  its events fails, and a [redaction](/guides/personal-data/#correcting-a-persons-data) meets them
+  with a refusal of its own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an
   id field in its payload or by `correlate`;
 - a policy and a process that share a key;
 - a read model that marks two fields `.person()`, marks a field `.personal()` and none
-  `.person()`, or keeps a field in the clear with `.personal({ clear: true })` and does not project
-  `PersonalDataForgotten`; one that seals its primary key, or names a field like the columns the
-  runtime keeps beside personal ones, ending in `__key` or `__index`;
+  `.person()`, projects an event with a field marked `personal` and marks no field `.person()`
+  without exporting `holdsPersonalData = false`, or exports it and marks a field; one that keeps a
+  field in the clear with `.personal({ clear: true })`, or marks a field `.person()` and none
+  `.personal()` while it projects an event with a field marked `personal`, and does not project
+  `PersonalDataForgotten`, all of which `rebuildReadModel` refuses too; one that seals its primary
+  key, or names a field like the columns the runtime keeps beside personal ones, ending in `__key`
+  or `__index`;
 - a `bounda.audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;
 - a port that declares a `recipient` without a name, a kind the GDPR names, an ISO 3166-1 country,
   the safeguard a transfer out of the European Economic Area rests on (and none within it) or

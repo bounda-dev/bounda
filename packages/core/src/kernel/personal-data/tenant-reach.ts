@@ -189,6 +189,7 @@ export const reachTenants: ReachTenantsFunction = async ({
           env,
           tenant,
           keepForMs: resolved.runtime.personalData.forgetLedger?.keepForMs ?? undefined,
+          reconcileEveryMs: resolved.runtime.personalData.forgetLedger?.reconcileEveryMs,
         }),
         source,
       },

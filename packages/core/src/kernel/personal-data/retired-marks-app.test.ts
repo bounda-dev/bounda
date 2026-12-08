@@ -245,10 +245,14 @@ const exported = async (app: BoundaApp, customerId: string) =>
     .filter(({ type }) => type === "NoteTaken")
     .map(shown);
 
-const marks = (categories: Readonly<Record<string, string>>) => ({
+const marks = (
+  categories: Readonly<Record<string, string>>,
+  holds: readonly string[] = ["email", "note", "topic"],
+) => ({
   person: null,
   fields: Object.keys(categories).sort(),
   categories,
+  holds,
 });
 
 const emailOnly = marks({ email: "default" });
@@ -281,6 +285,15 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
       ["NoteTaken", emailOnly],
       ["NoteTaken", asInvoice],
     ]);
+  });
+
+  it("widens what a set holds when a start on the same marks holds more, and never narrows it", async () => {
+    const adapter = adapterOf();
+    await (await start(adapter, "dropped")).stop();
+    expect(await setsOf(adapter)).toEqual([marks({ email: "default" }, ["email", "topic"])]);
+    await (await start(adapter, "clear")).stop();
+    await (await start(adapter, "dropped")).stop();
+    expect(await setsOf(adapter)).toEqual([emailOnly]);
   });
 
   it("seals a retired type's notes an older instance wrote in the clear after a newer one marked them, as the newer one marked them", async () => {
@@ -836,7 +849,7 @@ const afterFirstMarksRead = (adapter: Adapter, hook: () => Promise<unknown>): Ad
 
 const unsettledNote = [
   "The store holds events of retired types this code cannot seal:",
-  `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking note in the category to keep, let the backfill catch up, then retire it`,
+  `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring note, optional and marked in the category to keep, let the backfill catch up, then retire it`,
 ].join("\n");
 
 describe.each(adapters)(
@@ -1067,6 +1080,7 @@ describe.each(adapters)(
       const adapter = adapterOf();
       const { deploy } = deploys(() => adapter);
       await deploy("default", (app) => note(app, "c-1", "call after five"));
+      await deploy("clear");
       await deploy("invoices");
       // An intention left in the ledger, which only the database tells whether it was applied.
       await (await ledgerFor(adapter).createForgetLedger({ tenant: DEFAULT_TENANT })).append([

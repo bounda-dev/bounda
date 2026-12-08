@@ -1,5 +1,6 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkRetiredMarks } from "../aggregate/stored-types.ts";
 import { personOfEvent } from "./persons.ts";
@@ -29,6 +30,7 @@ export const withFreshMarks: WithFreshMarksFunction = async ({ eventStore, aggre
   }
   const fresh = withStoredMarks(aggregates, await eventStore.marksOf());
   checkRetiredMarks({ types: await eventStore.types(), aggregates: fresh });
+  checkNullReads({ aggregates: fresh });
   return fresh;
 };
 

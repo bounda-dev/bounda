@@ -26,6 +26,26 @@ export const findBoundaNamespace: FindBoundaNamespaceFunction = ({ config, env }
   return namespace === undefined ? undefined : namespaceIn(namespace, jurisdiction);
 };
 
+// The id of an object reached without a name, which names its tenant then.
+const OBJECT_ID = /^[0-9a-f]{64}$/;
+
+export interface ObjectIdOfFunction {
+  (namespace: DurableObjectNamespace, tenant: string): DurableObjectId;
+}
+
+// A tenant's object: by its id when the name is one, else by its name, a name that only looks
+// like an id included.
+export const objectIdOf: ObjectIdOfFunction = (namespace, tenant) => {
+  if (OBJECT_ID.test(tenant)) {
+    try {
+      return namespace.idFromString(tenant);
+    } catch {
+      // A name of 64 hexadecimal digits: an id of no object of this namespace.
+    }
+  }
+  return namespace.idFromName(tenant);
+};
+
 export interface BoundaNamespaceFunction {
   <T extends Rpc.DurableObjectBranded | undefined = undefined>(
     args: BoundaNamespaceArgs,

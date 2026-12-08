@@ -132,19 +132,31 @@ export interface WithoutRetainedFunction {
 export const withoutRetained: WithoutRetainedFunction = (event) => retainedHidden(event) ?? event;
 
 export interface CarryOpeningFunction {
-  (from: StoredEvent, to: StoredEvent, hidden?: StoredEvent): StoredEvent;
+  (
+    from: StoredEvent,
+    to: StoredEvent,
+    hidden?: StoredEvent,
+    redacted?: readonly string[],
+  ): StoredEvent;
 }
 
 /**
  * `to`, a copy of `from` made after it was handed out, as an upcast makes, opened as `from` was;
- * `hidden`, the same copy made of `from`'s fields kept under an erasure exemption read as `null`.
+ * `hidden`, the same copy made of `from`'s fields kept under an erasure exemption read as `null`;
+ * `redacted`, the fields of the copy that what a redaction sealed for good in `from` gives, those
+ * same fields when absent.
  */
-export const carryOpening: CarryOpeningFunction = (from, to, hidden) => {
+export const carryOpening: CarryOpeningFunction = (
+  from,
+  to,
+  hidden,
+  redacted = redactedIn(from),
+) => {
   openings.set(to, openedUnder(from));
-  sealedForGood.set(to, redactedIn(from));
+  sealedForGood.set(to, redacted);
   envelopes.set(to, envelopesIn(from));
   if (hidden !== undefined) {
-    sealedForGood.set(hidden, redactedIn(from));
+    sealedForGood.set(hidden, redacted);
     envelopes.set(hidden, envelopesIn(from));
     openings.set(
       hidden,

@@ -574,6 +574,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     categories: Readonly<Record<string, string>>,
     sealedThrough: number | null,
     person: string | null = null,
+    holds?: readonly string[],
   ) => ({
     aggregateType: "order",
     type: "OrderNoteAdded",
@@ -581,7 +582,12 @@ describe("checkRetiredMarks of marks that disagree", () => {
     firstSeenAt: "2026-01-01T00:00:00.000Z",
     sealedThrough,
     begins: false,
-    marks: { person, fields: Object.keys(categories), categories },
+    marks: {
+      person,
+      fields: Object.keys(categories),
+      categories,
+      ...(holds === undefined ? {} : { holds }),
+    },
   });
   const check =
     (...sets: StoredEventTypeMarks[]) =>
@@ -593,13 +599,14 @@ describe("checkRetiredMarks of marks that disagree", () => {
   const refusal = (field: string, categories: string) =>
     [
       "The store holds events of retired types this code cannot seal:",
-      `- order.OrderNoteAdded is retired, but its recorded marks give "${field}" different categories (${categories}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+      `- order.OrderNoteAdded is retired, but its recorded marks give "${field}" different categories (${categories}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then retire it`,
     ].join("\n");
 
-  it("refuses a field the sets give different categories that no walk sealed under one of them, naming each", () => {
+  it("refuses a field the sets give different categories that no walk sealed under one of them and a set may have left in the clear, naming each", () => {
     const refused = check(
       noted({ note: "invoices", phone: "default" }, null),
       noted({ note: "default", phone: "invoices" }, null),
+      noted({ topic: "default" }, null),
     );
     expect(refused).toThrow(ConfigurationError);
     expect(refused).toThrow(
@@ -615,6 +622,40 @@ describe("checkRetiredMarks of marks that disagree", () => {
         noted({ topic: "default" }, 7),
       ),
     ).toThrow(refusal("note", "default, invoices"));
+  });
+
+  it("refuses one a set holds without marking it, or may hold, recorded before sets said what they hold, whatever the set a walk sealed under last holds", () => {
+    const holding = (fields: readonly string[], sealedThrough: number | null = null) =>
+      noted({ topic: "default" }, sealedThrough, null, fields);
+    expect(
+      check(noted({ note: "invoices" }, null), noted({ note: "default" }, null), holding(["note"])),
+    ).toThrow(refusal("note", "default, invoices"));
+    expect(
+      check(
+        noted({ note: "invoices" }, null),
+        noted({ note: "default" }, null),
+        noted({ topic: "default" }, null, "authorId"),
+        holding(["topic"], 7),
+      ),
+    ).toThrow(refusal("note", "default, invoices"));
+  });
+
+  it("accepts one no set may have left in the clear: each set marks it, or says it holds no such field, with or without a walk", () => {
+    const holding = (fields: readonly string[], sealedThrough: number | null = null) =>
+      noted({ topic: "default" }, sealedThrough, null, fields);
+    expect(
+      check(noted({ note: "invoices" }, null), noted({ note: "default" }, null)),
+    ).not.toThrow();
+    expect(
+      check(
+        noted({ note: "invoices" }, null, null, ["note"]),
+        noted({ note: "default" }, null),
+        holding(["topic"]),
+      ),
+    ).not.toThrow();
+    expect(
+      check(noted({ note: "invoices" }, null), noted({ note: "default" }, null), holding([], 7)),
+    ).not.toThrow();
   });
 
   it("accepts them once a walk sealed under one that marks the field last, whatever person field the others name, and sets that agree with none", () => {

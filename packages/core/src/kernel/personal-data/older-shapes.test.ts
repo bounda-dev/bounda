@@ -18,7 +18,14 @@ import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { testWrapping } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
-import { changedBy, fedBy, olderShapeOf, shapeHolding, sourcesOf } from "./older-shapes.ts";
+import {
+  changedBy,
+  fedBy,
+  olderShapeOf,
+  redactedFeeds,
+  shapeHolding,
+  sourcesOf,
+} from "./older-shapes.ts";
 import { checkReachable, currentNamingOf, redactionSeals, redactWithin } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
@@ -2201,5 +2208,113 @@ describe("currentNamingOf", () => {
         fields: ["address"],
       }),
     ).toBeNull();
+  });
+});
+
+describe("redactedFeeds", () => {
+  type Shape = Readonly<Record<string, unknown>>;
+  const fedBy = (
+    upcast: (payload: Shape) => unknown,
+    payload: Shape,
+    marked: readonly string[] = [],
+  ) =>
+    redactedFeeds({
+      upcast,
+      payload,
+      current: upcast(payload),
+      redacted: ["value"],
+      marked,
+    });
+
+  it("tells the marked fields of the current shape a redacted field gives, as it is, made over, or read into", () => {
+    const stored = { value: null, kind: "home" };
+    const marked = ["address", "copy", "label"];
+    expect(fedBy(({ value, kind }) => ({ address: value, kind }), stored, marked)).toEqual({
+      fields: ["address"],
+      guessed: false,
+    });
+    expect(
+      fedBy(
+        ({ value }) => ({
+          address: value === null ? null : String(value).toUpperCase(),
+          floors: 2,
+        }),
+        stored,
+        marked,
+      ),
+    ).toEqual({ fields: ["address"], guessed: false });
+    // Read only once a text.
+    expect(
+      fedBy(
+        ({ value }) => ({ address: typeof value === "string" ? value.trim() : null }),
+        stored,
+        marked,
+      ),
+    ).toEqual({ fields: ["address"], guessed: false });
+    // Read only as a contact, which no text is.
+    expect(
+      fedBy(
+        ({ value }) => ({
+          address: (value as { address?: unknown } | null)?.address ?? null,
+          copy: value,
+        }),
+        stored,
+        marked,
+      ),
+    ).toEqual({ fields: ["copy", "address"], guessed: false });
+    // A value made of it and of a field in the clear.
+    expect(fedBy(({ value, kind }) => ({ label: `${kind}: ${value}` }), stored, marked)).toEqual({
+      fields: ["label"],
+      guessed: false,
+    });
+    // Never a field the current shape does not mark, though made of it.
+    expect(
+      fedBy(({ value, kind }) => ({ address: value, kind, held: value !== null }), stored, marked),
+    ).toEqual({ fields: ["address"], guessed: false });
+    // Nor a marked one that holds the same whatever it held.
+    expect(
+      fedBy(({ value }) => ({ address: value, country: "ES" }), stored, [...marked, "country"]),
+    ).toEqual({ fields: ["address"], guessed: false });
+  });
+
+  it("tells them by text alone where the upcasts never end on what they read of a value that takes any read", () => {
+    const unpadded = ({ value }: Shape) => {
+      let phone = (value as string | null) ?? "";
+      while (phone.startsWith("0")) phone = phone.slice(1);
+      return { phone };
+    };
+    expect(fedBy(unpadded, { value: null }, ["phone"])).toEqual({
+      fields: ["phone"],
+      guessed: false,
+    });
+  });
+
+  it("takes every marked field left null where the upcasts do not tell, and none for a shape that is no record", () => {
+    const guarded = ({ value }: Shape) => ({
+      address: typeof value === "object" && value !== null ? "kept" : null,
+      phone: null,
+      floors: 2,
+    });
+    expect(fedBy(guarded, { value: null }, ["address", "phone", "floors"])).toEqual({
+      fields: ["address", "phone"],
+      guessed: true,
+    });
+    const unreadable = ({ value }: Shape) => {
+      if (value !== null) throw new Error("unreadable");
+      return { address: null };
+    };
+    expect(fedBy(unreadable, { value: null }, ["address"])).toEqual({
+      fields: ["address"],
+      guessed: true,
+    });
+    expect(fedBy(() => [null], { value: null }, ["address"])).toEqual({
+      fields: [],
+      guessed: false,
+    });
+    expect(
+      fedBy(({ value }) => (value === null ? { address: null } : [value]), { value: null }, [
+        "address",
+      ]),
+    ).toEqual({ fields: ["address"], guessed: true });
   });
 });

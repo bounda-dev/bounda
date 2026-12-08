@@ -19,9 +19,9 @@ import {
   type RedactedEvent,
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
+import { storedTypeOf } from "../aggregate/as-stored.ts";
 import { typeOfStored } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
-import { storedTypeOf } from "../aggregate/upcasting.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";

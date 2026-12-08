@@ -12,8 +12,9 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
+import { contextOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
-import { contextOf, upcastPayload } from "../aggregate/upcasting.ts";
+import { upcastPayload } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { digest } from "../read-model/fingerprint.ts";
@@ -27,6 +28,7 @@ import {
   unseal,
 } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
+import { type RedactedFeeds, redactedFeeds } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import { canonicalMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
@@ -361,6 +363,10 @@ export interface ResealPlan<Value> {
 export interface OpenedReseal<Value> {
   readonly categories: readonly string[];
   readonly movedFrom: readonly string[];
+  // The fields sealed for good again in the shape the record is rewritten in, where its upcasts
+  // could not tell which of them what a redaction sealed for good gives: every marked one left
+  // `null`.
+  readonly guessed?: readonly string[];
   seal(keyOf: (category: string) => PersonalKey): Promise<Value>;
 }
 
@@ -714,33 +720,68 @@ const shapedOf =
   (payload: unknown): unknown =>
     upcastPayload(runtime.upcasts, event.metadata.schemaVersion, payload, contextOf(event));
 
+// The fields of the payload a redaction sealed for good.
+const redactedFields = (payload: unknown): readonly string[] =>
+  isRecord(payload)
+    ? Object.keys(payload).filter((field) => {
+        const value = payload[field];
+        return isSealed(value) && value.$personal.redacted === true;
+      })
+    : [];
+
+const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
+
 const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string): UpcastPlan => {
   const { runtime, marks } = rewrite;
   const shaped = shapedOf(event, rewrite);
+  const redacted = redactedFields(event.payload);
   return {
     person,
     schemaVersion: runtime.schemaVersion,
     opened: async (open) => {
       const stored = isRecord(event.payload) ? await openedAll(event.payload, open) : event.payload;
-      const { current, derived } = undeclaredOf(
-        runtime.schema,
-        event.payload,
-        shaped(stored),
-        shaped,
-      );
+      const shape = shaped(stored);
+      const { current, derived } = undeclaredOf(runtime.schema, event.payload, shape, shaped);
+      // What a redaction sealed for good reads `null` once opened: what it gives in the current
+      // shape is sealed for good again there, never for the person. A payload it sealed fields of
+      // is a record.
+      const feeds =
+        redacted.length === 0
+          ? NOTHING_REDACTED
+          : redactedFeeds({
+              upcast: shaped,
+              payload: stored as Readonly<Record<string, unknown>>,
+              current: shape,
+              redacted,
+              marked: marks.fields,
+            });
       const sealing = withDerived(marks, derived);
+      const unsealed = (field: string): boolean =>
+        isRecord(current) && current[field] !== undefined && !isSealed(current[field]);
+      const gone = feeds.fields.filter(unsealed);
       // A marked field is one the schema declares, so the upcasts carry no envelope there; one
       // that held one all the same is left as it is, not sealed again.
-      const pending = isRecord(current)
-        ? sealing.fields.filter(
-            (field) => current[field] !== undefined && !isSealed(current[field]),
-          )
-        : [];
+      const pending = sealing.fields.filter((field) => unsealed(field) && !gone.includes(field));
       return {
         categories: categoriesOf(sealing, pending),
         movedFrom: [],
-        seal: async (keyOf) =>
-          isRecord(current) ? sealFields(current, sealing, pending, person, keyOf) : current,
+        ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
+        seal: async (keyOf) => {
+          if (!isRecord(current)) return current;
+          const sealed = await sealFields(current, sealing, pending, person, keyOf);
+          if (gone.length === 0) return sealed;
+          const disposable = await createDisposableKey();
+          for (const field of gone) {
+            sealed[field] = await seal({
+              key: disposable,
+              person,
+              category: fieldCategory(sealing, field),
+              value: current[field],
+              redacted: true,
+            });
+          }
+          return sealed;
+        },
       };
     },
   };

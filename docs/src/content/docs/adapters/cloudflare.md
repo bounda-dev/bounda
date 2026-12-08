@@ -259,8 +259,16 @@ does not start without one, with a `ConfigurationError`.
 forgetting in the tenant's keeper, outside its object and in the same jurisdiction, and an object
 that starts forgets again whoever its restored storage brought back; restoring the storage restarts
 the object. A read sees every write at once, and with `keepFor` the keeper removes each entry once
-past it on its own alarm, whether the tenant's object is awake or not. The periodic reconciliation
-never wakes an object on its own. Every
+past it on its own alarm, whether the tenant's object is awake or not. An entry the object's
+reconciliation leaves to apply later, as a redaction it can never apply whole, it
+[copies under a later time](/guides/personal-data/#keeping-the-ledger-short) once half of
+`keepFor` old, or `keepFor` less `reconcileEvery` when that comes sooner, so a copy outlives the
+alarm. For an object asleep that long, the keeper's alarm wakes it, through the binding
+`cloudflare()` names, once the oldest entry is that old and again while one is, each half of what
+`keepFor` leaves past that age, reckoned under the `keepFor` the app tells it last, so lowering `keepFor` never lets the
+alarm remove an entry before it wakes the object for it; a wake that fails, or a Worker without
+that binding, is logged through the keeper's `logger` and tried again within the hour. The periodic
+reconciliation never wakes an object on its own. Every
 forgetting writes its intention to the keeper before the object commits it, so one the object did
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
 a forgetting the keeper does not take fails and forgets nobody, and an object whose keeper cannot
@@ -647,7 +655,10 @@ instead of `@cloudflare/workers-types`. There is no `prepare` script: every scri
   answers `done: false` when the global stream is longer; the object's alarm runs one slice after
   another until the rebuilt table takes the live one's place. Queries read the live table all the
   while. Each slice is one more request to the object, and a slice that fails is retried after
-  the dispatcher's poll interval.
+  the dispatcher's poll interval. A read model that a
+  [redaction](/guides/personal-data/#correcting-a-persons-data) settled while its code was not
+  serving left behind is the exception: a query of it runs as much of its rebuild as a pass of the
+  alarm does, and is refused with `READ_MODEL_RESTORING`, a 503, until the alarm's passes finish it.
 - **Cost.** Row writes are what runs out first. Cloudflare counts every index a write updates as
   one more row written, so each index declared on a view adds a row to every read-model row a
   command inserts or changes. The view in the project `create-bounda` scaffolds for Cloudflare,

@@ -5,9 +5,11 @@ import type { Table } from "../../adapter/storage/table.ts";
 import { IdempotentAnswerErasedError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
@@ -276,6 +278,17 @@ const registry = stamped({
               if (auditDown) throw new Error(`cannot index ${event.payload.email ?? "nobody"}`);
               return table.upsert({ customerId: event.aggregateId });
             },
+          },
+        },
+        bounda: {
+          personalDataForgotten: {
+            project: ({
+              event,
+              table,
+            }: {
+              event: PersonalDataForgottenEvent;
+              table: Table<{ customerId: string }>;
+            }) => table.delete({ customerId: event.payload.personId }),
           },
         },
       },
@@ -811,8 +824,9 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
           upcasts: {
             customerRegistered: {
               upcasts: [
-                (payload: { email: string | null }) => {
-                  upcastRead.push(payload.email);
+                (payload: { email: string | null }, { aggregateId }: UpcastContext) => {
+                  // The start's probe of the upcast aside, which reads no stored event.
+                  if (aggregateId === "ana") upcastRead.push(payload.email);
                   return payload;
                 },
               ],
@@ -823,8 +837,14 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     } as unknown as Registry;
     const after = await createTestApp({ registry: upcasting, adapter });
     stops.push(() => after.app.stop());
-    expect((await after.app.exportPersonalData("ana")).events[0]?.data).toEqual({ email: null });
-    expect(upcastRead).toEqual([null]);
+    expect((await after.app.exportPersonalData("ana")).events[0]).toMatchObject({
+      data: { email: null },
+      redacted: ["email"],
+    });
+    // Read first as the store holds it; what it reads after, in place of the field, tells which
+    // fields of the current shape it gives.
+    expect(upcastRead[0]).toBeNull();
+    expect(upcastRead).not.toContain("ana@old.example");
   });
 
   it("keeps what a read model has to write over until it has projected the redaction", async () => {

@@ -7,6 +7,7 @@ import {
   recordMarksStatements,
   recordSealedStatements,
   selectMarksStatement,
+  widenedHolds,
 } from "./event-marks.ts";
 import { MAX_PARAMETERS_PER_STATEMENT } from "./event-rows.ts";
 
@@ -106,6 +107,52 @@ describe("recordMarksStatements", () => {
     expect(keys[1]?.[3]).not.toBeNull();
   });
 
+  it("updates the sets already recorded one row after the other in that same order, raising begins and widening holds of each before the next, so two writers that update rows of both never lock them in opposite orders", () => {
+    const holding = (type: string, begins: boolean): EventTypeMarks => ({
+      ...set(type, "f"),
+      marks: { ...MARKS, holds: ["email"] },
+      begins,
+    });
+    const updates = recordMarksStatements({
+      dialect: postgresqlDialect,
+      table: '"m"',
+      marks: [holding("X", true), holding("A", false), holding("M", true)],
+      at: AT,
+    })
+      .slice(1)
+      .map(({ sql, params }) => [
+        sql.includes('"begins" = TRUE') ? "begins" : "holds",
+        params.slice(0, 3),
+      ]);
+    expect(updates).toEqual([
+      ["holds", ["order", "A", "f"]],
+      ["begins", ["order", "M", "f"]],
+      ["holds", ["order", "M", "f"]],
+      ["begins", ["order", "X", "f"]],
+      ["holds", ["order", "X", "f"]],
+    ]);
+  });
+
+  it("widens the holds of a set already recorded in one statement whose placeholders name each of its parameters, on SQLite and on PostgreSQL", () => {
+    for (const dialect of [sqliteDialect, postgresqlDialect]) {
+      const [, widen] = recordMarksStatements({
+        dialect,
+        table: '"m"',
+        marks: [{ ...set("OrderPlaced", "a"), marks: { ...MARKS, holds: ["email"] } }],
+        at: AT,
+      });
+      const { sql = "", params = [] } = widen ?? {};
+      expect(sql).toMatch(/^UPDATE "m" SET "marks" = /);
+      const named =
+        dialect === sqliteDialect
+          ? Array.from(sql.matchAll(/\?/g), (_, index) => index + 1)
+          : Array.from(sql.matchAll(/\$(\d+)/g), ([, index]) => Number(index));
+      expect([...new Set(named)].sort((a, b) => a - b)).toEqual(
+        params.map((_, index) => index + 1),
+      );
+    }
+  });
+
   it("splits the sets across statements within the parameters one carries, numbering each from the first, row after row", () => {
     const perStatement = Math.floor(MAX_PARAMETERS_PER_STATEMENT / 5);
     const statements = recordMarksStatements({
@@ -123,6 +170,24 @@ describe("recordMarksStatements", () => {
     expect(statements[1]?.sql).toBe(
       'INSERT INTO "m" ("aggregate_type", "type", "fingerprint", "marks", "first_seen_at", "begins") VALUES ($1, $2, $3, $4, $5, FALSE) ON CONFLICT ("aggregate_type", "type", "fingerprint") DO NOTHING',
     );
+  });
+});
+
+describe("widenedHolds", () => {
+  const recorded = { ...MARKS, holds: ["email", "phone"] };
+
+  it("adds the holds given that the recorded ones lack, in code-point order", () => {
+    expect(widenedHolds(recorded, { ...MARKS, holds: ["Zip", "email"] })).toEqual({
+      ...MARKS,
+      holds: ["Zip", "email", "phone"],
+    });
+  });
+
+  it("is null when the recorded holds already hold every one given, or either has none", () => {
+    expect(widenedHolds(recorded, { ...MARKS, holds: ["phone"] })).toBeNull();
+    expect(widenedHolds(recorded, { ...MARKS, holds: [] })).toBeNull();
+    expect(widenedHolds(MARKS, { ...MARKS, holds: ["phone"] })).toBeNull();
+    expect(widenedHolds(recorded, MARKS)).toBeNull();
   });
 });
 

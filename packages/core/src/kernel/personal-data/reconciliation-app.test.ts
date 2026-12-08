@@ -1369,9 +1369,9 @@ describe("the forget ledger", () => {
     expect(
       (await (await opened(ledgerAdapter)).read({ limit: 10 })).map(({ eventId }) => eventId),
     ).toEqual(["new"]);
-    const created: (number | undefined)[] = [];
-    const pruneless = defineForgetLedger(async ({ keepForMs }) => {
-      created.push(keepForMs);
+    const created: (number | undefined)[][] = [];
+    const pruneless = defineForgetLedger(async ({ keepForMs, reconcileEveryMs }) => {
+      created.push([keepForMs, reconcileEveryMs]);
       const { prune: _, ...inner } = await opened(ledgerAdapter);
       return inner;
     });
@@ -1382,7 +1382,7 @@ describe("the forget ledger", () => {
       options: { reconcileEvery: "1m", keepFor: "1h" },
       logger,
     });
-    expect(created).toEqual([3_600_000]);
+    expect(created).toEqual([[3_600_000, 60_000]]);
     keptClock.advance(60_000);
     expect(await kept.runUntilIdle()).toMatchObject({ idle: true });
     expect(logs.filter(([level]) => level === "error")).toEqual([]);

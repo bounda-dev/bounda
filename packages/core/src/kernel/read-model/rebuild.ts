@@ -18,6 +18,7 @@ import { validateRegistry } from "../../modules/validate.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   checkRetiredMarks,
@@ -33,6 +34,7 @@ import {
   categoryNamesOf,
   checkRecordedCategories,
 } from "../personal-data/categories.ts";
+import { checkClassification } from "../personal-data/classification.ts";
 import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
@@ -40,7 +42,12 @@ import { marksPersonalFields } from "../personal-data/marks.ts";
 import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import { buildProcesses } from "../process/build-processes.ts";
-import { projectBatch, projectionSubscriberName, withKeys } from "../projection/runner.ts";
+import {
+  projectBatch,
+  projectionSubscriberName,
+  redactedFromMark,
+  withKeys,
+} from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { actedBy } from "../shared/causation.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
@@ -49,7 +56,9 @@ import { type TracerFunction, tracer } from "../telemetry.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   adapterForReadModel,
+  checkReadModelPersons,
   compileProjections,
+  personalDataOf,
   type ReadModelRuntime,
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
@@ -57,6 +66,7 @@ import { digest, fingerprintReadModel } from "./fingerprint.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
+import { leftBehind, settledTypes } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -126,12 +136,22 @@ export interface PendingRebuildsFunction {
  */
 export const pendingRebuilds: PendingRebuildsFunction = async (checkpointStore) => [
   ...new Set(
-    (await checkpointStore.list())
-      .map(({ subscriber }) => subscriber)
-      .filter((subscriber) => subscriber.startsWith(REBUILD_PREFIX))
-      .map((subscriber) => subscriber.slice(REBUILD_PREFIX.length).split(":")[0] ?? ""),
+    (await checkpointStore.list()).flatMap(({ subscriber }) => {
+      const name = rebuildProgressOf(subscriber);
+      return name === null ? [] : [name];
+    }),
   ),
 ];
+
+export interface RebuildProgressOfFunction {
+  (subscriber: string): string | null;
+}
+
+// The read model whose rebuild keeps its progress in the checkpoint, `null` for any other.
+export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
+  subscriber.startsWith(REBUILD_PREFIX)
+    ? (subscriber.slice(REBUILD_PREFIX.length).split(":")[0] ?? "")
+    : null;
 
 // How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs after a
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
@@ -147,7 +167,7 @@ export interface RebuildMarkFunction {
 export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-started:${name}`;
 
 // Where the stream stood when the last rebuild of the read model to take the live table's place
-// started: every redaction committed before then reads as redacted in that table.
+// started, which a reseal waits to pass.
 export const rebuiltMark: RebuildMarkFunction = (name) => `read-model:rebuilt:${name}`;
 
 export interface RebuildsPassedArgs {
@@ -207,10 +227,26 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       }
       await checkpointStore.remove(startedMark(name));
       await checkpointStore.remove(rebuiltMark(name));
+      await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(subscriber, 0);
     },
   });
+};
+
+// What an app's start refuses of the read models, in its order, so no rebuild without an app puts
+// in place a table that no app runs with.
+const checkReadModels = (registry: Registry, aggregates: AggregatesRuntime): void => {
+  checkReadModelPersons({ registry, aggregates });
+  checkClassification(registry);
+  for (const [name, entry] of Object.entries(registry.readModels)) {
+    personalDataOf({
+      name,
+      entry,
+      aggregates: registry.aggregates,
+      fields: entry.view.fields({ f: fieldBuilder }),
+    });
+  }
 };
 
 /**
@@ -224,7 +260,8 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
  * `SchemaAheadError`, and the next call, once that code runs, resumes it; a store that held such an
  * event before the call refuses it with a `ConfigurationError`, as an app's start does, and so does
  * one holding events of a type this code does not account for or cannot seal, or that recorded a
- * personal-data category this code neither declares nor retires.
+ * personal-data category this code neither declares nor retires. It refuses as well, before opening
+ * anything, a registry whose read models an app's start refuses.
  *
  * A rebuild that stops, because `maxEvents` ran out or the process died, resumes where it was on
  * the next call, unless the read model's fields or projections changed meanwhile: then it starts
@@ -250,6 +287,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
       ? null
       : await buildKeyWrapper({ definition: sources.keyWrapper, env });
   const aggregates = buildAggregates({ registry: args.registry, ports: {} });
+  checkReadModels(args.registry, aggregates);
   const files = await openEncryptedFiles({
     config: args.config,
     master,
@@ -339,6 +377,7 @@ const checkedTypes = async (
   const recordedMarks = withStoredMarks(aggregates, await storage.eventStore.marksOf());
   const stored = checkStoredTypes({ types, aggregates: recordedMarks });
   checkRetiredMarks({ types, aggregates: recordedMarks });
+  checkNullReads({ aggregates: recordedMarks });
   const recorded = [
     ...new Set([
       ...(await storage.personalKeys.recordedCategories()),
@@ -351,6 +390,9 @@ const checkedTypes = async (
   });
   return stored;
 };
+
+// A shadow that started before a redaction of a type it projects whose scrub was settled.
+class StaleShadow extends Error {}
 
 export interface RebuildReadModelWithFunction {
   (args: RebuildReadModelWithArgs): Promise<RebuildReadModelResult>;
@@ -461,6 +503,11 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         }
       }
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
+      const stale = async (): Promise<void> => {
+        const settled = await settledTypes(storage.checkpointStore, aggregates);
+        if (leftBehind({ readModel, settled, from: startedAt })) throw new StaleShadow();
+      };
+      if (rebuild.resumed) await stale();
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();
@@ -505,6 +552,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         position = batch[done - 1]?.position ?? position;
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
       }
+      await stale();
       const subscriber = projectionSubscriberName(name);
       // In a database of its own, the checkpoint is marked with the event it stands at, as the
       // projection marks it.
@@ -522,6 +570,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         subscriber,
         position,
         marks: {
+          [redactedFromMark(name)]: startedAt,
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           ...(layout.personal.length === 0
             ? {}
@@ -540,7 +589,24 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       await (cause instanceof SchemaAheadError ? rebuild.pause() : rebuild.abort()).catch(
         () => undefined,
       );
-      throw cause;
+      if (!(cause instanceof StaleShadow)) throw cause;
+      logger.info("read model rebuild started again from a fresh shadow", {
+        readModel: name,
+        ...actedBy(actor),
+      });
+      return await rebuildReadModelWith({
+        registry: givenRegistry,
+        config: rawConfig,
+        name,
+        logger: rawLogger,
+        wrapping,
+        tracer: tracerOf,
+        ...(maxEvents === undefined ? {} : { maxEvents }),
+        ...(actor === undefined ? {} : { actor }),
+        storage,
+        ...(started === undefined ? {} : { stored: started }),
+        pendingRecipients,
+      });
     }
     logger.info("read model rebuilt", { readModel: name, events, position, ...actedBy(actor) });
     return { events, position, done: true };

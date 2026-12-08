@@ -1,4 +1,5 @@
 import type { ReadModelTransaction } from "../../adapter/adapter.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -325,6 +326,7 @@ export interface CreateProjectionSubscriberArgs {
    * the event it stands at, so a restore of either database is told apart.
    */
   readonly marked: boolean;
+  readonly stream: Pick<EventStore, "lastPosition">;
 }
 
 export interface CreateProjectionSubscriberFunction {
@@ -337,6 +339,12 @@ export interface ProjectionSubscriberNameFunction {
 
 export const projectionSubscriberName: ProjectionSubscriberNameFunction = (readModel) =>
   `projection:${readModel}`;
+
+// Where the stream stood when the read model's table in place started to fill, from a fresh shadow
+// or by the projection from the start: every redaction committed by then reads as redacted in it.
+// A table without it counts as filled from the start of the stream.
+export const redactedFromMark: ProjectionSubscriberNameFunction = (readModel) =>
+  `read-model:redacted-from:${readModel}`;
 
 /**
  * The batch and the checkpoint past it commit in one transaction of the read model's database, so
@@ -351,6 +359,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   tracer,
   budget,
   marked,
+  stream,
 }) => {
   const name = projectionSubscriberName(readModel.name);
   const { storage, layout } = readModel;
@@ -358,66 +367,87 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   const reactsTo = (qualified: string): boolean =>
     (readModel.projectionsByEvent[qualified]?.length ?? 0) > 0 ||
     (forgets && (qualified === FORGOTTEN || qualified === REDACTED));
-  const subscriber = createCheckpointedSubscriber<ProjectionClaim>({
-    name,
-    kind: "projection",
-    position: () => storage.checkpointStore.get(name),
-    claim: ({ wait, events, work }) =>
-      withKeys({
-        keys: sealing.keys,
-        events,
-        redactions: sealing.redactions,
-        run: (keys, redacted) =>
-          storage.transact({
-            subscriber: name,
-            wait,
-            work: (transaction) =>
-              work({
-                get: () => transaction.checkpointStore.get(name),
-                compareAndSet: marked
-                  ? markedCompareAndSet({
-                      checkpoints: transaction.checkpointStore,
-                      subscriber: name,
-                      events,
-                    })
-                  : (expected, position) =>
-                      transaction.checkpointStore.compareAndSet(name, expected, position),
-                transaction,
-                keys,
-                redacted,
-              }),
-          }),
-      }),
-    process: async (events, { transaction, keys, redacted }) =>
-      projectBatch({
-        readModel,
-        events,
-        transaction,
-        sealing: {
-          layout,
-          keys,
-          indexer: layout.indexed
-            ? await tableIndexer({
-                indexer: sealing.indexer,
-                readModel: readModel.name,
-                checkpoints: transaction.checkpointStore,
-                table: transaction.table,
-                writes: true,
-              })
-            : null,
-          redacted,
+  // `startedAt`: where the stream stood before the batch was read, when it is read from the start.
+  const delivering = (startedAt: () => number | null): CheckpointedSubscriber =>
+    createCheckpointedSubscriber<ProjectionClaim>({
+      name,
+      kind: "projection",
+      position: () => storage.checkpointStore.get(name),
+      claim: ({ wait, events, work }) =>
+        withKeys({
+          keys: sealing.keys,
+          events,
+          redactions: sealing.redactions,
+          run: (keys, redacted) =>
+            storage.transact({
+              subscriber: name,
+              wait,
+              work: (transaction) =>
+                work({
+                  get: () => transaction.checkpointStore.get(name),
+                  compareAndSet: marked
+                    ? markedCompareAndSet({
+                        checkpoints: transaction.checkpointStore,
+                        subscriber: name,
+                        events,
+                      })
+                    : (expected, position) =>
+                        transaction.checkpointStore.compareAndSet(name, expected, position),
+                  transaction,
+                  keys,
+                  redacted,
+                }),
+            }),
+        }),
+      process: async (events, { transaction, keys, redacted }) => {
+        // The checkpoint stands at the start: the batch is the first the table holds.
+        const filledFrom = startedAt();
+        if (filledFrom !== null) {
+          await transaction.checkpointStore.set(redactedFromMark(readModel.name), filledFrom);
+        }
+        return projectBatch({
+          readModel,
+          events,
+          transaction,
+          sealing: {
+            layout,
+            keys,
+            indexer: layout.indexed
+              ? await tableIndexer({
+                  indexer: sealing.indexer,
+                  readModel: readModel.name,
+                  checkpoints: transaction.checkpointStore,
+                  table: transaction.table,
+                  writes: true,
+                })
+              : null,
+            redacted,
+          },
+          logger,
+          errorText,
+          tracer,
+          budget,
+        });
+      },
+      handles: (event) => reactsTo(qualifiedEventType(event.aggregateType, event.type)),
+      logger,
+      errorText,
+      tracer,
+    });
+  return {
+    ...delivering(() => null),
+    reactsTo,
+    deliver: (args) => {
+      let startedAt: number | null = null;
+      return delivering(() => startedAt).deliver({
+        ...args,
+        read: async (afterPosition) => {
+          if (afterPosition === 0) startedAt = await stream.lastPosition();
+          return args.read(afterPosition);
         },
-        logger,
-        errorText,
-        tracer,
-        budget,
-      }),
-    handles: (event) => reactsTo(qualifiedEventType(event.aggregateType, event.type)),
-    logger,
-    errorText,
-    tracer,
-  });
-  return { ...subscriber, reactsTo };
+      });
+    },
+  };
 };
 
 const FORGOTTEN = qualifiedEventType(BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT);

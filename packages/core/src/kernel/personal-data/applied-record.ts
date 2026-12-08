@@ -1,4 +1,8 @@
-import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  ForgetLedgerPosition,
+} from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -18,6 +22,22 @@ export const appliedEntryOf: AppliedEntryOfFunction = (entry) => {
   return appliedAgain === undefined
     ? entry
     : { ...applied, eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt };
+};
+
+export interface EntryAgainFunction {
+  (entry: ForgetLedgerEntry, at: ForgetLedgerPosition): ForgetLedgerEntry;
+}
+
+// The entry under the id and time given, naming in `appliedAgain` the entry under which the
+// database holds what it records, as `appliedEntryOf` gives it.
+export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) => {
+  const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
+  return {
+    ...applied,
+    eventId,
+    forgottenAt,
+    appliedAgain: { eventId: applied.eventId, forgottenAt: applied.forgottenAt },
+  };
 };
 
 export interface ApplicationRecords {
@@ -66,13 +86,7 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
     }
   };
   const record = async (entry: ForgetLedgerEntry): Promise<void> => {
-    const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
-    const made: ForgetLedgerEntry = {
-      ...applied,
-      eventId: ids.next(),
-      forgottenAt: clock.now().toISOString(),
-      appliedAgain: { eventId: applied.eventId, forgottenAt: applied.forgottenAt },
-    };
+    const made = entryAgain(entry, { eventId: ids.next(), forgottenAt: clock.now().toISOString() });
     await byHand(() => intentions.record(made));
     recorded.push(made);
   };

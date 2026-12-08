@@ -11,6 +11,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
+import { rebuildReadModel } from "../read-model/rebuild.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
 
@@ -322,6 +323,23 @@ const setUp = async (
   return { app, start, commands, queries, registered, holding, rebuilt, logged, later };
 };
 
+// The registry, its read model of notes with other fields.
+const notesAs = (fields: (args: FieldsArgs) => object): Registry =>
+  ({
+    ...registry,
+    readModels: {
+      ...registry.readModels,
+      notes: { ...registry.readModels.notes, view: { fields } },
+    },
+  }) as Registry;
+
+// Says whose each note is and keeps its text in the clear.
+const clearNotes = ({ f }: FieldsArgs) => ({
+  noteId: f.string().primaryKey().notPersonal(),
+  customerId: f.string().index().person(),
+  text: f.string().notPersonal(),
+});
+
 describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf) => {
   it("hides the person's values in a read model on another database until its rebuild takes the table's place", async () => {
     const { app, queries, registered, holding } = await setUp(adapterOf());
@@ -403,6 +421,63 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
       'Read model "notes" exports holdsPersonalData = false, so it marks no field with .personal() or .person()',
     );
   });
+
+  it("refuses to start a read model that says whose its rows are and keeps what it derives from personal data in the clear, without a projection of PersonalDataForgotten", async () => {
+    const refused = createTestApp({ registry: notesAs(clearNotes) });
+    await expect(refused).rejects.toThrow(
+      'Read model "notes" projects personal data (customer.noteAdded), so it needs fields marked .personal() or a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts',
+    );
+  });
+
+  it.each([
+    [
+      "keeps what it derives in the clear without forgetting it",
+      clearNotes,
+      'Read model "notes" projects personal data (customer.noteAdded), so it needs fields marked .personal() or a projection of PersonalDataForgotten',
+    ],
+    [
+      "names two persons",
+      ({ f }: FieldsArgs) => ({
+        noteId: f.string().primaryKey().notPersonal(),
+        customerId: f.string().person(),
+        authorId: f.string().person(),
+        text: f.string().personal(),
+      }),
+      'Read model "notes" marks more than one field with .person(): customerId, authorId',
+    ],
+    [
+      "keeps a personal field in the clear without forgetting it",
+      ({ f }: FieldsArgs) => ({
+        noteId: f.string().primaryKey().notPersonal(),
+        customerId: f.string().person(),
+        text: f.string().personal({ clear: true }),
+      }),
+      'Read model "notes" keeps fields marked .personal({ clear: true }) (text), so it needs a projection of PersonalDataForgotten',
+    ],
+    [
+      "leaves a column of text unmarked",
+      ({ f }: FieldsArgs) => ({
+        noteId: f.string().primaryKey().notPersonal(),
+        customerId: f.string().person(),
+        text: f.string().personal(),
+        topic: f.string(),
+      }),
+      "Read model notes: column topic can hold text; mark it .personal(), .person() or .notPersonal()",
+    ],
+  ])(
+    "refuses to rebuild without an app a read model whose start it refuses: one that %s",
+    async (_, fields, refusal) => {
+      const refused = notesAs(fields);
+      await expect(createTestApp({ registry: refused })).rejects.toThrow(refusal);
+      await expect(
+        rebuildReadModel({
+          registry: refused,
+          config: { storage: adapterOf(), readModels: { mailing: memory() } },
+          name: "notes",
+        }),
+      ).rejects.toThrow(refusal);
+    },
+  );
 
   it("leaves a read model that projects no event the redaction reached as it is", async () => {
     const { app, commands, queries, registered, holding, rebuilt } = await setUp(adapterOf());

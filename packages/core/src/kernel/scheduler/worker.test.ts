@@ -12,6 +12,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
+import { REDACTION_SCRUB_COMMAND } from "../personal-data/redaction.ts";
 import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -1264,6 +1265,63 @@ const noteRegistry = stamped({
   },
   readModels: {},
 } as const satisfies HandBuiltRegistry);
+
+describe("a pass of the worker", () => {
+  it("tells code serving other read models that this code still serves its own, unless paused", async () => {
+    let served = 0;
+    let paused = false;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      redactionScrubs: {
+        advance: async () => "waiting",
+        settle: async () => true,
+        serve: async () => {
+          served += 1;
+        },
+      },
+      paused: () => paused,
+    });
+    await harness.worker.runOnce();
+    await harness.worker.runOnce();
+    expect(served).toBe(2);
+    paused = true;
+    await harness.worker.runOnce();
+    expect(served).toBe(2);
+  });
+});
+
+describe("a redaction's scrub", () => {
+  it("is handed back, completing nothing, when settling it finds code that came back, and completed once it is settled", async () => {
+    const settled = [false, true];
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      redactionScrubs: {
+        advance: async () => "ready",
+        settle: async () => settled.shift() ?? true,
+        serve: async () => undefined,
+      },
+    });
+    await harness.storage.scheduler.schedule({
+      dedupeKey: "redaction:e-1",
+      command: {
+        type: REDACTION_SCRUB_COMMAND,
+        aggregateId: "c-1",
+        payload: { personId: "c-1", position: 3, values: [], types: [] },
+      },
+      executeAt: harness.clock.now(),
+      scheduledAt: harness.clock.now(),
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+    await harness.worker.runOnce();
+    expect(settled).toEqual([true]);
+    expect(await harness.storage.scheduler.list()).toMatchObject([{ attempts: 0 }]);
+
+    harness.clock.advance(harness.config.runtime.dispatcher.pollIntervalMs);
+    await harness.worker.runOnce();
+    expect(settled).toEqual([]);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+  });
+});
 
 describe("scheduled command payload", () => {
   it("is validated once, when the command runs", async () => {

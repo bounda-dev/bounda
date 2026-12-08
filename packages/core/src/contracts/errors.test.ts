@@ -133,13 +133,16 @@ describe("errors", () => {
     expect(error.message).toContain('"orderSummary"');
   });
 
-  it("name the read model a restore keeps from serving", () => {
+  it("name the read model a restore, or a redaction settled without its code, keeps from serving", () => {
     const error = new ReadModelRestoringError("orderSummary");
     expect(error.code).toBe("READ_MODEL_RESTORING");
     expect(error.name).toBe("ReadModelRestoringError");
     expect(error.readModel).toBe("orderSummary");
     expect(error.message).toBe(
       'Read model "orderSummary" was restored from another moment than the stream, and serves once it is projected back to where it stood',
+    );
+    expect(new ReadModelRestoringError("orderSummary", "redacted").message).toBe(
+      'Read model "orderSummary" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done',
     );
   });
 

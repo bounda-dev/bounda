@@ -298,9 +298,15 @@ event types tells each instance which events it can read
   Deploy the code that still has the module, start it once on every tenant that holds the type,
   then retire it. A personal-data category is [retired](/guides/personal-data/#retiring-a-category)
   rather than deleted, in any deploy.
-- Roll forward, never back: once the new code wrote an event, only code that reads it can serve.
-  To take the change back, deploy code that still reads the events, with the upcaster or the type
-  kept, rather than the code before it.
+- A [redaction](/guides/personal-data/#correcting-a-persons-data) made during the deploy keeps
+  the old values until the read models of every release whose worker an instance still runs have
+  passed it, so a read model only the new code has, which derives from a type both read, is rebuilt
+  before they go. A release no instance has run the worker of for as long as a lease is not waited
+  for; its instances rebuild such a read model before they serve it.
+- Roll forward, never back: once the new code wrote an event, only code that reads it can serve;
+  code brought back also rebuilds, before it serves them, each of its read models a redaction made
+  meanwhile may have left holding the old value. To take the change back, deploy code that still
+  reads the events, with the upcaster or the type kept, rather than the code before it.
 
 ### Upgrading to 0.6.0
 
@@ -404,11 +410,13 @@ The worker rebuilds a read model of its own accord after a
 few batches of `dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under
 way goes on whenever it started: one that started before the redaction, and may have copied the old
 value, hides the person's values in its table as the live read model does, and another rebuild
-follows it. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
+follows it; one that started before a redaction of a type the read model projects, whose old
+values the worker removes meanwhile, starts again from a fresh table. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
 from where it got: wait for the worker's `read model rebuilt` log line instead. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
-model>`.
+model>`; and where it stood when the table in place started to fill, by a rebuild or by the
+projection from the start, under `read-model:redacted-from:<read model>`.
 
 Two things the rebuild cannot do for you. A projection that writes through `client` with SQL
 naming the table by hand keeps writing to the live table, not to the fresh one — write projections

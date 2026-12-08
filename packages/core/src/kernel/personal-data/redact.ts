@@ -14,9 +14,9 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
+import { storedTypeOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { knownVersionOf } from "../aggregate/stored-types.ts";
-import { storedTypeOf } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";

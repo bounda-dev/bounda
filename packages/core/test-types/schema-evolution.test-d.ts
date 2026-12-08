@@ -49,6 +49,7 @@ describe("an adapter of your own", () => {
       readonly person: string | null;
       readonly fields: readonly string[];
       readonly categories: Readonly<Record<string, string>>;
+      readonly holds?: readonly string[];
     }>();
     expectTypeOf<EventTypeMarks>().toEqualTypeOf<{
       readonly aggregateType: string;

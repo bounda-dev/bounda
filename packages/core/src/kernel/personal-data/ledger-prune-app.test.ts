@@ -1818,6 +1818,32 @@ const renamed = stamped({
   readModels: {},
 } as unknown as Registry);
 
+// `renamed`, whose event also names the field anew.
+const reshaped = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        customerJoined: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({ fullName: personal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+      upcasts: {
+        customerJoined: {
+          formerly: ["CustomerRegistered"],
+          upcasts: [({ name }: { name: string }) => ({ fullName: name })],
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
+
 describe("an entry that names an event as it was stored before a rename", () => {
   // ana registered under the name of then, and a redaction's intention, never committed, that
   // names her event that way.
@@ -1892,6 +1918,34 @@ describe("an entry that names an event as it was stored before a rename", () => 
         await listStrandedForgetLedgerEntries({
           config: project,
           registry: renamed,
+          tenant: "acme",
+          tenants: ["holder"],
+        })
+      ).entries,
+    ).toEqual([{ ...asked, redaction: { events: [{ ...target, type: "CustomerJoined" }] } }]);
+  });
+
+  it("is listed as stranded as the ledger keeps it, under the name of now, though the code of now reads its fields in another shape", async () => {
+    const left = memory();
+    const target = {
+      id: "e-ana",
+      aggregateType: "customer",
+      aggregateId: "ana",
+      type: "CustomerRegistered",
+      fields: ["name"],
+      schemaVersion: 1,
+    };
+    const asked = intention("ana", "redaction-ana", START, { redaction: { events: [target] } });
+    await (await left.createForgetLedger({ tenant: "acme" })).append([asked]);
+    const project: ProjectConfig = ({ tenant }) =>
+      tenant === "holder"
+        ? configOf(memory(), left)
+        : configOf(createNodeSqliteAdapter(":memory:").adapter, memory());
+    expect(
+      (
+        await listStrandedForgetLedgerEntries({
+          config: project,
+          registry: reshaped,
           tenant: "acme",
           tenants: ["holder"],
         })

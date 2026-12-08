@@ -2,6 +2,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { type CheckRetiredMarksArgs, checkRetiredMarks } from "../aggregate/stored-types.ts";
 import {
@@ -85,6 +86,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
   if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
     checkRetiredMarks({ types: storedTypes, aggregates });
   }
+  checkNullReads({ aggregates });
   // Before anything forgets: what a dropped category recorded would go at once. A reconciliation
   // records what the ledgers' entries it applies name, so those it has yet to read count too. A
   // ledger that cannot be read here fails the start's reconciliation, which keeps its hold, or is

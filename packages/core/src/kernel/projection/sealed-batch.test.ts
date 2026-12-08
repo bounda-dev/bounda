@@ -276,6 +276,7 @@ describe("createProjectionSubscriber", () => {
         } as ReadModelRuntime,
         sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
         marked: false,
+        stream: { lastPosition: async () => 0 },
         logger: silentLogger,
         errorText: "omit",
         budget,
@@ -283,6 +284,63 @@ describe("createProjectionSubscriber", () => {
       expect(subscriber.reactsTo?.(forgotten)).toBe(reacts);
       expect(subscriber.reactsTo?.("customer.CustomerRegistered")).toBe(false);
     }
+  });
+
+  it("records, with the batch that starts the table, where the stream stood before it was read, and with no other", async () => {
+    const viewFields = { customerId: f.string().primaryKey() };
+    const { layout, storage } = await setUp(viewFields);
+    const steps: string[] = [];
+    let head = 7;
+    const subscriber = createProjectionSubscriber({
+      tracer,
+      readModel: {
+        ...projecting(async ({ event, table }) => {
+          await (table as { upsert(row: object): Promise<void> }).upsert({
+            customerId: (event as StoredEvent).aggregateId,
+          });
+        }),
+        fields: viewFields,
+        layout,
+        storage,
+        personalData: null,
+        queries: {},
+      } as unknown as ReadModelRuntime,
+      sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
+      marked: false,
+      stream: {
+        lastPosition: async () => {
+          steps.push("head");
+          return head;
+        },
+      },
+      logger: silentLogger,
+      errorText: "omit",
+      budget,
+    });
+    const registered = (position: number): StoredEvent => ({
+      ...event("CustomerRegistered"),
+      id: `e-${position}`,
+      position,
+    });
+    const deliver = (events: readonly StoredEvent[]) =>
+      subscriber.deliver({
+        read: async (afterPosition) => {
+          steps.push(`read after ${afterPosition}`);
+          return { events };
+        },
+        batchSize: 10,
+        wait: true,
+      });
+    const from = () => storage.checkpointStore.get("read-model:redacted-from:customers");
+
+    expect(await deliver([registered(1), registered(2)])).toEqual({ outcome: "advanced" });
+    expect(steps).toEqual(["head", "read after 0"]);
+    expect(await from()).toBe(7);
+
+    head = 9;
+    expect(await deliver([registered(3)])).toEqual({ outcome: "advanced" });
+    expect(steps).toEqual(["head", "read after 0", "read after 2"]);
+    expect(await from()).toBe(7);
   });
 });
 

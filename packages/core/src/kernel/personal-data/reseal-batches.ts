@@ -349,6 +349,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       for (const { event, plan } of items) {
         const opened = await plan.opened(keys.open);
         if (opened === null) continue;
+        if (opened.guessed !== undefined) {
+          logger.warn(
+            "the upcasts of an event a redaction reached in an older shape do not tell which fields of its current shape what it sealed gives: every marked field left null is sealed for good",
+            { eventId: event.id, fields: opened.guessed },
+          );
+        }
         const chosen = await chosenFor(opened.categories, (category) =>
           keys.event(plan.person, category, event.position),
         );

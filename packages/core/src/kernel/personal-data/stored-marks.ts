@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   EventTypeMarks,
@@ -23,13 +24,13 @@ export interface StoredMarks {
    * Every set recorded for the type, in the order first recorded; `null` for one that marked
    * nothing.
    */
-  of(aggregateType: string, type: string): readonly (PersonalMarks | null)[];
+  of(aggregateType: string, type: string): readonly (RecordedPersonalMarks | null)[];
   /**
    * Of the sets `of` gives, the one a walk of the store last sealed every value under while no
    * instance on other marks ran, the highest `sealedThrough`, the newest of two as high; `null`
    * when no walk did, or when that set marks nothing.
    */
-  authority(aggregateType: string, type: string): PersonalMarks | null;
+  authority(aggregateType: string, type: string): RecordedPersonalMarks | null;
   /**
    * Whether a set recorded for the type says its module exported `begin`: an event of it that
    * opened a stream set its state up.
@@ -68,8 +69,8 @@ export interface StoredMarksOfFunction {
 export const storedMarksOf: StoredMarksOfFunction = (sets, aggregates) => {
   const keyOf = (aggregateType: string, type: string): string =>
     JSON.stringify([aggregateType, lineageIdentityOf({ aggregates, aggregateType, type })]);
-  const byType = new Map<string, (PersonalMarks | null)[]>();
-  const sealedLast = new Map<string, { marks: PersonalMarks | null; through: number }>();
+  const byType = new Map<string, (RecordedPersonalMarks | null)[]>();
+  const sealedLast = new Map<string, { marks: RecordedPersonalMarks | null; through: number }>();
   const begun = new Set<string>();
   for (const { aggregateType, type, marks, sealedThrough, begins } of sets) {
     const key = keyOf(aggregateType, type);
@@ -140,13 +141,17 @@ export interface MarksSetFingerprintFunction {
 export const marksSetFingerprint: MarksSetFingerprintFunction = (marks) =>
   digest(JSON.stringify(marks === null ? null : canonicalMarks(marks)));
 
-const recorded = (marks: PersonalMarks | null): RecordedPersonalMarks | null => {
+const recorded = (
+  marks: PersonalMarks | null,
+  holds: readonly string[] | undefined,
+): RecordedPersonalMarks | null => {
   if (marks === null) return null;
   const fields = [...marks.fields].sort();
   return {
     person: marks.person,
     fields,
     categories: Object.fromEntries(fields.map((field) => [field, fieldCategory(marks, field)])),
+    ...(holds === undefined ? {} : { holds: [...holds].sort(codePointOrder) }),
   };
 };
 
@@ -155,6 +160,8 @@ export interface MarkSetArgs {
   readonly type: string;
   readonly marks: PersonalMarks | null;
   readonly begins: boolean;
+  // The top-level fields of the payload schema; left out where the schema is not at hand.
+  readonly holds?: readonly string[];
 }
 
 export interface MarkSetFunction {
@@ -164,11 +171,11 @@ export interface MarkSetFunction {
 /**
  * One set of marks of an event type, keyed as a start records it.
  */
-export const markSet: MarkSetFunction = ({ aggregateType, type, marks, begins }) => ({
+export const markSet: MarkSetFunction = ({ aggregateType, type, marks, begins, holds }) => ({
   aggregateType,
   type,
   fingerprint: marksSetFingerprint(marks),
-  marks: recorded(marks),
+  marks: recorded(marks, holds),
   begins,
 });
 
@@ -188,6 +195,8 @@ export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
         type: event.type,
         marks: event.personal,
         begins: event.begin !== null,
+        // Marks are read from an object's schema alone.
+        ...(event.schema instanceof z.ZodObject ? { holds: Object.keys(event.schema.shape) } : {}),
       }),
     ),
   );
@@ -308,7 +317,7 @@ export interface UnsettledField {
 }
 
 export interface UnsettledFieldsArgs {
-  readonly sets: readonly (PersonalMarks | null)[];
+  readonly sets: readonly (RecordedPersonalMarks | null)[];
   readonly authority: PersonalMarks | null;
 }
 
@@ -318,18 +327,27 @@ export interface UnsettledFieldsFunction {
 
 /**
  * The fields the sets of a retired type mark in different categories, whomever they name, that
- * the set a walk last sealed every value under does not mark. A value of one still in the clear
- * has no category every instance would seal it under, so `retiredMarksOf` leaves it in the clear.
+ * the set a walk last sealed every value under does not mark, and that a set may have written in
+ * the clear: one that neither marks the field nor records `holds` without it, a set that marked
+ * nothing included. A value of one still in the clear has no category every instance would seal it
+ * under, so `retiredMarksOf` leaves it in the clear; a set that marks a field sealed it as it was
+ * appended.
  */
 export const unsettledFields: UnsettledFieldsFunction = ({ sets, authority }) => {
   const marking = sets.filter((set) => set !== null);
+  const writesInTheClear = (field: string) =>
+    sets.some(
+      (set) =>
+        set === null ||
+        (!set.fields.includes(field) && (set.holds === undefined || set.holds.includes(field))),
+    );
   return [...new Set(marking.flatMap((set) => set.fields))].flatMap((field) => {
     const markedBy = marking.filter((set) => set.fields.includes(field));
     const categories = [...new Set(markedBy.map((set) => fieldCategory(set, field)))].sort(
       codePointOrder,
     );
-    if (categories.length < 2) return [];
-    return authority?.fields.includes(field) === true ? [] : [{ field, categories }];
+    if (categories.length < 2 || authority?.fields.includes(field) === true) return [];
+    return writesInTheClear(field) ? [{ field, categories }] : [];
   });
 };
 

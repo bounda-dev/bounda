@@ -4,11 +4,6 @@ import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts
 import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { DispatchResult } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import {
-  BOUNDA_AGGREGATE,
-  PERSONAL_DATA_REDACTED_EVENT,
-  type PersonalDataRedactedPayload,
-} from "../../modules/bounda-events.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { type ParkedEvent, PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -189,26 +184,12 @@ const handledTypeOf = (
 };
 
 // The payload of one of the runtime's events with the types of the app it copied read as their
-// current names, as every event is: a `PersonalDataRedacted`'s events, a `ProcessEventParked`'s
-// and a `ProcessHandled`'s. The same payload, by identity, when it names none under a former name.
+// current names, as every event is: a `ProcessEventParked`'s and a `ProcessHandled`'s. The same
+// payload, by identity, when it names none under a former name. A `PersonalDataRedacted`'s
+// targets are handed out by `handedOutPayload`.
 export const currentNamesIn: CurrentNamesFunction = (event, args) => {
   const { aggregates } = args;
   const { aggregateType, type, payload } = event;
-  if (aggregateType === BOUNDA_AGGREGATE && type === PERSONAL_DATA_REDACTED_EVENT) {
-    const redacted = payload as PersonalDataRedactedPayload;
-    if (!Array.isArray(redacted.events)) return payload;
-    const events = redacted.events.map((each) => {
-      const current = typeOfStored({
-        aggregates,
-        aggregateType: each.aggregateType,
-        type: each.type,
-      });
-      return current === each.type ? each : { ...each, type: current };
-    });
-    return events.every((each, index) => each === redacted.events[index])
-      ? payload
-      : { ...redacted, events };
-  }
   const process = processOfStream(aggregateType);
   if (process === null) return payload;
   if (type === PROCESS_EVENTS.eventParked) {

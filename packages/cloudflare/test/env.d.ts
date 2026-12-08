@@ -5,6 +5,8 @@ import type {
   FormerKeeper,
   FormerLedgerKeeper,
   Keeper,
+  KeptForKeeper,
+  KeptForStore,
   KeptKeeper,
   KeptStore,
   LedgerKeeper,
@@ -13,6 +15,7 @@ import type {
   OlderStore,
   ProcessStore,
   QuietStore,
+  RefusedKeeper,
   RegionStore,
   RetainedStore,
   SlicedStore,
@@ -20,6 +23,7 @@ import type {
   Store,
   UnboundEuKeeper,
   UnboundEuStore,
+  UnboundKeeper,
   UnboundSplitKeeper,
   WitnessedStore,
   WrappedStore,
@@ -57,6 +61,10 @@ declare global {
       >;
       readonly LEDGER_KEEPER: DurableObjectNamespace<InstanceType<typeof LedgerKeeper>>;
       readonly OLDER_STORE: DurableObjectNamespace<InstanceType<typeof OlderStore>>;
+      readonly KEPT_FOR_STORE: DurableObjectNamespace<InstanceType<typeof KeptForStore>>;
+      readonly KEPT_FOR_KEEPER: DurableObjectNamespace<InstanceType<typeof KeptForKeeper>>;
+      readonly REFUSED_KEEPER: DurableObjectNamespace<InstanceType<typeof RefusedKeeper>>;
+      readonly UNBOUND_KEEPER: DurableObjectNamespace<InstanceType<typeof UnboundKeeper>>;
       readonly STORE_REGION: string;
       readonly BOUNDA_MASTER_KEY: string;
     }

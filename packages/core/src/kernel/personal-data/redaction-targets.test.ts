@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE, PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { checkReachable, redactionSeals } from "./redaction.ts";
 import {
   checkRedactionTargets,
-  entryUnderCurrentNames,
+  handedOut,
+  handedOutEntry,
+  handedOutPayload,
   redactionReach,
-  targetsUnderCurrentNames,
   unsealedFor,
 } from "./redaction-targets.ts";
 
@@ -252,32 +257,6 @@ describe("checkRedactionTargets of renamed types", () => {
     );
   });
 
-  it("names each target and a ledger's redaction as their events read now, handing back what names none under a former name as it is", () => {
-    const targets = [registered, moved];
-    expect(targetsUnderCurrentNames(aggregates, targets)).toEqual([
-      registered,
-      { ...moved, type: "CustomerMoved" },
-    ]);
-    const current = [registered];
-    expect(targetsUnderCurrentNames(aggregates, current)).toBe(current);
-    const entry = {
-      personId: "c-1",
-      categories: null,
-      eventId: "r-1",
-      forgottenAt: "2026-01-01T00:00:00.000Z",
-      reason: "requested" as const,
-    };
-    expect(
-      entryUnderCurrentNames(aggregates, { ...entry, redaction: { events: targets } }),
-    ).toEqual({
-      ...entry,
-      redaction: { events: [registered, { ...moved, type: "CustomerMoved" }] },
-    });
-    const named = { ...entry, redaction: { events: current } };
-    expect(entryUnderCurrentNames(aggregates, named)).toBe(named);
-    expect(entryUnderCurrentNames(aggregates, entry)).toBe(entry);
-  });
-
   it("reaches, under a former name, the event a read names as it is now", async () => {
     const storage = await memory().createStorage();
     await storage.eventStore.append({
@@ -500,5 +479,364 @@ describe("checkReachable", () => {
     await expect(reach("e-2")).rejects.toThrow(
       'redact cannot reach the event e-2: it holds "note" in the clear',
     );
+  });
+});
+
+type Upcast = (payload: Record<string, unknown>, context: UpcastContext) => unknown;
+
+// A customer's address and phone, each its own event first, merged since into one contact that
+// names the value after what it is, then the address after the street it is: `last` the upcast
+// from the second shape, `first` the one from the first.
+const contactRegistry = (
+  first: Upcast = ({ value }, context) =>
+    context.type === "AddressSet" ? { address: value } : { phone: value },
+  last: Upcast | null = ({ address, ...rest }) => ({ ...rest, street: address }),
+) =>
+  ({
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          contactSet: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({
+                [last === null ? "address" : "street"]: personal(z.string()).optional(),
+                phone: personal(z.string()).optional(),
+              }),
+            evolve: () => ({}),
+          },
+        },
+        upcasts: {
+          contactSet: {
+            formerly: ["AddressSet"],
+            merged: ["PhoneSet"],
+            upcasts: last === null ? [first] : [first, last],
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  }) as unknown as Registry;
+
+const contactBefore = buildAggregates({
+  registry: {
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          addressSet: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({ value: personal(z.string()) }),
+            evolve: () => ({}),
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry,
+  ports: {},
+});
+const contactNow = buildAggregates({ registry: contactRegistry(undefined, null), ports: {} });
+const contactLater = buildAggregates({ registry: contactRegistry(), ports: {} });
+
+// The address of `c-1` as code that reads it in its first shape names it.
+const addressSet = {
+  aggregateType: "customer",
+  aggregateId: "c-1",
+  type: "AddressSet",
+  id: "e-1",
+  fields: ["value"],
+  schemaVersion: 1,
+};
+
+describe("handedOut", () => {
+  it("names the fields in the shape this code reads, with the naming a redaction keeps beside them where it reads that version, and as recorded where it reads only theirs", () => {
+    const current = { schemaVersion: 2, fields: ["address"] };
+    const named = { ...addressSet, type: "ContactSet", fields: ["address"], schemaVersion: 2 };
+    expect(handedOut(contactNow, { ...addressSet, current })).toEqual(named);
+    expect(handedOut(contactBefore, { ...addressSet, current })).toEqual(addressSet);
+    expect(handedOut(contactBefore, addressSet)).toBe(addressSet);
+    // Already handed out, it is handed out the same.
+    expect(handedOut(contactNow, named)).toBe(named);
+  });
+
+  it("carries the fields through the upcasts past the version they are named in, under the name the event is stored under", () => {
+    const street = { ...addressSet, type: "ContactSet", fields: ["street"], schemaVersion: 3 };
+    expect(handedOut(contactLater, addressSet)).toEqual(street);
+    expect(
+      handedOut(contactLater, {
+        ...addressSet,
+        current: { schemaVersion: 2, fields: ["address"] },
+      }),
+    ).toEqual(street);
+    expect(handedOut(contactLater, { ...addressSet, type: "PhoneSet" })).toEqual({
+      ...street,
+      fields: ["phone"],
+    });
+    // Named by code that reads it as a contact, whose stored name only one name tells.
+    expect(
+      handedOut(contactLater, {
+        ...addressSet,
+        type: "ContactSet",
+        fields: ["address", "phone"],
+        schemaVersion: 2,
+      }),
+    ).toEqual({ ...street, fields: ["phone", "street"] });
+    const copied = buildAggregates({
+      registry: contactRegistry(undefined, ({ address }) => ({ street: address, copy: address })),
+      ports: {},
+    });
+    expect(handedOut(copied, addressSet)).toEqual({ ...street, fields: ["street", "copy"] });
+  });
+
+  it("carries the fields of an event stored under its one name, which its upcasts may read, and of one that marks nothing now", () => {
+    const contact = (mark: "personal" | "notPersonal") =>
+      buildAggregates({
+        registry: {
+          aggregates: {
+            customer: {
+              state: { initialState: {} },
+              events: {
+                contactSet: {
+                  payload: (args: EventPayloadArgs) =>
+                    args.z.object({ street: args[mark](args.z.string()).nullable() }),
+                  evolve: () => ({}),
+                },
+                customerNoted: {
+                  payload: ({ z, personal }: EventPayloadArgs) =>
+                    z.object({ text: personal(z.string()) }),
+                  evolve: () => ({}),
+                },
+              },
+              upcasts: {
+                contactSet: {
+                  upcasts: [
+                    ({ address }: Record<string, unknown>, { type }: UpcastContext) => ({
+                      street: type === "ContactSet" ? address : null,
+                    }),
+                  ],
+                },
+              },
+              commands: {},
+              policies: {},
+              processes: {},
+            },
+          },
+          readModels: {},
+        } as unknown as Registry,
+        ports: {},
+      });
+    const target = { ...addressSet, type: "ContactSet", fields: ["address"] };
+    const street = { ...target, fields: ["street"], schemaVersion: 2 };
+
+    expect(handedOut(contact("personal"), target)).toEqual(street);
+    expect(handedOut(contact("notPersonal"), target)).toEqual(street);
+  });
+
+  it("hands out beside the fields it carries every field the type marks that the upcasts make of them otherwise, and no field it does not mark", () => {
+    const joined = buildAggregates({
+      registry: {
+        aggregates: {
+          customer: {
+            state: { initialState: {} },
+            events: {
+              customerJoined: {
+                payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+                  z.object({
+                    firstName: personal(z.string()).nullable(),
+                    lastName: personal(z.string()).nullable(),
+                    fullName: personal(z.string()),
+                    named: notPersonal(z.boolean()),
+                  }),
+                evolve: () => ({}),
+              },
+            },
+            upcasts: {
+              customerJoined: {
+                upcasts: [
+                  (payload: { firstName: string | null; lastName: string | null }) => ({
+                    ...payload,
+                    fullName: `${payload.firstName} ${payload.lastName}`,
+                    named: payload.firstName !== null,
+                  }),
+                ],
+              },
+            },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports: {},
+    });
+    const target = {
+      ...registered,
+      type: "CustomerJoined",
+      fields: ["firstName", "lastName"],
+      schemaVersion: 1,
+    };
+
+    expect(handedOut(joined, target)).toEqual({
+      ...target,
+      fields: ["firstName", "lastName", "fullName"],
+      schemaVersion: 2,
+    });
+  });
+
+  it("hands out the latest naming it reads, with its schema version, where the upcasts do not tell where the fields go", () => {
+    const later = (last: Upcast) =>
+      buildAggregates({ registry: contactRegistry(undefined, last), ports: {} });
+    const asRecorded = { ...addressSet, type: "ContactSet" };
+    const kept = { ...asRecorded, fields: ["address"], schemaVersion: 2 };
+    const current = { schemaVersion: 2, fields: ["address"] };
+    // Made of the value, not the value.
+    const text = later(({ address }) => ({ street: `${address}` }));
+    expect(handedOut(text, addressSet)).toEqual(asRecorded);
+    expect(handedOut(text, { ...addressSet, current })).toEqual(kept);
+    // Where a field goes may turn on what the probe does not know.
+    for (const last of [
+      ({ address, kind }: Record<string, unknown>) =>
+        kind === "home" ? { street: address, kind } : { phone: address, kind },
+      ({ address, phone }: Record<string, unknown>) => ({ street: address, phone }),
+      ({ address }: Record<string, unknown>, context: UpcastContext) =>
+        context.version > 1 ? { street: address } : { phone: address },
+      () => {
+        throw new Error("unreadable");
+      },
+      () => "a street",
+      // Reads otherwise once it is null: throws, reads another field, or makes no record.
+      ({ address, ...rest }: Record<string, unknown>) => ({
+        ...rest,
+        street: (address as string).trim(),
+      }),
+      (payload: Record<string, unknown>) =>
+        payload.address === null
+          ? { street: null }
+          : { street: payload.address, kind: payload.kind },
+      (payload: Record<string, unknown>) => ({ street: payload.address ?? payload.fallback }),
+      ({ address, ...rest }: Record<string, unknown>) =>
+        address === null ? "none" : { ...rest, street: address },
+      ({ address }: Record<string, unknown>) => [address],
+      // Never ends on what it reads of the probe.
+      ({ address, ...rest }: Record<string, unknown>) => {
+        let street = (address as string | null) ?? "";
+        while (street.startsWith("0")) street = street.slice(1);
+        return { ...rest, street };
+      },
+    ]) {
+      expect(handedOut(later(last as Upcast), { ...addressSet, current })).toEqual(kept);
+    }
+    // Named by code that reads it as a contact, by a name any of its stored names reads as.
+    const contact = { ...kept, fields: ["address"], schemaVersion: 2 };
+    const byStoredName = later(({ address }, context) =>
+      context.type === "AddressSet" ? { street: address } : { phone: address },
+    );
+    expect(handedOut(byStoredName, contact)).toEqual(contact);
+    expect(handedOut(byStoredName, { ...contact, type: "AddressSet" })).toEqual({
+      ...contact,
+      fields: ["street"],
+      schemaVersion: 3,
+    });
+    const none = later(({ address: _, ...rest }) => rest);
+    expect(handedOut(none, { ...addressSet, current })).toEqual(kept);
+    // Of two fields, one that only text is made of.
+    const both = { schemaVersion: 2, fields: ["address", "phone"] };
+    const phoned = later(({ address, phone }) => ({ street: address, phone: `${phone}` }));
+    expect(handedOut(phoned, { ...addressSet, current: both })).toEqual({ ...asRecorded, ...both });
+  });
+
+  it("leaves as named a target whose schema version this code does not read, or whose type it has no module for", () => {
+    const { schemaVersion: _, ...unversioned } = addressSet;
+    expect(handedOut(contactNow, unversioned)).toEqual({ ...unversioned, type: "ContactSet" });
+    const ahead = { ...addressSet, type: "ContactSet", schemaVersion: 3, fields: ["street"] };
+    expect(handedOut(contactNow, ahead)).toBe(ahead);
+    const newer = { ...addressSet, current: { schemaVersion: 3, fields: ["street"] } };
+    expect(handedOut(contactNow, { ...newer, schemaVersion: 4 })).toEqual({
+      ...newer,
+      schemaVersion: 4,
+      type: "ContactSet",
+    });
+    const noted = { ...registered, type: "CustomerCommented", fields: ["text"] };
+    expect(handedOut(aggregates, noted)).toEqual({ ...noted, type: "CustomerNoted" });
+    const process = {
+      ...registered,
+      aggregateType: "process:customer.onboarding",
+      type: "ProcessStarted",
+    };
+    expect(handedOut(aggregates, process)).toBe(process);
+  });
+});
+
+describe("handedOutEntry", () => {
+  const entry = {
+    personId: "c-1",
+    categories: null,
+    eventId: "r-1",
+    forgottenAt: "2026-01-01T00:00:00.000Z",
+    reason: "requested" as const,
+  };
+
+  it("hands out a ledger's redaction as its targets are handed out, and the entry itself when none changes", () => {
+    const current = { schemaVersion: 2, fields: ["address"] };
+    expect(
+      handedOutEntry(contactNow, { ...entry, redaction: { events: [{ ...addressSet, current }] } }),
+    ).toEqual({
+      ...entry,
+      redaction: {
+        events: [{ ...addressSet, type: "ContactSet", fields: ["address"], schemaVersion: 2 }],
+      },
+    });
+    const named = { ...entry, redaction: { events: [registered] } };
+    expect(handedOutEntry(aggregates, named)).toBe(named);
+    expect(handedOutEntry(aggregates, entry)).toBe(entry);
+  });
+});
+
+describe("handedOutPayload", () => {
+  const redacted = (events: unknown) =>
+    ({
+      id: "r-1",
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      type: PERSONAL_DATA_REDACTED_EVENT,
+      payload: { personId: "c-1", events },
+    }) as unknown as StoredEvent;
+
+  it("hands out a redaction's targets, keeping its payload when none changes", () => {
+    const current = { schemaVersion: 2, fields: ["address"] };
+    const event = redacted([{ ...addressSet, current }, registered]);
+    expect(handedOutPayload(event, { aggregates: contactNow })).toEqual({
+      personId: "c-1",
+      events: [
+        { ...addressSet, type: "ContactSet", fields: ["address"], schemaVersion: 2 },
+        registered,
+      ],
+    });
+    const named = redacted([registered]);
+    expect(handedOutPayload(named, { aggregates })).toBe(named.payload);
+    const unread = redacted(null);
+    expect(handedOutPayload(unread, { aggregates })).toBe(unread.payload);
+  });
+
+  it("names any other event of the runtime's as the lineage does", () => {
+    const parked = {
+      id: "p-1",
+      aggregateType: "process:customer.onboarding",
+      aggregateId: "o-1",
+      type: PROCESS_EVENTS.eventParked,
+      payload: { aggregateType: "customer", eventType: "CustomerRelocated" },
+    } as unknown as StoredEvent;
+    expect(handedOutPayload(parked, { aggregates })).toEqual({
+      aggregateType: "customer",
+      eventType: "CustomerMoved",
+    });
   });
 });

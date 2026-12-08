@@ -41,7 +41,11 @@ import {
 import { openReadModelSealing } from "./read-model/sealing.ts";
 import { buildRecipients, currentPort, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
-import { createScheduledCommandWorker, type ScheduledCommandWorker } from "./scheduler/worker.ts";
+import {
+  createScheduledCommandWorker,
+  type RedactionScrubs,
+  type ScheduledCommandWorker,
+} from "./scheduler/worker.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
 import type { RestoreWatch } from "./shared/restores.ts";
 import { tracer } from "./telemetry.ts";
@@ -78,6 +82,7 @@ export interface CreateReactiveHarnessArgs {
   readonly adapter?: Adapter;
   readonly restores?: RestoreWatch;
   readonly reconciliation?: ForgetLedgerReconciliation;
+  readonly redactionScrubs?: RedactionScrubs;
   readonly paused?: () => boolean;
 }
 
@@ -96,6 +101,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   adapter = memory(),
   restores,
   reconciliation,
+  redactionScrubs,
   paused,
 }) => {
   const clock = createFixedClock();
@@ -231,6 +237,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     restrictedRetries: createRestrictedRetries({ storage, retries, clock, logger }),
     restores,
     reconciliation,
+    redactionScrubs,
     ...(paused === undefined ? {} : { paused }),
     intentions,
     portOf: currentPort(recipients),
@@ -258,6 +265,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
             budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
             // The harness does not watch a read model's database for a restore.
             marked: false,
+            stream: storage.eventStore,
           }),
         ),
         ...restrictedPersonsHosts({

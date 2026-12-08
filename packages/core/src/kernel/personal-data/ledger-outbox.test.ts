@@ -6,13 +6,19 @@ import { createFixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerTimeoutError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import { readAs } from "../aggregate/as-stored.ts";
 import {
   boundForgetLedger,
   defineForgetLedger,
   isForgetLedgerSource,
   openForgetLedger,
 } from "./forget-ledger.ts";
-import { createLedgerOutbox, FORGET_LEDGER_SUBSCRIBER, forgettingEntry } from "./ledger-outbox.ts";
+import {
+  createLedgerOutbox,
+  FORGET_LEDGER_SUBSCRIBER,
+  forgettingEntry,
+  redactionEntry,
+} from "./ledger-outbox.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const span = trace.getTracer("test").startSpan("test");
@@ -249,6 +255,36 @@ describe("a forgetting's entry", () => {
       expect(entry.reason).toBe("requested");
       expect(entry).not.toHaveProperty("fingerprints");
     }
+  });
+});
+
+describe("a redaction's entry", () => {
+  it("names the events as its PersonalDataRedacted recorded them, not as a read hands them out", () => {
+    const recorded = stored(1, {
+      aggregateType: "bounda",
+      aggregateId: "c-4",
+      version: 1,
+      type: "PersonalDataRedacted",
+      id: "d-1",
+      payload: {
+        personId: "c-4",
+        events: [{ ...reached, schemaVersion: 1 }],
+        categories: ["default"],
+        cancelledCommands: [],
+        removedDeadLetters: [],
+      },
+    });
+    const handed = {
+      ...recorded,
+      payload: {
+        ...(recorded.payload as object),
+        events: [{ ...reached, type: "CustomerJoined", fields: ["mail"], schemaVersion: 2 }],
+      },
+    };
+    readAs(handed, recorded);
+    expect(redactionEntry(handed).redaction).toEqual({
+      events: [{ ...reached, schemaVersion: 1 }],
+    });
   });
 });
 

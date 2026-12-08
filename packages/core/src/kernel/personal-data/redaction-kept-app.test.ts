@@ -19,7 +19,8 @@ import type { Registry } from "../../modules/registry.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { checkedString, createRecordingLogger } from "../test-support.ts";
+import { BACKFILL_PREFIX } from "./backfill.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
@@ -30,6 +31,9 @@ const START = new Date("2026-06-01T00:00:00.000Z");
 // A day past `keepFor`, as the ledger the prune runs on keeps it.
 const KEEP_FOR = "30d";
 const PAST_KEEP_FOR_MS = 31 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const KEEP_FOR_MS = 30 * DAY_MS;
+const HALF_KEEP_FOR_MS = KEEP_FOR_MS / 2;
 
 interface HandlerArgs {
   readonly state: object;
@@ -71,6 +75,19 @@ const contactBefore = registryOf({
   commands: {
     setAddress: command("addressSet", ["customerId", "value"], ({ value }) => ({ value })),
     setPhone: command("phoneSet", ["customerId", "value"], ({ value }) => ({ value })),
+  },
+  policies: {},
+  processes: {},
+});
+
+// An email too, of a type code before has no module for.
+const emailedSince = registryOf({
+  state: { initialState: {} },
+  events: { addressSet: valued, phoneSet: valued, emailSet: valued },
+  commands: {
+    setAddress: command("addressSet", ["customerId", "value"], ({ value }) => ({ value })),
+    setPhone: command("phoneSet", ["customerId", "value"], ({ value }) => ({ value })),
+    setEmail: command("emailSet", ["customerId", "value"], ({ value }) => ({ value })),
   },
   policies: {},
   processes: {},
@@ -121,7 +138,7 @@ const namedBefore = registryOf({
   processes: {},
 });
 
-// The name joined since, trimmed by an upcast that cannot read `null`.
+// The name joined since, trimmed by an upcast that cannot read `null`, which checks what it reads.
 const joinedAfter = registryOf({
   state: { initialState: {} },
   events: {
@@ -134,7 +151,7 @@ const joinedAfter = registryOf({
     customerNamed: {
       upcasts: [
         ({ firstName, lastName }: { firstName: string; lastName: string }) => ({
-          fullName: `${firstName.trim()} ${lastName.trim()}`,
+          fullName: `${checkedString(firstName).trim()} ${checkedString(lastName).trim()}`,
         }),
       ],
     },
@@ -170,7 +187,8 @@ const emailedBefore = registryOf(
   account,
 );
 
-// The email normalised since, by an upcast that cannot read `null`, field for field.
+// The email normalised since, by an upcast that cannot read `null`, which checks what it reads,
+// field for field.
 const emailedAfter = registryOf(
   {
     state: { initialState: {} },
@@ -182,7 +200,9 @@ const emailedAfter = registryOf(
     },
     upcasts: {
       emailGiven: {
-        upcasts: [({ email }: { email: string }) => ({ email: email.toLowerCase() })],
+        upcasts: [
+          ({ email }: { email: string }) => ({ email: checkedString(email).toLowerCase() }),
+        ],
       },
     },
     commands: {},
@@ -402,7 +422,12 @@ describe.each([
       });
       clock.advance(PAST_KEEP_FOR_MS);
       await app.runUntilIdle();
-      expect((await ledgerOf(store)).map(({ eventId }) => eventId)).toEqual(["by-hand", "later"]);
+      // Carried under a later time too, which names it.
+      expect(
+        (await ledgerOf(store)).map(
+          ({ eventId, appliedAgain }) => appliedAgain?.eventId ?? eventId,
+        ),
+      ).toEqual(["by-hand", "later", "by-hand"]);
       expect(await redactedOf(adapter)).toEqual([[{ type: "PhoneSet", fields: ["value"] }]]);
       await app.stop();
       const config: Config = {
@@ -419,6 +444,33 @@ describe.each([
         }),
       ).toMatchObject({ unapplied: true });
       expect((await ledgerOf(store)).map(({ eventId }) => eventId)).toContain("by-hand");
+    });
+
+    it("keeps it, carried under a later time, past keepFor of a store that erases entries on its own", async () => {
+      const store = storeOf();
+      await recorded(store);
+      const { app, adapter, clock } = await start(store, contactAfter);
+      clock.advance(HALF_KEEP_FOR_MS);
+      await app.runUntilIdle();
+      clock.advance(HALF_KEEP_FOR_MS);
+      await app.runUntilIdle();
+      // As a keeper's alarm erases them, whatever the app's prune keeps.
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.prune?.({ before: new Date(clock.now().getTime() - KEEP_FOR_MS).toISOString() });
+      clock.advance(DAY_MS);
+      await app.runUntilIdle();
+
+      expect(
+        (await ledgerOf(store)).map(({ appliedAgain, committed }) => [
+          appliedAgain?.eventId,
+          committed,
+        ]),
+      ).toEqual([
+        ["by-hand", false],
+        ["by-hand", false],
+      ]);
+      expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 1 });
+      expect(await redactedOf(adapter)).toEqual([[{ type: "PhoneSet", fields: ["value"] }]]);
     });
 
     it("lets it go once that target's event holds nothing of the person's", async () => {
@@ -481,6 +533,73 @@ describe.each([
       expect(await dataOf(olderAgain.app)).toEqual([
         { type: "CustomerNamed", data: { firstName: null, lastName: "Lee" } },
       ]);
+    });
+  });
+
+  describe("that waits beside code before for longer than half of keepFor", () => {
+    it("is carried under a later time, so code before applies it once a store that erases entries on its own erased it", async () => {
+      const store = storeOf();
+      const first = await start(store, namedBefore);
+      await send(first.app, "nameCustomer", {
+        customerId: "c-1",
+        firstName: "Ann",
+        lastName: "Lee",
+      });
+      await first.app.runUntilIdle();
+      await first.stop();
+      const [stored] = await eventsOf(first.adapter);
+      const older = await start(store, namedBefore);
+      const { checkpointStore } = await older.adapter.createStorage();
+      const leases = (await checkpointStore.list()).filter(
+        ({ subscriber }) => subscriber.startsWith(BACKFILL_PREFIX) && subscriber.endsWith(":lease"),
+      );
+      await appendToLedger(store, [
+        intended([targetOf(stored, "CustomerNamed", ["firstName"], 1)]),
+      ]);
+      const beside = await start(store, joinedAfter, { beside: older });
+      // Code before runs on all the while, as a deploy that rolls out over weeks keeps it.
+      for (const { subscriber } of leases) {
+        await checkpointStore.set(subscriber, older.startedAt.getTime() + KEEP_FOR_MS);
+      }
+      beside.clock.advance(HALF_KEEP_FOR_MS + DAY_MS);
+      await beside.app.runUntilIdle();
+      expect((await beside.app.status()).forgetLedger).toMatchObject({ waiting: 1 });
+      // As a keeper's alarm erases it, whatever the app's prune keeps.
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.prune?.({ before: new Date(START.getTime() + 1).toISOString() });
+      await beside.stop();
+
+      older.clock.advance(HALF_KEEP_FOR_MS + 2 * DAY_MS);
+      await older.app.runUntilIdle();
+      expect(await redactedOf(older.adapter)).toEqual([
+        [{ type: "CustomerNamed", fields: ["firstName"] }],
+      ]);
+    });
+  });
+
+  describe("that names an event of a type only newer code has, while code before runs on", () => {
+    it("is carried by the rounds that fail on it, so newer code applies it once a store that erases entries on its own erased it", async () => {
+      const store = storeOf();
+      const older = await start(store, contactBefore);
+      const newer = await start(store, emailedSince, { beside: older });
+      await send(newer.app, "setEmail", { customerId: "c-1", value: "ann@example.com" });
+      await newer.app.runUntilIdle();
+      await newer.stop();
+      const [emailSet] = await eventsOf(newer.adapter);
+      await appendToLedger(store, [intended([targetOf(emailSet, "EmailSet", ["value"], 1)])]);
+
+      older.clock.advance(HALF_KEEP_FOR_MS);
+      await older.app.runUntilIdle();
+      expect((await older.app.status()).forgetLedger).toMatchObject({ reconciled: false });
+      // As a keeper's alarm erases it, whatever the app's prune keeps.
+      const ledger = await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.prune?.({ before: new Date(START.getTime() + 1).toISOString() });
+      await older.stop();
+
+      const again = await start(store, emailedSince);
+      again.clock.advance(HALF_KEEP_FOR_MS + DAY_MS);
+      await again.app.runUntilIdle();
+      expect(await redactedOf(again.adapter)).toEqual([[{ type: "EmailSet", fields: ["value"] }]]);
     });
   });
 

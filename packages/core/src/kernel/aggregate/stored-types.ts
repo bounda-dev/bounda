@@ -224,11 +224,11 @@ export interface CheckRetiredMarksFunction {
  * any name it had, but no marks for, under any of them: no start recorded what it marked, so its
  * values written in the clear could never be sealed. A start records the marks of every type it
  * has a module for, unless the tenant is frozen, until it thaws. Refuses too a retired type whose
- * recorded marks give a field different categories that no walk settled, as `unsettledFields`
- * names them: which one a value left in the clear is sealed under would depend on the order
- * instances started in, and one whose recorded marks name a category `bounda.personal-data.ts`
- * neither declares nor retires, which no retention or exemption would keep what is sealed under it
- * by.
+ * recorded marks give a field different categories that no walk settled and that a set may have
+ * left in the clear, as `unsettledFields` names them: which one such a value is sealed under would
+ * depend on the order instances started in, and one whose recorded marks name a category
+ * `bounda.personal-data.ts` neither declares nor retires, which no retention or exemption would
+ * keep what is sealed under it by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
   // Each retired type once, under the name it was retired as, whichever of its names the store
@@ -274,7 +274,7 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates
           authority: aggregates.storedMarks.authority(aggregateType, type),
         }).map(
           ({ field, categories }) =>
-            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}) and no backfill walk has sealed every value of it under one of them: deploy once with its module marking ${field} in the category to keep, let the backfill catch up, then retire it`,
+            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then retire it`,
         ),
       ];
     });

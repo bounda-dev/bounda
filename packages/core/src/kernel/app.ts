@@ -52,7 +52,7 @@ import { createPendingWriters, declareRecipients } from "./app/recipient-declara
 import { createRedactions } from "./app/redactions.ts";
 import { createRekeying } from "./app/rekeying.ts";
 import { createRestoreLookout } from "./app/restore-lookout.ts";
-import { createRestoreSettlement } from "./app/restore-settlement.ts";
+import { createRestoreSettlement, type RestoreVouch } from "./app/restore-settlement.ts";
 import { createRetention } from "./app/retention.ts";
 import { reconcileAtStart } from "./app/start-reconciliation.ts";
 import { subscribersOf } from "./app/subscribers.ts";
@@ -134,8 +134,14 @@ import {
   readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
-import { type RebuildReadModelResult, rebuildReadModelWith } from "./read-model/rebuild.ts";
+import {
+  REDACTION_REBUILD_BATCHES,
+  type RebuildReadModelResult,
+  rebuildReadModelWith,
+} from "./read-model/rebuild.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
+import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
+import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
 import { buildRecipients, currentPort } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
@@ -1395,8 +1401,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // The dispatcher is built further down; a query only asks once the app is assembled.
       standing: (subscriber) => dispatcher.positionOf(subscriber),
       vouch: {
-        before: (readModel) => restoring.vouch.before(readModel),
-        after: (readModel) => restoring.vouch.after(readModel),
+        before: (readModel) => readVouch.before(readModel),
+        after: (readModel) => readVouch.after(readModel),
       },
     });
     const { processes, policies, policyExecutor, following } = createReactions({
@@ -1446,6 +1452,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         following: following.map((subscriber) => subscriber.name),
       }),
     );
+    const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
+    const ownDatabase = (name: string): boolean => readModelAdapter(name) !== config.storage;
+    const scrubbed = scrubbedReadModels({ registry, readModels });
+    const serving = createServing({ storage: written, digest: servingDigest(scrubbed), clock });
     const rebuild = (
       name: string,
       options: RebuildReadModelOptions & { readonly actor?: string } = {},
@@ -1460,6 +1470,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stored,
         ...options,
       });
+    const settledScrubs = createSettledScrubs({
+      checkpointStore: written.checkpointStore,
+      readModels: scrubbed,
+      aggregates,
+      serving,
+      rebuild,
+      maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
+      clock,
+    });
     const { recordsActivity, retention, retentionDue } = createRetention({
       aggregates,
       processes: processDefinitions,
@@ -1475,10 +1494,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
     });
     const { redactions, scrubs: redactionScrubs } = createRedactions({
-      registry,
       aggregates,
       processes: processDefinitions,
-      readModels,
+      readModels: scrubbed,
+      serving,
+      settledScrubs,
       written,
       recipients,
       intentions,
@@ -1544,8 +1564,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tracer: appTracer,
     });
     // The databases that hold read models and not the stream, each restored apart from it.
-    const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
-    const ownDatabase = (name: string): boolean => readModelAdapter(name) !== config.storage;
     const hosts = restrictedPersonsHosts({
       readModels: Object.values(readModels.byName),
       adapterOf: readModelAdapter,
@@ -1567,6 +1585,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const restarted: ScheduledCommandWorker["restored"] = (found, options) =>
       worker.restored(found, options);
     const projected = (): Promise<void> => dispatcher.catchUp("projection");
+    // What a read hands out is vouched for as a restore requires, and after the scrubs settled
+    // while this code did not serve its read models.
+    const readVouch: RestoreVouch = {
+      before: async (...names) => {
+        await restoring.vouch.before(...names);
+        await settledScrubs.pass(names);
+      },
+      after: (...names) => restoring.vouch.after(...names),
+    };
     const restoring = createRestoreSettlement({
       restores,
       reconciliation,
@@ -1686,6 +1713,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restores,
       onRestored: async () => {
         dispatcher.restored();
+        serving.restored();
+        settledScrubs.restored();
         earlierAnswers.reset();
         readModelDatabases.restored();
         restoring.restored();
@@ -1875,7 +1904,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         fencedStores,
         tenant: tenantId,
         tenantOperations,
-        vouch: restoring.vouch,
+        vouch: readVouch,
         liveness,
         recordAccess,
         config,
