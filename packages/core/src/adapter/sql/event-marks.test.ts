@@ -106,6 +106,32 @@ describe("recordMarksStatements", () => {
     expect(keys[1]?.[3]).not.toBeNull();
   });
 
+  it("updates the sets already recorded one row after the other in that same order, raising begins and widening holds of each before the next, so two writers that update rows of both never lock them in opposite orders", () => {
+    const holding = (type: string, begins: boolean): EventTypeMarks => ({
+      ...set(type, "f"),
+      marks: { ...MARKS, holds: ["email"] },
+      begins,
+    });
+    const updates = recordMarksStatements({
+      dialect: postgresqlDialect,
+      table: '"m"',
+      marks: [holding("X", true), holding("A", false), holding("M", true)],
+      at: AT,
+    })
+      .slice(1)
+      .map(({ sql, params }) => [
+        sql.includes('"begins" = TRUE') ? "begins" : "holds",
+        params.slice(0, 3),
+      ]);
+    expect(updates).toEqual([
+      ["holds", ["order", "A", "f"]],
+      ["begins", ["order", "M", "f"]],
+      ["holds", ["order", "M", "f"]],
+      ["begins", ["order", "X", "f"]],
+      ["holds", ["order", "X", "f"]],
+    ]);
+  });
+
   it("splits the sets across statements within the parameters one carries, numbering each from the first, row after row", () => {
     const perStatement = Math.floor(MAX_PARAMETERS_PER_STATEMENT / 5);
     const statements = recordMarksStatements({

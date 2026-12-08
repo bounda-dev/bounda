@@ -169,14 +169,16 @@ export const recordMarksStatements: RecordMarksStatementsFunction = ({
       ]),
     });
   }
-  for (const { aggregateType, type, fingerprint } of sets.filter(({ begins }) => begins)) {
-    statements.push({
-      sql: `UPDATE ${table} SET "begins" = TRUE WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "type" = ${dialect.placeholder(2)} AND "fingerprint" = ${dialect.placeholder(3)} AND NOT "begins"`,
-      params: [aggregateType, type, fingerprint],
-    });
-  }
-  for (const set of sets.filter(({ marks: given }) => given?.holds !== undefined)) {
-    statements.push(widenHoldsStatement(dialect, table, set));
+  // Each row's updates together, in the sets' order, so every writer locks the rows in that order.
+  for (const set of sets) {
+    const { aggregateType, type, fingerprint, begins, marks: given } = set;
+    if (begins === true) {
+      statements.push({
+        sql: `UPDATE ${table} SET "begins" = TRUE WHERE "aggregate_type" = ${dialect.placeholder(1)} AND "type" = ${dialect.placeholder(2)} AND "fingerprint" = ${dialect.placeholder(3)} AND NOT "begins"`,
+        params: [aggregateType, type, fingerprint],
+      });
+    }
+    if (given?.holds !== undefined) statements.push(widenHoldsStatement(dialect, table, set));
   }
   return statements;
 };
