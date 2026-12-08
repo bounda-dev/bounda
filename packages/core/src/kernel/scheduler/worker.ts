@@ -182,10 +182,14 @@ export interface RedactionScrubs {
    * slice of such a rebuild; `waiting` otherwise.
    */
   advance(payload: RedactionScrubPayload): Promise<"ready" | "progressed" | "waiting">;
-  settle(entry: ScheduledCommand): Promise<void>;
+  /**
+   * Resolves `false`, settling nothing, when code that has yet to pass the redaction came back to
+   * serve its read models since `advance` resolved `ready`.
+   */
+  settle(entry: ScheduledCommand): Promise<boolean>;
   /**
    * Tells code serving other read models, each pass, that this code still serves its own, which
-   * their scrubs wait for.
+   * their scrubs wait for, and rebuilds those a scrub settled meanwhile left behind.
    */
   serve(): Promise<void>;
 }
@@ -328,8 +332,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     let delayMs = config.runtime.dispatcher.pollIntervalMs;
     try {
       const step = await redactionScrubs?.advance(entry.command.payload as RedactionScrubPayload);
-      if (step === "ready") {
-        await redactionScrubs?.settle(entry);
+      if (step === "ready" && (await redactionScrubs?.settle(entry))) {
         await storage.scheduler.complete(entry);
         return;
       }

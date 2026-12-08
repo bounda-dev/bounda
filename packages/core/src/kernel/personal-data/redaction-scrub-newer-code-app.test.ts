@@ -111,7 +111,50 @@ const addressLengths = {
     customer: { addressSet: nicknameLengths.projections.customer.nicknameSet },
     bounda: nicknameLengths.projections.bounda,
   },
-  queries: {},
+  queries: {
+    allLengths: {
+      handler: ({ table }: { table: { findMany: () => Promise<readonly LengthRow[]> } }) =>
+        table.findMany(),
+    },
+  },
+};
+
+interface AddressRow {
+  readonly customerId: string;
+  readonly address?: string | null;
+}
+
+// A customer's address as it is, which the redaction writes over where it quotes the old one.
+const addresses = {
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      customerId: f.string().primaryKey().person(),
+      address: f.string().optional().personal(),
+    }),
+  },
+  projections: {
+    customer: {
+      addressSet: {
+        project: async ({
+          event,
+          table,
+        }: {
+          event: StoredEvent;
+          table: { upsert: (row: AddressRow) => Promise<void> };
+        }) => {
+          const { value } = event.payload as { value: string | null };
+          await table.upsert({ customerId: event.aggregateId, address: value });
+        },
+      },
+    },
+    bounda: nicknameLengths.projections.bounda,
+  },
+  queries: {
+    allAddresses: {
+      handler: ({ table }: { table: { findMany: () => Promise<readonly AddressRow[]> } }) =>
+        table.findMany(),
+    },
+  },
 };
 
 const registryOf = (aggregates: object, readModels: object = {}) =>
@@ -140,6 +183,29 @@ const measured = registryOf(
     loyalty: aggregate({ pointsSet: valued }),
   },
   { addressLengths },
+);
+
+// Code that serves the lengths too, but derives them from nothing the address sets.
+const unmeasured = registryOf(
+  {
+    customer: aggregate({ addressSet: valued }),
+    loyalty: aggregate({ pointsSet: valued }),
+  },
+  {
+    addressLengths: {
+      ...addressLengths,
+      projections: { bounda: addressLengths.projections.bounda },
+    },
+  },
+);
+
+// The code the deploy brings instead: a read model that keeps the address itself.
+const kept = registryOf(
+  {
+    customer: aggregate({ addressSet: valued }),
+    loyalty: aggregate({ pointsSet: valued }),
+  },
+  { addresses },
 );
 
 // The code after one that dropped the points altogether, which the store keeps.
@@ -216,6 +282,10 @@ const lengthsOf = async (
       logger: silentLogger,
     })
   ).table.findMany({ orderBy: { field: "customerId", direction: "asc" } });
+
+// Where the stream stood when the last rebuild of the lengths that took the table's place started.
+const rebuiltAt = async (adapter: Adapter): Promise<number> =>
+  (await adapter.createStorage()).checkpointStore.get("read-model:rebuilt:addressLengths");
 
 const redactLast = async (
   app: BoundaApp<Registry>,
@@ -334,6 +404,110 @@ describe("the scrub of a redaction that a read model only newer code serves deri
     older.clock.advance(LEASE_MS);
     await older.app.runUntilIdle();
     expect(await scrubsOf(adapter)).toEqual([]);
+  });
+});
+
+const ask = <Row>(app: BoundaApp<Registry>, query: string): Promise<readonly Row[]> =>
+  (app.queries as unknown as Record<string, () => Promise<readonly Row[]>>)[query]?.() ??
+  Promise.resolve([]);
+
+// Code that serves a read model the code before it does not, an instance of which wrote the
+// customer's address in and stopped serving it, and the redaction of that address the code before
+// it settled a lease later, with no instance of the other renewing its row.
+const settledWithout = async (registry: Registry, stop = true) => {
+  const data = deployment();
+  const { adapter } = data;
+  const older = await start(data, before);
+  const newer = await start(data, registry, older);
+  await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+  await newer.app.catchUpReadModels();
+  if (stop) await newer.app.stop();
+  await redactLast(older.app, adapter, "customer", "AddressSet");
+  older.clock.advance(LEASE_MS);
+  await older.app.runUntilIdle();
+  expect(await scrubsOf(adapter)).toEqual([]);
+  return { data, adapter, newer };
+};
+
+describe("code whose instances came back after a redaction's scrub was settled without them", () => {
+  it("rebuilds, before it answers a query, a read model it derives from the type the redaction reached", async () => {
+    const { data, adapter } = await settledWithout(measured);
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
+
+    const back = await start(data, measured);
+    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("rebuilds the read model on its worker's first pass, which projects the redaction too", async () => {
+    const { data, adapter } = await settledWithout(measured);
+
+    const back = await start(data, measured);
+    await back.app.runUntilIdle();
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("rebuilds, on an instance that ran all along but renewed nothing for a lease, a read model that still quotes the old value", async () => {
+    const { newer } = await settledWithout(kept, false);
+    newer.clock.advance(LEASE_MS);
+    expect(await ask(newer.app, "allAddresses")).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("rebuilds a read model it derives from the type, which code that serves it without deriving from the type kept past the redaction", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const measuring = await start(data, measured);
+    await send(measuring.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await measuring.app.catchUpReadModels();
+    await measuring.app.stop();
+    const other = await start(data, unmeasured);
+    await redactLast(other.app, adapter, "customer", "AddressSet");
+    await other.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
+
+    const back = await start(data, measured);
+    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("starts a rebuild it resumes from a fresh shadow, the one it paused having copied the old value", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.catchUpReadModels();
+    await newer.app.rebuildReadModel("addressLengths", { maxEvents: 1 });
+    await newer.app.stop();
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+    older.clock.advance(LEASE_MS);
+    await older.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+
+    const back = await start(data, measured);
+    expect(await back.app.rebuildReadModel("addressLengths")).toMatchObject({ done: true });
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+});
+
+describe("code that served its read models all along", () => {
+  it("rebuilds none of them once the redaction's scrub is settled", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.catchUpReadModels();
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    newer.clock.advance(1_000);
+    await newer.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+    const rebuilt = await rebuiltAt(adapter);
+
+    const another = await start(data, measured, newer);
+    expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+    await another.app.runUntilIdle();
+    expect(await rebuiltAt(adapter)).toBe(rebuilt);
   });
 });
 

@@ -130,12 +130,22 @@ export interface PendingRebuildsFunction {
  */
 export const pendingRebuilds: PendingRebuildsFunction = async (checkpointStore) => [
   ...new Set(
-    (await checkpointStore.list())
-      .map(({ subscriber }) => subscriber)
-      .filter((subscriber) => subscriber.startsWith(REBUILD_PREFIX))
-      .map((subscriber) => subscriber.slice(REBUILD_PREFIX.length).split(":")[0] ?? ""),
+    (await checkpointStore.list()).flatMap(({ subscriber }) => {
+      const name = rebuildProgressOf(subscriber);
+      return name === null ? [] : [name];
+    }),
   ),
 ];
+
+export interface RebuildProgressOfFunction {
+  (subscriber: string): string | null;
+}
+
+// The read model whose rebuild keeps its progress in the checkpoint, `null` for any other.
+export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
+  subscriber.startsWith(REBUILD_PREFIX)
+    ? (subscriber.slice(REBUILD_PREFIX.length).split(":")[0] ?? "")
+    : null;
 
 // How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs after a
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
@@ -153,6 +163,14 @@ export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-st
 // Where the stream stood when the last rebuild of the read model to take the live table's place
 // started: every redaction committed before then reads as redacted in that table.
 export const rebuiltMark: RebuildMarkFunction = (name) => `read-model:rebuilt:${name}`;
+
+// The position of the last redaction whose scrub was settled while the read model had yet to
+// project it: the old values it holds no longer have a scrub to write over them.
+export const unredactedMark: RebuildMarkFunction = (name) => `read-model:unredacted:${name}`;
+
+// As `unredactedMark`, for the shadow of a rebuild under way that started before the redaction.
+export const shadowUnredactedMark: RebuildMarkFunction = (name) =>
+  `read-model:shadow-unredacted:${name}`;
 
 export interface RebuildsPassedArgs {
   // Every checkpoint of the read model's database.
@@ -211,6 +229,8 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       }
       await checkpointStore.remove(startedMark(name));
       await checkpointStore.remove(rebuiltMark(name));
+      await checkpointStore.remove(unredactedMark(name));
+      await checkpointStore.remove(shadowUnredactedMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(subscriber, 0);
     },
@@ -374,6 +394,9 @@ const checkedTypes = async (
   return stored;
 };
 
+// A shadow that started before a redaction whose scrub was settled before the shadow projected it.
+class StaleShadow extends Error {}
+
 export interface RebuildReadModelWithFunction {
   (args: RebuildReadModelWithArgs): Promise<RebuildReadModelResult>;
 }
@@ -482,6 +505,12 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
           await rebuild.checkpointStore.remove(subscriber);
         }
       }
+      const stale = async (): Promise<void> => {
+        if ((await rebuild.checkpointStore.get(shadowUnredactedMark(name))) > startedAt) {
+          throw new StaleShadow();
+        }
+      };
+      if (rebuild.resumed) await stale();
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       for (;;) {
         if (events >= budget) {
@@ -527,6 +556,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         position = batch[done - 1]?.position ?? position;
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
       }
+      await stale();
       const subscriber = projectionSubscriberName(name);
       // In a database of its own, the checkpoint is marked with the event it stands at, as the
       // projection marks it.
@@ -562,7 +592,24 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       await (cause instanceof SchemaAheadError ? rebuild.pause() : rebuild.abort()).catch(
         () => undefined,
       );
-      throw cause;
+      if (!(cause instanceof StaleShadow)) throw cause;
+      logger.info("read model rebuild started again from a fresh shadow", {
+        readModel: name,
+        ...actedBy(actor),
+      });
+      return await rebuildReadModelWith({
+        registry: givenRegistry,
+        config: rawConfig,
+        name,
+        logger: rawLogger,
+        wrapping,
+        tracer: tracerOf,
+        ...(maxEvents === undefined ? {} : { maxEvents }),
+        ...(actor === undefined ? {} : { actor }),
+        storage,
+        ...(started === undefined ? {} : { stored: started }),
+        pendingRecipients,
+      });
     }
     logger.info("read model rebuilt", { readModel: name, events, position, ...actedBy(actor) });
     return { events, position, done: true };

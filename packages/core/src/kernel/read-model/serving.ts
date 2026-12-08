@@ -1,5 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
-import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { LEASE_MS } from "../shared/lease.ts";
@@ -14,6 +14,10 @@ const SCRUBBED_PREFIX = "read-models:scrubbed:";
 
 // How long the row of code that no instance runs any more stays, with what its read models passed.
 export const SERVING_EXPIRY_MS: number = 5 * LEASE_MS;
+
+// How far past now this instance's row must reach for the instance to count itself as served: the
+// scrub that judges the row reads it by the clock of its own instance.
+const SERVED_MARGIN_MS = LEASE_MS / 4;
 
 export interface ScrubbedReadModelsArgs {
   readonly registry: Pick<Registry, "readModels">;
@@ -71,6 +75,20 @@ export interface Serving {
    * position. Code whose row lapsed is not waited for: it runs no more, unless rolled back to.
    */
   behind(position: number): Promise<boolean>;
+  /**
+   * Runs `record` and resolves `true` when no code is `behind` on the redaction, both in one
+   * transaction. Transactions run one at a time, so code that renewed its row before is waited
+   * for, and code that renews it after sees what `record` wrote.
+   */
+  decide(
+    position: number,
+    record: (checkpoints: CheckpointStore) => Promise<void>,
+  ): Promise<boolean>;
+  /**
+   * Since when this instance renewed its row without a gap in which a scrub may have found it
+   * lapsed; `null` while it is in one.
+   */
+  servedSince(at: number): number | null;
   // Once the redaction's scrub is settled.
   settled(position: number): Promise<void>;
   // After the database went back to a copy, whose row may be older than this instance renewed it.
@@ -97,6 +115,7 @@ const digestOfScrubbed = (row: string): string => {
 export const createServing: CreateServingFunction = ({ storage, digest: own, clock }) => {
   const { checkpointStore } = storage;
   let renewedUntil = Number.NEGATIVE_INFINITY;
+  let servedFrom: number | null = null;
 
   const servingOf = (listed: readonly Checkpoint[]): ReadonlyMap<string, number> =>
     new Map(
@@ -119,6 +138,16 @@ export const createServing: CreateServingFunction = ({ storage, digest: own, clo
         ? [subscriber]
         : [];
     });
+  };
+
+  const behindIn = (listed: readonly Checkpoint[], position: number, at: number): boolean => {
+    const prefix = scrubbedPrefix(position);
+    const passed = new Set(
+      listed
+        .filter(({ subscriber }) => subscriber.startsWith(prefix))
+        .map(({ subscriber }) => subscriber.slice(prefix.length)),
+    );
+    return [...servingOf(listed)].some(([code, until]) => until > at && !passed.has(code));
   };
 
   // Each in a transaction, which runs one at a time with the one that renews a row: an instance
@@ -144,6 +173,7 @@ export const createServing: CreateServingFunction = ({ storage, digest: own, clo
         // Never earlier than another instance renewed it, whose clock may run ahead.
         if (stored < until) await transaction.checkpointStore.compareAndSet(row, stored, until);
       });
+      if (renewedUntil - at <= SERVED_MARGIN_MS) servedFrom = clock.now().getTime();
       renewedUntil = until;
       await removeLapsed(at);
     },
@@ -151,17 +181,16 @@ export const createServing: CreateServingFunction = ({ storage, digest: own, clo
       if (own === null) return;
       await checkpointStore.set(`${scrubbedPrefix(position)}${own}`, position);
     },
-    behind: async (position) => {
-      const at = clock.now().getTime();
-      const listed = await checkpointStore.list();
-      const prefix = scrubbedPrefix(position);
-      const passed = new Set(
-        listed
-          .filter(({ subscriber }) => subscriber.startsWith(prefix))
-          .map(({ subscriber }) => subscriber.slice(prefix.length)),
-      );
-      return [...servingOf(listed)].some(([code, until]) => until > at && !passed.has(code));
-    },
+    behind: async (position) =>
+      behindIn(await checkpointStore.list(), position, clock.now().getTime()),
+    decide: (position, record) =>
+      storage.transact(async (transaction) => {
+        const listed = await transaction.checkpointStore.list();
+        if (behindIn(listed, position, clock.now().getTime())) return false;
+        await record(transaction.checkpointStore);
+        return true;
+      }),
+    servedSince: (at) => (renewedUntil - at > SERVED_MARGIN_MS ? servedFrom : null),
     settled: async (position) => {
       const prefix = scrubbedPrefix(position);
       for (const { subscriber } of await checkpointStore.list()) {
@@ -170,6 +199,7 @@ export const createServing: CreateServingFunction = ({ storage, digest: own, clo
     },
     restored: () => {
       renewedUntil = Number.NEGATIVE_INFINITY;
+      servedFrom = null;
     },
   };
 };

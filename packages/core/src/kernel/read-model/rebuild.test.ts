@@ -29,10 +29,13 @@ import {
 } from "../test-support.ts";
 import {
   pendingRebuilds,
+  rebuildProgressOf,
   rebuildReadModel,
   rebuiltMark,
   resetReadModel,
+  shadowUnredactedMark,
   startedMark,
+  unredactedMark,
 } from "./rebuild.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
@@ -114,6 +117,13 @@ describe("rebuild marks", () => {
       "read-model:rebuild-started:orders",
       "read-model:rebuilt:orders",
     ]);
+  });
+});
+
+describe("rebuildProgressOf", () => {
+  it("names the read model whose rebuild keeps its progress in the checkpoint, and none for another", () => {
+    expect(rebuildProgressOf("rebuild:orders:0000000000000001")).toBe("orders");
+    expect(rebuildProgressOf("projection:orders")).toBeNull();
   });
 });
 
@@ -544,6 +554,62 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
+  it("starts again from a fresh shadow when a redaction's scrub was settled before the one it resumes projected it", async () => {
+    mode = "halved";
+    const { app, storage, entries, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    await storage.checkpointStore.set(
+      shadowUnredactedMark("orderSummary"),
+      (await storage.checkpointStore.get(startedMark("orderSummary"))) + 1,
+    );
+    await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+
+    mode = "ok";
+    expect(await app.rebuildReadModel("orderSummary")).toEqual({
+      events: 3,
+      position: 3,
+      done: true,
+    });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    expect(entries).toContainEqual({
+      level: "info",
+      message: "read model rebuild started again from a fresh shadow",
+      fields: { readModel: "orderSummary" },
+    });
+    await app.stop();
+  });
+
+  it("starts again from a fresh shadow when such a scrub is settled while it projects", async () => {
+    mode = "halved";
+    const { app, storage, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    const startedAt = await storage.checkpointStore.get(startedMark("orderSummary"));
+    await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+
+    mode = "ok";
+    holdProjection = async () => {
+      holdProjection = undefined;
+      await storage.checkpointStore.set(shadowUnredactedMark("orderSummary"), startedAt + 1);
+    };
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    await app.stop();
+  });
+
   it("keeps the checkpoint and the progress of a read model in a database of its own there", async () => {
     mode = "ok";
     const main = memory();
@@ -653,6 +719,8 @@ describe("rebuildReadModel", () => {
       fields,
       logger: silentLogger,
     });
+    await storage.checkpointStore.set(unredactedMark("orderSummary"), 1);
+    await storage.checkpointStore.set(shadowUnredactedMark("orderSummary"), 1);
     let release = (): void => undefined;
     const holding = new Promise<void>((started) => {
       void storage.transact({
@@ -681,6 +749,8 @@ describe("rebuildReadModel", () => {
     await reset;
     expect(await storage.table.findMany()).toEqual([]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(0);
+    expect(await storage.checkpointStore.get(unredactedMark("orderSummary"))).toBe(0);
+    expect(await storage.checkpointStore.get(shadowUnredactedMark("orderSummary"))).toBe(0);
     await app.runUntilIdle();
     expect(await storage.table.findMany()).toEqual([{ orderId: "o-1", total: 10 }]);
     await app.stop();

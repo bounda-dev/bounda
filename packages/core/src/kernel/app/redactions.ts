@@ -1,4 +1,4 @@
-import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
@@ -27,6 +27,7 @@ import {
   rebuiltMark,
 } from "../read-model/rebuild.ts";
 import type { Serving } from "../read-model/serving.ts";
+import { markUnredacted, recordSettled, type SettledScrubs } from "../read-model/settled-scrubs.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RedactionScrubs } from "../scheduler/worker.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
@@ -36,7 +37,10 @@ export interface CreateRedactionsArgs {
   readonly processes: ProcessesRuntime;
   // Those a scrub passes, as `scrubbedReadModels` lists them.
   readonly readModels: readonly ReadModelRuntime[];
+  // The checkpoints of every database this code's read models live in, the stream's among them.
+  readonly stores: readonly CheckpointStore[];
   readonly serving: Serving;
+  readonly settledScrubs: Pick<SettledScrubs, "step">;
   readonly written: GuardedStorage;
   readonly recipients: RecipientsRuntime;
   readonly intentions: ForgetIntentions;
@@ -69,7 +73,9 @@ export const createRedactions: CreateRedactionsFunction = ({
   aggregates,
   processes: processDefinitions,
   readModels,
+  stores,
   serving,
+  settledScrubs,
   written,
   recipients,
   intentions,
@@ -146,14 +152,34 @@ export const createRedactions: CreateRedactionsFunction = ({
         return (await serving.behind(position)) ? "waiting" : "ready";
       },
       settle: async (entry) => {
+        const { position, types } = entry.command.payload as RedactionScrubPayload;
+        await markUnredacted({ stores, position });
+        // Code that came back since `advance` read its row is waited for.
+        if (
+          !(await serving.decide(position, (checkpoints) =>
+            recordSettled({ checkpoints, position, types }),
+          ))
+        ) {
+          return false;
+        }
         await settleRedaction({
           redactions,
           entry,
           batchSize: config.runtime.dispatcher.batchSize,
         });
-        await serving.settled((entry.command.payload as RedactionScrubPayload).position);
+        await serving.settled(position);
+        return true;
       },
-      serve: () => serving.renew(),
+      serve: async () => {
+        await serving.renew();
+        await settledScrubs
+          .step(config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES)
+          .catch((error: unknown) => {
+            logger.error("a read model a redaction's scrub left behind could not be rebuilt", {
+              error,
+            });
+          });
+      },
     },
   };
 };

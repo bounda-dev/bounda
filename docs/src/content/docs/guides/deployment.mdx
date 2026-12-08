@@ -302,10 +302,10 @@ event types tells each instance which events it can read
   the old values until the read models of every release an instance still runs have passed it, so
   a read model only the new code has, which derives from a type both read, is rebuilt before they
   go. A release no instance has run for as long as a lease is not waited for.
-- Roll forward, never back: once the new code wrote an event, only code that reads it can serve,
-  and a redaction made once the code before stopped never reaches what a read model only that code
-  had kept of the old value. To take the change back, deploy code that still reads the events, with the upcaster or the type
-  kept, rather than the code before it.
+- Roll forward, never back: once the new code wrote an event, only code that reads it can serve;
+  code brought back also rebuilds, before it serves them, each of its read models a redaction made
+  meanwhile may have left holding the old value. To take the change back, deploy code that still
+  reads the events, with the upcaster or the type kept, rather than the code before it.
 
 ### Upgrading to 0.6.0
 
@@ -409,7 +409,8 @@ The worker rebuilds a read model of its own accord after a
 few batches of `dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under
 way goes on whenever it started: one that started before the redaction, and may have copied the old
 value, hides the person's values in its table as the live read model does, and another rebuild
-follows it. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
+follows it; one that has yet to project a redaction whose old values the worker removes meanwhile
+starts again from a fresh table. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
 from where it got: wait for the worker's `read model rebuilt` log line instead. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read

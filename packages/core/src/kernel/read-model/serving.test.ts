@@ -135,6 +135,48 @@ describe("createServing", () => {
     expect(await older.behind(9)).toBe(false);
   });
 
+  it("decides a redaction's scrub, writing what it records, only while no code renewing its row is behind it", async () => {
+    const { storage, clock, code } = await deployment();
+    const settling = code("a");
+    const back = code("b");
+    await back.renew();
+    const recorded: number[] = [];
+    const record = async (checkpoints: { set: (row: string, at: number) => Promise<void> }) => {
+      recorded.push(7);
+      await checkpoints.set("recorded", 7);
+    };
+    expect(await settling.decide(7, record)).toBe(false);
+    expect(recorded).toEqual([]);
+
+    await back.passed(7);
+    expect(await settling.decide(7, record)).toBe(true);
+    expect(await storage.checkpointStore.get("recorded")).toBe(7);
+
+    clock.advance(LEASE_MS);
+    expect(await settling.decide(9, record)).toBe(true);
+  });
+
+  it("counts itself served since its first renewal, and anew once a renewal came too late to keep the row ahead", async () => {
+    const { clock, code } = await deployment();
+    const serving = code("a");
+    expect(serving.servedSince(clock.now().getTime())).toBeNull();
+    await serving.renew();
+    expect(serving.servedSince(clock.now().getTime())).toBe(START.getTime());
+
+    clock.advance(LEASE_MS / 2);
+    await serving.renew();
+    expect(serving.servedSince(clock.now().getTime())).toBe(START.getTime());
+
+    clock.advance((3 * LEASE_MS) / 4);
+    expect(serving.servedSince(clock.now().getTime())).toBeNull();
+    await serving.renew();
+    expect(serving.servedSince(clock.now().getTime())).toBe(clock.now().getTime());
+
+    serving.restored();
+    expect(serving.servedSince(clock.now().getTime())).toBeNull();
+    expect(code(null).servedSince(clock.now().getTime())).toBeNull();
+  });
+
   it("forgets what code passed of a redaction once it is settled, and only of it", async () => {
     const { code, rows } = await deployment();
     const serving = code("a");

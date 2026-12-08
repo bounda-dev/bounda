@@ -1506,8 +1506,11 @@ still runs have passed the redaction, each release's worker rebuilding its own, 
 newer code has, which derives from a type both read, is rebuilt before the old values go. An
 instance tells that its release still serves them as its worker polls and as it projects, for as
 long as a lease; a release no instance told so for that long, as one a deploy replaced, is not
-waited for. Roll forward: an instance of it started again, as after a rollback, may serve what a
-read model only it has kept of the old value. The entry is part of the database, so a crash or a restart only pauses it; a
+waited for. An instance of such a release started again, as after a rollback, or one that told
+nothing for that long, as an instance serving only requests that sat idle, rebuilds each of its read
+models that may hold what a redaction settled meanwhile took away before it serves it: a read that
+needs one waits for its rebuild, and fails while that fails, and the worker rebuilds them a few
+batches a pass. The entry is part of the database, so a crash or a restart only pauses it; a
 read model that fails keeps it, and with it the old values, until it projects the redaction, and a
 rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
 worker's log, show both.
