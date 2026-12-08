@@ -636,6 +636,7 @@ export interface Prunable {
   readonly given: boolean;
   readonly prune: NonNullable<ForgetLedger["prune"]>;
   readonly keepForMs: number;
+  readonly reconcileEveryMs: number;
   readonly resolved: ResolvedConfig;
   readonly source: ForgetLedgerSource;
   // The store the configuration names.
@@ -675,7 +676,17 @@ export const prunable: PrunableFunction = async ({ config, env, tenant, store, t
     await close();
     throw refused("The forget ledger expires its entries on its own: there is nothing to prune");
   }
-  return { ledger, close, given, prune, keepForMs, resolved, source, named: ledgerConfig.store };
+  return {
+    ledger,
+    close,
+    given,
+    prune,
+    keepForMs,
+    reconcileEveryMs,
+    resolved,
+    source,
+    named: ledgerConfig.store,
+  };
 };
 
 /**
@@ -816,9 +827,8 @@ const pruneOpened = async ({
     store,
     through: through === undefined ? undefined : tenantIdOf(through),
   });
-  const { ledger, prune, keepForMs, resolved } = opened;
+  const { ledger, prune, keepForMs, reconcileEveryMs, resolved } = opened;
   const { storage } = resolved;
-  const reconcileEveryMs = resolved.runtime.personalData.forgetLedger?.reconcileEveryMs;
   // The ledger the configuration names, when another is pruned: opened once, when first needed.
   let named: Promise<ForgetLedger> | undefined;
   const namedLedger = (): Promise<ForgetLedger> => {
