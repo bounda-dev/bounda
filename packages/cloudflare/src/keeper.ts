@@ -2,29 +2,28 @@ import { DurableObject } from "cloudflare:workers";
 import {
   ConfigurationError,
   errorFields,
-  FORGET_LEDGER_CARRY_SHARE,
-  forgetLedgerCarryAge,
   forgetLedgerPruneLogOf,
   type Logger,
   type Registry,
   resolveErrorText,
 } from "@bounda-dev/core";
-import type {
-  AppendForgetLedgerOptions,
-  ForgetLedger,
-  ForgetLedgerEntry,
-  ForgetLedgerMark,
-  LandedForgetLedgerEntry,
-  ListTenantKeysArgs,
-  PruneForgetLedgerArgs,
-  ReadForgetLedgerArgs,
-  ReadLandedForgetLedgerArgs,
-  TenantFence,
-  TenantFenceSetOptions,
-  TenantKeyRecord,
-  TenantKeyStore,
-  TenantKeysPage,
-  VersionedTenantKeyRecord,
+import {
+  type AppendForgetLedgerOptions,
+  type ForgetLedger,
+  type ForgetLedgerEntry,
+  type ForgetLedgerMark,
+  forgetLedgerCarryAge,
+  type LandedForgetLedgerEntry,
+  type ListTenantKeysArgs,
+  type PruneForgetLedgerArgs,
+  type ReadForgetLedgerArgs,
+  type ReadLandedForgetLedgerArgs,
+  type TenantFence,
+  type TenantFenceSetOptions,
+  type TenantKeyRecord,
+  type TenantKeyStore,
+  type TenantKeysPage,
+  type VersionedTenantKeyRecord,
 } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX, quoteIdentifier } from "@bounda-dev/core/adapter/sql";
 import { type Config, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "@bounda-dev/core/config";
@@ -56,10 +55,6 @@ const RECONCILE_EVERY_KEY = "bounda:ledger-reconcile-every";
 const WOKEN_KEY = "bounda:ledger-woken";
 // How long it waits to wake the object again after it could not, at most.
 const WAKE_RETRY_MS = 60 * 60_000;
-// The share of `keepFor` a wake comes after the last while an entry is past the age the app copies
-// it at: half of what `keepFor` leaves after that age at its latest, so an entry that reaches it
-// just after a wake is woken for again before the alarm removes it.
-const WAKE_AGAIN_SHARE = (1 - FORGET_LEDGER_CARRY_SHARE) / 2;
 
 // How long the keeper keeps each entry, and how often the tenant's app reads them, as its ledger
 // told it.
@@ -345,14 +340,16 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
     }
 
     // When the tenant's object is next woken: once the oldest entry is as old as the object copies
-    // an entry it leaves to apply later, and `WAKE_AGAIN_SHARE` of `keepFor` after the last wake, so
-    // every entry is that old at a wake before the alarm removes it. Of the retention kept now.
+    // an entry it leaves to apply later, and half of what `keepFor` leaves past that age after the
+    // last wake, so an entry that reaches that age just after a wake is woken for again before the
+    // alarm removes it. Of the retention kept now.
     async #wakeAt(oldest: number, { keepForMs, reconcileEveryMs }: Retention): Promise<number> {
       const last = await this.ctx.storage.get<LastWake>(WOKEN_KEY);
-      const again = keepForMs * WAKE_AGAIN_SHARE;
+      const carryAge = forgetLedgerCarryAge({ keepForMs, reconcileEveryMs });
+      const again = (keepForMs - carryAge) / 2;
       const after =
         last === undefined ? 0 : last.at + (last.woken ? again : Math.min(WAKE_RETRY_MS, again));
-      return Math.max(oldest + forgetLedgerCarryAge({ keepForMs, reconcileEveryMs }), after);
+      return Math.max(oldest + carryAge, after);
     }
 
     // Whether the tenant's object was woken: it starts, reconciling, when it sleeps.

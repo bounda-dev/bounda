@@ -1,3 +1,8 @@
+export type {
+  ForgetLedgerCarryAgeArgs,
+  ForgetLedgerCarryAgeFunction,
+} from "../kernel/personal-data/ledger-carry.ts";
+export { forgetLedgerCarryAge } from "../kernel/personal-data/ledger-carry.ts";
 export type { RuntimeTextFunction } from "../kernel/shared/runtime-text.ts";
 export { runtimeText } from "../kernel/shared/runtime-text.ts";
 export type {

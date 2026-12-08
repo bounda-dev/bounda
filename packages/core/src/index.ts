@@ -136,14 +136,6 @@ export {
   personalDataInventory,
 } from "./kernel/personal-data/inventory.ts";
 export type {
-  ForgetLedgerCarryAgeArgs,
-  ForgetLedgerCarryAgeFunction,
-} from "./kernel/personal-data/ledger-carry.ts";
-export {
-  FORGET_LEDGER_CARRY_SHARE,
-  forgetLedgerCarryAge,
-} from "./kernel/personal-data/ledger-carry.ts";
-export type {
   ForgetLedgerPruneLogOfArgs,
   ForgetLedgerPruneLogOfFunction,
   ForgetLedgerPruneRecord,

@@ -4004,11 +4004,11 @@ comes sooner, so the round after still finds it, copies it under its own time an
 entry that names it in `appliedAgain`, which every reconciliation, the prunes and
 `bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Once
 the latest copy is that old, it copies that one again, so one stands for the entry until code that
-can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core` gives that age, for a host that
-wakes the app by then. A
-round that fails on an entry only newer code can read, as code rolled back to an earlier release
-does, copies the same way that entry and every entry it reads after it that the database does not
-hold, without reading their events. A round that fails for any other reason reads on from where it
+can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core/adapter` gives that age, for a
+ledger that erases its entries on its own and wakes an app that sleeps by then. A round that fails
+on an entry only newer code can read, as code rolled back to an earlier release does, copies the
+same way that entry and every entry it reads after it that the database does not hold, without
+reading their events. A round that fails for any other reason reads on from where it
 stopped only to find the latest copy of each entry it left, and copies nothing when it cannot, so
 it never copies an entry again while its copy is young.
 
