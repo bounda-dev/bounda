@@ -632,6 +632,72 @@ describe("checkNullReads, of a process's state", () => {
     );
   });
 
+  it("follows what it carries into a record a marked field holds, however deep, and into one that holds itself", () => {
+    const nested = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => ({
+          ...rest,
+          contact: { kind: null, lines: [{ at: { home: { text: (email as string).trim() } } }] },
+        }),
+      ]),
+    });
+    const cyclic = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => {
+          const contact: Record<string, unknown> = { address: (email as string).trim() };
+          contact.self = contact;
+          return { ...rest, contact };
+        },
+      ]),
+    });
+    const refusal = refusalOf(
+      'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+    );
+
+    expect(check(nested)).toThrow(refusal);
+    expect(check(cyclic)).toThrow(refusal);
+  });
+
+  it("lists the fields an upcast cannot read null in by name, whichever it marks", () => {
+    const careless = aggregatesOf({
+      customer: onboardingOf(
+        [
+          ({ email, phone, ...rest }: Onboarding & { readonly phone: string | null }) => ({
+            ...rest,
+            contact: (email as string).trim(),
+            phone: (phone as string).trim(),
+          }),
+        ],
+        ({ z, personal, person }) =>
+          z.object({
+            contact: personal(z.string()).nullable().default(null),
+            phone: personal(z.string()).nullable().default(null),
+            customerId: person(z.string()).nullable().default(null),
+          }),
+      ),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "phone" is null in a state stored in version 1',
+      ),
+    );
+  });
+
+  it("starts on an upcast that throws on whatever the start gives what it carries, which it cannot judge", () => {
+    const checking = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => {
+          if (typeof email !== "string") throw new TypeError("email is no text");
+          return { ...rest, contact: email.trim() };
+        },
+      ]),
+    });
+
+    expect(check(checking)).not.toThrow();
+  });
+
   it("starts upcasts that read null, and never probes a state nothing marks", () => {
     let runs = 0;
     const careful = aggregatesOf({

@@ -2,6 +2,7 @@ import { codePointOrder } from "../../adapter/sql/order.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { PROCESS_STATE_EVENTS } from "../process/lifecycle.ts";
+import { isRecord } from "../shared/merge-fields.ts";
 import type { AggregateRuntime, AggregatesRuntime, EventRuntime, ShapeRuntime } from "./runtime.ts";
 
 // The field of the probed payload each value of a probe came from, whatever was read or called on
@@ -241,32 +242,28 @@ const nullReadsIn = (
   return [...found.values()];
 };
 
-// The values a shape holds, those of the records and arrays in it too.
-const leavesOf = (value: unknown, depth = 0): readonly unknown[] => {
-  if (depth > 3 || value === null || typeof value !== "object") return [value];
-  return Object.values(value).flatMap((each) => leavesOf(each, depth + 1));
+// The values a shape holds, those of the records and arrays in it too, however deep, each record
+// once, so a shape that holds itself ends.
+const leavesOf = (value: unknown, seen = new Set<object>()): readonly unknown[] => {
+  if (value === null || typeof value !== "object") return [value];
+  if (seen.has(value)) return [];
+  seen.add(value);
+  return Object.values(value).flatMap((each) => leavesOf(each, seen));
 };
 
-// The fields of a state stored in version `from` that may hold a personal value: those its marks
-// name now, and those the probe tells the upcasts carry into one of them, as a renamed field. No
-// store records what earlier code marked of a state, so these stand for it.
+// The fields of a state stored in version `from` that may hold a personal value: those `marked`
+// now, and those the probe tells the upcasts carry into one of them, as a renamed field. No store
+// records what earlier code marked of a state, so these stand for it.
 const stateCandidatesAt = (
-  state: ShapeRuntime,
+  upcasts: readonly Upcast<never, unknown>[],
+  marked: readonly string[],
   from: number,
   context: UpcastContext,
 ): readonly string[] => {
-  const marked = state.personal?.fields ?? [];
-  const probe = probeUpcasts({
-    upcasts: state.upcasts,
-    from,
-    context,
-    fields: marked,
-    nulled: new Set(),
-  });
-  const shape = probe.shape;
-  if (shape === null || typeof shape !== "object") return marked;
+  const { shape } = probeUpcasts({ upcasts, from, context, fields: marked, nulled: new Set() });
+  if (!isRecord(shape)) return marked;
   const carried = marked.flatMap((field) =>
-    leavesOf((shape as Readonly<Record<string, unknown>>)[field]).flatMap((leaf) => {
+    leavesOf(shape[field]).flatMap((leaf) => {
       const origin = probedFrom(leaf);
       return origin === null ? [] : [origin];
     }),
@@ -310,10 +307,10 @@ const eventNullReads = (
 // A state's upcasts are told the lifecycle event that carries it.
 const STATE_NAMES = [...PROCESS_STATE_EVENTS].sort(codePointOrder);
 
-const stateNullReads = (state: ShapeRuntime): readonly NullRead[] =>
+const stateNullReads = (state: ShapeRuntime, marked: readonly string[]): readonly NullRead[] =>
   memoized(state, "state", () =>
     nullReadsIn(state.upcasts, STATE_NAMES, (from, context) =>
-      stateCandidatesAt(state, from, context),
+      stateCandidatesAt(state.upcasts, marked, from, context),
     ),
   );
 
@@ -364,10 +361,13 @@ export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
   );
   const ofStates = sorted.flatMap((aggregate) =>
     Object.entries(aggregate.processStates)
-      .filter(([, state]) => state.upcasts.length > 0 && state.personal !== null)
       .sort(([a], [b]) => codePointOrder(a, b))
       .flatMap(([key, state]) =>
-        stateNullReads(state).map((read) => stateProblemOf(`${aggregate.name}.${key}`, read)),
+        state.upcasts.length === 0 || state.personal === null
+          ? []
+          : stateNullReads(state, state.personal.fields).map((read) =>
+              stateProblemOf(`${aggregate.name}.${key}`, read),
+            ),
       ),
   );
   const problems = [...ofEvents, ...ofStates];
