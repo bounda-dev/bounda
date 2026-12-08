@@ -182,15 +182,11 @@ export interface RedactionScrubs {
    * slice of such a rebuild; `waiting` otherwise.
    */
   advance(payload: RedactionScrubPayload): Promise<"ready" | "progressed" | "waiting">;
-  /**
-   * Resolves `false`, settling nothing, when code that has yet to pass the redaction came back to
-   * serve its read models since `advance` resolved `ready`.
-   */
+  // `false`, settling nothing, when code that has yet to pass the redaction came back to serve its
+  // read models since `advance` resolved `ready`.
   settle(entry: ScheduledCommand): Promise<boolean>;
-  /**
-   * Tells code serving other read models, each pass, that this code still serves its own, which
-   * their scrubs wait for, and rebuilds those a scrub settled meanwhile left behind.
-   */
+  // Each pass: tells code serving other read models that this code still serves its own, which
+  // their scrubs wait for, and rebuilds a slice of one a scrub settled meanwhile left behind.
   serve(): Promise<void>;
 }
 

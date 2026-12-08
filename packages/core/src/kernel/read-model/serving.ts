@@ -58,36 +58,25 @@ export const servingDigest: ServingDigestFunction = (readModels) => {
   return digest(JSON.stringify(judged));
 };
 
-/**
- * What this code's read models passed, as code that serves others, as in a rolling deploy, reads
- * it before it settles a redaction: a scrub waits for read models it does not know of while code
- * that serves them runs.
- */
+// What this code's read models passed, which code serving others, as in a rolling deploy, reads
+// before it settles a redaction: a scrub waits for read models it does not know of while code that
+// serves them runs.
 export interface Serving {
-  /**
-   * Renews this code's row once half a lease is spent, on each pass of the worker, which alone
-   * passes a redaction.
-   */
+  // Only the worker's pass calls it, since only the worker passes a redaction: an instance that
+  // runs no worker holds no scrub.
   renew(): Promise<void>;
   passed(position: number): Promise<void>;
-  /**
-   * Whether code whose row is live has read models that have yet to pass the redaction at the
-   * position. Code whose row lapsed is not waited for: it runs no more, unless rolled back to.
-   */
+  // Code whose row lapsed is not waited for: it runs no more, unless rolled back to.
   behind(position: number): Promise<boolean>;
-  /**
-   * Runs `record` and resolves `true` when no code is `behind` on the redaction, both in one
-   * transaction. Transactions run one at a time, so code that renewed its row before is waited
-   * for, and code that renews it after sees what `record` wrote.
-   */
+  // Runs `record` and resolves `true` when no code is `behind`, both in one transaction. Those run
+  // one at a time, so code that renewed its row before is waited for, and code that renews it
+  // after sees what `record` wrote.
   decide(
     position: number,
     record: (checkpoints: CheckpointStore) => Promise<void>,
   ): Promise<boolean>;
-  /**
-   * Since when this instance renewed its row without a gap in which a scrub may have found it
-   * lapsed; `null` while it is in one.
-   */
+  // Since when this instance renewed its row without a gap in which a scrub may have found it
+  // lapsed; `null` while it is in one.
   servedSince(at: number): number | null;
   // Once the redaction's scrub is settled.
   settled(position: number): Promise<void>;
