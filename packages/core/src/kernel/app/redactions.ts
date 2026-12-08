@@ -4,7 +4,6 @@ import type { Clock } from "../../contracts/clock.ts";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import type { Registry } from "../../modules/registry.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { RebuildReadModelOptions } from "../app.ts";
@@ -12,26 +11,32 @@ import type { GuardedStorage } from "../events/guarded-storage.ts";
 import { othersRunningIn } from "../personal-data/backfill.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { type Redactions, settleRedaction } from "../personal-data/redact.ts";
-import { type ScrubWaitsArgs, scrubWaits } from "../personal-data/redaction.ts";
+import {
+  type RedactionScrubPayload,
+  type ScrubWaitsArgs,
+  scrubWaits,
+} from "../personal-data/redaction.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { projectionSubscriberName } from "../projection/runner.ts";
-import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
+import type { ReadModelRuntime } from "../read-model/build-read-models.ts";
 import {
   REDACTION_REBUILD_BATCHES,
   type RebuildReadModelResult,
   rebuildsPassed,
   rebuiltMark,
 } from "../read-model/rebuild.ts";
+import type { Serving } from "../read-model/serving.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RedactionScrubs } from "../scheduler/worker.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
 
 export interface CreateRedactionsArgs {
-  readonly registry: Registry;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
-  readonly readModels: ReadModelsRuntime;
+  // Those a scrub passes, as `scrubbedReadModels` lists them.
+  readonly readModels: readonly ReadModelRuntime[];
+  readonly serving: Serving;
   readonly written: GuardedStorage;
   readonly recipients: RecipientsRuntime;
   readonly intentions: ForgetIntentions;
@@ -61,10 +66,10 @@ export interface CreateRedactionsFunction {
 }
 
 export const createRedactions: CreateRedactionsFunction = ({
-  registry,
   aggregates,
   processes: processDefinitions,
   readModels,
+  serving,
   written,
   recipients,
   intentions,
@@ -109,11 +114,7 @@ export const createRedactions: CreateRedactionsFunction = ({
         }
         // A scrub scheduled before a rename names its types as they were stored.
         const types = reached.map((type) => qualifiedUnderCurrentName(aggregates, type));
-        for (const { name, storage: own, layout, projectionsByEvent } of Object.values(
-          readModels.byName,
-        )) {
-          // A read model whose view states it holds no personal data is taken at its word.
-          if (registry.readModels[name]?.view.holdsPersonalData === false) continue;
+        for (const { name, storage: own, layout, projectionsByEvent } of readModels) {
           const personal = layout.personal.length > 0;
           const derives = types.some((type) => (projectionsByEvent[type]?.length ?? 0) > 0);
           if (!personal && !derives) continue;
@@ -139,14 +140,20 @@ export const createRedactions: CreateRedactionsFunction = ({
           }
           return "progressed";
         }
-        return "ready";
+        // Code serving read models this code does not know of, as in a rolling deploy, passes them
+        // on its own.
+        await serving.passed(position);
+        return (await serving.behind(position)) ? "waiting" : "ready";
       },
-      settle: (entry) =>
-        settleRedaction({
+      settle: async (entry) => {
+        await settleRedaction({
           redactions,
           entry,
           batchSize: config.runtime.dispatcher.batchSize,
-        }),
+        });
+        await serving.settled((entry.command.payload as RedactionScrubPayload).position);
+      },
+      serve: () => serving.renew(),
     },
   };
 };

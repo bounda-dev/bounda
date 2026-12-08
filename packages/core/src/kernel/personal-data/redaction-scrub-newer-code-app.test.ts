@@ -14,6 +14,7 @@ import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { LEASE_MS } from "../shared/lease.ts";
 import { REDACTION_SCRUB_COMMAND, scrubWaits } from "./redaction.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
@@ -102,6 +103,17 @@ const nicknameLengths = {
   queries: {},
 };
 
+// How long a customer's address is, in the clear: as the nickname's, derived from a type every
+// code reads.
+const addressLengths = {
+  view: nicknameLengths.view,
+  projections: {
+    customer: { addressSet: nicknameLengths.projections.customer.nicknameSet },
+    bounda: nicknameLengths.projections.bounda,
+  },
+  queries: {},
+};
+
 const registryOf = (aggregates: object, readModels: object = {}) =>
   stamped({ aggregates, readModels } as unknown as Registry);
 
@@ -118,6 +130,16 @@ const nicknamed = registryOf(
     loyalty: aggregate({ pointsSet: valued }),
   },
   { nicknameLengths },
+);
+
+// The code the deploy brings instead: a read model that derives from the address, which the code
+// before reads too.
+const measured = registryOf(
+  {
+    customer: aggregate({ addressSet: valued }),
+    loyalty: aggregate({ pointsSet: valued }),
+  },
+  { addressLengths },
 );
 
 // The code after one that dropped the points altogether, which the store keeps.
@@ -183,10 +205,13 @@ const scrubsOf = async (adapter: Adapter) =>
     ({ command }) => command.type === REDACTION_SCRUB_COMMAND,
   );
 
-const lengthsOf = async (adapter: Adapter): Promise<readonly LengthRow[]> =>
+const lengthsOf = async (
+  adapter: Adapter,
+  name = "nicknameLengths",
+): Promise<readonly LengthRow[]> =>
   (
     await adapter.createReadModel<LengthRow>({
-      name: "nicknameLengths",
+      name,
       fields: nicknameLengths.view.fields({ f: fieldBuilder }),
       logger: silentLogger,
     })
@@ -269,6 +294,46 @@ describe("the scrub of a redaction that reached a type newer code wrote, the sto
     older.clock.advance(60 * 60_000);
     await older.app.runUntilIdle({ maxPasses: 5 });
     expect(await scrubsOf(adapter)).toHaveLength(1);
+  });
+});
+
+describe("the scrub of a redaction that a read model only newer code serves derives from", () => {
+  it("waits, on an instance of the code before it, for code that serves the read model, which rebuilds it", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.catchUpReadModels();
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+
+    // Past the poll the scrub was handed back for.
+    newer.clock.advance(1_000);
+    await newer.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+
+  it("is settled by the code before it once no instance serving the read model renewed it for a lease", async () => {
+    const data = deployment();
+    const { adapter } = data;
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.catchUpReadModels();
+    await newer.app.stop();
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+
+    older.clock.advance(LEASE_MS);
+    await older.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
   });
 });
 

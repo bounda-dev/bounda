@@ -136,6 +136,7 @@ import {
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
 import { type RebuildReadModelResult, rebuildReadModelWith } from "./read-model/rebuild.ts";
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
+import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { buildRecipients, currentPort } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
@@ -1446,6 +1447,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         following: following.map((subscriber) => subscriber.name),
       }),
     );
+    const scrubbed = scrubbedReadModels({ registry, readModels });
+    const serving = createServing({ storage: written, digest: servingDigest(scrubbed), clock });
     const rebuild = (
       name: string,
       options: RebuildReadModelOptions & { readonly actor?: string } = {},
@@ -1475,10 +1478,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
     });
     const { redactions, scrubs: redactionScrubs } = createRedactions({
-      registry,
       aggregates,
       processes: processDefinitions,
-      readModels,
+      readModels: scrubbed,
+      serving,
       written,
       recipients,
       intentions,
@@ -1582,6 +1585,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     let tenantCheck: () => Promise<void> = async () => undefined;
     const subscribers = subscribersOf({
       readModels,
+      serving,
       hosts,
       ownDatabase,
       following,
@@ -1686,6 +1690,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restores,
       onRestored: async () => {
         dispatcher.restored();
+        serving.restored();
         earlierAnswers.reset();
         readModelDatabases.restored();
         restoring.restored();

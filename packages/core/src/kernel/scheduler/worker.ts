@@ -178,10 +178,16 @@ export interface RedactionScrubs {
   /**
    * Moves the read models toward the redaction: `ready` once each holding personal fields, and
    * each rebuild of one, is past it, and each projecting an event type it reached was rebuilt from
-   * after it; `progressed` when this call ran a slice of such a rebuild; `waiting` otherwise.
+   * after it, and so are those of other code still serving them; `progressed` when this call ran a
+   * slice of such a rebuild; `waiting` otherwise.
    */
   advance(payload: RedactionScrubPayload): Promise<"ready" | "progressed" | "waiting">;
   settle(entry: ScheduledCommand): Promise<void>;
+  /**
+   * Tells code serving other read models, each pass, that this code still serves its own, which
+   * their scrubs wait for.
+   */
+  serve(): Promise<void>;
 }
 
 export interface CreateScheduledCommandWorkerFunction {
@@ -831,6 +837,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         }
       }
       if (settling) await restores?.settled();
+      await redactionScrubs?.serve();
       const claimedAt = clock.now();
       const due = await claimDue(claimedAt);
       // The batch is claimed already: an error escaping here would leave every entry to lapse, and

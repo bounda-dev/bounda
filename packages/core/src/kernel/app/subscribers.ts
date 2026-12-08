@@ -4,7 +4,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregateLoader } from "../aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import type { Subscriber } from "../dispatch/delivery.ts";
+import type { DeliverArgs, Subscriber } from "../dispatch/delivery.ts";
 import type { CreateDispatcherArgs } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { createLedgerOutbox } from "../personal-data/ledger-outbox.ts";
@@ -16,11 +16,13 @@ import {
   createProjectionSubscriber,
 } from "../projection/runner.ts";
 import type { ReadModelRuntime, ReadModelsRuntime } from "../read-model/build-read-models.ts";
+import type { Serving } from "../read-model/serving.ts";
 import { createSnapshotSubscriber, takesSnapshots } from "../snapshot/subscriber.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
 export interface SubscribersOfArgs {
   readonly readModels: ReadModelsRuntime;
+  readonly serving: Pick<Serving, "renew">;
   // The read models that keep the restricted persons of their database.
   readonly hosts: readonly Pick<ReadModelRuntime, "name" | "storage">[];
   // Whether a read model's database is not the stream's.
@@ -47,6 +49,7 @@ export interface SubscribersOfFunction {
 
 export const subscribersOf: SubscribersOfFunction = ({
   readModels,
+  serving,
   hosts,
   ownDatabase,
   following,
@@ -65,8 +68,8 @@ export const subscribersOf: SubscribersOfFunction = ({
   tracer: appTracer,
 }) => {
   const subscribers = [
-    ...Object.values(readModels.byName).map((readModel) =>
-      createProjectionSubscriber({
+    ...Object.values(readModels.byName).map((readModel) => {
+      const projection = createProjectionSubscriber({
         tracer: appTracer,
         readModel,
         sealing,
@@ -74,8 +77,16 @@ export const subscribersOf: SubscribersOfFunction = ({
         errorText,
         budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
         marked: ownDatabase(readModel.name),
-      }),
-    ),
+      });
+      // Whatever delivers it, a read-your-writes catch-up of a web instance included.
+      return {
+        ...projection,
+        deliver: async (args: DeliverArgs) => {
+          await serving.renew();
+          return projection.deliver(args);
+        },
+      };
+    }),
     ...hosts.map((readModel) =>
       createRestrictedPersonsSubscriber({
         tracer: appTracer,

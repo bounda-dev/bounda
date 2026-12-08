@@ -1265,6 +1265,30 @@ const noteRegistry = stamped({
   readModels: {},
 } as const satisfies HandBuiltRegistry);
 
+describe("a pass of the worker", () => {
+  it("tells code serving other read models that this code still serves its own, unless paused", async () => {
+    let served = 0;
+    let paused = false;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      redactionScrubs: {
+        advance: async () => "waiting",
+        settle: async () => undefined,
+        serve: async () => {
+          served += 1;
+        },
+      },
+      paused: () => paused,
+    });
+    await harness.worker.runOnce();
+    await harness.worker.runOnce();
+    expect(served).toBe(2);
+    paused = true;
+    await harness.worker.runOnce();
+    expect(served).toBe(2);
+  });
+});
+
 describe("scheduled command payload", () => {
   it("is validated once, when the command runs", async () => {
     receivedNotes.length = 0;
