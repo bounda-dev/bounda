@@ -172,6 +172,13 @@ interface LetterPlan {
 
 const qualified = (event: StoredEvent): string => `${event.aggregateType}.${event.type}`;
 
+// What of a letter its reseal writes again, compared as read twice from one store.
+const payloadHeld = ({ payload, schemaVersion }: StoredDeadLetter): string =>
+  JSON.stringify([payload ?? null, schemaVersion ?? null]);
+
+const textHeld = ({ person, errorMessage, errorStack }: StoredDeadLetter): string =>
+  JSON.stringify([person, errorMessage, errorStack ?? null]);
+
 const mergedPersons = (
   persons: readonly KeyedPerson[],
   added: readonly KeyedPerson[],
@@ -654,14 +661,23 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return { letter, person, payload, rewrite: ofRewrite, text: text !== null, statePerson };
   };
 
+  // Resolves to whether a value was sealed under a key no store keeps, `null` when it wrote nothing:
+  // the letter is gone, or neither its payload nor its text is as the plan read them.
   const resealLetter = async (
     { letter, person: named, payload, rewrite, text, statePerson }: LetterPlan,
     transaction: StorageTransaction,
     keys: ResealKeys,
-  ): Promise<boolean> => {
-    let { person, errorMessage, errorStack, payload: stored, persons } = letter;
+  ): Promise<boolean | null> => {
+    // The plan read the letter before this transaction: what was written since, a text a redaction
+    // sealed for good, is kept as it is now, never written over with what was read.
+    const now = await transaction.deadLetterStore.get(letter.id);
+    if (now === null) return null;
+    const payloadAsRead = payloadHeld(now) === payloadHeld(letter);
+    const textAsRead = textHeld(now) === textHeld(letter);
+    if (!payloadAsRead && !textAsRead) return null;
+    let { person, errorMessage, errorStack, payload: stored, persons } = now;
     let discarded = false;
-    if (rewrite !== null) {
+    if (payloadAsRead && rewrite !== null) {
       const written = await rewriteCommand(rewrite, (of, category) =>
         keys.payload(of, category, letter.firstFailedAt),
       );
@@ -669,7 +685,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       stored = written.payload;
       persons = mergedPersons(persons ?? [], written.sealedFor);
     }
-    if (payload !== null) {
+    if (payloadAsRead && payload !== null) {
       const opened = await payload.opened(keys.open);
       if (opened !== null) {
         const chosen = await chosenFor(opened.categories, (category) =>
@@ -681,7 +697,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         persons = personsAfter(persons, payload.person, sealed, opened.movedFrom);
       }
     }
-    if (text) {
+    if (textAsRead && text) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         named,
         letter.lastFailedAt,
@@ -692,27 +708,28 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       errorMessage = await sealUnderAll(under, named, errorMessage);
       if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
     }
-    if (statePerson !== null) {
+    const sealedForState = textAsRead ? statePerson : null;
+    if (sealedForState !== null) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
-        statePerson,
+        sealedForState,
         letter.lastFailedAt,
       );
       discarded ||= thrownAway;
-      errorMessage = await sealUnderAll(under, statePerson, errorMessage);
+      errorMessage = await sealUnderAll(under, sealedForState, errorMessage);
       if (errorStack !== undefined) {
-        errorStack = await sealUnderAll(under, statePerson, errorStack);
+        errorStack = await sealUnderAll(under, sealedForState, errorStack);
       }
     }
-    const ofState = statePerson ?? letter.statePerson;
+    const ofState = sealedForState ?? now.statePerson;
     await transaction.deadLetterStore.reseal(letter.id, {
       person,
       ...(ofState === undefined ? {} : { statePerson: ofState }),
-      ...(letter.readPersons === undefined ? {} : { readPersons: letter.readPersons }),
+      ...(now.readPersons === undefined ? {} : { readPersons: now.readPersons }),
       errorMessage,
       ...(errorStack === undefined ? {} : { errorStack }),
       ...(stored === undefined ? {} : { payload: stored }),
       ...(persons === undefined ? {} : { persons }),
-      ...(rewrite === null ? {} : { schemaVersion: rewrite.schemaVersion }),
+      ...(payloadAsRead && rewrite !== null ? { schemaVersion: rewrite.schemaVersion } : {}),
     });
     return discarded;
   };
@@ -759,10 +776,13 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     });
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       let discarded = 0;
+      let unwritten = 0;
       for (const plan of items) {
-        if (await resealLetter(plan, transaction, keys)) discarded += 1;
+        const written = await resealLetter(plan, transaction, keys);
+        if (written === null) unwritten += 1;
+        else if (written) discarded += 1;
       }
-      return { ...NOTHING_SEALED, resealed: items.length, discarded };
+      return { ...NOTHING_SEALED, resealed: items.length - unwritten, discarded, left: unwritten };
     });
     return addSealed(
       { ...sealed, left: sealed.left + left },

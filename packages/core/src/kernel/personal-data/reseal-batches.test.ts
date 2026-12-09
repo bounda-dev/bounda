@@ -1101,6 +1101,79 @@ describe("resealing dead letters", () => {
     expect(await opened(fieldOf(resealed?.payload, "email"))).toBeNull();
     expect(await opened(resealed?.errorMessage)).toBe("cannot greet ada@example.com");
   });
+
+  it("keeps what was written of a letter since the batch read it, sealing only what is as read", async () => {
+    const { storage, append, opened } = await setup();
+    await append(event("customer", "c-1", 1, "CustomerRegistered", { email: "ada@example.com" }));
+    await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    const scheduled = (id: string, overrides: Partial<NewDeadLetter> = {}) =>
+      letter(id, {
+        kind: "scheduled",
+        handler: "RemindCustomer",
+        eventType: "RemindCustomer",
+        eventId: `command:${id}`,
+        payload: { email: "ada@example.com" },
+        ...overrides,
+      });
+    await storage.deadLetterStore.add(scheduled("scrubbed", { person: "c-1" }));
+    await storage.deadLetterStore.add(scheduled("rewritten"));
+    await storage.deadLetterStore.add(scheduled("discarded"));
+    await storage.deadLetterStore.add(scheduled("both", { person: "c-1" }));
+    const read = await storage.deadLetterStore.list();
+    const forGood = { $personal: { person: "c-1", key: "gone", iv: "iv", data: "d" } };
+    const elsewhere = {
+      email: { $personal: { person: "c-1", key: "other", iv: "iv", data: "d" } },
+    };
+    // What a redaction and another writer leave between the read and the transaction.
+    let raced = false;
+    const racing: Storage = {
+      ...storage,
+      transact: async (work) => {
+        if (!raced) {
+          raced = true;
+          await storage.deadLetterStore.reseal("scrubbed", {
+            person: "c-1",
+            errorMessage: forGood,
+            errorStack: forGood,
+            payload: { email: "ada@example.com" },
+          });
+          await storage.deadLetterStore.reseal("rewritten", {
+            person: null,
+            errorMessage: "cannot greet ada@example.com",
+            errorStack: "Error: cannot greet ada@example.com\n    at greet",
+            payload: elsewhere,
+            persons: [{ person: "c-1", fingerprint: "other" }],
+          });
+          await storage.deadLetterStore.remove("discarded");
+          await storage.deadLetterStore.reseal("both", {
+            person: "c-1",
+            errorMessage: forGood,
+            payload: elsewhere,
+          });
+        }
+        return storage.transact(work);
+      },
+    };
+    expect(await batchesOver(racing).letters(read, started, NO_STORED_MARKS, true)).toMatchObject({
+      resealed: 2,
+      left: 2,
+    });
+    const scrubbed = await storage.deadLetterStore.get("scrubbed");
+    expect(scrubbed).toMatchObject({ person: "c-1", errorMessage: forGood, errorStack: forGood });
+    expect(await opened(fieldOf(scrubbed?.payload, "email"))).toBe("ada@example.com");
+    const rewritten = await storage.deadLetterStore.get("rewritten");
+    expect(rewritten).toMatchObject({
+      person: "c-1",
+      payload: elsewhere,
+      persons: [{ person: "c-1", fingerprint: "other" }],
+    });
+    expect(await opened(rewritten?.errorMessage)).toBe("cannot greet ada@example.com");
+    expect(await storage.deadLetterStore.get("discarded")).toBeNull();
+    expect(await storage.deadLetterStore.get("both")).toMatchObject({
+      errorMessage: forGood,
+      payload: elsewhere,
+    });
+  });
 });
 
 describe("resealing remembered answers", () => {
