@@ -39,6 +39,9 @@ export interface ProcessRuntime {
   readonly personal: PersonalMarks | null;
   readonly handlers: Readonly<Record<string, (args: Record<string, unknown>) => unknown>>;
   readonly deadlineFields: readonly string[];
+  // Each name a deadline had before to the field it is now, from `state.upcast.ts`: what a deadline
+  // reached or failed under it is read as.
+  readonly renamedDeadlines: ReadonlyMap<string, string>;
   /**
    * Includes the `at-timeout.ts` handler under `timeout`, when there is one.
    */
@@ -102,6 +105,34 @@ const compileDeadlines = (
       handler.handler as ProcessRuntime["handlers"][string],
     ]),
   );
+};
+
+// Throws `ConfigurationError` unless each target is a deadline of the state now and no former
+// name is: a lifecycle event that names one would be read as either.
+const compileRenamedDeadlines = (
+  path: string,
+  entry: ProcessEntry,
+  fields: readonly string[],
+): ProcessRuntime["renamedDeadlines"] => {
+  const renamed = new Map(Object.entries(entry.stateUpcasts?.deadlines ?? {}));
+  for (const [former, field] of renamed) {
+    if (former === TIMEOUT_DEADLINE) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "timeout", which is config.timeout, no deadline() of the state: it keeps its name`,
+      );
+    }
+    if (fields.includes(former)) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "${former}", which is a deadline() of the state now: name only the ones it had before`,
+      );
+    }
+    if (!fields.includes(field)) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "${former}" to "${field}", which is no deadline() of the state now`,
+      );
+    }
+  }
+  return renamed;
 };
 
 interface FormerName {
@@ -381,6 +412,7 @@ const buildProcess = (
     handlers,
     deadlineFields,
     deadlineHandlers: compileDeadlines(path, entry, deadlineFields),
+    renamedDeadlines: compileRenamedDeadlines(path, entry, deadlineFields),
     ports: aggregates.byName[aggregate]?.ports ?? {},
     restricted: restrictionBasisOf(path, entry.module.restricted),
     instanceOf: (event) => {

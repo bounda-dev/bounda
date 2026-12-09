@@ -123,7 +123,7 @@ const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: 
   if (besides.length > 0) {
     problems.push({
       path,
-      message: `exports ${besides.map((name) => `"${name}"`).join(", ")}: state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+      message: `exports ${besides.map((name) => `"${name}"`).join(", ")}: state.upcast.ts exports only "upcasts" and "deadlines", the schema history of the process's state`,
     });
   }
   if (process.module.state === undefined) {
@@ -136,6 +136,21 @@ const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: 
     problems.push({
       path,
       message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
+    });
+  }
+  const deadlines: unknown = Reflect.get(module, "deadlines");
+  if (
+    deadlines !== undefined &&
+    !(
+      isRecord(deadlines) &&
+      !Array.isArray(deadlines) &&
+      Object.values(deadlines).every((field) => typeof field === "string")
+    )
+  ) {
+    problems.push({
+      path,
+      message:
+        'export "deadlines" must be an object of the names deadlines had before to the ones they have now',
     });
   }
 };

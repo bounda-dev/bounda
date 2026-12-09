@@ -118,6 +118,14 @@ export type ProcessDeadlineFields<Module> = Module extends {
   : never;
 
 /**
+ * The `deadlines` of a process's `state.upcast.ts`: each name a `deadline()` field of its state had
+ * before, to the field it is now. A target that is no `deadline()` of the state does not compile.
+ */
+export type ProcessRenamedDeadlines<Module> = Readonly<
+  Record<string, ProcessDeadlineFields<Module>>
+>;
+
+/**
  * A deadline field of a process module by name. A name that is not a `deadline()` of its `state`
  * does not compile: what the `+types` of an `at-<field>.ts` checks its file name with.
  */
@@ -153,9 +161,11 @@ export interface ProcessHandlerModule {
   readonly handler: (args: never) => unknown;
 }
 
-// A process's `state.upcast.ts`: its state's upcasters, oldest first.
+// A process's `state.upcast.ts`: its state's upcasters, oldest first, and each name a deadline of
+// the state had before to the one it is now.
 export interface ProcessStateUpcastsModule {
   readonly upcasts: Upcasts<unknown>;
+  readonly deadlines?: Readonly<Record<string, string>>;
 }
 
 export interface ProcessEntry {

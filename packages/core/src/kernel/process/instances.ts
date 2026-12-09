@@ -80,6 +80,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
     const folded = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
+      renamedDeadlines: process.renamedDeadlines,
       events,
     });
     const instance: Viewed = {

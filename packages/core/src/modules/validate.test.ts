@@ -73,7 +73,7 @@ describe("validateRegistry", () => {
     ).toThrow(/must be a non-empty array of functions/);
   });
 
-  it("takes a process's state upcast module only with a non-empty upcasts, beside a state, and with nothing an event's exports", () => {
+  it("takes a process's state upcast module only with a non-empty upcasts, beside a state, with deadlines as an object of names, and with nothing an event's exports", () => {
     const upcast = (state: unknown): unknown => state;
     const payment = order.processes
       .orderPayment as Registry["aggregates"][string]["processes"][string];
@@ -97,7 +97,7 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          `${path}: exports "formerly", "retired": state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+          `${path}: exports "formerly", "retired": state.upcast.ts exports only "upcasts" and "deadlines", the schema history of the process's state`,
           `${path}: the process declares no state to upcast`,
         ].join("\n"),
       ),
@@ -106,7 +106,7 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          `${path}: exports "merged": state.upcast.ts exports only "upcasts", the schema history of the process's state`,
+          `${path}: exports "merged": state.upcast.ts exports only "upcasts" and "deadlines", the schema history of the process's state`,
           `${path}: missing export "upcasts"`,
         ].join("\n"),
       ),
@@ -115,6 +115,16 @@ describe("validateRegistry", () => {
       expect(() => validateRegistry(withState({ upcasts }))).toThrow(
         new ConfigurationError(
           `Invalid registry:\n${path}: export "upcasts" must be a non-empty array of functions, oldest version first`,
+        ),
+      );
+    }
+    expect(() =>
+      validateRegistry(withState({ upcasts: [upcast], deadlines: { reminder: "nudge" } })),
+    ).not.toThrow();
+    for (const deadlines of [["nudge"], { reminder: 1 }, "reminder", null]) {
+      expect(() => validateRegistry(withState({ upcasts: [upcast], deadlines }))).toThrow(
+        new ConfigurationError(
+          `Invalid registry:\n${path}: export "deadlines" must be an object of the names deadlines had before to the ones they have now`,
         ),
       );
     }

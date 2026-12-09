@@ -31,6 +31,7 @@ type Step = (args: StepArgs) => unknown;
 interface Version {
   readonly state?: (args: ProcessStateArgs) => unknown;
   readonly stateUpcasts?: readonly ((state: never, context: UpcastContext) => unknown)[];
+  readonly renamedDeadlines?: Readonly<Record<string, unknown>>;
   readonly handlers?: Readonly<Record<string, Step>>;
   readonly deadlines?: Readonly<Record<string, Step>>;
   // Without the process, as code that removed it.
@@ -60,7 +61,14 @@ const kept = { evolve: ({ state }: { state: object }) => state };
 const steps = (byKey: Readonly<Record<string, Step>>) =>
   Object.fromEntries(Object.entries(byKey).map(([key, handler]) => [key, { handler }]));
 
-const registryOf = ({ state, stateUpcasts, handlers = {}, deadlines, removed }: Version) =>
+const registryOf = ({
+  state,
+  stateUpcasts,
+  renamedDeadlines,
+  handlers = {},
+  deadlines,
+  removed,
+}: Version) =>
   stamped({
     aggregates: {
       order: {
@@ -89,7 +97,14 @@ const registryOf = ({ state, stateUpcasts, handlers = {}, deadlines, removed }: 
                 },
                 handlers: { order: steps(handlers) },
                 ...(deadlines === undefined ? {} : { deadlines: steps(deadlines) }),
-                ...(stateUpcasts === undefined ? {} : { stateUpcasts: { upcasts: stateUpcasts } }),
+                ...(stateUpcasts === undefined
+                  ? {}
+                  : {
+                      stateUpcasts: {
+                        upcasts: stateUpcasts,
+                        ...(renamedDeadlines === undefined ? {} : { deadlines: renamedDeadlines }),
+                      },
+                    }),
               },
             },
         ports: {},
@@ -137,6 +152,16 @@ const second = (overrides: Partial<Version> = {}): Version => ({
     orderPaid: record("paid", (state) => ({ total: Number(state.total) + 1 })),
   },
   deadlines: { reminder: record("reminder", () => ({ reminder: null })) },
+  ...overrides,
+});
+
+// The deadline `reminder` became `nudge`, which state.upcast.ts declares.
+const renamed = (overrides: Partial<Version> = {}): Version => ({
+  state: ({ z, deadline }) => z.object({ amount: z.int().default(0), nudge: deadline() }),
+  stateUpcasts: [({ reminder, ...state }: FirstState) => ({ ...state, nudge: reminder })],
+  renamedDeadlines: { reminder: "nudge" },
+  handlers: { orderPaid: record("paid") },
+  deadlines: { nudge: record("nudge", () => ({ nudge: null })) },
   ...overrides,
 });
 
@@ -214,6 +239,18 @@ const stored = async (adapter: Adapter) =>
       metadata.schemaVersion,
       (payload as { readonly state?: unknown }).state,
     ],
+  );
+
+// The instance's stream as stored: each event's type, and the deadline it reached or failed on.
+const deadlinesOf = async (adapter: Adapter) =>
+  (await (await adapter.createStorage()).eventStore.load(INSTANCE)).events.map(
+    ({ type, payload }) => {
+      const { field, deadline } = payload as {
+        readonly field?: string;
+        readonly deadline?: string;
+      };
+      return [type, field ?? deadline ?? null];
+    },
   );
 
 // What code that writes the state in a version past this one's appends to the instance.
@@ -403,6 +440,93 @@ describe.each([
     );
   });
 
+  it("does not reach again, under the name a deadline has now, the moment it reached under one it had before", async () => {
+    const store = storeOf();
+    const before = await deploy(store, {
+      ...first,
+      deadlines: { reminder: record("reminder", () => ({ reminder: null })) },
+    });
+    await send(before.app, "placeOrder");
+    before.clock.advance(HOUR_MS);
+    await before.app.runUntilIdle();
+    await before.app.stop();
+    const { app, adapter } = await deploy(
+      store,
+      renamed({ handlers: { orderPaid: record("paid", () => ({ nudge: REMINDER_AT })) } }),
+      before.clock.now(),
+    );
+
+    await send(app, "payOrder");
+
+    expect(seen).toEqual([
+      { step: "reminder", state: { amount: 5, reminder: REMINDER_AT } },
+      { step: "paid", state: { amount: 5, nudge: null } },
+    ]);
+    expect(await deadlinesOf(adapter)).toEqual([
+      [PROCESS_EVENTS.started, null],
+      [PROCESS_EVENTS.handled, null],
+      [PROCESS_EVENTS.deadlineReached, "reminder"],
+      [PROCESS_EVENTS.handled, null],
+    ]);
+  });
+
+  it("reaches a deadline set under a name it had before once, through the handler of the one it has now, caused by the step that set it", async () => {
+    const store = storeOf();
+    const before = await deploy(store, first);
+    await send(before.app, "placeOrder");
+    await before.app.stop();
+    const { app, adapter, clock } = await deploy(store, renamed());
+
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([{ step: "nudge", state: { amount: 5, nudge: REMINDER_AT } }]);
+    const events = (await (await adapter.createStorage()).eventStore.load(INSTANCE)).events;
+    const [, setBy, reached] = events;
+    expect(reached).toMatchObject({
+      type: PROCESS_EVENTS.deadlineReached,
+      payload: { field: "nudge", at: REMINDER_AT },
+      metadata: { causationId: setBy?.id },
+    });
+    expect(events).toHaveLength(3);
+  });
+
+  it("retries a deadline that failed under a name it had before through the handler of the one it has now, then the events it parked", async () => {
+    const store = storeOf();
+    const before = await deploy(store, {
+      ...first,
+      handlers: { ...first.handlers, orderPaid: () => undefined },
+      deadlines: { reminder: () => ({ amount: "five" }) },
+    });
+    await send(before.app, "placeOrder");
+    before.clock.advance(HOUR_MS);
+    await before.app.runUntilIdle();
+    await send(before.app, "payOrder");
+    await before.app.stop();
+    const { app, adapter } = await deploy(store, renamed(), before.clock.now());
+    const [letter] = await app.deadLetters.list();
+
+    await app.deadLetters.retry(letter?.id as string);
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([
+      { step: "nudge", state: { amount: 5, nudge: REMINDER_AT } },
+      { step: "paid", state: { amount: 5, nudge: null } },
+    ]);
+    expect(await deadlinesOf(adapter)).toEqual([
+      [PROCESS_EVENTS.started, null],
+      [PROCESS_EVENTS.handled, null],
+      [PROCESS_EVENTS.failed, "reminder"],
+      [PROCESS_EVENTS.eventParked, null],
+      [PROCESS_EVENTS.deadlineReached, "nudge"],
+      [PROCESS_EVENTS.handled, null],
+      [PROCESS_EVENTS.resumed, null],
+    ]);
+    expect(await app.deadLetters.list()).toMatchObject([{ id: letter?.id, status: "retried" }]);
+  });
+
   it("reads the instances of a process the code no longer has as stored, whatever version wrote their state", async () => {
     const store = storeOf();
     const newer = await deploy(
@@ -420,5 +544,38 @@ describe.each([
     ]);
     expect(await app.deadLetters.list()).toEqual([]);
     expect((await app.getLag()).maxLag).toBe(0);
+  });
+});
+
+describe("the deadlines a process's state.upcast.ts renames", () => {
+  const boot = (renamedDeadlines: Readonly<Record<string, unknown>>) =>
+    deploy(inMemory(), renamed({ renamedDeadlines }));
+
+  it("takes several names a deadline had before onto the one it has now, as renames across versions are written", async () => {
+    await expect(boot({ reminder: "nudge", firstReminder: "nudge" })).resolves.toMatchObject({
+      app: expect.anything(),
+    });
+  });
+
+  it("refuses at boot one that names no deadline the state has now, or that renames one it has or the timeout", async () => {
+    const PATH = "aggregates.order.processes.orderPayment";
+    await expect(boot({ reminder: "amount" })).rejects.toThrow(
+      new ConfigurationError(
+        `${PATH}: state.upcast.ts renames the deadline "reminder" to "amount", which is no deadline() of the state now`,
+      ),
+    );
+    await expect(boot({ reminder: "nudge", nudge: "nudge" })).rejects.toThrow(
+      new ConfigurationError(
+        `${PATH}: state.upcast.ts renames the deadline "nudge", which is a deadline() of the state now: name only the ones it had before`,
+      ),
+    );
+    await expect(boot({ timeout: "nudge" })).rejects.toThrow(
+      new ConfigurationError(
+        `${PATH}: state.upcast.ts renames the deadline "timeout", which is config.timeout, no deadline() of the state: it keeps its name`,
+      ),
+    );
+    await expect(boot({ reminder: "timeout" })).rejects.toThrow(
+      `${PATH}: state.upcast.ts renames the deadline "reminder" to "timeout", which is no deadline() of the state now`,
+    );
   });
 });

@@ -248,6 +248,7 @@ export type {
   ProcessHandlerResult,
   ProcessHandlerReturnCheck,
   ProcessModule,
+  ProcessRenamedDeadlines,
   ProcessStateArgs,
   ProcessStateInputOf,
   ProcessStateOf,

@@ -130,10 +130,31 @@ export type ChainCheck<Links, Payload, Of extends ChainOf = "event"> = Links ext
         : never
     : UpcastsError<"upcasts is not an array">;
 
-type ExpectedModule<Payload, Module, Of extends ChainOf> = {
+// What `StateUpcastsCheck` holds `deadlines` to: each name a deadline had before, to one of
+// `Deadline`, those of the state now.
+export type RenamesCheck<Renames, Deadline extends string> =
+  Renames extends Readonly<Record<string, string>>
+    ? {
+        readonly [Former in keyof Renames]: Former extends "timeout"
+          ? UpcastsError<"deadlines.timeout: the timeout is no deadline() of the state, and keeps its name">
+          : Former extends Deadline
+            ? UpcastsError<`deadlines.${Former & string}: ${Former & string} is a deadline() of the state now, so it cannot be a name one had before`>
+            : string extends Renames[Former]
+              ? UpcastsError<`deadlines.${Former & string} is a plain string: declare deadlines with \`satisfies Process.RenamedDeadlines\` or \`as const\``>
+              : Renames[Former] extends Deadline
+                ? Renames[Former]
+                : UpcastsError<`deadlines.${Former & string} names ${Renames[Former] & string}, which is no deadline() of the state now`>;
+      }
+    : UpcastsError<"deadlines is not an object of the names deadlines had before to the ones they have now">;
+
+type ExpectedModule<Payload, Module, Of extends ChainOf, Deadline extends string = never> = {
   readonly [Key in keyof Module]: Key extends "upcasts"
     ? ChainCheck<Module[Key], Payload, Of>
-    : Module[Key];
+    : Of extends "state"
+      ? Key extends "deadlines"
+        ? RenamesCheck<Module[Key], Deadline>
+        : Module[Key]
+      : Module[Key];
 };
 
 /**
@@ -153,10 +174,14 @@ export type UpcastsCheck<
 /**
  * Checks a process's `state.upcast.ts` link by link, as `UpcastsCheck` checks an event's: the last
  * upcast must return what the process's `state` schema takes today, its input, `State`, and
- * `upcasts` must be a tuple (declare it with `satisfies Process.StateUpcasts` or `as const`). The
- * generated `+types` file of the process's `index.ts` uses it for every process with one.
+ * `upcasts` must be a tuple (declare it with `satisfies Process.StateUpcasts` or `as const`). Its
+ * `deadlines` must give each former name a `Deadline`, one of the state's `deadline()` fields now,
+ * and name none of them, nor `timeout`, as a former one (declare it with
+ * `satisfies Process.RenamedDeadlines` or `as const`). The generated `+types` file of the
+ * process's `index.ts` uses it for every process with one.
  */
 export type StateUpcastsCheck<
   State,
-  Module extends ExpectedModule<State, Module, "state"> & { readonly upcasts: unknown },
+  Module extends ExpectedModule<State, Module, "state", Deadline> & { readonly upcasts: unknown },
+  Deadline extends string = never,
 > = Module;

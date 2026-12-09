@@ -32,6 +32,7 @@ const orderPayment: ProcessRuntime = {
   personal: null,
   handlers: {},
   deadlineFields: [],
+  renamedDeadlines: new Map(),
   deadlineHandlers: {},
   ports: {},
   restricted: null,

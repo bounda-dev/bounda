@@ -510,6 +510,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const { state } = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
+      renamedDeadlines: process.renamedDeadlines,
       events: before,
     });
     const named = statePersonOf({
