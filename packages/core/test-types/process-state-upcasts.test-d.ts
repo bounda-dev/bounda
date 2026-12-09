@@ -170,8 +170,14 @@ describe("StateUpcastsCheck", () => {
     expectTypeOf<RenamesCheck<typeof plain.deadlines, "nudge">>().toEqualTypeOf<{
       readonly reminder: UpcastsError<"deadlines.reminder is a plain string: declare deadlines with `satisfies Process.RenamedDeadlines` or `as const`">;
     }>();
+    const listed = { upcasts: [v1] as const, deadlines: ["nudge"] as const };
+    // @ts-expect-error deadlines is an object of names, not a list of them
+    type Listed = StateUpcastsCheck<Current, typeof listed, "nudge">;
+    expectTypeOf<RenamesCheck<typeof listed.deadlines, "nudge">>().toEqualTypeOf<
+      UpcastsError<"deadlines is not an object of the names deadlines had before to the ones they have now">
+    >();
     // @ts-expect-error a state with no deadline renames none
     type None = StateUpcastsCheck<Current, typeof renames>;
-    expectTypeOf<[Elsewhere, Now, Timeout, Plain, None]>().not.toBeAny();
+    expectTypeOf<[Elsewhere, Now, Timeout, Plain, Listed, None]>().not.toBeAny();
   });
 });
