@@ -27,7 +27,11 @@ export const pendingDeadline: PendingDeadlineFunction = (process, instance) =>
   });
 
 export interface HeldUnderFormerNameFunction {
-  (process: ProcessRuntime, held: Deadline, deadline: Deadline): Deadline | undefined;
+  (
+    process: Pick<ProcessRuntime, "renamedDeadlines">,
+    held: Deadline,
+    deadline: Deadline,
+  ): Deadline | undefined;
 }
 
 // `held`, the deadline an instance's scheduler entry was written with, when it is `deadline` under

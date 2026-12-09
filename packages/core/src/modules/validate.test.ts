@@ -121,7 +121,13 @@ describe("validateRegistry", () => {
     expect(() =>
       validateRegistry(withState({ upcasts: [upcast], deadlines: { reminder: "nudge" } })),
     ).not.toThrow();
-    for (const deadlines of [["nudge"], { reminder: 1 }, "reminder", null]) {
+    for (const deadlines of [
+      ["nudge"],
+      { reminder: 1 },
+      { reminder: "nudge", nudge: 1 },
+      "reminder",
+      null,
+    ]) {
       expect(() => validateRegistry(withState({ upcasts: [upcast], deadlines }))).toThrow(
         new ConfigurationError(
           `Invalid registry:\n${path}: export "deadlines" must be an object of the names deadlines had before to the ones they have now`,
