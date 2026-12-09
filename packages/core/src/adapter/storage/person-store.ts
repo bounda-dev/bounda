@@ -124,7 +124,8 @@ export interface PersonStore {
    * Adds the change's rows, one for each category it names or one for the person as a whole,
    * creating the person's row when they are new, and keeps `restrictedSince` the oldest of all.
    * Resolves `false`, changing nothing, when every category is restricted on that ground already,
-   * or the person is as a whole.
+   * or the person is as a whole. Of writers at once, one per change resolves `true`: writers of
+   * different changes may each add theirs.
    */
   restrict(person: string, args: RestrictArgs): Promise<boolean>;
   /**

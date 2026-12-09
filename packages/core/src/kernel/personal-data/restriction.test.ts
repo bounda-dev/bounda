@@ -265,6 +265,27 @@ describe("restrictProcessing", () => {
     ]);
   });
 
+  it("dates a category from the change that restricted it again beside another, its clock behind the first's, once the other is lifted", async () => {
+    const { storage, clock, restrict, unrestrict } = await setup();
+    const behind = await setup(storage, categories, "b");
+    clock.advance(5_000);
+    await restrict("c-1", { ground: "accuracy-contested", categories: ["marketing"] });
+    await behind.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["marketing", "invoices"],
+    });
+    await unrestrict("c-1", { notice: "given", categories: ["invoices"] });
+    const marketing = [
+      {
+        ground: "accuracy-contested",
+        categories: ["marketing"],
+        since: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    expect((await events(storage)).at(-1)?.payload).toMatchObject({ restrictions: marketing });
+    expect(processingRestrictionsOf(await storage.persons.restrictions("c-1"))).toEqual(marketing);
+  });
+
   it("rejects with the freeze of a tenant frozen before anything of the change was committed", async () => {
     const live = await memory().createStorage();
     const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
