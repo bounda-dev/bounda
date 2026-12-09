@@ -9,7 +9,7 @@ import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { isSealed, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { type ChosenKey, undeclaredIn } from "./resealing.ts";
+import type { ChosenKey } from "./resealing.ts";
 
 export interface PlanCommandRewriteArgs {
   readonly of: CommandOf;
@@ -78,7 +78,7 @@ const passedAlong = (
 /**
  * For a scheduled command or its letter stored in an older shape than its marked command's: the
  * payload, opened, brought to the current shape, where every value the marks name is sealed, and
- * every value made from a sealed one where no schema declares a field, in the default category.
+ * every other value a sealed one feeds, in the default category, but the one that names the person.
  * Each is sealed for the person whose envelope fed it, a sealed value never changing person, and
  * otherwise for the one the current shape names. An envelope the upcasts pass along as it is stays
  * unopened. `null` for a payload a key no longer opens: the forgetting that removed it removes the
@@ -103,13 +103,13 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     envelopes: opened.envelopes,
   });
   const named = marks.person === null ? stored.aggregateId : personNamedBy(current[marks.person]);
-  const undeclared = undeclaredIn(of.command.schema, current);
   const sealing: Sealing[] = [];
   for (const [field, value] of Object.entries(current)) {
     if (value === undefined || field in kept) continue;
     const marked = marks.fields.includes(field);
     const fed = envelopes[field];
-    if (!marked && (fed === undefined || !undeclared.includes(field))) continue;
+    // What a sealed value feeds stays sealed, marked or not, but the field that names the person.
+    if (!marked && (fed === undefined || field === marks.person)) continue;
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
     const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;

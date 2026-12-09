@@ -104,6 +104,38 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("keeps sealed, in the default category, a value made from a sealed one in a field the schema declares unmarked, but the one that names the person", () => {
+    const labelled = commandOf([
+      ({ mail, ...rest }: { mail: string }) => ({
+        ...rest,
+        customerId: mail.split("@")[0],
+        label: mail.toUpperCase(),
+      }),
+    ]);
+    const of = {
+      ...labelled,
+      command: {
+        ...labelled.command,
+        schema: z.object({ customerId: z.string(), label: z.string() }),
+      },
+    } as CommandOf;
+    expect(
+      planCommandRewrite({
+        of,
+        stored,
+        payload: { mail: testSealedValue("c-9", "9") },
+        opened: opened(
+          { mail: "c-1@example.com" },
+          { mail: { person: "c-9", category: "contact" } },
+        ),
+      }),
+    ).toMatchObject({
+      person: "c-1",
+      sealing: [{ field: "label", person: "c-9", category: "default" }],
+      current: { customerId: "c-1", label: "C-1@EXAMPLE.COM" },
+    });
+  });
+
   it("leaves a payload whose upcasts throw, and one that holds nothing in the clear its marks name now", () => {
     const error = new Error("cannot read it");
     const throwing = commandOf([
