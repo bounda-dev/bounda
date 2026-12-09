@@ -1193,7 +1193,9 @@ describe("resealing dead letters", () => {
       payload: { mail: "ada@x.com", email: "old@x.com" },
       schemaVersion: 1,
     });
+    // Its text named its person already: only its payload is sealed under a key nobody keeps.
     await scheduled("before", {
+      person: "c-1",
       payload: { mail: "ada@x.com" },
       schemaVersion: 1,
       firstFailedAt: "2026-01-04T00:00:00.000Z",
