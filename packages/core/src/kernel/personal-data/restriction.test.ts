@@ -790,6 +790,96 @@ describe("unrestrictProcessing", () => {
     expect(await lift()).toMatchObject({ eventIds: [] });
   });
 
+  it("lifts nothing an announcement scheduled once a restriction of its ground called it off, though its entry was claimed before: committed before the lift plans, or between its intention and its commit", async () => {
+    for (const between of [false, true]) {
+      const { storage, clock, ids, logger, intentions, withdrawn, restrict, unrestrict } =
+        await setup();
+      await restrict("c-1", { ground: "legal-claims" });
+      await unrestrict("c-1", { notice: "1d" });
+      const [claimed] = await storage.scheduler.list();
+      clock.advance(86_400_000);
+      const callOff = async () =>
+        expect((await restrict("c-1", { ground: "legal-claims" })).eventTypes).toEqual([
+          "ProcessingRestricted",
+        ]);
+      if (!between) await callOff();
+      let calledOff = !between;
+      const lifted = await liftAnnounced({
+        storage,
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        intentions: {
+          ...intentions,
+          record: async (entry) => {
+            await intentions.record(entry);
+            if (calledOff) return;
+            calledOff = true;
+            await callOff();
+          },
+        },
+        portOf: (port) => port,
+        personId: "c-1",
+        payload: claimed?.command.payload as never,
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+      });
+      expect(lifted).toMatchObject({ eventIds: [] });
+      expect(await storage.persons.restrictions("c-1")).toEqual([
+        { ground: "legal-claims", category: null, since: "2026-01-01T00:00:00.000Z" },
+      ]);
+      expect((await events(storage)).map(({ type }) => type)).toEqual([
+        "ProcessingRestricted",
+        "ProcessingRestrictionLiftAnnounced",
+        "ProcessingRestricted",
+      ]);
+      // Only the lift planned before the restriction left an intention, given up.
+      expect(withdrawn).toHaveLength(between ? 1 : 0);
+    }
+  });
+
+  it("lifts, of what an entry come due names, nothing unless an announcement still stands for each category it names", async () => {
+    const { storage, clock, ids, logger, intentions, restrict, unrestrict } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing", "invoices"] });
+    await unrestrict("c-1", { notice: "1d", categories: ["marketing"] });
+    clock.advance(86_400_000);
+    const due = (categories: readonly string[] | null) =>
+      liftAnnounced({
+        storage,
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        intentions,
+        portOf: (port) => port,
+        personId: "c-1",
+        payload: { personId: "c-1", ground: "legal-claims", categories },
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+      });
+    expect(await due(["invoices"])).toMatchObject({ eventIds: [] });
+    expect(await due(["marketing", "invoices"])).toMatchObject({ eventIds: [] });
+    expect(await due(null)).toMatchObject({ eventIds: [] });
+    // Nor of another ground, of which nothing was announced.
+    expect(
+      await liftAnnounced({
+        storage,
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        intentions,
+        portOf: (port) => port,
+        personId: "c-1",
+        payload: { personId: "c-1", ground: "accuracy-contested", categories: ["marketing"] },
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+      }),
+    ).toMatchObject({ eventIds: [] });
+    expect(await storage.persons.restrictions("c-1")).toHaveLength(2);
+    expect(await due(["marketing"])).toMatchObject({
+      eventTypes: ["ProcessingRestrictionLifted"],
+    });
+  });
+
   it("tells the log what it lifted or announced, and whether anything changed", async () => {
     const { clock, ids, logger, intentions, storage, logs, restrict, unrestrict } = await setup();
     await restrict("c-1", { ground: "legal-claims" });

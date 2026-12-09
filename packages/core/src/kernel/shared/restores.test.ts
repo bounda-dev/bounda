@@ -1045,8 +1045,9 @@ describe("createRestoreWatch, declaring a restore", () => {
   it("raises the mark to the generation before it tells where the database stands, and rejects with a mark that cannot be raised", async () => {
     const { checkpointStore, ledger, stream, watchOver } = await setUp();
     await checkpointStore.set(RESTORE_GENERATION, 4);
+    await checkpointStore.set(RESTORES_FOUND, 3);
     stream.head = 9;
-    expect(await watchOver().reached()).toEqual({ generation: 4, position: 9 });
+    expect(await watchOver().reached()).toEqual({ generation: 4, position: 9, restores: 3 });
     expect(await highestOf(ledger, RESTORE_MARK)).toBe(4);
     const failing = await setUp({
       ledger: (inner) => ({
@@ -1059,7 +1060,11 @@ describe("createRestoreWatch, declaring a restore", () => {
     await expect(failing.watchOver().reached()).rejects.toThrow("the ledger is down");
     const unmarked = await setUp({ marks: false });
     await unmarked.checkpointStore.set(RESTORE_GENERATION, 2);
-    expect(await unmarked.watchOver().reached()).toEqual({ generation: 2, position: 0 });
+    expect(await unmarked.watchOver().reached()).toEqual({
+      generation: 2,
+      position: 0,
+      restores: 0,
+    });
   });
 
   it("moves the generation of a declaration past a generation it is told the database reached, though the mark reads lower", async () => {

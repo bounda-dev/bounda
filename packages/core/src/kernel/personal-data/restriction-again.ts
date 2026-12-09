@@ -30,7 +30,6 @@ import {
   liftRestrictionKey,
   liftsPending,
   matchesAny,
-  type PendingLifts,
   pendingLifts,
   processingRestrictionsOf,
   type RestrictionArgsBase,
@@ -71,21 +70,6 @@ export interface RestrictAgainArgs {
 export interface RestrictAgainFunction {
   (args: RestrictAgainArgs): Promise<StoredEvent | null>;
 }
-
-// Whether the change an intention recorded would still change the rows: a restriction adds to
-// them or calls off a lift announced, a lift or its announcement finds something to lift.
-const stillChanges = (
-  { forgottenAt, restriction }: Pick<Restricting, "forgottenAt" | "restriction">,
-  rows: readonly StoredRestriction[],
-  pending: PendingLifts,
-): boolean => {
-  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
-    const { ground, categories } = restriction.payload;
-    return restrictedBy(rows, ground, categories, forgottenAt, pending) !== null;
-  }
-  const { grounds, categories } = restriction.payload;
-  return rows.some(matchesAny(grounds, categories));
-};
 
 interface AgainState {
   // As `stateOf` gives them.
@@ -138,6 +122,12 @@ const liftedBy = (
         restriction.payload.categories.some((lifted) => lifted === category))
     );
   });
+
+// An intention that does not say where the database stood, its read having failed: nothing tells
+// what it was planned on from what the person held since, so what it recorded of their
+// restrictions is never written.
+const unplaced = (entry: Restricting): boolean =>
+  entry.committed === false && entry.reached === undefined;
 
 type Restricted = Extract<LedgerRestriction, { readonly type: typeof PROCESSING_RESTRICTED_EVENT }>;
 type Lifted = Extract<
@@ -223,8 +213,9 @@ const settledAgain = (
 };
 
 // A restriction gives what no lift dated after it took and, while no restriction or lift dated
-// after it is held, what it recorded of the person's other restrictions. It is due while the
-// person lacks any of that, or a lift is announced of its ground, which it calls off.
+// after it is held, what it recorded of the person's other restrictions, unless nothing says where
+// it was planned. It is due while the person lacks any of that, or a lift is announced of its
+// ground, which it calls off.
 const restrictedAgain = (
   entry: Restricting,
   { payload }: Restricted,
@@ -232,7 +223,7 @@ const restrictedAgain = (
 ): Again | null => {
   const gives = lackedOf(rows, [
     givenBy(changes, entry, payload),
-    ...(settledAfter(changes, entry).length === 0 ? payload.restrictions : []),
+    ...(unplaced(entry) || settledAfter(changes, entry).length > 0 ? [] : payload.restrictions),
   ]);
   return gives.length > 0 || liftsPending(pendingLifts(changes), rows, payload.ground)
     ? { ...UNCHANGING, gives }
@@ -271,10 +262,6 @@ const announcedAgain = (
 ): Again | null =>
   entry.committed === false && !rows.some(matchesAny(grounds, categories)) ? null : UNCHANGING;
 
-// Written by no intention of this runtime, which says where the database stood.
-const unplaced = (entry: Restricting): boolean =>
-  entry.committed === false && entry.reached === undefined;
-
 // What committing again an entry the store does not hold does, `null` when it would change
 // nothing. `since` holds the changes committed since an intention was written, on the database it
 // was written on; `null` on any other, which cannot tell them.
@@ -283,27 +270,21 @@ const planAgain = (
   state: AgainState,
   since: readonly StoredEvent[] | null,
 ): Again | Refused | null => {
-  const { changes, rows, behind } = state;
+  const { changes, behind } = state;
   const { restriction } = entry;
-  const superseded = changes.some((event) => isLater(event, entry));
-  // Committed as it was before intentions said where the database stood: while no later change is
-  // held and it would still change the rows, which are left as it recorded them.
-  if (unplaced(entry)) {
-    if (superseded || !stillChanges(entry, rows, pendingLifts(changes))) return null;
-    return restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT
-      ? UNCHANGING
-      : { takes: rows, gives: restriction.payload.restrictions };
-  }
   if (since !== null) return settledAgain(entry, state, since);
-  if (superseded && !behind) return null;
-  switch (restriction.type) {
-    case PROCESSING_RESTRICTED_EVENT:
-      return restrictedAgain(entry, restriction, state);
-    case PROCESSING_RESTRICTION_LIFTED_EVENT:
-      return liftedAgain(entry, restriction, state);
-    default:
-      return announcedAgain(entry, restriction, state);
+  // Nothing says what a change dated after it, read by a hand or beside an intention that does not
+  // say where the database stood, was planned on: it supersedes the entry.
+  if ((!behind || unplaced(entry)) && changes.some((event) => isLater(event, entry))) return null;
+  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+    return restrictedAgain(entry, restriction, state);
   }
+  // A lift, or its announcement, of which nothing says what it was planned on is left to whoever
+  // asked.
+  if (unplaced(entry)) return null;
+  return restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT
+    ? liftedAgain(entry, restriction, state)
+    : announcedAgain(entry, restriction, state);
 };
 
 type AgainStores = Pick<StorageTransaction, "eventStore" | "persons" | "checkpointStore">;
@@ -475,9 +456,7 @@ export const restrictAgain: RestrictAgainFunction = async ({
       } else {
         await lifted(transaction, event, restriction.payload, before, clock.now());
       }
-      // An intention that does not say where the database stood leaves the rows as it recorded
-      // them, since when too.
-      if (!settles(entry, stands) && !unplaced(entry)) await replay(transaction, personId);
+      if (!settles(entry, stands)) await replay(transaction, personId);
       return event;
     },
   });

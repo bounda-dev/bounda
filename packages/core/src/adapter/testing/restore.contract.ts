@@ -2929,7 +2929,9 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           eventId: `019a6b1e-0000-7000-8000-00000000a7b${n}`,
           forgottenAt: day(n),
           reason: "requested" as const,
-          ...(seen ? {} : { committed: false as const }),
+          // An intention says where the database stood, here as one written before the count of
+          // restores was kept.
+          ...(seen ? {} : { committed: false as const, reached: { position: 0, generation: 0 } }),
           restriction,
         });
         const claims = (categories: readonly string[], since: string) => ({

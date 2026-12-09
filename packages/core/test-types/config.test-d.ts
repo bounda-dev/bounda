@@ -726,6 +726,7 @@ describe("defineConfig", () => {
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
       readonly generation: number;
+      readonly restores?: number;
     }>();
     expectTypeOf<LedgerDisclosure>().toEqualTypeOf<{
       readonly port: string;

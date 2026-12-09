@@ -190,10 +190,16 @@ describe("restrictAgain", () => {
     ]);
   });
 
-  // An entry as the ledger reads one whose commit it never saw.
+  // An entry as the ledger reads one whose commit it never saw, written by a runtime that could
+  // not read where the database stood.
   const intention = <Entry extends object>(entry: Entry) => ({
     ...entry,
     committed: false as const,
+  });
+  // An intention as this runtime writes one, with where the database stood.
+  const placed = <Entry extends object>(entry: Entry) => ({
+    ...intention(entry),
+    reached: { position: 0, generation: 0 },
   });
   const changeEntry = (eventId: string, at: string, restriction: LedgerRestriction) => ({
     personId: "c-1",
@@ -226,7 +232,7 @@ describe("restrictAgain", () => {
 
   it("commits an intention whose commit never happened while it would still change the person's restrictions", async () => {
     const storage = await memory().createStorage();
-    expect(await again(storage, intention(restrictedEntry("e-1", T1)))).toMatchObject({
+    expect(await again(storage, placed(restrictedEntry("e-1", T1)))).toMatchObject({
       id: "e-1",
       timestamp: T1,
     });
@@ -243,7 +249,7 @@ describe("restrictAgain", () => {
     for (const beside of [contested, pending]) {
       await storage.persons.restrict("c-1", { ...beside, since: new Date(T1) });
     }
-    const announced = await again(storage, intention(announcedEntry("e-2", T1, ["legal-claims"])));
+    const announced = await again(storage, placed(announcedEntry("e-2", T1, ["legal-claims"])));
     expect(announced?.type).toBe("ProcessingRestrictionLiftAnnounced");
     expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
       liftRestrictionKey("c-1", "legal-claims", null),
@@ -251,7 +257,7 @@ describe("restrictAgain", () => {
     // A restriction that adds nothing, and calls that lift off.
     const calledOff = await again(
       storage,
-      intention(
+      placed(
         changeEntry("e-3", T2, {
           type: "ProcessingRestricted",
           payload: {
@@ -267,7 +273,7 @@ describe("restrictAgain", () => {
     expect(await storage.scheduler.list()).toEqual([]);
     const lifted = await again(
       storage,
-      intention(liftedEntry("e-4", T3, ["legal-claims", "objection-pending"], [contested])),
+      placed(liftedEntry("e-4", T3, ["legal-claims", "objection-pending"], [contested])),
     );
     expect(lifted).toMatchObject({ id: "e-4", type: "ProcessingRestrictionLifted" });
     expect(await storage.persons.restrictions("c-1")).toEqual([
@@ -280,10 +286,10 @@ describe("restrictAgain", () => {
   const replayed = async (entries: readonly ForgetLedgerEntry[], seen: number) => {
     const copy = await memory().createStorage();
     for (const [index, entry] of entries.entries()) {
-      const read = (index < seen ? entry : intention(entry)) as Parameters<
+      const read = (index < seen ? entry : placed(entry)) as Parameters<
         typeof restrictAgain
       >[0]["entry"];
-      expect(await again(copy, read)).toMatchObject({ id: entry.eventId });
+      expect(await again(copy, read, "behind")).toMatchObject({ id: entry.eventId });
     }
     return copy.persons.restrictions("c-1");
   };
@@ -303,7 +309,7 @@ describe("restrictAgain", () => {
     expect(await replayed(recorded, 2)).toEqual(await storage.persons.restrictions("c-1"));
   });
 
-  it("commits again, on a copy from before them, an intention left behind and the changes that overtook it, though the ledger saw none commit", async () => {
+  it("commits again, on a copy from before them, the restriction of a process that stopped and the changes made since, the person restricted since it asked, though the ledger saw none commit", async () => {
     // What an instance planned on rows read before another's commit, and never committed.
     const left = await setup(undefined, categories, "left");
     await left.restrict("c-1", { ground: "legal-claims" });
@@ -311,12 +317,13 @@ describe("restrictAgain", () => {
     const overtaking = await setup(live);
     overtaking.clock.advance(1_000);
     await overtaking.restrict("c-1", { ground: "accuracy-contested" });
-    const plannedAgain = await setup(live, categories, "again");
-    plannedAgain.clock.advance(2_000);
-    await plannedAgain.restrict("c-1", { ground: "legal-claims" });
+    const askedAgain = await setup(live, categories, "again");
+    askedAgain.clock.advance(2_000);
+    await askedAgain.restrict("c-1", { ground: "legal-claims" });
+    const [contested, claims] = await live.persons.restrictions("c-1");
     expect(
-      await replayed([...left.recorded, ...overtaking.recorded, ...plannedAgain.recorded], 0),
-    ).toEqual(await live.persons.restrictions("c-1"));
+      await replayed([...left.recorded, ...overtaking.recorded, ...askedAgain.recorded], 0),
+    ).toEqual([{ ...claims, since: left.recorded[0]?.forgottenAt }, contested]);
   });
 
   it("commits no intention that would no longer change the person's restrictions, though the change that left it so is dated before it", async () => {
@@ -440,11 +447,6 @@ describe("restrictAgain", () => {
     );
   });
 
-  // An intention as this runtime writes one, with where the database stood.
-  const placed = <Entry extends object>(entry: Entry) => ({
-    ...intention(entry),
-    reached: { position: 0, generation: 0 },
-  });
   const restricting = (
     eventId: string,
     at: string,
@@ -668,9 +670,11 @@ describe("restrictAgain", () => {
 
   it("commits an intention on the database it was written on as its own transaction would have, which leaves since when the person holds what else they do", async () => {
     const storage = await memory().createStorage();
-    // Held since before the restriction the stream holds of it, as that one recorded.
+    // Held since before the restriction the stream holds of it.
     const held = { ground: "legal-claims" as const, categories: null, since: T1 };
-    await again(storage, intention(restricting("e-1", T2, "legal-claims", null, [held])));
+    await again(storage, restricting("e-1", T2, "legal-claims", null));
+    await storage.persons.unrestrict("c-1", held);
+    await storage.persons.restrict("c-1", { ...held, since: new Date(T1) });
     const added = { ground: "accuracy-contested" as const, categories: null, since: T3 };
     const written = {
       ...intention(restricting("e-2", T3, "accuracy-contested", null, [added, held])),
@@ -681,6 +685,68 @@ describe("restrictAgain", () => {
       { ground: "accuracy-contested", category: null, since: T3 },
       { ground: "legal-claims", category: null, since: T1 },
     ]);
+  });
+
+  it("adds what a restriction names, and nothing else it recorded, of an intention that does not say where the database stood, and leaves the person what they hold", async () => {
+    for (const stands of [undefined, "behind", "written"] as const) {
+      const storage = await memory().createStorage();
+      await again(storage, restricting("e-1", T1, "accuracy-contested", ["invoices"]));
+      // Planned where the person held another ground, and not the one they hold.
+      const recorded = [
+        { ground: "legal-claims" as const, categories: null, since: T2 },
+        { ground: "unlawful-processing" as const, categories: null, since: T1 },
+      ];
+      const added = await again(
+        storage,
+        intention(restricting("e-2", T2, "legal-claims", null, recorded)),
+        stands,
+      );
+      expect(added).toMatchObject({
+        id: "e-2",
+        timestamp: T2,
+        payload: {
+          restrictions: [
+            { ground: "accuracy-contested", categories: ["invoices"], since: T1 },
+            { ground: "legal-claims", categories: null, since: T2 },
+          ],
+        },
+      });
+      expect(await rowsOf(storage)).toEqual([
+        { ground: "accuracy-contested", category: "invoices", since: T1 },
+        { ground: "legal-claims", category: null, since: T2 },
+      ]);
+    }
+  });
+
+  it("leaves such a restriction to a change dated after it that the stream holds, on a copy as by hand", async () => {
+    for (const stands of [undefined, "behind", "written"] as const) {
+      const storage = await memory().createStorage();
+      await again(storage, restricting("e-9", T3, "accuracy-contested", null));
+      expect(
+        await again(storage, intention(restricting("e-1", T2, "legal-claims", null)), stands),
+      ).toBeNull();
+      expect(await rowsOf(storage)).toEqual([
+        { ground: "accuracy-contested", category: null, since: T3 },
+      ]);
+    }
+  });
+
+  it("leaves to whoever asked a lift, or its announcement, that does not say where the database stood, though it would lift what the person holds", async () => {
+    for (const stands of [undefined, "behind", "written"] as const) {
+      const storage = await memory().createStorage();
+      await again(storage, restrictedEntry("e-1", T1));
+      for (const left of [
+        liftedEntry("e-2", T2, ["legal-claims"], []),
+        announcedEntry("e-3", T2, ["legal-claims"]),
+      ]) {
+        expect(await again(storage, intention(left), stands)).toBeNull();
+      }
+      expect(await rowsOf(storage)).toEqual([
+        { ground: "legal-claims", category: null, since: T1 },
+      ]);
+      expect(await storage.scheduler.list()).toEqual([]);
+      expect(await storage.eventStore.lastPosition()).toBe(1);
+    }
   });
 
   it("decides as a hand would an entry that does not say where the database stood, though told it stands where it was written", async () => {

@@ -1154,7 +1154,7 @@ describe("redact, in detail", () => {
         ],
       },
       committed: false,
-      reached: { position: 2, generation: 0 },
+      reached: { position: 2, generation: 0, restores: 0 },
     });
     expect(copy?.redaction).toEqual({
       events: [{ ...target(registered, ["email"]), schemaVersion: 1 }],

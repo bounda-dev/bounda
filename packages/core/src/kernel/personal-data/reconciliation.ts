@@ -18,7 +18,7 @@ import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/aga
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
-import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { RESTORE_COVERED, RESTORE_GENERATION, RESTORES_FOUND } from "../shared/restores.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
@@ -50,7 +50,7 @@ import {
   tidyRedactionRows,
   withdrawn,
 } from "./redaction-withdrawal.ts";
-import { restrictAgain, restrictionDue } from "./restriction-again.ts";
+import { restrictAgain, restrictionDue, type Stands } from "./restriction-again.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
 /**
@@ -263,16 +263,19 @@ export const dueKeysOf: DueKeysOfFunction =
 export interface DatabaseStand {
   readonly generation: number;
   readonly position: number;
+  readonly restores: number;
 }
 
 export interface StandOfFunction {
   (storage: Pick<Storage, "checkpointStore" | "eventStore">): Promise<DatabaseStand>;
 }
 
-// Where the database stands: its restore generation, which only goes up, and its newest event.
+// Where the database stands: its restore generation, which only goes up, its newest event, and the
+// restores it counted.
 export const standOf: StandOfFunction = async ({ checkpointStore, eventStore }) => ({
   generation: await checkpointStore.get(RESTORE_GENERATION),
   position: await eventStore.lastPosition(),
+  restores: await checkpointStore.get(RESTORES_FOUND),
 });
 
 export interface StandsShortOfFunction {
@@ -398,9 +401,9 @@ export interface ApplyEntryAgainArgs {
   // Whether the entry is written to the ledger first, once it is found due, as it is when it comes
   // from elsewhere than the ledger.
   readonly record: boolean;
-  // Whether the database stands where the entry was written, or past it, and went back to no copy
-  // since, which `restrictAgain` takes of an entry read from the ledger.
-  readonly stood?: boolean;
+  // Where the database stands by an entry read from the ledger, which `restrictAgain` takes of it:
+  // a copy from before it, unless said otherwise.
+  readonly stands?: Stands;
   readonly actor?: string | undefined;
 }
 
@@ -449,7 +452,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   ledger,
   entry,
   record,
-  stood = false,
+  stands = "behind",
   actor,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
@@ -553,7 +556,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       concurrencyRetries,
       intentions,
       entry: restricting,
-      ...(record ? {} : { stands: stood ? ("written" as const) : ("behind" as const) }),
+      ...(record ? {} : { stands }),
       actor,
       portOf: currentPort(recipients),
     });
@@ -856,7 +859,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
-    stood: boolean,
+    stands: Stands,
   ): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -871,9 +874,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       retentionDue,
       redactions,
       ledger,
-      entry: appliedEntryOf(entry),
+      entry: namedBy(entry),
       record: false,
-      stood,
+      stands,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
     return kind;
@@ -1151,7 +1154,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
             try {
-              kind = await appliedAgain(entry, store, await stood(entry, covered, started));
+              kind = await appliedAgain(entry, store, await standsBy(entry, started));
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;
@@ -1291,21 +1294,29 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     standsShortOf(stand, reached) ||
     (Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached));
 
-  // Whether the database stands where an intention was written, or past it, having gone back to no
-  // copy since: the rows are then those a change of restrictions was planned on, or others that
-  // overtook it, never those a copy brought back.
-  const stood = async (
-    entry: ForgetLedgerEntry,
-    covered: number,
-    started: DatabaseStand,
-  ): Promise<boolean> => {
-    const { committed, reached, forgottenAt } = entry;
-    return (
-      committed === false &&
-      reached !== undefined &&
-      since(entry, covered) &&
-      !writtenAhead({ reached, forgottenAt }, await standOf(storage), started)
-    );
+  // `written` where the database is the one an intention was written on, having counted no restore
+  // since, and stands where the intention says or past it: the rows are then those a change of
+  // restrictions was planned on, or others that overtook it, never those a copy brought back. The
+  // count tells it, not the clocks: an intention dated after a restore was counted, by a clock
+  // ahead, was still written before it. An entry that names another says where its record was
+  // written, not where the change it names was planned.
+  const standsBy = async (entry: ForgetLedgerEntry, started: DatabaseStand): Promise<Stands> => {
+    const { appliedAgain: names, committed, reached, forgottenAt } = entry;
+    if (names !== undefined || committed !== false || reached === undefined) return "behind";
+    const stand = await standOf(storage);
+    return reached.restores === stand.restores &&
+      !writtenAhead({ reached, forgottenAt }, stand, started)
+      ? "written"
+      : "behind";
+  };
+
+  // What the pass commits again of an entry: of one that names another, the entry named, as the
+  // ledger read it committing, since the record's `committed` and `reached` tell of the record
+  // alone.
+  const namedBy = (entry: ForgetLedgerEntry): ForgetLedgerEntry => {
+    if (entry.appliedAgain === undefined) return entry;
+    const { committed: _, reached: __, ...named } = appliedEntryOf(entry);
+    return named;
   };
 
   // No row reads as a hold that ended long ago, after no failure.

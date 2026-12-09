@@ -74,7 +74,7 @@ const lines = (...entries: readonly unknown[]): string =>
 const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position, a generation and, at most, a count of restores, and "appliedAgain" only as an "eventId" and a "forgottenAt"';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -85,6 +85,12 @@ describe("parseLedgerEntries", () => {
       { ...base, fingerprints: ["k-1"], categories: ["contact"], reason: "retention" },
       { ...base, eventId: "e-2", restriction: restricted, committed: false },
       { ...base, eventId: "e-3", restriction: announced, reached: { position: 4, generation: 1 } },
+      {
+        ...base,
+        eventId: "e-3b",
+        restriction: announced,
+        reached: { position: 4, generation: 1, restores: 2 },
+      },
       { ...base, eventId: "e-4", restriction: lifted },
       { ...base, eventId: "e-5", redaction },
       {
@@ -169,6 +175,7 @@ describe("parseLedgerEntries", () => {
       { ...base, committed: true },
       { ...base, reached: { position: 1 } },
       { ...base, reached: { position: 1.5, generation: 0 } },
+      { ...base, reached: { position: 1, generation: 0, restores: "2" } },
       { ...base, appliedAgain: "e-0" },
       { ...base, appliedAgain: { eventId: "", forgottenAt: AT } },
       { ...base, appliedAgain: { eventId: "e-0", forgottenAt: "yesterday" } },

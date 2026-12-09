@@ -67,6 +67,13 @@ export interface LedgerDisclosure {
 export interface LedgerReached {
   readonly position: number;
   readonly generation: number;
+  /**
+   * How many restores the database had counted, which each restore counted moves past every count
+   * before: a database that counted another since is not the one the intention was written on,
+   * whatever its position and the clocks say. Absent from an entry written before Bounda kept it,
+   * which is read as written on another database.
+   */
+  readonly restores?: number;
 }
 
 /**

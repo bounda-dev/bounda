@@ -941,7 +941,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a change of restrictions' intention once it would no longer change the restrictions held", async () => {
+  it("removes a change of restrictions' intention once it would no longer change the restrictions held, and a lift's, or its announcement's, that does not say where the database stood", async () => {
     const ground = "accuracy-contested";
     const lifting = { personId: "p-1", grounds: [ground], categories: null } as const;
     const restricted: LedgerRestriction = {
@@ -963,16 +963,23 @@ describe("pruning intentions nothing applies, with no app running", () => {
     };
     // Held since before the intention, by a change it was not planned on.
     const row: StoredRestriction = { ground, category: null, since: at(4) };
-    for (const [restriction, rows, expected] of [
-      [restricted, [], KEPT],
-      [restricted, [row], REMOVED],
-      [lifted, [row], KEPT],
-      [lifted, [], REMOVED],
-      [announced, [row], KEPT],
-      [announced, [], REMOVED],
+    const placed = { reached: { generation: 0, position: 0 } };
+    for (const [restriction, rows, where, expected] of [
+      [restricted, [], {}, KEPT],
+      [restricted, [row], {}, REMOVED],
+      [lifted, [row], placed, KEPT],
+      [lifted, [], placed, REMOVED],
+      [announced, [row], placed, KEPT],
+      [announced, [], placed, REMOVED],
+      // Left to whoever asked: the reconciliation applies nothing of it.
+      [lifted, [row], {}, REMOVED],
+      [announced, [row], {}, REMOVED],
     ] as const) {
       expect(
-        await pruneIntention({ restriction, fingerprints: undefined }, { restrictions: rows }),
+        await pruneIntention(
+          { restriction, fingerprints: undefined, ...where },
+          { restrictions: rows },
+        ),
       ).toEqual(expected);
     }
   });
@@ -1063,6 +1070,41 @@ describe("pruning intentions nothing applies, with no app running", () => {
         ledger,
         forgotten: unknown,
         withStorage: opening(database({ ...held, refused })).withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        rules: () => RULES,
+      });
+    };
+
+    expect(await pruned([intention])).toEqual(KEPT);
+    expect(await pruned([intention, { ...withdrawalOf(intention), committed: false }])).toEqual({
+      ...REMOVED,
+      entries: 2,
+    });
+    // Its refusal row in the database, though the ledger never took the withdrawal.
+    expect(await pruned([intention], [intention.eventId])).toEqual(REMOVED);
+  });
+
+  it("removes a change of restrictions' intention, with its withdrawal, once the ledger holds that its change gave it up, though it would still restrict the person", async () => {
+    const restriction: LedgerRestriction = {
+      type: PROCESSING_RESTRICTED_EVENT,
+      payload: {
+        personId: "p-1",
+        ground: "accuracy-contested",
+        categories: null,
+        restrictions: [{ ground: "accuracy-contested", categories: null, since: at(3) }],
+      },
+    };
+    const intention = entry("1", 3, { committed: false, restriction });
+    const pruned = async (
+      entries: readonly ForgetLedgerEntry[],
+      refused: readonly string[] = [],
+    ) => {
+      const ledger = await landedLedgerWith([...entries, entry("2", -1)]);
+      return prune({
+        ledger,
+        forgotten: unknown,
+        withStorage: opening(database({ refused })).withStorage,
         keepForMs: KEEP_FOR_MS,
         now: NOW,
         rules: () => RULES,

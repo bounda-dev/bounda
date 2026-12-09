@@ -595,7 +595,9 @@ describe("the forget ledger", () => {
         ...entry(event.aggregateId, event.id, new Date(event.timestamp)),
         fingerprints: [],
         // The intention kept where the database stood: c-0's forgetting before it.
-        ...(event.aggregateId === "c-1" ? { reached: { position: 1, generation: 1 } } : {}),
+        ...(event.aggregateId === "c-1"
+          ? { reached: { position: 1, generation: 1, restores: 0 } }
+          : {}),
       })),
     );
     expect(events.map((event) => event.aggregateId)).toEqual(["c-0", "c-1"]);
@@ -1104,7 +1106,7 @@ describe("the forget ledger", () => {
       {
         ...entry("c-1", forgetting?.id ?? "", START),
         fingerprints: [expect.any(String)],
-        reached: { position: 1, generation: 1 },
+        reached: { position: 1, generation: 1, restores: 0 },
       },
     ];
     expect(await (await opened(ledgerAdapter)).read({ limit: 10 })).toEqual(appended);
@@ -1125,7 +1127,7 @@ describe("the forget ledger", () => {
       {
         ...entry("c-1", forgetting?.id ?? "", START, ["default"]),
         fingerprints: [expect.any(String)],
-        reached: { position: 1, generation: 1 },
+        reached: { position: 1, generation: 1, restores: 0 },
       },
     ]);
     await register("c-2");
@@ -1165,7 +1167,7 @@ describe("the forget ledger", () => {
       ...elsewhere,
       eventId: expect.any(String),
       forgottenAt: START.toISOString(),
-      reached: { position: 3, generation: 1 },
+      reached: { position: 3, generation: 1, restores: 0 },
       appliedAgain: { eventId: elsewhere.eventId, forgottenAt: elsewhere.forgottenAt },
     });
     expect(await forgotten()).toEqual([
@@ -1600,7 +1602,7 @@ describe("the intention a forgetting records first", () => {
       reason: "requested",
       fingerprints: [expect.any(String)],
       committed: false,
-      reached: { position: 1, generation: 1 },
+      reached: { position: 1, generation: 1, restores: 0 },
     });
     expect(await app.exportPersonalData("c-1")).toMatchObject({
       events: [{ data: { name: "name of c-1" } }],

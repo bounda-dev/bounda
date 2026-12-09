@@ -253,7 +253,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     // Where the database stood when the restriction was applied, not where its entry was written.
     const restricted = records.find(({ appliedAgain }) => appliedAgain?.eventId === "e-restrict");
     expect(restricted?.reached).not.toEqual({ position: 99, generation: 9 });
-    expect(restricted?.reached).toEqual({ generation: 1, position: 4 });
+    expect(restricted?.reached).toEqual({ generation: 1, position: 4, restores: 0 });
 
     // Run again, it applies nothing more.
     expect(await app.applyAgain(entries)).toEqual([

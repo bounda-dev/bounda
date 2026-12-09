@@ -820,9 +820,18 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   return answer(personId, changed);
 };
 
+// Whether the announcement that scheduled a lift still stands, for every category the entry names:
+// no restriction of its ground committed since, which calls it off though a worker had claimed
+// the entry before the restriction cancelled it.
+const announcedStill = (
+  pending: PendingLifts,
+  { ground, categories }: Pick<LiftRestrictionPayload, "ground" | "categories">,
+): boolean =>
+  (categories ?? [null]).every((category) => pending.get(ground)?.has(category) === true);
+
 /**
- * Lifts what an announcement scheduled, once its notice has run: what still matches then, which a
- * `restrict` on the ground since would have cancelled.
+ * Lifts what an announcement scheduled, once its notice has run: what still matches then, and
+ * nothing once a `restrict` on the ground since called the announcement off.
  */
 export const liftAnnounced: LiftAnnouncedFunction = async ({
   storage,
@@ -837,6 +846,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   context,
   report,
 }) => {
+  const lift = liftPlan(clock, personId, payload.ground, payload.categories);
   const changed = await change({
     storage,
     ids,
@@ -848,7 +858,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     personId,
     context,
     changing: report?.changing,
-    plan: liftPlan(clock, personId, payload.ground, payload.categories),
+    plan: (rows, _at, pending) => (announcedStill(pending, payload) ? lift(rows) : null),
   });
   report?.changed(unrestrictionDetail(changed.event, payload.ground, payload.categories));
   logger.info("processing restriction lifted", {

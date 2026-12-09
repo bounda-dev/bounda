@@ -916,12 +916,13 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     },
     found: () => checkpoints.get(RESTORES_FOUND),
     reached: async () => {
-      const [generation, position] = await Promise.all([
+      const [generation, position, restores] = await Promise.all([
         checkpoints.get(RESTORE_GENERATION),
         events.lastPosition(),
+        checkpoints.get(RESTORES_FOUND),
       ]);
       if (marks !== null) await raiseAt(RESTORE_MARK, generation, clock.now().getTime());
-      return { generation, position };
+      return { generation, position, restores };
     },
     saw: (event) => {
       if (witness === null || event.position > witness.position) {

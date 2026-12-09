@@ -128,8 +128,13 @@ const disclosureOf = (value: unknown): LedgerDisclosure | null => {
   return named ? ledgerDisclosureOf(value) : null;
 };
 
-const isReached = (value: unknown): boolean =>
-  ["position", "generation"].every((name) => Number.isSafeInteger(fieldOf(value, name)));
+const isReached = (value: unknown): boolean => {
+  const restores = fieldOf(value, "restores");
+  return (
+    ["position", "generation"].every((name) => Number.isSafeInteger(fieldOf(value, name))) &&
+    (restores === undefined || Number.isSafeInteger(restores))
+  );
+};
 
 const isPosition = (value: unknown): value is ForgetLedgerPosition =>
   isName(fieldOf(value, "eventId")) && isTime(fieldOf(value, "forgottenAt"));
@@ -163,7 +168,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (appliedAgain !== undefined && !isPosition(appliedAgain))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position, a generation and, at most, a count of restores, and "appliedAgain" only as an "eventId" and a "forgottenAt"`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
