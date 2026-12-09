@@ -101,7 +101,7 @@ EOF
 - Fix the issue, re-stage, and create a NEW commit.
 - Never amend unless the user explicitly asks.
 
-**Note:** Formatting is handled automatically — the `PostToolUse` hook runs `biome check --write` on every file edit, and lefthook runs `biome check --write` on staged files at pre-commit. Run `pnpm check` before committing; typecheck and tests are not run by the hook.
+**Note:** Formatting is handled automatically — the `PostToolUse` hook runs `biome check --write` on every file edit, and lefthook runs `biome check --write` on staged files at pre-commit. Run the tests of what the commit changes before committing, and `pnpm check` before pushing; typecheck and tests are not run by the hook.
 
 ### `pr`
 
@@ -148,7 +148,7 @@ EOF
 
 ### Pre-push review
 
-Runs without the user asking for it: in `pr` before the first push, in `pr ready` over the whole branch, and before pushing follow-up commits to a PR that is out of draft. A draft PR's phase pushes skip it, because `pr ready` reviews them together.
+Runs without the user asking for it: in `pr` before the first push, in `pr ready` over the whole branch, and before pushing follow-up commits to a PR that is out of draft. A draft PR's phase pushes skip it, because `pr ready` reviews them together. So does a branch another whole-branch review already covered at the same commits: one review per logical change.
 
 1. Start `pnpm check` in the background and, meanwhile, invoke the `code-review` skill with the branch as target (the diff against `main`) and an explicit level, since without one it reuses whatever level the user typed last. Both only read the sources, so they can run together; never alongside a Stryker run.
 
@@ -156,9 +156,11 @@ Runs without the user asking for it: in `pr` before the first push, in `pr ready
    |---|---|
    | Only docs, `skills/`, `.github/`, config or tooling | `medium` |
    | Runtime code: `packages/*/src`, the generator, `create-bounda` templates, public types | `high` |
-   | Concurrency or crash safety: claims, inbox, locks, transactions, retries, dead letters, scheduled commands | `max` |
+   | Concurrency or crash safety: claims, inbox, locks, transactions, retries, dead letters, scheduled commands | `high`, plus the independent reviewer below |
 
    A diff that spans rows takes the highest.
+
+   For the last row, also start one sub-agent with a clean context and the diff, told to break the change rather than to read it: it writes throwaway tests outside the repository and runs them against races, a process that stops between two writes, and a restore. `max` and `ultra` start many reviewers whatever the size of the diff: use them only when the user asks.
 
 2. Fix the confirmed findings. Report the plausible ones to the user instead of fixing them silently, and note out-of-scope findings rather than fixing them inline.
 3. If anything changed, run `pnpm check` again and check its exit code; commit the fixes in new commits only when it is green, then push.
@@ -168,7 +170,7 @@ A review per logical change, not per commit or per phase: do not run it in `comm
 
 ### `pr draft`
 
-Create a draft PR early so progress is tracked on GitHub from the start. Used by `/lead` after the first phase commit.
+Create a draft PR early so progress is tracked on GitHub from the start.
 
 **Inputs:** plan title, plan objective, branch name, completed phase count, total phase count.
 
@@ -197,7 +199,7 @@ Create a draft PR early so progress is tracked on GitHub from the start. Used by
 
 ### `pr ready`
 
-Update the PR body with the full phase log and move it out of draft. Used by `/lead` after all phases are complete.
+Update the PR body with the full phase log and move it out of draft.
 
 **Inputs:** PR number, phase log (YAML), plan title, plan objective.
 
@@ -324,4 +326,4 @@ git push origin <branch>
 - Never skip hooks (`--no-verify`, `--no-gpg-sign`).
 - Never use `git add -A` or `git add .` — stage files by name.
 - Do not commit files that may contain secrets (`.env`, credentials).
-- Do not push unless the user explicitly asks.
+- Push your own branch once `pnpm check` is green and the pre-push review is done; no confirmation per push.
