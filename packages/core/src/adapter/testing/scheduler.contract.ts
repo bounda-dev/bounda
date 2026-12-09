@@ -68,6 +68,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
         command: testCommand("1"),
         executeAt: at(1_000).toISOString(),
         scheduledAt: at(1_000).toISOString(),
+        schemaVersion: 1,
         context: testContext,
         attempts: 0,
         persons,
@@ -432,6 +433,37 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
       expect(await scheduler.list()).toMatchObject([{ executeAt: at(9).toISOString() }]);
     });
 
+    it("keeps the schema version a command's payload is written in, 1 when left out, as part of the command", async () => {
+      const entry: ScheduleArgs = {
+        dedupeKey: "a",
+        command: testCommand("1"),
+        executeAt: at(0),
+        scheduledAt: at(0),
+        context: testContext,
+        keepTimingOfSameCommand: true,
+      };
+      await scheduler.schedule(entry);
+      await scheduler.schedule({ ...entry, dedupeKey: "b", schemaVersion: 2 });
+      expect((await scheduler.list()).map(({ schemaVersion }) => schemaVersion)).toEqual([1, 2]);
+      const [claimed] = await scheduler.claimDue({ now: at(1), limit: 1, leaseMs: 60_000 });
+      if (claimed === undefined) throw new Error("nothing claimed");
+      expect(claimed.schemaVersion).toBe(1);
+      await scheduler.fail({ claim: claimed, error: "boom", retryAt: at(5_000) });
+
+      await scheduler.schedule({ ...entry, schemaVersion: 1 });
+      expect(await scheduler.get("a")).toMatchObject({
+        executeAt: at(5_000).toISOString(),
+        attempts: 1,
+        schemaVersion: 1,
+      });
+      await scheduler.schedule({ ...entry, schemaVersion: 2 });
+      expect(await scheduler.get("a")).toMatchObject({
+        executeAt: at(0).toISOString(),
+        attempts: 0,
+        schemaVersion: 2,
+      });
+    });
+
     it("replaces the schedule when the same key is scheduled again", async () => {
       await scheduler.schedule({
         dedupeKey: "timeout:order:1",
@@ -656,6 +688,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
         command: testCommand("a"),
         executeAt: at(1_000).toISOString(),
         scheduledAt: at(1_000).toISOString(),
+        schemaVersion: 1,
         context: testContext,
         attempts: 0,
         persons: [held("c-1", "1")],
@@ -680,6 +713,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
         command: testCommand("d"),
         executeAt: at(500).toISOString(),
         scheduledAt: at(500).toISOString(),
+        schemaVersion: 1,
         context: testContext,
         attempts: 0,
         persons: [held("c-1", "1"), held("c-3", "3")],
@@ -776,6 +810,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
           command: testCommand("1", sealed),
           executeAt: at(1_500).toISOString(),
           scheduledAt: at(1_000).toISOString(),
+          schemaVersion: 1,
           context: testContext,
           attempts: 1,
           persons: [held("c-1", "1")],
@@ -785,6 +820,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
           command: testCommand("2", sealed),
           executeAt: at(2_000).toISOString(),
           scheduledAt: at(2_000).toISOString(),
+          schemaVersion: 1,
           context: testContext,
           attempts: 0,
           persons: [held("c-1", "1")],
@@ -858,6 +894,7 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
         command: testCommand("a"),
         executeAt: at(3_000).toISOString(),
         scheduledAt: at(500).toISOString(),
+        schemaVersion: 1,
         context: testContext,
         attempts: 0,
         persons: [held("c-1", "1")],

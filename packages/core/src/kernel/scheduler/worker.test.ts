@@ -567,6 +567,8 @@ describe("scheduled command worker", () => {
         aggregateId: "o-1",
         errorType: "terminal",
         payload: { orderId: "o-1", total: 99 },
+        schemaVersion: 1,
+        scheduledAt: "2026-01-01T00:00:00.000Z",
       },
     ]);
     await expect(

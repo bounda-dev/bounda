@@ -253,10 +253,11 @@ export const deferWrites: DeferWritesFunction = ({
         scheduled.delete(dedupeKey);
         recorded.push((target) => target.scheduler.cancel(dedupeKey));
       }
-      return named.map(({ dedupeKey, command, executeAt, context, persons }) => ({
+      return named.map(({ dedupeKey, command, executeAt, schemaVersion, context, persons }) => ({
         dedupeKey,
         command,
         executeAt: executeAt.toISOString(),
+        schemaVersion: schemaVersion ?? 1,
         context,
         attempts: 0,
         persons: persons ?? [],

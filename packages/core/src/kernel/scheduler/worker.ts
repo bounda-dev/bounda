@@ -477,6 +477,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       firstFailedAt: now,
       lastFailedAt: now,
       payload: entry.command.payload,
+      schemaVersion: entry.schemaVersion,
+      ...(entry.scheduledAt === undefined ? {} : { scheduledAt: entry.scheduledAt }),
       ...(entry.persons === undefined ? {} : { persons: entry.persons }),
     };
   };

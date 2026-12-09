@@ -32,7 +32,7 @@ export interface CreateSqliteDeadLetterStoreFunction {
 }
 
 const COLUMNS =
-  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id"';
+  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id", "schema_version", "scheduled_at"';
 
 const personsOf = (row: Record<string, unknown>): { persons?: KeyedPerson[] } => {
   const persons = JSON.parse(String(row.persons)) as KeyedPerson[];
@@ -74,6 +74,12 @@ const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
   ...(row.payload === null || row.payload === undefined
     ? {}
     : { payload: JSON.parse(String(row.payload)) as unknown }),
+  ...(row.schema_version === null || row.schema_version === undefined
+    ? {}
+    : { schemaVersion: Number(row.schema_version) }),
+  ...(row.scheduled_at === null || row.scheduled_at === undefined
+    ? {}
+    : { scheduledAt: String(row.scheduled_at) }),
   ...personsOf(row),
 });
 
@@ -120,7 +126,7 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
   return {
     add: async (letter) => {
       await db.run(
-        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, ?, ?, ?, ?, ?) ON CONFLICT ("id") DO NOTHING`,
+        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', NULL, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT ("id") DO NOTHING`,
         [
           letter.id,
           letter.kind,
@@ -143,6 +149,8 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
           letter.statePerson ?? null,
           JSON.stringify(letter.readPersons ?? []),
           letter.instanceId ?? null,
+          letter.schemaVersion ?? null,
+          letter.scheduledAt ?? null,
         ],
       );
       return (await get(letter.id)) as StoredDeadLetter;

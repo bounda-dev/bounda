@@ -17,6 +17,11 @@ export interface ScheduledCommand {
    * for an entry stored before Bounda recorded it.
    */
   readonly scheduledAt?: string;
+  /**
+   * The schema version of the command's payload, which its upcasts bring to the current one when
+   * it runs: 1 for an entry stored before Bounda recorded it.
+   */
+  readonly schemaVersion: number;
   readonly context: CausationContext;
   readonly attempts: number;
   readonly persons?: readonly KeyedPerson[];
@@ -50,6 +55,11 @@ export interface ScheduleArgs {
    * exactly what it holds keeps the time it was first scheduled.
    */
   readonly scheduledAt: Date;
+  /**
+   * The schema version the payload is written in, part of the command: 1 when left out, as for
+   * the runtime's own commands.
+   */
+  readonly schemaVersion?: number;
   readonly context: CausationContext;
   /**
    * When the key already holds this very command with this context, leave the entry as it is,

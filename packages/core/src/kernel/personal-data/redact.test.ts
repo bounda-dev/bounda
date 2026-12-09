@@ -310,6 +310,7 @@ describe("redact", () => {
           } satisfies RedactionScrubPayload,
         },
         executeAt: at.toISOString(),
+        schemaVersion: 1,
         context: startedBy("c", undefined),
         attempts: 0,
       },

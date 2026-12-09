@@ -28,6 +28,7 @@ const toScheduled = ({
   command,
   executeAt,
   scheduledAt,
+  schemaVersion,
   context,
   attempts,
   persons,
@@ -40,6 +41,7 @@ const toScheduled = ({
   },
   executeAt,
   ...(scheduledAt === undefined ? {} : { scheduledAt }),
+  schemaVersion,
   context: jsonCopy(context),
   attempts,
   ...(persons === undefined ? {} : { persons: jsonCopy(persons) }),
@@ -47,6 +49,7 @@ const toScheduled = ({
 
 const sameCommand = (a: ScheduledCommand, b: ScheduledCommand): boolean =>
   JSON.stringify(a.command) === JSON.stringify(b.command) &&
+  a.schemaVersion === b.schemaVersion &&
   JSON.stringify(a.context) === JSON.stringify(b.context) &&
   JSON.stringify(a.persons ?? []) === JSON.stringify(b.persons ?? []);
 
@@ -69,6 +72,7 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
       command,
       executeAt,
       scheduledAt,
+      schemaVersion = 1,
       context,
       keepTimingOfSameCommand,
       persons = [],
@@ -82,6 +86,7 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
         },
         executeAt: executeAt.toISOString(),
         scheduledAt: scheduledAt.toISOString(),
+        schemaVersion,
         context: jsonCopy(context),
         attempts: 0,
         ...(persons.length === 0 ? {} : { persons: jsonCopy(persons) }),

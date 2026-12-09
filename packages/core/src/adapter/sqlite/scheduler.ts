@@ -24,7 +24,7 @@ export interface CreateSqliteSchedulerFunction {
 }
 
 const COLUMNS =
-  '"dedupe_key", "command_type", "aggregate_id", "payload", "execute_at", "context", "attempts", "persons", "scheduled_at"';
+  '"dedupe_key", "command_type", "aggregate_id", "payload", "execute_at", "context", "attempts", "persons", "scheduled_at", "schema_version"';
 
 const toScheduled = (row: Record<string, unknown>): ScheduledCommand => {
   const persons = JSON.parse(String(row.persons)) as KeyedPerson[];
@@ -39,6 +39,7 @@ const toScheduled = (row: Record<string, unknown>): ScheduledCommand => {
     ...(row.scheduled_at === null || row.scheduled_at === undefined
       ? {}
       : { scheduledAt: String(row.scheduled_at) }),
+    schemaVersion: Number(row.schema_version),
     context: JSON.parse(String(row.context)) as CausationContext,
     attempts: Number(row.attempts),
     ...(persons.length === 0 ? {} : { persons }),
@@ -82,12 +83,13 @@ export const createSqliteScheduler: CreateSqliteSchedulerFunction = ({ db, table
       command,
       executeAt,
       scheduledAt,
+      schemaVersion = 1,
       context,
       keepTimingOfSameCommand,
       persons = [],
     }) =>
       db.run(
-        `INSERT INTO ${table} (${COLUMNS}, "claimed_at", "last_error", "revision") VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, 0)
+        `INSERT INTO ${table} (${COLUMNS}, "claimed_at", "last_error", "revision") VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, 0)
        ON CONFLICT ("dedupe_key") DO UPDATE SET
          "command_type" = excluded."command_type",
          "aggregate_id" = excluded."aggregate_id",
@@ -96,6 +98,7 @@ export const createSqliteScheduler: CreateSqliteSchedulerFunction = ({ db, table
          "context" = excluded."context",
          "persons" = excluded."persons",
          "scheduled_at" = excluded."scheduled_at",
+         "schema_version" = excluded."schema_version",
          "attempts" = 0,
          "last_error" = NULL,
          "revision" = ${table}."revision" + 1
@@ -103,6 +106,7 @@ export const createSqliteScheduler: CreateSqliteSchedulerFunction = ({ db, table
          ${table}."command_type" = excluded."command_type"
          AND ${table}."aggregate_id" = excluded."aggregate_id"
          AND ${table}."payload" = excluded."payload"
+         AND ${table}."schema_version" = excluded."schema_version"
          ${keepTimingOfSameCommand === true ? "" : `AND ${table}."execute_at" = excluded."execute_at"`}
          AND ${table}."context" = excluded."context"
          AND ${table}."persons" = excluded."persons"
@@ -116,6 +120,7 @@ export const createSqliteScheduler: CreateSqliteSchedulerFunction = ({ db, table
           JSON.stringify(context),
           JSON.stringify(persons),
           scheduledAt.toISOString(),
+          schemaVersion,
         ],
       ),
     cancel: (dedupeKey) => db.run(`DELETE FROM ${table} WHERE "dedupe_key" = ?`, [dedupeKey]),

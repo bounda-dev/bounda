@@ -691,6 +691,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         command: { type, payload: stored, aggregateId },
         executeAt,
         scheduledAt: clock.now(),
+        schemaVersion: runtime.schemaVersion,
         context: {
           correlationId: command.metadata.correlationId,
           causationId: command.metadata.causationId,

@@ -142,6 +142,24 @@ const earlierForgettingsStatements = (tables: StorageTables): readonly string[] 
 const columnsOf = async (tx: SqlExecutor, table: string): Promise<ReadonlySet<string>> =>
   new Set((await tx.all(`PRAGMA table_info(${table})`, [])).map((column) => String(column.name)));
 
+// The schema version of a scheduled command's payload, 1 for those stored before, and that of a
+// scheduled letter's with when its command was scheduled, none for letters filed before.
+const keepCommandVersions = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  // Each read before any write, so a libSQL server sends the writes in one request.
+  const commands = (await columnsOf(tx, tables.scheduledCommands)).has("schema_version");
+  const letters = (await columnsOf(tx, tables.deadLetters)).has("schema_version");
+  if (!commands) {
+    await tx.run(
+      `ALTER TABLE ${tables.scheduledCommands} ADD COLUMN "schema_version" INTEGER NOT NULL DEFAULT 1`,
+      [],
+    );
+  }
+  if (!letters) {
+    await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "schema_version" INTEGER`, []);
+    await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "scheduled_at" TEXT`, []);
+  }
+};
+
 /**
  * The first migration: creates the storage tables, or takes in those an unversioned database
  * holds, created by any version from 0.2.0 on, with the columns they lack and what those columns
@@ -507,6 +525,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
           [],
         ),
     },
+    { version: 18, migrate: (tx) => keepCommandVersions(tx, tables) },
   ],
 });
 

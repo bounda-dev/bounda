@@ -85,6 +85,17 @@ export interface StoredDeadLetter {
    */
   readonly payload?: unknown;
   /**
+   * Only on `scheduled` letters: the schema version `payload` is written in, which the command's
+   * upcasts bring to the current one when it is retried. Absent on a letter filed before Bounda
+   * recorded it, which holds version 1.
+   */
+  readonly schemaVersion?: number;
+  /**
+   * Only on `scheduled` letters: when the dropped command was scheduled. Absent on a letter filed
+   * before Bounda recorded it, or whose entry was stored before Bounda recorded that time.
+   */
+  readonly scheduledAt?: string;
+  /**
    * Only on `scheduled` letters whose payload holds personal fields sealed: whose they are, with
    * the key each is sealed under, as the scheduled command named them. What `forget` removes a
    * letter by: a policy or process letter names nobody here, so a forget leaves it, its instance
