@@ -286,11 +286,13 @@ store is not rewritten. `formerly` stands alone when only the name changed, and 
 During a rolling deploy, an instance of the earlier code that meets an event written under the new
 name cannot tell it was renamed: it answers [`SCHEMA_AHEAD`](#what-the-runtime-checks), as for
 any type newer code wrote. Its restart is refused once an instance of the new code has started,
-whether or not it wrote anything: that start records the rename, and the earlier code declares
-what a new event under the old name would. Roll forward
-([deploying a change to events](/guides/deployment/#deploying-a-change-to-events)). The new code
-reads what earlier instances still write under the old name, in any version its upcasters cover,
-and a backup taken before the rename restores as it is: its events are read by their names.
+whether or not it wrote anything: that start records the rename, and the earlier code takes the old
+name without the new one, as a new event under the old name would. Roll forward
+([deploying a change to events](/guides/deployment/#deploying-a-change-to-events)). The code
+before a rename back is the exception: it declares the same names, another of them current, so it
+starts. The new code reads what earlier instances still write under the old name, in any version
+its upcasters cover, and a backup taken before the rename restores as it is: its events are read by
+their names.
 
 ## Merging event types
 
@@ -461,10 +463,10 @@ have left that field in the clear, as [marks that disagree](#what-a-start-refuse
 keeps the category it was sealed in.
 
 Taking a retired type back under another name is a rename as well: delete its retired module, and
-list its name in the `formerly` of the event that takes it. Under its own name it never comes back:
-once a start recorded it retired, the start refuses an event named as it, which would read the
-retired events as its own. This holds the code from before the retirement as well, which declares
-the same: roll forward. If it was itself renamed before it was
+list its name in the `formerly` of the event that takes it. Once a start recorded it retired, a
+start refuses an event named as it, which would read the retired events as its own, and so refuses
+the code from before the retirement: roll forward. Its name comes back only in a second deploy,
+renaming back the event that took it. If it was itself renamed before it was
 retired, its upcast module holds its own `formerly`: move those names too, oldest first and ahead
 of its name, and its `merged` into that event's `merged`, and delete that module. Every fold
 applies its events again, so the aggregate's snapshots are folded again; the marks of today seal
@@ -545,7 +547,8 @@ with every name this code gives otherwise:
 
 During a rolling deploy, code from before a rename, a retirement or a merge is refused this way as
 soon as an instance of the new code has started, which records the change, whether or not it wrote
-anything: roll forward. A deploy that adds an event leaves it be.
+anything: roll forward. A deploy that adds an event, reorders a `formerly` or renames an event
+back leaves it be.
 
 A retired type whose events the store holds is then checked against the marks the store recorded:
 

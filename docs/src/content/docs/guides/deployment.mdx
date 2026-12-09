@@ -289,8 +289,9 @@ event types tells each instance which events it can read
   restart is refused once an instance of the new code has started, which records the rename,
   whether or not it wrote anything, and so after a deploy that retires or merges a type
   ([what a start refuses](/guides/changing-events/#what-a-start-refuses)); one that only adds an
-  event leaves it be. The new code reads what instances of the previous code still write under the
-  old name, and a backup from before the rename restores as it is.
+  event, reorders a `formerly` or renames an event back leaves it be. The new code reads what
+  instances of the previous code still write under the old name, and a backup from before the
+  rename restores as it is.
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
