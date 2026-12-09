@@ -67,7 +67,7 @@ import {
 import { redactionSeals } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
-import { restrictionDue } from "./restriction.ts";
+import { restrictionDue } from "./restriction-again.ts";
 import { appRetentionDue } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 import { openTenantKeyStore } from "./tenant-key-source.ts";

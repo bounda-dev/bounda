@@ -32,7 +32,8 @@ import {
 } from "./reconciliation.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { applyToRestrictedPersons } from "./restricted-persons.ts";
-import { restrictAgain, restrictProcessing, unrestrictProcessing } from "./restriction.ts";
+import { restrictProcessing, unrestrictProcessing } from "./restriction.ts";
+import { restrictAgain } from "./restriction-again.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const categories = buildPersonalCategories({

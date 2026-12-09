@@ -50,7 +50,7 @@ import {
   tidyRedactionRows,
   withdrawn,
 } from "./redaction-withdrawal.ts";
-import { restrictAgain, restrictionDue } from "./restriction.ts";
+import { restrictAgain, restrictionDue } from "./restriction-again.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
 /**
