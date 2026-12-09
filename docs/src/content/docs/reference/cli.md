@@ -265,7 +265,7 @@ bounda dead-letters discard <id>
 | --- | --- | --- |
 | `--kind <kind>` | `list` | `policy`, `process`, `scheduled` or `recipient` |
 | `--status <status>` | `list` | `failed` (default), `retried` or `discarded` |
-| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, or the port of a [recipient](/guides/personal-data/#recipients), e.g. `customer.mailer` |
+| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, which takes too the letters filed under any [former name](/guides/changing-events/#scheduled-commands) of the command, or the port of a [recipient](/guides/personal-data/#recipients), e.g. `customer.mailer` |
 | `--limit <n>` | `list` | At most this many letters: a whole number, 0 or more |
 | `--json` | `list` | Print the letters as JSON |
 | `--root`, `--config`, `--registry`, `--error-text` | all | As for `bounda rebuild` |

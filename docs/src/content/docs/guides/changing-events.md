@@ -704,6 +704,7 @@ export const upcasts = [
   }),
 ] satisfies Command.Upcasts;
 ```
+
 It works as an event's upcast module does:
 
 - **The version.** A command with `n` upcasters is scheduled with schema version `n + 1`, which its
