@@ -23,6 +23,7 @@ type State = Readonly<Record<string, unknown>>;
 interface StepArgs {
   readonly state: State;
   readonly after: (delay: string) => string;
+  readonly idempotencyKey: string;
 }
 
 type Step = (args: StepArgs) => unknown;
@@ -526,6 +527,55 @@ describe.each([
     ]);
     expect(await app.deadLetters.list()).toMatchObject([{ id: letter?.id, status: "retried" }]);
   });
+
+  it.each([
+    ["", false],
+    [", a step of the instance in between", true],
+  ])(
+    "gives a deadline's next attempt after its rename the idempotencyKey of its attempt before%s",
+    async (_case, stepBetween) => {
+      const store = storeOf();
+      const keys: string[] = [];
+      const before = await deploy(store, {
+        ...first,
+        deadlines: {
+          reminder: ({ idempotencyKey }) => {
+            keys.push(idempotencyKey);
+            throw new Error("the provider is down");
+          },
+        },
+      });
+      await send(before.app, "placeOrder");
+      before.clock.advance(HOUR_MS);
+      // Its first attempt alone, the rename deployed before the next.
+      await before.app.runUntilIdle({ maxPasses: 1 });
+      await before.app.stop();
+      const { app, adapter, clock } = await deploy(
+        store,
+        renamed({
+          deadlines: {
+            nudge: ({ idempotencyKey }) => {
+              keys.push(idempotencyKey);
+              return { nudge: null };
+            },
+          },
+        }),
+        before.clock.now(),
+      );
+      if (stepBetween) await send(app, "payOrder");
+
+      clock.advance(HOUR_MS);
+      await app.runUntilIdle();
+
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
+      expect((await deadlinesOf(adapter)).at(-1)).toEqual([
+        PROCESS_EVENTS.deadlineReached,
+        "nudge",
+      ]);
+      expect(await app.deadLetters.list()).toEqual([]);
+    },
+  );
 
   it("reads the instances of a process the code no longer has as stored, whatever version wrote their state", async () => {
     const store = storeOf();

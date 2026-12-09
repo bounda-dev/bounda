@@ -16,6 +16,7 @@ import {
   orderAggregateEntry,
   unrecordedAccess,
 } from "../test-support.ts";
+import type { ProcessDeadlinePayload } from "./deadlines.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 import { PROCESSES_SUBSCRIBER } from "./runner.ts";
 
@@ -2074,10 +2075,13 @@ describe("retrying a failed process", () => {
 });
 
 describe("an event handled while a deadline writes to its instance", () => {
-  const reachDeadline = (context: Context) => () =>
-    context.harness.processes.handleDeadline({
-      payload: { process: "order.tally", aggregateId: "o-1" },
+  // As the scheduler runs it: with the entry the instance has now.
+  const reachDeadline = (context: Context) => async () => {
+    const entry = await context.harness.storage.scheduler.get("process-deadline:order.tally:o-1");
+    await context.harness.processes.handleDeadline({
+      payload: entry?.command.payload as ProcessDeadlinePayload,
     });
+  };
 
   it("runs again on the instance as it now is, without spending an attempt", async () => {
     const context = await setUp();

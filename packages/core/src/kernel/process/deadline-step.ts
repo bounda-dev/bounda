@@ -21,6 +21,7 @@ export interface RunDeadlineArgs {
   readonly due: Deadline;
   readonly context: CausationContext;
   readonly retryId?: string | undefined;
+  readonly keyedAs?: string | undefined;
 }
 
 /**
@@ -79,6 +80,7 @@ export const createDeadlineStep: CreateDeadlineStepFunction = ({ units, handlers
     due,
     context,
     retryId,
+    keyedAs,
   }: RunDeadlineArgs): Promise<void> => {
     const within = units.over(unit);
     const reachedId = ids.next();
@@ -90,6 +92,7 @@ export const createDeadlineStep: CreateDeadlineStepFunction = ({ units, handlers
       context,
       causationId: reachedId,
       retryId,
+      keyedAs,
       within: unit,
     });
     if (due.field === TIMEOUT_DEADLINE) {

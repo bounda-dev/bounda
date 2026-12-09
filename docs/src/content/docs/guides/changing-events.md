@@ -670,8 +670,6 @@ export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedD
   "followUp" }`, never one onto the other.
 - Boot refuses a target that is no `deadline()` of the state now, a former name that is one, and
   `timeout`, which keeps its name; the generated `+types` refuse the same.
-- The commands a deadline handler sends take idempotency keys from the deadline's name, so an
-  attempt after the deploy that renames it does not share them with an attempt before.
 
 ## What is not covered yet
 
