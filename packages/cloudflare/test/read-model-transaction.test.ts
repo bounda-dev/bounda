@@ -275,6 +275,7 @@ describe("appends in a Durable Object", () => {
           ground: "accuracy-contested",
           categories: null,
           since: new Date(),
+          by: "r-1",
         }),
       {
         touches: ["c-1"],

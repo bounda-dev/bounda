@@ -354,6 +354,7 @@ describe("withPersonalData", () => {
           ground: "accuracy-contested",
           categories: null,
           since: new Date(),
+          by: "r-1",
         });
         return storage.personalKeys.get(person, category);
       },
@@ -377,6 +378,7 @@ describe("withPersonalData", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(),
+      by: "r-2",
     });
     await expect(
       store.append({
@@ -1264,6 +1266,7 @@ describe("withPersonalData on a process's lifecycle events", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(0),
+      by: "r-3",
     });
     await expect(
       append([lifecycle(1, "ProcessHandled", { state: { customerId: "c-1", email: null } })]),

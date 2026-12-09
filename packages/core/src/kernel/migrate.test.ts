@@ -29,7 +29,7 @@ describe("migrateTables", { timeout: ON_DISK_TIMEOUT_MS }, () => {
       },
     };
     expect(await migrateTables({ config })).toEqual([
-      { database: "storage", scope: "storage", version: 18, latest: 18 },
+      { database: "storage", scope: "storage", version: 19, latest: 19 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
       { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
       { database: "forgetLedger", scope: "forget-ledger", version: 16, latest: 16 },

@@ -420,7 +420,12 @@ describe("createDisclosures", () => {
 
   it("refuses restricted data the run names no basis for, and records the basis that lets it through", async () => {
     await key("c-1", "contact", "f-contact");
-    await storage.persons.restrict("c-1", { ground: "legal-claims", categories: null, since: NOW });
+    await storage.persons.restrict("c-1", {
+      ground: "legal-claims",
+      categories: null,
+      since: NOW,
+      by: "r-1",
+    });
     const sent: string[] = [];
     const opened = [{ person: "c-1", fingerprint: "f-contact", fence: undefined }];
     const refused = disclosuresOf().bind("customer", { mailer: mailer(sent) }, run(opened)) as {

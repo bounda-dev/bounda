@@ -54,22 +54,30 @@ export interface PersonActivity {
 
 /**
  * One row of a person's restrictions: on a ground, of one category or, `null`, of the person as a
- * whole, since an ISO timestamp.
+ * whole, since an ISO timestamp, made by one change. Two changes that restrict a category keep a
+ * row each, and the rows of the categories a ground held stay under its restriction as a whole.
  */
 export interface StoredRestriction {
   readonly ground: RestrictionGround;
   readonly category: string | null;
   readonly since: string;
+  /**
+   * The id of the event of the change that made the row; empty for a row made before rows kept it.
+   */
+  readonly by: string;
 }
 
 export interface RestrictArgs {
   readonly ground: RestrictionGround;
   /**
-   * `null` restricts the person as a whole, which takes the place of the categories restricted on
-   * the same ground.
+   * `null` restricts the person as a whole, over the categories restricted on the same ground.
    */
   readonly categories: readonly string[] | null;
   readonly since: Date;
+  /**
+   * The id of the event of the change, which every row it adds keeps.
+   */
+  readonly by: string;
 }
 
 export interface UnrestrictArgs {
@@ -104,7 +112,8 @@ export interface ListIdleArgs {
 export interface PersonStore {
   get(person: string): Promise<StoredPerson | null>;
   /**
-   * The person's restrictions, oldest first; none for a person never restricted.
+   * The person's rows of restrictions, oldest first, then by ground, category and change; none for
+   * a person never restricted.
    */
   restrictions(person: string): Promise<readonly StoredRestriction[]>;
   /**
@@ -112,15 +121,17 @@ export interface PersonStore {
    */
   scan(args: ScanArgs): Promise<readonly StoredPerson[]>;
   /**
-   * Adds the rows of a restriction, creating the person's row when they are new, and keeps
-   * `restrictedSince` the oldest of them. Resolves `false`, changing nothing, when every category
-   * is restricted on that ground already, or the person is as a whole.
+   * Adds the change's rows, one for each category it names or one for the person as a whole,
+   * creating the person's row when they are new, and keeps `restrictedSince` the oldest of all.
+   * Resolves `false`, changing nothing, when every category is restricted on that ground already,
+   * or the person is as a whole. Of writers at once, one per change resolves `true`: writers of
+   * different changes may each add theirs.
    */
   restrict(person: string, args: RestrictArgs): Promise<boolean>;
   /**
-   * Removes the rows that match, keeps `restrictedSince` the oldest left, `null` once none is,
-   * and resolves to the grounds it removed rows of: none, and no row created, for a person without
-   * such rows.
+   * Removes the rows that match, whichever change made them, keeps `restrictedSince` the oldest
+   * left, `null` once none is, and resolves to the grounds it removed rows of: none, and no row
+   * created, for a person without such rows.
    */
   unrestrict(person: string, args: UnrestrictArgs): Promise<readonly RestrictionGround[]>;
   /**

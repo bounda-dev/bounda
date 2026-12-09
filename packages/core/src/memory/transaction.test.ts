@@ -127,6 +127,7 @@ describe("createMemoryStorageTransaction", () => {
           ground: "accuracy-contested",
           categories: null,
           since: at(2),
+          by: "r-1",
         });
         await stores.persons.record({
           person: "c-1",
@@ -164,6 +165,7 @@ describe("createMemoryStorageTransaction", () => {
           ground: "accuracy-contested",
           categories: null,
           since: at(2),
+          by: "r-2",
         });
         await stores.persons.record({
           person: "c-1",
@@ -175,12 +177,14 @@ describe("createMemoryStorageTransaction", () => {
           ground: "accuracy-contested",
           categories: null,
           since: at(4),
+          by: "r-3",
         });
         await stores.persons.unrestrict("c-2", { categories: null });
         await stores.persons.restrict("c-2", {
           ground: "accuracy-contested",
           categories: null,
           since: at(5),
+          by: "r-4",
         });
         await refused(tx);
       }),
@@ -198,6 +202,7 @@ describe("createMemoryStorageTransaction", () => {
         ground: "accuracy-contested",
         categories: null,
         since: at(5),
+        by: "r-5",
       }),
     ).toBe(true);
     // A field someone wrote over the transaction's write is theirs.

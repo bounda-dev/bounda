@@ -387,7 +387,8 @@ const restrictionsTableStatement = (table: string): string =>
     "ground" text NOT NULL,
     "category" text NOT NULL,
     "since" text NOT NULL,
-    PRIMARY KEY ("person", "ground", "category")
+    "by" text NOT NULL,
+    PRIMARY KEY ("person", "ground", "category", "by")
   )`;
 
 export interface RestrictionStatementsFunction {
@@ -399,7 +400,7 @@ export interface RestrictionStatementsFunction {
 // its events say so, and what restrictions the person had after each.
 export const restrictionStatements: RestrictionStatementsFunction = (tables) => [
   restrictionsTableStatement(tables.restrictions),
-  `INSERT INTO ${tables.restrictions} ("person", "ground", "category", "since") SELECT "person", 'accuracy-contested', '', "restricted_since" FROM ${tables.persons} WHERE "restricted_since" IS NOT NULL ON CONFLICT DO NOTHING`,
+  `INSERT INTO ${tables.restrictions} ("person", "ground", "category", "since", "by") SELECT "person", 'accuracy-contested', '', "restricted_since", '' FROM ${tables.persons} WHERE "restricted_since" IS NOT NULL ON CONFLICT DO NOTHING`,
   `UPDATE ${tables.events} SET "payload" = "payload" || jsonb_build_object('ground', 'accuracy-contested', 'categories', 'null'::jsonb, 'restrictions', jsonb_build_array(jsonb_build_object('ground', 'accuracy-contested', 'categories', 'null'::jsonb, 'since', "timestamp"))) WHERE "aggregate_type" = 'bounda' AND "type" = 'ProcessingRestricted' AND "payload"->'ground' IS NULL`,
   `UPDATE ${tables.events} SET "payload" = "payload" || '{"grounds":["accuracy-contested"],"categories":null,"restrictions":[]}'::jsonb WHERE "aggregate_type" = 'bounda' AND "type" = 'ProcessingRestrictionLifted' AND "payload"->'grounds' IS NULL`,
 ];

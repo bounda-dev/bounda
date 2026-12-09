@@ -66,7 +66,8 @@ const inOrder = (restrictions: readonly StoredRestriction[]): readonly StoredRes
     (a, b) =>
       compare(a.since, b.since) ||
       compare(a.ground, b.ground) ||
-      compare(a.category ?? "", b.category ?? ""),
+      compare(a.category ?? "", b.category ?? "") ||
+      compare(a.by, b.by),
   );
 
 // As SQL orders text, by code unit rather than by locale.
@@ -102,22 +103,20 @@ export const createKeptPersonStore: CreateKeptPersonStoreFunction = () => {
       restrictions: async (person) => inOrder(restrictionsOf(person)),
       scan: async (page) =>
         pageByKey([...persons.values()], ({ person }) => person, page).map(stored),
-      restrict: async (person, { ground, categories, since }) => {
+      restrict: async (person, { ground, categories, since, by }) => {
         const kept = existing(person);
         const on = kept.restrictions.filter((row) => row.ground === ground);
-        if (on.some((row) => row.category === null)) return false;
-        const at = since.toISOString();
-        if (categories === null) {
-          withRestrictions(kept, [
-            ...kept.restrictions.filter((row) => row.ground !== ground),
-            { ground, category: null, since: at },
-          ]);
-          return true;
+        const named = categories === null ? [null] : [...new Set(categories)];
+        if (
+          on.some((row) => row.category === null) ||
+          named.every((category) => on.some((row) => row.category === category))
+        ) {
+          return false;
         }
-        const added = [...new Set(categories)]
-          .filter((category) => !on.some((row) => row.category === category))
-          .map((category) => ({ ground, category, since: at }));
-        if (added.length === 0) return false;
+        const at = since.toISOString();
+        const added = named
+          .filter((category) => !on.some((row) => row.category === category && row.by === by))
+          .map((category) => ({ ground, category, since: at, by }));
         withRestrictions(kept, [...kept.restrictions, ...added]);
         return true;
       },

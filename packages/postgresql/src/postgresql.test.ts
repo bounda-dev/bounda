@@ -570,7 +570,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
           ),
         }),
       ),
-    ).toBeLessThanOrEqual(83);
+    ).toBeLessThanOrEqual(86);
   });
 
   it("leaves nothing of a scope whose last migration fails part-way, and replays it whole next time", async () => {
@@ -864,6 +864,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(),
+      by: "r-1",
     });
     await storage.persons.unrestrict("c-2", { categories: null });
     const steps: string[] = [];
@@ -892,7 +893,12 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     const writes = [
       storage.personalKeys.remove("c-1", "f").then(() => steps.push("key removed")),
       storage.persons
-        .restrict("c-2", { ground: "accuracy-contested", categories: null, since: new Date() })
+        .restrict("c-2", {
+          ground: "accuracy-contested",
+          categories: null,
+          since: new Date(),
+          by: "r-2",
+        })
         .then(() => steps.push("restricted")),
     ];
     // A writer waits on a row lock the append holds (the pool may queue the other), and nothing
@@ -1473,7 +1479,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         "CREATE UNIQUE INDEX recipients_pkey ON public.recipients USING btree (port)",
         "CREATE UNIQUE INDEX restricted_persons_pkey ON public.restricted_persons USING btree (person, source, category)",
         "CREATE UNIQUE INDEX restricted_positions_pkey ON public.restricted_positions USING btree (person)",
-        "CREATE UNIQUE INDEX restrictions_pkey ON public.restrictions USING btree (person, ground, category)",
+        "CREATE UNIQUE INDEX restrictions_pkey ON public.restrictions USING btree (person, ground, category, by)",
         "CREATE INDEX scheduled_commands_claimed_at_idx ON public.scheduled_commands USING btree (claimed_at) WHERE (claimed_at IS NOT NULL)",
         "CREATE INDEX scheduled_commands_execute_at_idx ON public.scheduled_commands USING btree (execute_at)",
         'CREATE INDEX scheduled_commands_key_bytes_idx ON public.scheduled_commands USING btree (dedupe_key COLLATE "C")',

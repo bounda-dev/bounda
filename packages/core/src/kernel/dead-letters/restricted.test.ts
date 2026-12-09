@@ -92,6 +92,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-1",
     });
     await deadLetterStore.add(refused("later", "TouchOrder", "o-1", "c-1", "2026-01-01T00:02:00Z"));
     await deadLetterStore.add(
@@ -183,6 +184,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-2",
     });
     await lift("c-1");
     await harness.dispatcher.runUntilIdle();
@@ -198,6 +200,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-3",
     });
     await lift("c-1");
     const payload = { process: "order.gone", aggregateId: "o-1", field: "timeout", at: "" };
@@ -226,6 +229,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-4",
     });
     await harness.storage.deadLetterStore.add(
       refused("one", "TouchOrder", "o-1", "c-1", "2026-01-01T00:00:00Z"),
@@ -245,6 +249,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-5",
     });
     await harness.storage.deadLetterStore.add({
       ...refused("one", "PlaceOrder", "o-1", "c-1", "2026-01-01T00:00:00Z"),
@@ -271,6 +276,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-6",
     });
     await lift("c-1");
     await harness.dispatcher.runUntilIdle();
@@ -295,6 +301,7 @@ describe("the retry of a restricted person's dead letters", () => {
       ground: "accuracy-contested",
       categories: null,
       since: harness.clock.now(),
+      by: "r-7",
     });
     await lift("c-1", undefined, "1h");
     harness.storage.persons.unrestrict = async () => {

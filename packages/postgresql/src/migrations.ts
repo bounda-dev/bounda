@@ -308,6 +308,36 @@ const keyDisclosuresByTransfer = async (
   for (const statement of statements) await tx.run(statement, []);
 };
 
+// The twentieth migration: a restriction is told apart by the change that made it too, empty for
+// those made before.
+const keyRestrictionsByChange = async (
+  tx: SqlTransaction,
+  schema: string,
+  { restrictions }: StorageTables,
+): Promise<void> => {
+  const table = restrictions.slice(1, -1);
+  const keyed = await tx.all(
+    `SELECT 1 FROM information_schema.columns WHERE "table_schema" = $1 AND "table_name" = $2 AND "column_name" = 'by'`,
+    [schema, table],
+  );
+  // A table this version created is keyed so already.
+  if (keyed.length > 0) return;
+  const primary = await tx.all(
+    `SELECT "constraint_name" FROM information_schema.table_constraints WHERE "table_schema" = $1 AND "table_name" = $2 AND "constraint_type" = 'PRIMARY KEY'`,
+    [schema, table],
+  );
+  const statements = [
+    `ALTER TABLE ${restrictions} ADD COLUMN "by" text NOT NULL DEFAULT ''`,
+    `ALTER TABLE ${restrictions} ALTER COLUMN "by" DROP DEFAULT`,
+    ...primary.map(
+      ({ constraint_name }) =>
+        `ALTER TABLE ${restrictions} DROP CONSTRAINT ${quoteIdentifier(String(constraint_name))}`,
+    ),
+    `ALTER TABLE ${restrictions} ADD PRIMARY KEY ("person", "ground", "category", "by")`,
+  ];
+  for (const statement of statements) await tx.run(statement, []);
+};
+
 /**
  * The sixteenth migration: the catalogues of event types and of personal categories, filled with
  * every kind of event and every category of key the store already holds.
@@ -564,6 +594,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
         );
       },
     },
+    { version: 20, migrate: (tx) => keyRestrictionsByChange(tx, schema, tables) },
   ],
 });
 

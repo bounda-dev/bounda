@@ -125,6 +125,7 @@ const writesOf = (storage: Storage): readonly (readonly [string, () => Promise<u
         ground: "accuracy-contested",
         categories: null,
         since: at(0),
+        by: "r-1",
       }),
   ],
   ["recipients.disclose", () => storage.recipients.disclose([disclosure], AT)],

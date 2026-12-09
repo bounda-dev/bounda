@@ -60,7 +60,7 @@ const setUp = async (subscribers: readonly string[] = ["projection:orders", "pol
     await store.resolve(subscriber, at);
   };
   const restrict = (person: string) =>
-    persons.restrict(person, { ground: "legal-claims", categories: null, since: start });
+    persons.restrict(person, { ground: "legal-claims", categories: null, since: start, by: "r-1" });
   // Text sealed under the person's key, as a delivery seals it.
   const sealed = async (person: string) => {
     await keys.create(person, "default");

@@ -37,6 +37,7 @@ const storedRestriction = (row: Record<string, unknown>): StoredRestriction => (
   ground: String(row.ground) as RestrictionGround,
   category: row.category === WHOLE_PERSON ? null : String(row.category),
   since: String(row.since),
+  by: String(row.by),
 });
 
 const storedPerson = (row: Record<string, unknown>): StoredPerson => ({
@@ -50,8 +51,8 @@ const storedPerson = (row: Record<string, unknown>): StoredPerson => ({
 
 /**
  * The person store of SQLite and PostgreSQL alike, on the SQL both speak. A restriction row is
- * added with `ON CONFLICT DO NOTHING` and removed by one `DELETE`, so two writers racing on one
- * person change it once between them, and `record` only touches a row that records an earlier
+ * added with `ON CONFLICT DO NOTHING` and removed by one `DELETE`, so two writers racing with one
+ * change write it once between them, and `record` only touches a row that records an earlier
  * position.
  */
 export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
@@ -70,11 +71,12 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
     ground: string,
     category: string,
     since: string,
+    by: string,
   ): Promise<boolean> =>
     (
       await db.all(
-        `INSERT INTO ${restrictions} ("person", "ground", "category", "since") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("person", "ground", "category") DO NOTHING RETURNING "person"`,
-        [person, ground, category, since],
+        `INSERT INTO ${restrictions} ("person", "ground", "category", "since", "by") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}) ON CONFLICT ("person", "ground", "category", "by") DO NOTHING RETURNING "person"`,
+        [person, ground, category, since, by],
       )
     ).length === 1;
   return {
@@ -87,7 +89,7 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
     restrictions: async (person) =>
       (
         await db.all(
-          `SELECT "ground", "category", "since" FROM ${restrictions} WHERE "person" = ${p(1)} ORDER BY "since", "ground", "category"`,
+          `SELECT "ground", "category", "since", "by" FROM ${restrictions} WHERE "person" = ${p(1)} ORDER BY "since", "ground", "category", "by"`,
           [person],
         )
       ).map(storedRestriction),
@@ -100,26 +102,21 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
           after === undefined ? [limit] : [after, limit],
         )
       ).map(storedPerson),
-    restrict: async (person, { ground, categories, since }) => {
+    restrict: async (person, { ground, categories, since, by }) => {
+      const held = new Set(
+        (
+          await db.all(
+            `SELECT "category" FROM ${restrictions} WHERE "person" = ${p(1)} AND "ground" = ${p(2)}`,
+            [person, ground],
+          )
+        ).map((row) => String(row.category)),
+      );
+      const named = categories ?? [WHOLE_PERSON];
+      if (held.has(WHOLE_PERSON) || named.every((category) => held.has(category))) return false;
       const at = since.toISOString();
       let changed = false;
-      if (categories === null) {
-        changed = await added(person, ground, WHOLE_PERSON, at);
-        if (changed) {
-          await db.run(
-            `DELETE FROM ${restrictions} WHERE "person" = ${p(1)} AND "ground" = ${p(2)} AND "category" <> ${p(3)}`,
-            [person, ground, WHOLE_PERSON],
-          );
-        }
-      } else {
-        const [whole] = await db.all(
-          `SELECT "person" FROM ${restrictions} WHERE "person" = ${p(1)} AND "ground" = ${p(2)} AND "category" = ${p(3)}`,
-          [person, ground, WHOLE_PERSON],
-        );
-        if (whole !== undefined) return false;
-        for (const category of categories) {
-          if (await added(person, ground, category, at)) changed = true;
-        }
+      for (const category of named) {
+        if (await added(person, ground, category, at, by)) changed = true;
       }
       if (changed) {
         await db.run(

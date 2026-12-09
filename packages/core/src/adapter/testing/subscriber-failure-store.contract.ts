@@ -218,6 +218,7 @@ export const subscriberFailureStoreContract: SubscriberFailureStoreContractFunct
         ground: "legal-claims",
         categories: ["contact"],
         since: new Date(at(1)),
+        by: "r-1",
       });
       expect(await store.remove(read, ["c-1", "c-2"])).toBe(false);
       expect(await store.remove(read, ["c-2"])).toBe(false);

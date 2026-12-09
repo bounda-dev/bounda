@@ -698,6 +698,7 @@ describe("exportPersonalData", () => {
       ground: "objection-pending",
       categories: ["default"],
       since: new Date("2026-01-03T00:00:00.000Z"),
+      by: "r-1",
     });
     const restricted = await exportOf("c-1");
     expect(restricted.restrictions).toEqual([
@@ -755,6 +756,7 @@ describe("exportPersonalData", () => {
       ground: "objection-pending",
       categories: ["invoices"],
       since: new Date("2026-01-03T00:00:00.000Z"),
+      by: "r-2",
     });
 
     const exported = await exportOf("c-1");
@@ -805,6 +807,7 @@ describe("exportPersonalData", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date("2026-01-03T00:00:00.000Z"),
+      by: "r-3",
     });
     const exported = await exportOf("c-1");
     expect(exported.subscriberFailures).toEqual([
@@ -1404,6 +1407,7 @@ describe("exportPersonalData", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date("2026-01-03T00:00:00.000Z"),
+      by: "r-4",
     });
     const restricted = await exportOf("c-1", 2, true);
     expect(restricted.deadLetters.map(({ id, restricted: covered }) => [id, covered])).toEqual([
@@ -1421,6 +1425,7 @@ describe("exportPersonalData", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date("2026-01-03T00:00:00.000Z"),
+      by: "r-5",
     });
     expect((await exportOf("c-1", 2, true)).answers[0]?.restricted).toEqual([
       "outcome",

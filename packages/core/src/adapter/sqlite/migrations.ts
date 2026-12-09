@@ -65,6 +65,7 @@ import {
   personRowsBackfillStatements,
   restrictedPersonsTableStatements,
   restrictionStatements,
+  restrictionsTableStatement,
   type StorageTables,
   statePersonIndexStatement,
   storageSchemaStatements,
@@ -158,6 +159,24 @@ const keepCommandVersions = async (tx: SqlTransaction, tables: StorageTables): P
     await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "schema_version" INTEGER`, []);
     await tx.run(`ALTER TABLE ${tables.deadLetters} ADD COLUMN "scheduled_at" TEXT`, []);
   }
+};
+
+// The nineteenth migration: a restriction is told apart by the change that made it too, empty for
+// those made before. SQLite changes no primary key in place, so the table is built again.
+const keyRestrictionsByChange = async (
+  tx: SqlTransaction,
+  { restrictions }: StorageTables,
+): Promise<void> => {
+  // A table this version created is keyed so already.
+  if ((await columnsOf(tx, restrictions)).has("by")) return;
+  const next = quoteIdentifier(`${restrictions.slice(1, -1)}_next`);
+  const statements = [
+    restrictionsTableStatement(next),
+    `INSERT INTO ${next} ("person", "ground", "category", "since", "by") SELECT "person", "ground", "category", "since", '' FROM ${restrictions}`,
+    `DROP TABLE ${restrictions}`,
+    `ALTER TABLE ${next} RENAME TO ${restrictions}`,
+  ];
+  for (const statement of statements) await tx.run(statement, []);
 };
 
 /**
@@ -526,6 +545,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
         ),
     },
     { version: 18, migrate: (tx) => keepCommandVersions(tx, tables) },
+    { version: 19, migrate: (tx) => keyRestrictionsByChange(tx, tables) },
   ],
 });
 

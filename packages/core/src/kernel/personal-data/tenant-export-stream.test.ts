@@ -297,6 +297,7 @@ const setup = async () => {
       ground: "accuracy-contested",
       categories,
       since: new Date("2026-01-01T00:00:00.000Z"),
+      by: "r-1",
     });
   return {
     storage,
