@@ -910,7 +910,7 @@ describe.each([
     expect(recorded).toHaveLength(2);
   });
 
-  it("refuses a new event under a name another took in formerly, kept apart or deleted, as code from before the rename, and starts the rename back that lists the name it leaves", async () => {
+  it("refuses a new event under a name another took in formerly, kept apart or deleted, as code from before the rename, and starts the rename back that lists the name it leaves, and the code before it again", async () => {
     const store = storeOf();
     await stopped(start(store, created));
     await stopped(start(store, placed));
@@ -935,9 +935,14 @@ describe.each([
       "OrderCreated:OrderCreated:current",
       "OrderPlaced:OrderCreated:former",
     ]);
+    await stopped(start(store, placed));
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderCreated:OrderCreated:former",
+      "OrderPlaced:OrderCreated:current",
+    ]);
   });
 
-  it("refuses a retired type back under its own name, and takes it back under another", async () => {
+  it("refuses a retired type back under its own name, and takes it back under another, then under its own by a rename back", async () => {
     const store = storeOf();
     const noted = lineageApp({ events: ["orderNoted"] });
     await stopped(start(store, noted));
@@ -957,6 +962,19 @@ describe.each([
     expect(await lineageNamesOf(store)).toEqual([
       "OrderNoted:OrderNoted:former",
       "OrderRemarked:OrderNoted:current",
+    ]);
+    await stopped(
+      start(
+        store,
+        lineageApp({
+          events: ["orderNoted"],
+          upcasts: { orderNoted: { formerly: ["OrderRemarked"] } },
+        }),
+      ),
+    );
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderNoted:OrderNoted:current",
+      "OrderRemarked:OrderNoted:former",
     ]);
   });
 
